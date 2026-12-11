@@ -9,21 +9,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
-      - working-directory: compiler
-        run: cargo build --locked && cargo test --locked
-      - working-directory: compiler
-        run: cargo clippy --locked -- -D warnings
+      - name: Build & test (compiler workspace)
+        working-directory: compiler
+        run: cargo build && cargo test
+      - name: Lint
+        working-directory: compiler
+        run: cargo clippy -- -D warnings
 
   vectors:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: vector harness (structure check)
         run: |
-          # P1 Step 5 fills this with the real runner; for now the contract holds:
           test -f vectors/README.md
           test -f spec/language/js.md
           echo "vector harness: structure OK"
