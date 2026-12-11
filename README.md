@@ -8,7 +8,7 @@ artifact + input ──> zksandbox (proof backend) ──> output + seal = recei
 receipt ──> anyone verifies (milliseconds, no re-execution)
 ```
 
-- **Standalone package**: bytes in → receipt out. No clawish coupling; any host can embed it.
+- **Standalone package**: bytes in → receipt out; any host can embed it.
 - **Proof backends are pluggable**: first backend = zkDTVM (pure-hash, RV32IM, CPU/GPU-provable). The module does not care which backend proves — receipts bind to guest image IDs, not to vendors.
 - **Language engine**: programs are defined by language specs (`spec/language/`); first language = provable JS.
 
