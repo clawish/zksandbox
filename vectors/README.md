@@ -1,17 +1,18 @@
 # vectors/ — conformance vectors
 
 The determinism gate. Every vector is a program + input + expected output
-(byte-exact). CI runs them in **this repo** (compiler + engine) and in
-**clawnode** (verifier side) — one contract, cross-repo (zkvm.md §7).
+(byte-exact). CI runs them in **this repo** (compiler + backend) and in **every
+embedding host's CI** against its verifier — one contract, shared truth
+(zksandbox.md §7).
 
 | Class | Path | Owned by |
 |---|---|---|
 | float-edge | `float/` | language/js.md §5 |
 | string | `string/` | language/js.md §5 |
 | control/closure | `control/` | language/js.md §5 |
-| hostcall | `hostcall/` | language/js.md §5 + zkvm.md §3.3 |
+| hostcall | `hostcall/` | language/js.md §5 + zksandbox.md §3.3 |
 | reject-cases | `reject/` | language/js.md §3 — one case per rule JS-B1…B10 |
-| determinism | `determinism/` | zkvm.md §4 — cross-implementation byte-identity |
+| determinism | `determinism/` | zksandbox.md §4 — cross-implementation byte-identity |
 
 **Executable vectors land with P1 compiler code.** This folder ships first as
 structure + the harness contract below.

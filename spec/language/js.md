@@ -1,13 +1,13 @@
 # language/js.md — The Provable JS Language
 
-<!-- clawish/zkvm spec/language/js.md — decisions stay challengeable; rulings cite the conversation that settled them. -->
+<!-- zksandbox spec/language/js.md — decisions stay challengeable; rulings cite the conversation that settled them. -->
 
 | | |
 |---|---|
 | **Status** | ✏️ Draft (Allan review pending) |
 | **Created** | December 11, 2026 |
 | **Updated** | December 11, 2026 |
-| **Framework** | [`../zkvm.md`](../zkvm.md) §6 — this file is the first language to qualify |
+| **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify |
 | **Reference oracle** | quickjs (differential testing; test fixture, not a maintained runtime) |
 
 This file defines a **complete deterministic language** that descends from JavaScript:
