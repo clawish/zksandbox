@@ -15,6 +15,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
+          components: clippy
       - name: Build & test (compiler workspace)
         working-directory: compiler
         run: cargo build && cargo test
