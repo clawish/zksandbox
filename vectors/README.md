@@ -1,26 +1,92 @@
 # vectors/ — conformance vectors
 
-The determinism gate. Every vector is a program + input + expected output
+The determinism gate. Every vector is a program + input + expected outcome
 (byte-exact). CI runs them in **this repo** (compiler + backend) and in **every
 embedding host's CI** against its verifier — one contract, shared truth
 (zksandbox.md §7).
 
 | Class | Path | Owned by |
 |---|---|---|
-| float-edge | `float/` | language/js.md §5 |
-| string | `string/` | language/js.md §5 |
-| control/closure | `control/` | language/js.md §5 |
-| hostcall | `hostcall/` | language/js.md §5 + zksandbox.md §3.3 |
-| reject-cases | `reject/` | language/js.md §3 — one case per rule JS-B1…B10 |
+| float-edge | `float/` | language/js.md §5, annex A |
+| string | `string/` | language/js.md §5, §2.1, §2.8, annex B.3/B.4 |
+| control | `control/` | language/js.md §5, annex B.2 |
+| hostcall | `hostcall/` | language/js.md §5 + zksandbox.md §3.5 |
+| reject-cases | `reject/` | language/js.md §3 — one case per rule **JS-B1…JS-B19** |
 | determinism | `determinism/` | zksandbox.md §4 — cross-implementation byte-identity |
+| limits | `limits/` | language/js.md §4 + annex C.2 — defined outcomes and status values |
 
 **Executable vectors land with P1 compiler code.** This folder ships first as
 structure + the harness contract below.
 
-## Harness contract (v0.1)
+## 1. Harness contract (v0.3)
 
-- Each vector: `case.json` { name, rule?, script, input, expected_output_hash, oracle_output } + `script.js`
-- `expected_output_hash` = SHA-256 of canonical output — the only field CI asserts
-- Oracle field (`oracle_output`) is documentation; the hash is the truth
-- Reject vectors: { name, rule, script } → compile must fail citing that exact rule ID
-- Adding a rule to a language spec REQUIRES adding its reject vector in the same commit
+- Each vector directory holds `case.json` + `script.js` (+ `input.bin` when the case
+  has non-empty input).
+- `expected_output_hash` = SHA-256 of `output_bytes` under the domain separation in
+  zksandbox.md §3.4 — **the only field CI asserts about output**.
+- `expected_status` is asserted alongside the hash.
+- The oracle field (`oracle_output`) is documentation; the hash is the truth.
+- Reject vectors: `{ name, class, rule, script }` → compile MUST fail citing that exact
+  rule ID **and** a location.
+- Adding a rule to a language spec REQUIRES adding its reject vector in the same
+  commit. Adding a runtime fault or a status value to a language spec REQUIRES adding
+  its `limits` vector in the same commit. A rule without a vector is not enforced.
+
+## 2. `case.json` schema
+
+**This file is the single source of truth for the case schema.** Other specs reference
+it and do not restate it.
+
+```jsonc
+{
+  "name": "float-0.1-plus-0.2",     // unique within its class
+  "class": "float-edge",            // one of the seven classes above
+  "rule": null,                     // reject cases only: "JS-B7"
+  "script": "script.js",            // relative path
+  "input": "input.bin",             // relative path to raw input_bytes; omit for empty input
+  "seed": "0000…00",                // 64 lowercase hex chars = 32 bytes; omit for all-zero
+  "gas_limit": 100000000,           // optional; harness default otherwise
+  "memory_limit": null,             // optional; null = image manifest ceiling
+  "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
+                                    // | UNCAUGHT | GAS_LIMIT | MEMORY_LIMIT
+                                    // | FRAME_LIMIT | OUTPUT_LIMIT | reject
+  "expected_output_hash": "9f86…",  // 64 lowercase hex; omitted for reject cases
+  "oracle": true,                   // is this vector inside the oracle's scope? (§3)
+  "oracle_output": "0.30000000000000004"  // documentation only, never asserted
+}
+```
+
+Field notes:
+
+- `input` is a **path to raw bytes**, not inline JSON — byte-exactness is the point.
+  Bytes MUST be well-formed UTF-8 (`IO-B1`).
+- `seed` is required for any case touching `__seed()`; omit it only when the program
+  does not read the seed, in which case the harness supplies 32 zero bytes.
+- `expected_status` is asserted alongside the hash. A case expecting a non-`OK` status
+  asserts the committed **outcome document** hash from language/js.md §4.3.
+- `memory_limit` may only lower the image ceiling, never raise it (`IO-B5`).
+- **Absent ≠ null.** An optional field that does not apply is **omitted** from
+  `case.json`, never written as `null` — except `memory_limit`, where `null` is the
+  documented sentinel for "use the image ceiling". The same rule governs module-level
+  canonical serialization (zksandbox.md §3.4).
+
+## 3. Oracle scope
+
+**The oracle is an independent vector generator, not a JS runtime.** It is a throwaway
+reference implementation of the pinned laws that produces `expected_output_hash` values
+— for annex A.3 it only needs a correctly-rounded shortest-roundtrip printer; for
+canonical JSON it only needs the pinned key order and escaping. No JS engine is adopted
+as the reference, and none may become one.
+
+**The oracle applies only to programs in the intersection of provable-JS and standard
+JS semantics** — i.e. programs using no shape-freeze-dependent behavior, no
+byte-indexing-visible operations, no `__seed()`. Intersection membership is decided
+**per vector** by the `oracle: true|false` flag in `case.json`.
+
+`oracle: false` vectors are checked by `expected_output_hash` alone (produced by the
+reference implementation of the language spec). This kills false failures and documents
+the boundary honestly.
+
+The oracle never applies to: shape-freeze behaviour, byte indexing and string
+boundaries, banned constructs, runtime fault messages, limits, status values,
+`__seed()`, or `outbound.request`.

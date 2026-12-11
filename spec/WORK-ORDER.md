@@ -6,83 +6,166 @@
 
 ## 1. What you are building
 
-A standalone provable execution module, two paths:
+A standalone provable execution module, three paths:
 
 ```
-COMPILE PATH (publisher-side, deterministic):
-  script bytes ──> [1] bundle ──> [2] subset check ──> [3] WASM emit ──> [4] wasm→RV32IM ──> artifact ELF
-  each stage deterministic; stage-2 rejects cite rule IDs (language/js.md §3)
+COMPILE PATH (publisher-side, deterministic, seed-free):
+  { script bytes, image_id, compiler_image? }
+  ──> [1] bundle ──> [2] subset check ──> [3] WASM emit ──> [4] wasm→RV32IM ──> artifact
+  each stage deterministic; stage-2 rejects cite rule IDs + locations (language/js.md §3)
 
 RUN PATH (any host):
-  {artifact ELF, input bytes, gas_limit, memory_limit, host_functions?}
-  ──> proof backend (zkDTVM first) ──>
-  {output_hash, output_bytes, gas_used, seal, status}   ← the receipt (zksandbox.md §3.2)
+  { artifact, input_bytes, seed, gas_limit, memory_limit, host_functions? }
+  ──> boundary checks (IO-B1…B7) ──> proof backend (zkDTVM first) ──>
+  { receipt }   ← zksandbox.md §3.3; produced for EVERY status, including non-OK
 
 VERIFY PATH (anyone):
-  receipt ──> seal validates against image key + hashes match ──> accept/reject (ms, no re-execution)
+  receipt ──> seal validates against image key + seal claim equals receipt fields + trusted image_id
+  ──> ACCEPT / REJECT (ms, no re-execution)
 ```
 
-## 2. Features (build in this order; each exits green before next opens)
+## 2. Features
+
+**Phase 0 runs first, in parallel. Nothing else opens until both exit green.**
 
 | ID | Feature | Acceptance |
 |---|---|---|
-| F-01 | Subset validator (stage 2) | all reject-vectors in `vectors/reject/` fail compile citing exact rule IDs JS-B1…B10; clean corpus passes |
-| F-02 | Bundle stage (stage 1) | deterministic: same script → bit-identical bundle bytes, two machines |
-| F-03 | WASM emission (stage 3) | canonical WASM; byte-identical across runs; maps 1:1 to pipeline grammar |
-| F-04 | wasm→RV32IM bridge (stage 4) | bridge ELF behaves identically to WASM on reference interpreter — differential test green in CI |
-| F-05 | zkDTVM backend integration | one compiled artifact runs in zkDTVM guest; seal produced on CPU; verified by zkDTVM CLI verifier AND our wasm verifier |
-| F-06 | Receipt assembly | receipt matches zksandbox.md §3.2 shape exactly; hashes canonical (SHA-256) |
-| F-07 | Vector runner | runs all six classes in `vectors/`; one command; exit code = pass/fail; runs standalone AND in CI |
-| F-08 | Verify wasm | `verifier/` wasm verifies a seal in browser + node without prover code |
+| **F-00** | **Numeric-law spike (gating).** Implement `Number::toString(x,10)` per `language/js.md` annex A.3 with exact integer arithmetic, plus a correctly-rounded soft-float `+ - * / sqrt` with NaN canonicalization, and measure both under RV32 soft-float (RS-F/D emulation). | A working `fmt_f64` implementation **+ a table of cycle costs for 20 float-edge cases** + a written **go/no-go recommendation** in `docs/spike-numeric.md`. Two accepted outcomes, both pre-approved — **no re-consultation needed, but do NOT silently pick (b); the report must show the measurement**: **(a)** f64 printing proven feasible → annex A stands as written, vectors land. **(b)** proved impractical → the language goes integer-only for that image via manifest `language.floats: false` (a profile change, **not** a spec fork). Outcome (b) MUST be measured as **two separate go/no-go columns**, not one blurry result: **(b1)** f64 storage with integer-only values (still pays soft-float; saves only printing) and **(b2)** a genuine integer type (much bigger savings, much bigger language change). **Float printing NEVER moves host-side unpinned** — if float ops become host-side, the implementation is admitted only after passing the `float-edge` suite and the receipt carries `host_float_impl` (zksandbox.md §3.5). |
+| **F-VS** | **Vertical slice (gating).** A hand-written micro-program (**≤12 ops: arithmetic + a string return**) compiled **straight to RV32IM**, run in a zkDTVM guest, one seal produced and verified end-to-end. **No subset validator, no bundler, no WASM stage — the program is hand-compiled.** Purpose: surface zkDTVM's real ABI and constraints before any compiler investment. | (a) **Seal-claim compatibility, tested against the FULL seven-field tuple** `(image_id, artifact_hash, input_hash, output_hash, status, gas_used, hash(outbound_requests))` — testing only four fields could false-positive "compatible". If zkDTVM's seal commits to a fixed shape that cannot express the full tuple, **the receipt adapts before any compiler work**. (b) **Fixed proving overhead** for the trivial program measured (the floor number). (c) **Seal size** for the trivial program measured (determines whether receipts are small enough to embed). (d) All learnings written to `guests/NOTES.md`, which is **binding input for F-04's mapping table**. |
+
+**Phase 1 — the compiler.**
+
+| ID | Feature | Acceptance |
+|---|---|---|
+| F-01 | Subset validator (stage 2) — rule table, AST walk, **plus the static shape checker** | all reject-vectors in `vectors/reject/` fail compile citing exact rule IDs **JS-B1…JS-B19** and a location; clean corpus passes; shape annotations are enforced (undeclared key read → compile error; `JSON.parse` without a declared shape → reject) |
+| F-02 | Bundle stage (stage 1) | deterministic: same script → bit-identical bundle bytes. Bundler pinned in `compiler/tool-versions.json`; **no lockfile-less builds**; CI runs the bundle stage **twice on two runners** and compares hashes. **Defined fallback:** if the bundler cannot be made byte-stable at its pinned version, moving the bundle stage into the Rust binary (parser + emitter in-crate) is a defined F-02 alternative — **to be decided with Allan before starting, not assumed**. `compiler_image` pins the **Node runtime and the bundler version both** |
+| F-03 | WASM emission (stage 3) | canonical WASM within the closed feature set (zksandbox.md §5); byte-identical across runs; maps 1:1 to the pipeline grammar |
+| F-04 | wasm→RV32IM bridge (stage 4) | mapping shipped as data at `compiler/crates/zkvm-bridge/mapping.toml`; all stage-4 invariants (zksandbox.md §5) hold; `guests/NOTES.md` from F-VS is honoured; bridge ELF behaves identically to the WASM on a reference interpreter — differential test green in CI |
+
+**Phase 2 — the guest and the module.**
+
+| ID | Feature | Acceptance |
+|---|---|---|
+| F-RT | **Guest runtime library.** The deterministic runtime compiled into the guest: string methods over UTF-8 bytes, `JSON.parse`/`stringify` with the pinned canonical form, array methods, pinned stable merge sort (annex B.2), `crypto.sha256`, `__seed()`, the pinned case-mapping tables (annex B.4), and the fault table (annex C.2). Written in Rust, cross-compiled to RV32IM. | every builtin in `language/js.md` §2.4 has an implementation; the `string`, `control` and `limits` vectors pass against it; fault messages match annex C.2 byte-exactly. **This is real scope — do not discover it late.** |
+| F-05 | zkDTVM backend integration + guest manifest — **staged** | **F-05a:** integration proven locally by the builder — pinned `image_id`, one seal, and verifier output **pasted into the PR**, **plus the guest build recipe checked in and a documented local reproduction procedure** (pasted output alone is not acceptance). **F-05b:** CI-reproducible guest build, **gated on zkDTVM v1.0 / audit**. `guests/<image>/manifest.json` complete and `image_id` matches `SHA-256("zksandbox/image/v1\0" ‖ manifest_bytes)` |
+| F-06 | Receipt assembly | receipt matches zksandbox.md §3.3 **exactly** — `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}`; hashes use the §3.4 domain separation; **every status produces a receipt**, with the outcome document for non-`OK` and its `status` equal to the receipt's; `host_float_impl` is **omitted, never null**, when floats are guest-side |
+| F-07 | Vector runner | runs all **seven** classes in `vectors/`; one command; exit code = pass/fail; runs standalone AND in CI; asserts `expected_output_hash` **and** `expected_status` |
+| F-08 | Verify wasm | `verifier/` wasm verifies a seal in browser + node without prover code; rejects `VR-B1…VR-B6` correctly |
 
 ## 3. File structure (you create these; never move spec files)
 
 ```
 compiler/
-  crates/zkvm-subset/     # F-01: reject engine (rule table; AST walk)
-  crates/zkvm-bridge/     # F-04: wasm→RV32IM mapping table as data + emitter
+  tool-versions.json      # F-02: pinned Node runtime + bundler version
+  crates/zkvm-subset/     # F-01: reject engine (rule table; AST walk) + static shape checker
+  crates/zkvm-bridge/     # F-04: wasm→RV32IM mapping.toml (data) + emitter
   crates/zkvm-receipt/    # F-06: receipt canonical assembly
-  crates/zkvm-cli/        # CLI: `zksandbox check|compile|run|verify` (you create this crate)
-guests/                   # F-05: zkDTVM guest image build recipe + pinned image ID
+  crates/zkvm-runtime/    # F-RT: the deterministic guest runtime library
+  crates/zksandbox-cli/   # CLI: `zksandbox check|compile|run|verify|vectors|guest`
+                          #      crate name zksandbox-cli, [[bin]] name = "zksandbox"
+guests/<image>/           # F-05: build recipe + manifest.json + pinned image ID
+guests/NOTES.md           # F-VS output; binding input for F-04
 verifier/                 # F-08: wasm verifier build
-vectors/                  # F-07: cases per vectors/README.md contract
+vectors/                  # F-07: cases per vectors/README.md contract (v0.3)
+docs/                     # user-facing docs, separate from specs
 ```
 
-**Fixed by spec (do not touch):** `spec/**`, `vectors/README.md` (harness contract), `rust-toolchain.toml`, CI files (extend only).
+**Fixed by spec (do not touch):** `spec/**`, `vectors/README.md` (harness contract),
+`rust-toolchain.toml`, CI files (extend only — adding `setup-node 22` at an exact
+version and the two-runner bundle-hash job is expected, not optional).
 
 ## 4. Test cases (the determinism gate)
 
-Enumerated in `vectors/README.md` + `language/js.md` §5. Minimum set to hand in:
+**`vectors/README.md` is the single source of truth for the case schema.** This section
+states minimums only; it does not restate the schema.
 
-- **float-edge** ≥ 20 cases: `0.1+0.2`, `-0`, `2**53±1`, denormals, NaN/Infinity canonical forms, shortest-roundtrip printing extremes
-- **string** ≥ 15: UTF-8 boundaries, surrogate pairs, canonical JSON key order, byte-length law
-- **control/closure** ≥ 15: closures over loop vars, try/finally order, rest/spread bounds
-- **hostcall** ≥ 8: `crypto.sha256` passthrough, outbound request emission order
-- **reject** = exactly one per rule JS-B1…B10 (10 cases), each proving the cited reject fires
-- **determinism** ≥ 10: same input → same output hash across quickjs oracle / compiled artifact / repeated runs
+- **float-edge** ≥ 20 cases: the annex A.6 mandatory list — `0.1+0.2`, `-0` and its
+  printing, `1/-0`, smallest/largest denormals, `MAX_VALUE`, `MIN_VALUE`, `2^53` and
+  `2^53+1` **as literals**, `2^53+2`, `9007199254740993` as a literal, `1e21`, `1e-7`,
+  `123456789012345680000`, `0.000001`, `5e-324`, `1.7976931348623157e308`, `NaN`,
+  `-Infinity`, `%` on negative operands — **plus** the generated property test over a
+  pinned bit-pattern sequence. `**` is banned: write powers as literals or `*`.
+- **string** ≥ 15: **byte** `length`, byte indexing, multibyte boundaries, byte length
+  of 2/3/4-byte codepoints, `slice` alignment (constant misaligned → reject; dynamic →
+  `STRING_BOUNDARY`), empty-separator `split`, `split`/`replace` `$` patterns, case
+  mapping incl. `ß`→`SS` and Final_Sigma, canonical JSON key order **with integer-like
+  keys**, optional fields serializing as `null`
+- **control** ≥ 15: closures over loop vars, `switch` fallthrough, `try`/`finally` order,
+  rest/spread bounds, `sort` stability and pinned comparison order, unlabeled
+  `break`/`continue`
+- **hostcall** ≥ 8: `crypto.sha256` known-answer, `__seed()` known-answer against a
+  fixed seed **plus idempotence** (same value on repeated calls), `output.write`
+  ordering, `outbound.request` ordering and its receipt field
+- **reject** = exactly one per rule **JS-B1…JS-B19** (19 cases), each proving the cited
+  reject fires
+- **determinism** ≥ 10: same input → same `output_hash` across the independent vector
+  generator / compiled artifact / repeated runs; plus bundle-hash identity across the CI
+  OS matrix
+- **limits** ≥ 14: gas trip, memory trip, frame trip, output cap; each catchable fault
+  (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) **caught and uncaught**;
+  `UNCAUGHT` for a program `throw`; and one case per remaining reachable fault (R-08,
+  R-09, R-13, R-17, R-21)
 
-Every case: `case.json` { name, rule?, script, input, expected_output_hash } + `script.js` — hash is the truth (vectors/README.md).
+Every case: `case.json` per `vectors/README.md` §2 + `script.js` — the hash is the truth.
+**Adding a rule to a language spec REQUIRES adding its reject vector in the same commit;
+adding a runtime fault or a status value REQUIRES adding its `limits` vector in the same
+commit.**
 
 ## 5. Deliverables (what you hand in)
 
-1. Working CLI: `zksandbox check script.js` → pass | `REJECT JS-Bn: <reason>`; `zksandbox compile script.js` → artifact ELF + artifact_hash; `zksandbox run artifact --input` → receipt JSON; `zksandbox verify receipt` → accept/reject
-2. Guest image + pinned image ID + build recipe (F-05)
-3. Full vector suite (§4) green via one command
-4. `verifier/` wasm build (F-08)
-5. CI green: `cargo build && cargo test && cargo clippy -D warnings` + vector runner
-6. **docs/** (user-facing, separate from specs): quickstart for each CLI verb
+1. Working CLI: `zksandbox check script.js` → pass | `REJECT JS-Bn: <reason> at
+   <location>`; `zksandbox compile script.js --image <image_id>` → artifact +
+   `artifact_hash`; `zksandbox run <artifact> --input <file> --seed <hex> --gas <n>
+   --memory <n>` → receipt JSON; `zksandbox verify <receipt>` → accept/reject citing
+   `VR-Bn`; `zksandbox vectors run`; `zksandbox guest info` → pinned `image_id` +
+   manifest hash
+2. `docs/spike-numeric.md` from F-00 (measurement table + go/no-go, both (b1) and (b2)
+   columns) and `guests/NOTES.md` from F-VS
+3. Guest image + `manifest.json` + pinned `image_id` + checked-in build recipe +
+   documented local reproduction procedure (F-05)
+4. `compiler/tool-versions.json` with the pinned Node runtime and bundler version (F-02)
+5. Full vector suite (§4) green via one command
+6. `verifier/` wasm build (F-08)
+7. CI green: `cargo build && cargo test && cargo clippy -D warnings` + vector runner,
+   on a two-OS matrix, with the two-runner bundle-hash job
+8. **docs/** (user-facing, separate from specs): quickstart for each CLI verb
 
 ## 6. Acceptance (how this gets verified)
 
-The verifier runs exactly these commands on a clean clone:
+**Install** (required so the acceptance commands are reproducible on a clean clone):
 
 ```bash
-cargo build --locked && cargo test --locked && cargo clippy -- -D warnings   # in compiler/
-zksandbox vectors run                          # all six classes green
-zksandbox check vectors/reject/JS-B1/script.js # expect: REJECT JS-B1
-zksandbox compile examples/hello.js            # expect: artifact + hash, two-run byte-identity
-zksandbox run <artifact> --input examples/input.json   # expect: receipt with seal
-zksandbox verify <receipt>                     # expect: accept
+cargo install --locked --path compiler/crates/zksandbox-cli
 ```
 
-Acceptance = all commands exit green on the first try after your final push. Partial passes return the work order with the failing feature ID.
+**Clean-clone acceptance — everything except F-05b.** The guest image build requires the
+zkDTVM toolchain at the version pinned in `guests/<image>/`; pin it, make the recipe
+reproducible, and do not assume network access at verify time.
+
+```bash
+cd compiler
+cargo build --locked && cargo test --locked && cargo clippy --locked -- -D warnings
+cargo install --locked --path crates/zksandbox-cli --root ../.zkbin     # installs `zksandbox`
+cd ..
+export PATH="$PWD/.zkbin/bin:$PATH"
+
+zksandbox vectors run                                   # all seven classes green
+zksandbox check vectors/reject/JS-B1/script.js           # expect: REJECT JS-B1 at <location>
+zksandbox check vectors/reject/JS-B19/script.js          # expect: REJECT JS-B19 at <location>
+zksandbox compile examples/hello.js --image <image_id>   # expect: artifact + artifact_hash
+                                                        #         two runs byte-identical
+zksandbox run <artifact> --input examples/input.json \
+                         --seed examples/seed.hex \
+                         --gas 100000000 --memory 16777216
+                                                        # expect: receipt with seal, status "OK"
+zksandbox verify <receipt>                              # expect: accept
+zksandbox guest info                                    # expect: pinned image_id + manifest hash
+```
+
+**F-05b acceptance — separately gated** on zkDTVM v1.0 / audit: the guest build runs in
+CI and reproduces the pinned `image_id`. Until then, F-05a (local proof + checked-in
+recipe + documented reproduction procedure) is the accepted form, and acceptance of
+everything else proceeds on a clean clone.
+
+Acceptance = all clean-clone commands exit green on the first try after your final push.
+Partial passes return the work order with the failing feature ID.

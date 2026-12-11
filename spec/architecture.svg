@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" width="900" height="520" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6b7280"/>
+    </marker>
+    <marker id="arrowAccent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f6feb"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="520" fill="#ffffff"/>
+
+  <!-- ================= COMPILE PATH ================= -->
+  <text x="20" y="28" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#6b7280">COMPILE PATH — publisher-side, deterministic</text>
+
+  <rect x="20" y="40" width="90" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6"/>
+  <text x="65" y="66" font-size="13" text-anchor="middle" fill="#1f2328">script</text>
+  <text x="65" y="83" font-size="10" text-anchor="middle" fill="#6b7280">bytes</text>
+
+  <rect x="130" y="40" width="120" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="190" y="66" font-size="13" text-anchor="middle" fill="#1f2328">1 · bundle</text>
+  <text x="190" y="83" font-size="10" text-anchor="middle" fill="#6b7280">pinned + normalized</text>
+
+  <rect x="270" y="40" width="120" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="330" y="66" font-size="13" text-anchor="middle" fill="#1f2328">2 · subset check</text>
+  <text x="330" y="83" font-size="10" text-anchor="middle" fill="#6b7280">rule-cited rejects</text>
+
+  <rect x="410" y="40" width="120" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="470" y="66" font-size="13" text-anchor="middle" fill="#1f2328">3 · WASM emit</text>
+  <text x="470" y="83" font-size="10" text-anchor="middle" fill="#6b7280">canonical, MVP only</text>
+
+  <rect x="550" y="40" width="120" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="610" y="66" font-size="13" text-anchor="middle" fill="#1f2328">4 · wasm→RV32IM</text>
+  <text x="610" y="83" font-size="10" text-anchor="middle" fill="#6b7280">mapping as data</text>
+
+  <rect x="690" y="40" width="190" height="60" rx="6" fill="#f6f7f9" stroke="#9aa0a6"/>
+  <text x="785" y="66" font-size="13" text-anchor="middle" fill="#1f2328">artifact</text>
+  <text x="785" y="83" font-size="10" text-anchor="middle" fill="#6b7280">ELF + meta · artifact_hash</text>
+
+  <line x1="110" y1="70" x2="128" y2="70" stroke="#6b7280" marker-end="url(#arrow)"/>
+  <line x1="250" y1="70" x2="268" y2="70" stroke="#6b7280" marker-end="url(#arrow)"/>
+  <line x1="390" y1="70" x2="408" y2="70" stroke="#6b7280" marker-end="url(#arrow)"/>
+  <line x1="530" y1="70" x2="548" y2="70" stroke="#6b7280" marker-end="url(#arrow)"/>
+  <line x1="670" y1="70" x2="688" y2="70" stroke="#6b7280" marker-end="url(#arrow)"/>
+
+  <!-- artifact → run inputs -->
+  <path d="M 785 100 L 785 118 L 110 118 L 110 138" fill="none" stroke="#6b7280" marker-end="url(#arrow)"/>
+
+  <!-- ================= RUN PATH ================= -->
+  <text x="20" y="133" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#6b7280">RUN PATH — any host</text>
+
+  <rect x="20" y="140" width="180" height="150" rx="6" fill="#f6f7f9" stroke="#9aa0a6"/>
+  <text x="110" y="166" font-size="12" font-weight="600" text-anchor="middle" fill="#1f2328">run inputs</text>
+  <text x="110" y="190" font-size="11" text-anchor="middle" fill="#1f2328">artifact</text>
+  <text x="110" y="208" font-size="11" text-anchor="middle" fill="#1f2328">input_bytes</text>
+  <text x="110" y="226" font-size="11" text-anchor="middle" fill="#1f2328">run_seed (32 B)</text>
+  <text x="110" y="244" font-size="11" text-anchor="middle" fill="#1f2328">gas_limit</text>
+  <text x="110" y="262" font-size="11" text-anchor="middle" fill="#1f2328">memory_limit</text>
+
+  <rect x="240" y="140" width="420" height="150" rx="8" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+  <text x="450" y="164" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">zksandbox module</text>
+
+  <rect x="262" y="178" width="130" height="52" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="327" y="200" font-size="12" text-anchor="middle" fill="#1f2328">backend selector</text>
+  <text x="327" y="216" font-size="10" text-anchor="middle" fill="#6b7280">from artifact meta</text>
+
+  <rect x="412" y="178" width="226" height="52" rx="6" fill="#f6f7f9" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="525" y="200" font-size="12" text-anchor="middle" fill="#1f2328">guest bundle · image_id</text>
+  <text x="525" y="216" font-size="10" text-anchor="middle" fill="#6b7280">machine (zkDTVM RV32IM) + language (js)</text>
+
+  <text x="450" y="256" font-size="10" text-anchor="middle" fill="#6b7280">pinned: limits · softfloat · allocator · case tables</text>
+  <text x="450" y="272" font-size="10" text-anchor="middle" fill="#6b7280">hostcall ABI v1 · boundary rejects IO-B1…B6</text>
+
+  <rect x="700" y="140" width="180" height="150" rx="6" fill="#eaf1ff" stroke="#2f6feb" stroke-width="1.5"/>
+  <text x="790" y="166" font-size="13" font-weight="600" text-anchor="middle" fill="#1f2328">receipt</text>
+  <text x="790" y="182" font-size="10" text-anchor="middle" fill="#2f6feb">the stable contract</text>
+  <text x="790" y="204" font-size="10" text-anchor="middle" fill="#1f2328">v · image_id · artifact_hash</text>
+  <text x="790" y="220" font-size="10" text-anchor="middle" fill="#1f2328">seal · input_hash · output_hash</text>
+  <text x="790" y="236" font-size="10" text-anchor="middle" fill="#1f2328">status · gas_used · memory_used</text>
+  <text x="790" y="252" font-size="10" text-anchor="middle" fill="#1f2328">outbound_requests</text>
+  <text x="790" y="274" font-size="10" text-anchor="middle" fill="#6b7280">seal covers all of the above</text>
+
+  <line x1="200" y1="215" x2="238" y2="215" stroke="#6b7280" marker-end="url(#arrow)"/>
+  <line x1="660" y1="215" x2="698" y2="215" stroke="#2f6feb" marker-end="url(#arrowAccent)"/>
+
+  <!-- ================= HOST (outside spec) ================= -->
+  <rect x="240" y="310" width="420" height="60" rx="6" fill="#fbfbfb" stroke="#9aa0a6" stroke-dasharray="5 4"/>
+  <text x="450" y="334" font-size="12" text-anchor="middle" fill="#6b7280">embedding host — outside this spec</text>
+  <text x="450" y="352" font-size="10" text-anchor="middle" fill="#6b7280">fills host-function slots · supplies inputs · consumes receipts</text>
+  <line x1="450" y1="310" x2="450" y2="292" stroke="#6b7280" marker-end="url(#arrow)"/>
+
+  <!-- ================= VERIFY PATH ================= -->
+  <text x="20" y="413" font-size="11" font-weight="600" letter-spacing="0.08em" fill="#6b7280">VERIFY PATH — anyone</text>
+
+  <rect x="700" y="410" width="180" height="70" rx="6" fill="#f6f7f9" stroke="#9aa0a6"/>
+  <text x="790" y="436" font-size="12" text-anchor="middle" fill="#1f2328">verifier (wasm)</text>
+  <text x="790" y="454" font-size="10" text-anchor="middle" fill="#6b7280">node · browser · wallet</text>
+  <text x="790" y="470" font-size="10" text-anchor="middle" fill="#6b7280">no prover code</text>
+
+  <line x1="790" y1="290" x2="790" y2="408" stroke="#2f6feb" marker-end="url(#arrowAccent)"/>
+  <text x="600" y="492" font-size="11" text-anchor="middle" fill="#6b7280">seal validates under the image key · seal claim equals receipt fields · trusted image_id</text>
+  <text x="600" y="508" font-size="11" font-weight="600" text-anchor="middle" fill="#1f2328">ACCEPT / REJECT — milliseconds, no re-execution</text>
+</svg>

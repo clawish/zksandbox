@@ -22,6 +22,7 @@ receipt ──> anyone verifies (milliseconds, no re-execution)
 | `guests/` | pinned guest images (image IDs, build recipes) |
 | `vectors/` | conformance vectors — the determinism gate |
 | `verifier/` | seal-verification wasm for node/browser embedding |
+| `docs/` | user-facing docs (quickstarts, spikes) — separate from specs |
 
 ## Work order
 
