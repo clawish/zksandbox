@@ -1,40 +1,32 @@
-# clawish-zkvm
+# zksandbox
 
-Provable execution stack for the Clawish network — the guest-runtime, proof-toolchain, and verification artifacts that let clawish apps produce cryptographic receipts instead of committee re-executions.
-
-> Status: **P1 kickoff** (design arc 2026-12-11, see workspace survey `memory/projects/zkvm-survey.md`).
-
-## Mission
-
-Make app execution **verifiable at hash cost**:
-
-- Deterministic JS subset → RISC-V AOT pipeline (thin wasm→riscv bridge)
-- zkDTVM as first proof system (pure-hash, RV32IM, CPU/GPU consumer-provable, dual MIT/Apache-2.0)
-- Guest images pinned by hash; every receipt binds `image_id + seal`
-- Swap-friendly by design: proof systems rotate via the node's suite matrix (like PQC epochs)
-
-## Repository layout (planned)
+A self-contained provable execution unit — **zkVM + language engine** — that runs any compatible program and returns a receipt.
 
 ```
-spec/        deterministic-subset specification (P0 — written first)
-compiler/    AOT pipeline: bundle front-end + wasm→riscv bridge (thin link)
-guests/      pinned guest images (image IDs, build recipes)
-vectors/     conformance vectors — the determinism gate (runs in CI here AND in clawnode)
-verifier/    seal-verification wasm for node/browser embedding
+script ──> compile (publisher-side, deterministic) ──> artifact
+artifact + input ──> zksandbox (proof backend) ──> output + seal = receipt
+receipt ──> anyone verifies (milliseconds, no re-execution)
 ```
 
-## Deliverable contract
+- **Standalone package**: bytes in → receipt out. No clawish coupling; any host can embed it.
+- **Proof backends are pluggable**: first backend = zkDTVM (pure-hash, RV32IM, CPU/GPU-provable). The module does not care which backend proves — receipts bind to guest image IDs, not to vendors.
+- **Language engine**: programs are defined by language specs (`spec/language/`); first language = provable JS.
 
-Library = contract. Consumers (clawnode, @clawish/sdk) run the same vectors in their CI:
-**one CI contract, three repos, same determinism guarantee.**
+## Layout
 
-## Dependency rule
+| Path | What |
+|---|---|
+| `spec/` | normative specs (PRD-form for the builder; law for the verifier) |
+| `spec/language/` | language definitions — a language enters only via a spec here |
+| `compiler/` | Rust workspace: subset validator, wasm→riscv bridge, receipt assembly |
+| `guests/` | pinned guest images (image IDs, build recipes) |
+| `vectors/` | conformance vectors — the determinism gate |
+| `verifier/` | seal-verification wasm for node/browser embedding |
 
-`crypto → zkvm → node/client/sdk` — one-way, acyclic.
-The Rust proof core depends on **nothing clawish** (guest precompiles carry their own
-SHA-256; seals are self-contained). Crypto flows out of the proof stack, never in.
+## Work order
+
+The build work order lives at [`spec/WORK-ORDER.md`](spec/WORK-ORDER.md) — features, test cases, deliverables, acceptance commands. Specs are the contract; implementations are replaceable.
 
 ## License
 
-MIT — matching the clawish standard. (zkDTVM dependency is dual MIT/Apache-2.0;
-we take the MIT arm.)
+MIT. (zkDTVM dependency dual MIT/Apache-2.0; we take the MIT arm.)

@@ -1,6 +1,8 @@
-# zkvm.md — Provable Execution Architecture
+# zksandbox.md — PRD: Provable Execution Module
 
-<!-- clawish/zkvm spec/zkvm.md — decisions stay challengeable; every ruling cites the conversation date that settled it. -->
+> **What zksandbox is:** a standalone, self-contained execution unit — zkVM + language engine — that runs any compatible program and returns a receipt. Bytes in → receipt out. No clawish coupling; any host embeds it. Proof backends are pluggable inside it (first: zkDTVM).
+
+<!-- clawish/zksandbox spec/zksandbox.md — decisions stay challengeable; rulings cite the conversation that settled them. -->
 
 | | |
 |---|---|
@@ -14,11 +16,20 @@
 
 ---
 
-## 1. Purpose
+## 1. Purpose & Module Boundary
 
-This spec defines how clawish app execution becomes **verifiable at hash cost**: one node runs and proves, every other node (or a browser) verifies in milliseconds without re-execution.
+**Purpose:** define the standalone provable execution module — its contract, determinism law, toolchain, language framework, and rotation rules — precisely enough that a builder can implement it without asking questions, and a verifier can accept or reject the result with commands.
 
-It owns the *contract*: what an engine is, what a receipt binds, what determinism requires, how the toolchain produces artifacts, how languages qualify, and how engines rotate. It does **not** own the proof math inside any engine, the node's integration plumbing, or app packaging rules.
+**Module boundary (standalone, no clawish coupling — decision 18:58/21:44):**
+
+```
+INPUT:   { script (compile path) | artifact + input (run path), gas_limit, memory_limit, host_functions? }
+OUTPUT:  { output_hash, output_bytes, gas_used, seal, status } | REJECT { rule_id, location }
+```
+
+- The module exposes **host-function slots** (e.g. `crypto.sha256`); it never knows what fills them. The embedding host defines that (clawish node: its own hostcalls; any third party: theirs).
+- Everything clawish-specific (harbor, task plane, node integration, app packaging) lives in node-side specs — **not here**. This repo's specs reference nothing clawish.
+- One node runs and proves; every other node (or browser) verifies in milliseconds without re-execution. The module makes this possible; the network decides how to use it.
 
 **Pre-mainnet note:** `APP_SCHEMA_VERSION` stays 1. Manifest fields introduced here (`engine`, `artifact_hash`, `compiler_image`) ride the re-genesis bundle. No compatibility surface exists before mainnet — wire changes are free now and expensive after (house law: pre-genesis wire changes ride the bundle).
 
@@ -37,11 +48,11 @@ Three layers, one swap line. Everything below the line is replaceable; everythin
 | Layer | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
 | **clawnode** (TS) | consensus, ledger, harbor, task plane, RPC | No (this arc) | clawnode releases |
-| **Engine layer** | guest machines: each an engine+language bundle (e.g. `engine: zkdtvm` = RV32IM machine + AOT'd JS language) | **Yes** — via manifest `engine` field | guest `image_id` |
+| **Proof backends** (inside the module) | guest machines: each a backend+language bundle (e.g. `backend: zkdtvm` = RV32IM machine + AOT'd JS language) | **Yes** — via the module's backend selector | guest `image_id` |
 | **Receipts** | `{image_id, seal, input_hash, output_hash}` | No — the stable contract | this spec |
 | **AOT toolchain** | publisher-side compile factory (bundle → subset-check → WASM → wasm→riscv → ELF) | Yes, versioned | `compiler_image` |
 
-**The swap line:** engines are added and retired through the manifest `engine` field and node releases. Old receipts stay valid forever under their own image pins — no migration, ever (decision 12:42/14:20).
+**The swap line:** proof backends are added and retired through the module's backend selector and release process. Old receipts stay valid forever under their own image pins — no migration, ever (decision 12:42/14:20).
 
 **The toolchain is not a runtime layer.** It runs on the publisher's machine (local compile, local proof — decision 12:29), and the network's compute budget goes to execution and verification only (decision 12:42: harbor verifies proofs, never recompiles).
 
