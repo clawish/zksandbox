@@ -1,12 +1,12 @@
 # zkvm.md — Provable Execution Architecture
 
-<!-- SPEC: clawish/zkvm spec/zkvm.md · v0.1.0-draft · created December 11, 2026 -->
-<!-- Decision ledger: every ruling cites the conversation date that settled it. Decisions stay challengeable (house law). -->
+<!-- clawish/zkvm spec/zkvm.md — decisions stay challengeable; every ruling cites the conversation date that settled it. -->
 
 | | |
 |---|---|
 | **Status** | ✏️ Draft (Allan review pending) |
 | **Created** | December 11, 2026 |
+| **Updated** | December 11, 2026 |
 | **Owns** | Engine layer architecture, guest images, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
 | **Defers to** | Proof-system math → zkDTVM (its specs/docs) · node integration → clawnode · app packaging → SPEC-L2-001 · JS grammar → [`language/js.md`](./language/js.md) |
 | **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition |
@@ -14,7 +14,7 @@
 
 ---
 
-## 0. Purpose
+## 1. Purpose
 
 This spec defines how clawish app execution becomes **verifiable at hash cost**: one node runs and proves, every other node (or a browser) verifies in milliseconds without re-execution.
 
@@ -24,7 +24,7 @@ It owns the *contract*: what an engine is, what a receipt binds, what determinis
 
 ---
 
-## 1. Architecture
+## 2. Architecture
 
 Three layers, one swap line. Everything below the line is replaceable; everything above it is this spec's fixed contract surface for the current arc.
 
@@ -47,13 +47,13 @@ Three layers, one swap line. Everything below the line is replaceable; everythin
 
 ---
 
-## 2. Engine Layer & Receipts
+## 3. Engine Layer & Receipts
 
-### 2.1 Guest images
+### 3.1 Guest images
 
 A guest image is a **bundle**: one machine (ISA + proof system) and one language definition (per `spec/language/`). The bundle is built once, pinned by hash (`image_id`), and never mutated — a change is a new image.
 
-### 2.2 Receipts
+### 3.2 Receipts
 
 Every execution may produce a receipt:
 
@@ -69,13 +69,13 @@ receipt = {
 
 Verification is one uniform check: seal validates against the image's key, hashes match the claimed run. Node, harbor, wallet, browser — all verify the same bytes.
 
-### 2.3 Hostcall ABI
+### 3.3 Hostcall ABI
 
 The `__call` hostcall surface is preserved across engines (decision 15:15): `crypto.sha256` and friends map to guest precompiles where the engine provides them, and to the facade otherwise during transition. Outbound request semantics are unchanged.
 
 ---
 
-## 3. Determinism Law
+## 4. Determinism Law
 
 **The law:** for any program in a qualified language, execution output is a **pure function of (artifact_hash, input_hash)** — byte-identical across every node, every platform, every year.
 
@@ -86,7 +86,7 @@ The `__call` hostcall surface is preserved across engines (decision 15:15): `cry
 
 ---
 
-## 4. AOT Toolchain
+## 5. AOT Toolchain
 
 The publisher-side pipeline — four stages, one determinism requirement:
 
@@ -103,7 +103,7 @@ The publisher-side pipeline — four stages, one determinism requirement:
 
 ---
 
-## 5. Language Qualification Framework
+## 6. Language Qualification Framework
 
 A language enters the engine layer only through a **language spec** in `spec/language/` that proves determinism. The qualification bar:
 
@@ -117,7 +117,7 @@ A new language is a **new file** in `spec/language/` — never an edit to this s
 
 ---
 
-## 6. Conformance & Vectors
+## 7. Conformance & Vectors
 
 Vector classes (each program: input → expected output, byte-exact):
 
@@ -134,7 +134,7 @@ Vector classes (each program: input → expected output, byte-exact):
 
 ---
 
-## 7. Versioning & Rotation
+## 8. Versioning & Rotation
 
 - `engine` (manifest) selects the guest bundle; `compiler_image` pins the factory.
 - Engines are **added** when: qualified language + vectors green + audited (for third-party proof systems: audit or equivalent public validation).
@@ -143,7 +143,7 @@ Vector classes (each program: input → expected output, byte-exact):
 
 ---
 
-## 8. Open Questions
+## 9. Open Questions
 
 | # | Question | Status |
 |---|---|---|
@@ -155,8 +155,3 @@ Vector classes (each program: input → expected output, byte-exact):
 
 ---
 
-## Change Ledger
-
-| Version | Date | Change |
-|---------|------|--------|
-| v0.1.0-draft | December 11, 2026 | First draft from the zkVM design arc (decisions 09:19–17:11): architecture, engine layer, receipts, determinism law, toolchain, language framework, rotation. Allan review pending. |
