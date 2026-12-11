@@ -8,7 +8,10 @@ jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git checkout "$GITHUB_SHA"
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -22,7 +25,10 @@ jobs:
   vectors:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git checkout "$GITHUB_SHA"
       - name: vector harness (structure check)
         run: |
           test -f vectors/README.md
