@@ -10,8 +10,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
-          git checkout "$GITHUB_SHA"
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -28,8 +27,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
-          git checkout "$GITHUB_SHA"
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - name: vector harness (structure check)
         run: |
           test -f vectors/README.md
