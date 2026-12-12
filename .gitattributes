@@ -1,0 +1,8 @@
+# Guests and difftest artifacts are executed in WSL / Linux, so they must stay LF.
+# Without this, core.autocrlf=true rewrites them to CRLF on checkout and
+# guests/f-vs/run.sh fails with "bad interpreter: /bin/bash^M".
+guests/** text eol=lf
+*.sh    text eol=lf
+*.py    text eol=lf
+*.rs    text eol=lf
+*.S     text eol=lf
