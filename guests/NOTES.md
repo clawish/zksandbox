@@ -245,9 +245,20 @@ Throughput on this box is ≈ 62k cycles/s — roughly 8× below open-magnetar's
 cycles/s on a 14-core M4 Pro, which is consistent with 6 laptop cores, no AVX-512/GFNI and
 WSL overhead.
 
-**`T` is the budget, not the program's actual length.** `--max-cycles N` pads the trace to
-exactly `N` when the execution fits, so an over-generous budget is paid for in full. Gas
-accounting must set the budget tightly.
+**`T` is derived from the program's actual length, not from the budget.** `run_padded`
+(`crates/om-isa/src/bytecode.rs:1041`) runs to HALT, then appends `HALTED` rows until the
+trace length is the smallest power of two that *exceeds* the real cycle count. `--max-cycles`
+is only a trap threshold (`Trap::MaxCyclesExceeded`); it does not pad anything. Measured:
+`fib(19)` yields `T = 256` and a byte-identical 85,862 B proof at `--max-cycles` 256, 4,096
+and 1,048,576 alike, and the probe guest at a fixed `--max-cycles 4194304` yields
+`T = 16,384 / 524,288 / 4,194,304` for `n = 1,000 / 20,000 / 200,000`. An over-generous
+budget costs nothing, and the table above is genuine — each row is a real execution of that
+many cycles, not a padded short one.
+
+> **Correction.** This section previously read "`T` is the budget, not the program's actual
+> length … an over-generous budget is paid for in full. Gas accounting must set the budget
+> tightly." That was wrong on both counts, and it was load-bearing for the gas story in
+> §7.5. See §8.4(a).
 
 ## 7.3 Tamper rejection (all confirmed)
 
@@ -277,7 +288,7 @@ Every blocker in §3 is resolved, and one new constraint appears.
 
 | §3 finding | Under open-magnetar |
 |---|---|
-| `gas_used` cannot be sealed | **Solved twice over.** `PublicInstance.t` is "checked by the verifier", and the guest can count its own steps and commit them into the output. Both are authenticated. |
+| `gas_used` cannot be sealed | **Partly solved, and the first half was overstated.** `PublicInstance.t` is a *proven ceiling* (`cycles < T`), tight to within 2× for an honest prover — but the verifier checks only that `T` is a power of two in `[4, 2^40]` and that `proof.log_t` matches; it never checks `T` against a cycle count, and nothing stops a prover padding further. Exact gas must therefore be a counter the guest commits into `output`. See §8.4. |
 | Non-zero exit code is unverifiable | **Solved.** Measured: a proof with `exit_code: 1` verifies `OK`. The instance carries `exit_code`. |
 | Limit statuses cannot produce a seal | **Solved** for the same reason: the guest enforces its own gas budget and commits the status. The prover budget (`--max-cycles`) is set above the guest's self-limit. |
 | Seal's public statement is a fixed shape | **Solved.** `PublicInstance = (t, input, output, exit_code)`. The claim tuple goes in `output`; program identity comes from `vk`. |
@@ -453,3 +464,166 @@ reference you wrote yourself is a *bug filter*, not a correctness proof, and its
 claims are only as good as the cases actually discriminate. The two idrees2516 bugs are
 real and decisive; the "26 cases agree" line should be read as "26 specific programs behave
 identically", not as "open-magnetar implements RV64I correctly".
+
+---
+
+# 8. Backend interface groundwork
+
+Read on `nebularen/open-magnetar` @ `harden` (`febfc0e` + `ed123f2`), 2026-12-12. Nothing in
+the prover, verifier or circuit has been modified; this section is a survey of the API
+surface a narrow backend interface would have to sit on, plus three facts that constrain
+the receipt. Every claim here was read out of the source or measured, and the file/line
+references are to this pin.
+
+## 8.1 The seam is `om-sdk`
+
+`crates/om-sdk/src/lib.rs` is 467 lines and already is the host-facing boundary: it wraps
+`om-prover` / `om-verifier` / `om-format` / `om-elf`, every function returns
+`Result<_, SdkError>`, and panics from the sub-crates are caught at the boundary by
+`guard()` (`catch_unwind`) and reported as `SdkError::Internal`. The module doc states the
+property explicitly: "No function here panics on user input." That is most of what a
+backend boundary needs, already built.
+
+Public surface:
+
+```rust
+keygen_from_elf(&[u8], &SdkParams)            -> VerifyingKey
+keygen_from_code(&BTreeMap<u64,u32>, entry_pc, &BTreeMap<usize,u64>, &SdkParams)
+                                               -> VerifyingKey
+execute(&VerifyingKey, &[u8] elf, &[u8] input) -> (Vec<u8> output, u64 exit_code)
+execute_input(&VerifyingKey, &[u8] input)      -> (Vec<u8>, u64)
+execute_with_max_cycles(vk, elf, input, usize) -> (Vec<u8>, u64)
+prove(&VerifyingKey, &[u8] elf, &[u8] input)   -> (PublicInstance, Vec<u8> proof_blob)
+prove_input(vk, input) / prove_with_max_cycles(vk, elf, input, max_cycles)
+verify(&VerifyingKey, &PublicInstance, &[u8] proof_blob) -> ()
+verify_bytes(&[u8] vk_blob, &[u8] instance_blob, &[u8] proof_blob) -> ()
+to_statement_instance(vk, &PublicInstance)     -> StatementInstance
+from_statement_instance(&StatementInstance, t) -> PublicInstance
+```
+
+Re-exports: `AbiParams` (= `om_elf::Params`), `StatementInstance` (= `om_elf::PublicInstance`),
+`PcsMode`, `PcsProfile`, `PublicInstance`, `VerifyingKey`, `decode_instance`, `decode_vk`,
+`encode_instance`, `encode_vk`, `vk_digest`, `memtrace`, `Hasher`.
+
+`prove` and `verify` both call `check_vk` (→ `vk.validate()`, plus `3 <= A <= 28`) and the
+ELF-taking variants call `check_elf_matches`, which reloads the ELF under the vk's ABI and
+compares `program_digest`. So the SDK already refuses to prove a program the key was not
+made for, rather than trusting the caller's bytes.
+
+## 8.2 What a verifying proof actually attests
+
+`absorb_statement` (`crates/om-prover/src/common.rs:30`) is the Fiat-Shamir statement:
+
+```rust
+tr.absorb_bytes(b"vk/digest",  &vk.digest());
+tr.absorb_bytes(b"stmt/T",     &u64le(inst.t));
+tr.absorb_bytes(b"stmt/input",  &inst.input);
+tr.absorb_bytes(b"stmt/output", &inst.output);
+tr.absorb_bytes(b"stmt/exit",   &u64le(inst.exit_code));
+```
+
+So a proof binds exactly five things: the vk digest, the trace length, the input bytes, the
+output bytes and the exit code. Everything else a receipt might want to claim is outside
+the statement and must be carried inside `output` by the guest.
+
+`encode_proof` does **not** write a vk digest into the `OMPF` blob — the binding is via the
+transcript, and `verify_bytes_strict_with_derived` re-derives the shape from the vk
+(`derived.proof_shape(&inst)`) before decoding. That is why a wrong vk rejects, and it is
+also why a verifier handed the wrong vk gets a rejection rather than a clear "wrong image"
+error.
+
+## 8.3 The types that matter
+
+```rust
+// om-format/src/lib.rs:613 — the canonical (prove/verify) instance, serialized as OMIN
+pub struct PublicInstance { pub t: u64, pub input: Vec<u8>, pub output: Vec<u8>, pub exit_code: u64 }
+
+// om-elf/src/abi.rs — the §14.3 statement form, program_digest in place of T
+pub struct PublicInstance { pub program_digest: [u8;32], pub input: Vec<u8>,
+                            pub output: Vec<u8>, pub exit_code: u64 }
+
+// om-format/src/lib.rs:318 — note: no T
+pub struct VerifyingKey { pub abi: Params, pub code: BTreeMap<u64,u32>, pub entry_pc: u64,
+                          pub m0_program: BTreeMap<usize,u64>, pub pcs: PcsMode,
+                          pub pcs_profile: PcsProfile, pub pcs_r: u8, pub pcs_t: u32,
+                          pub program_digest: [u8;32] }
+
+// om-elf/src/abi.rs:69 — ABI shape
+pub struct Params { pub ram_log_words: u32, pub input_log_words: u32,
+                    pub output_log_words: u32, pub max_code_words: u64, pub hash_profile: Hasher }
+// default: A=20, I=12, O=8, MAX_CODE=2^20, SHA-256
+```
+
+Identity, in increasing width:
+
+- `program_digest` = `H(DIGEST_DOMAIN, A, I, O, max_code_words, entry_pc, code.len, code
+  entries, non-zero RAM words)` (`om-elf/src/abi.rs:322`). Binds the image **and** the ABI
+  shape, so it changes if `A`/`I`/`O` change.
+- `vk.digest()` / `vk_digest` = `H("openmagnetar/vk/v1" || encode_vk(vk))`
+  (`om-format/src/lib.rs:551`). Also covers PCS mode, profile, rate and query count.
+
+Blob magics are `OMVK` / `OMIN` / `OMPF`, all version 1; `MAX_BYTES = 2^40`.
+
+## 8.4 Three facts that constrain the receipt
+
+### (a) `T` is execution-derived, and it is a ceiling — not a measurement
+
+`run_padded` pads to the smallest power of two exceeding the real cycle count, so for an
+honest prover `cycles < T <= 2·cycles`. But `Derived::instance(t)` (`om-prover/src/keygen.rs:309`)
+checks only `t >= 4 && t.is_power_of_two() && t <= 2^40`, and `verify_detailed_with_derived`
+checks only `proof.log_t == di.n`. There is **no minimality check**: a prover may pad to any
+larger `T` and the proof still verifies, at proportionally higher cost. So `T` is a sound
+upper bound and nothing more. It cannot be reported as `gas_used`.
+
+The verifier's side of this is symmetric: nothing in the verifier learns the real cycle
+count. Exact gas has to be a counter the guest maintains and commits into `output`, where
+the statement in §8.2 does bind it.
+
+### (b) The guest cannot read a cycle counter
+
+`om-isa/src/riscv.rs:272` — "Anything outside strict RV64I (M/A/F/D/C extensions, CSR,
+`FENCE.I`, reserved funct fields) decodes to `Op::Illegal`." Opcode `0x73` is accepted for
+exactly two words: `0x0000_0073` (`ECALL`) and `0x0010_0073` (`EBREAK`). There is no CSR
+access and no `rdcycle`. Combined with (a): the only way to get a provable exact gas figure
+is for the interpreter guest to count its own dispatches. That is also the semantically
+right quantity for a deterministic VM — it is a step count in the guest's own model, not a
+microarchitectural cycle count.
+
+### (c) Budget exhaustion produces no proof at all
+
+`Trap::MaxCyclesExceeded` (`om-isa/src/riscv.rs:36`) is a `ProverError::Trap`, i.e. no
+instance and no proof. So resource-limit statuses cannot be backend-level: the guest must
+enforce its own budget, halt, and report the status as an exit code. This confirms the
+§7.5 conclusion, now against the `Trap` enum rather than by inference. Related:
+`ProverError::PrivateInputNotSupported` — there is no private input, so the artifact is
+public input and the verifier needs the bytecode.
+
+`SdkError` variants available for mapping: `Key`, `Prover`, `Format`, `Elf`, `Abi`,
+`Verification`, `ProgramMismatch`, `InvalidInput(String)`, `Internal(String)`.
+
+## 8.5 Two footguns the narrow interface must close
+
+**`SdkParams::test_profile()` is one call away from an unsound configuration.** It sets
+`PcsProfile::Test` with `pcs_t = 8`, which the doc comment itself marks "Not sound at
+production levels; for tests only", and `PcsMode::Transparent` is "the test-only transparent
+mock". Both are reachable through the same `SdkParams` struct a caller would hand to
+`keygen_from_elf`. A backend interface that accepts `SdkParams` from its caller inherits
+the footgun: it must pin `pcs = Ligerito`, `pcs_profile = Provable120`, and reject anything
+else at the boundary rather than passing it through. The same applies to `hash_profile`,
+where SHA-256 is the default but §7.7 already flagged that it is only ~85-bit
+post-quantum under BHT and `--hash sha384` is needed for ~128 bits.
+
+**`prove` re-executes; there is no "prove this trace" entry point.** `prove_instance_with_max_cycles`
+runs the VM and proves the result in one call, and `Execution` (`om-prover/src/prove.rs:102`)
+carries the padded `trace`, `m0` and `exit_code`. A runner/prover split (§7.9's node roles)
+can use `execute` for the cheap native/wasm path, but it cannot hand a trace to the prover —
+the prover would run it again. For a design where a runner and a prover are different
+machines, that is a real cost to account for, not something the current API avoids.
+
+## 8.6 What is deliberately out of scope
+
+`keygen_from_code` (the non-ELF path), the `execute*` family (runner role, not prover),
+`memtrace`, and `StatementInstance` as a wire format — it is useful for reasoning about what
+is being claimed, but proving and verifying always go through the `T` form, and the SDK says
+so: "No semantics are forked: proving and verifying always go through the `T` form, exactly
+as in Python."
