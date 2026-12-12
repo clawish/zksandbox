@@ -201,11 +201,19 @@ slower than open-magnetar, though it has more of the paper's roadmap landed).
 | Item | Value |
 |---|---|
 | `open-magnetar` commit | `febfc0e66f5809e034dd1afac78202bd4882de27` (2026-10-16) |
+| Upstream | `Lulzx/open-magnetar` (Apache-2.0) |
+| **Fork** | **`nebularen/open-magnetar`**, branch `harden` = `febfc0e` + `ed123f2` |
 | Host Rust | `1.100.1`, `lto = "thin"`, `codegen-units = 1`; retested with `RUSTFLAGS="-C target-cpu=native"` |
 | Guest toolchain | Clang 14.0.6 + `ld.lld` 14.0.6, `--target=riscv64 -march=rv64i -mabi=lp64` |
 | Machine | Ubuntu 24.04 (WSL2), AMD Ryzen 5 5600U, 6C/12T, **11 GiB RAM**, no GPU |
 | CPU features | `pclmulqdq`, `vpclmulqdq`, `sha_ni`, `avx2`, `bmi2`, `adx` — **no AVX-512, no GFNI** |
 | Profile | `provable-120` throughout (120-bit provable soundness) |
+
+Every number in §7 was measured at upstream `febfc0e`. The fork's `harden` branch adds only
+two guest sources on top of it — `guest/examples/probe.c` (the scaling / software-multiply
+cost probe) and `guest/examples/difftest.S` (the register-only differential program) — so
+the measurements remain reproducible from the fork. Nothing in the prover, verifier or
+circuit has been modified yet; `harden` is where that work is meant to happen.
 
 Guests were built with `make -C guest A=16 I=14 O=14`. All 15 example guests plus a custom
 probe compile and link with stock LLVM 14 on Linux — no Homebrew, no patched toolchain.
