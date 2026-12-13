@@ -1,8 +1,9 @@
 # F-00 — numeric-law spike: measured report
 
 **Status: PARTIAL.** The arithmetic half is implemented, oracle-verified and measured. The
-printing half (annex A.3) is **not implemented**, so the go/no-go question F-00 exists to
-answer is only half-answered. See "Not measured" below.
+printing half (annex A.3) was **attempted and does not work** — but the attempt produced a
+real constraint about what any correct printer must pay (§5). The go/no-go question F-00
+exists to answer is therefore still open.
 
 Built and measured 2026-12-14 on this machine. Source: `probes/f00-numeric/`.
 
@@ -87,10 +88,12 @@ measurements support:
   hundreds of multiplies costs hundreds of thousands of cycles. That is exactly the
   `mul64` precompile's value proposition — and it is now measured, not assumed.
 
-**No recommendation is made**, because the printing half is unmeasured and printing is
-where the cost is expected to concentrate. The two outcome columns the F-00 row demands —
-(b1) f64 storage with integer-only values, (b2) a genuine integer type — both turn on what
-printing costs. That number does not exist yet.
+**No recommendation is made.** The two outcome columns the F-00 row demands — (b1) f64
+storage with integer-only values, (b2) a genuine integer type — both turn on what printing
+costs, and printing is not implemented (§5). What §5 does establish is a *constraint*: a
+correct printer cannot avoid soft division or soft multiplication on its search path, so
+printing is guaranteed to be the expensive half. That is enough to say the answer is not
+"printing is free", and not enough to choose between (a), (b1) and (b2).
 
 ## 5. The printing half — attempted, and it does not work
 
