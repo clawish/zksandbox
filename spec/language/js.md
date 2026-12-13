@@ -354,7 +354,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| gas | run | `gas_limit` from the I/O boundary; counted as **retired machine instructions** (deterministic under the image pin). The interpreter self-enforces it and halts cleanly — a backend trap is outside the receipt model (framework §3.3) | `GAS_LIMIT` |
+| gas | run | `gas_limit` from the I/O boundary; counted as **interpreter steps** — the interpreter counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `GAS_LIMIT` |
 | memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -403,9 +403,9 @@ Invariants:
 
 - **The document's `status` MUST equal the receipt's `status`.** They are two views of
   one fact; divergence is a conformance bug.
-- The document is **minimal**: it does not repeat `gas_used` or `memory_used`. Gas lives
-  in the receipt (framework §3.3); duplicating it inside `output_bytes` would create two
-  sources of truth that can diverge.
+- The document is **minimal**: it does not repeat `gas_used` or `memory_used`. The step
+  count lives in the claim tuple (framework §3.3), which the interpreter commits once;
+  repeating it in this document would create two sources of truth that can diverge.
 - Keys are emitted in the order shown (creation order).
 - `output_hash` commits to this document exactly as it commits to `ok` output.
 
@@ -663,3 +663,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-12 (b) | Writer directives 2–5, 9 and the follow-up rulings applied. **Strings are now UTF-8 byte sequences** with free byte indexing and alignment enforced at slice boundaries and output commit (constant → compile reject, dynamic → `STRING_BOUNDARY`), plus the verbatim language-identity clause. **Arrays are dynamic** with pinned growth semantics; the "fixed-shape" contradiction is gone and JS-B16 covers holes with the constant/dynamic split. **Records are statically shaped** with the `// shape:` annotation, the pinned type grammar (incl. `null` and optional fields reading as `null`), the `JSON.parse` declared-shape ruling and the `Object.assign` restriction. **JS-B4/B8/B10 rewritten** to "no dynamic shape" / "no accessors" / "`this` is banned". **Rules renumbered**: writer's JS-B11–B16 adopted verbatim (labeled break, `for..in`, comma, `instanceof`, `__proto__`/`constructor`/`prototype`, sparse arrays); the previous B11–B13 became **B17** (approximated numerics), **B18** (catch-all), **B19** (hostcall slot-literal). **One builtin `Error` only**, no subclasses; `throw` operand pinned to `new Error(...)`. `toFixed`/`toPrecision` banned on **cost** grounds with annex A.4 retained as the pinned algorithm. `charCodeAt`/`fromCharCode`/`String.raw` removed (UTF-16 concepts). **`__seed()`** replaces the DRBG: 64 lowercase hex, raw, idempotent; no `rng.*` in v1. **Status enum pinned** (9 values) with the catchability split and the minimal outcome document whose `status` must equal the receipt's. Optional fields always serialize their key, distinct from module-level absent-≠-null. Fault table rewritten with `name` always `Error`. Oracle re-scoped to an independent vector generator with a per-vector `oracle` flag. |
 | 2026-12-13 | **No host surface** (ruling 15:50, framework §3.5). §2.5 rewritten as the in-interpreter I/O surface: `readInput`/`__seed` read the input region, `output.write`/`outbound.request` append to the output region; no host-supplied variant of any slot exists, so there is no admission step and no "slot not admitted" fault — **R-13 retired** (ID not reused) and R-17 reworded to `slot argument is not JSON-shaped`. Floats are always in-interpreter (F-00 outcome (b) retired). JS-B3/B6/B19 reworded around the in-interpreter seam. Vector class `hostcall` renamed `slot`. Target ISA set to RV64I strict (no M) per the backend ruling. Gas limit: interpreter-self-enforced, a backend trap is outside the receipt model (framework §3.3). |
 | 2026-12-13 (b) | **Terminology: guest → interpreter** (framework §2 glossary). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: `guest manifest` → `interpreter image manifest`, `in the guest` → `in the interpreter`, `retired guest instructions` → `retired machine instructions`, `guest image` → `interpreter image`. *Guest ABI* stays only where it describes the backend's own documentation. No wire change. |
+| 2026-12-13 (c) | **Ruling ① (framework §3.3):** the gas limit counts **interpreter steps**, self-counted and committed by the interpreter in the bound claim tuple — not retired machine instructions. The outcome document still does not repeat the count. |

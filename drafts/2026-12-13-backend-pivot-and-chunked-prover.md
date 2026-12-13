@@ -77,10 +77,10 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 
 | # | Ruling | Options | Arche's lean |
 |---|---|---|---|
-| ① | `gas_used` semantics | (a) guest-self-counted step count, committed in output (provable, exact, costs cycles) · (b) demote to unauthenticated operational metadata | **(a)** — it's the semantically right quantity for a deterministic VM, and the step counter is needed anyway for §4 block boundaries |
-| ② | Receipt carries artifact | state "receipt + program" in §3.3 explicitly (pointer or inline bytes) | inline bytes for small artifacts, pointer+hash for large — one rule, size-switched |
-| ③ | `T` reporting | prohibit T-as-gas language; T may appear only as ceiling metadata | adopt |
-| ④ | Limit statuses | guest self-enforces budgets; backend `--max-cycles` set above guest limit; status committed in-guest | adopt |
+| ① | `gas_used` semantics | (a) interpreter-self-counted step count, committed in the bound claim tuple (provable, exact, ≈2 cycles/step) · (b) demote to unauthenticated operational metadata | **RULED (a)** — Allan, 2026-12-13 22:31: "need self count". Applied to spec/zksandbox.md §1.1/§3.3, js.md §4.1/§4.3, WORK-ORDER F-RT. |
+| ② | Receipt carries artifact | state "receipt + program" in §3.3 explicitly (pointer or inline bytes) | **settled by measurement + already in spec** (inline artifact; review §2) |
+| ③ | `T` reporting | prohibit T-as-gas language; T may appear only as ceiling metadata | **settled** — spec says steps/cycles; `T` is a ceiling, never reported |
+| ④ | Limit statuses | guest self-enforces budgets; backend `--max-cycles` set above guest limit; status committed in-guest | **settled + already in spec** — interpreter self-enforces; backend trap is outside the receipt model |
 | ⑤ | Backend profile pin | Ligerito + Provable-120 mandatory at boundary; `test_profile` unreachable | adopt |
 | ⑥ | Hash profile | SHA-256 (~85-bit PQ under BHT) vs SHA-384 (~128-bit) | decide with re-genesis bundle constraints; either way pin, never pass through |
 | ⑦ | F-00 re-read | re-run the f64 go/no-go against **RV64I soft-multiply** costs (522 cycles 64×64; table-driven multiply ~2× better, measure before runtime work; f64 op ≈ 1.5–3k cycles) | keep both outcome columns (b1)/(b2); numbers now have a concrete cost anchor |
