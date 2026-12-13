@@ -5,7 +5,7 @@
 # SealKeys, executes it in the RV32 interpreter, cross-checks the public output against an
 # independent Python reference, and then (if the host has enough RAM) proves and verifies.
 #
-#   bash guests/f-vs/run.sh [path-to-zkDTVM-checkout]
+#   bash probes/f-vs/run.sh [path-to-zkDTVM-checkout]
 #
 # Needs: Linux x86-64, zkdtvm on PATH, Clang 14 (or ZKDTVM_GUEST_CLANG), cmake >= 3.28,
 # gcc/g++, python3, and >= 32 GiB RAM for the proving step (the build/execute/key steps
@@ -95,7 +95,7 @@ echo "prove wall seconds: $(( $(date +%s) - START ))"
 
 if [ ! -f "$WORK/out/fvs_ok.seal" ]; then
   echo
-  echo "NO SEAL PRODUCED — record the error above in guests/NOTES.md and stop here."
+  echo "NO SEAL PRODUCED — record the error above in probes/NOTES.md and stop here."
   echo "Everything above this line (key model, cycle count, reference cross-check) is valid."
   exit 0
 fi
@@ -130,4 +130,4 @@ zkdtvm prove --cpu --elf "$ELF" --max-cycles 1000 \
   --frame "$WORK/frames/seed.bin" \
   -o "$WORK/out/fvs_gas.seal" || echo "no seal for a gas-tripped run (decides consequence 5 in NOTES.md)"
 
-say "done — fold the numbers into guests/NOTES.md"
+say "done — fold the numbers into probes/NOTES.md"

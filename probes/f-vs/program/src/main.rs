@@ -56,7 +56,7 @@ pub fn main() {
     let outbound_hash = sha256(&[&[]]); // no outbound requests in this slice
 
     // F-VS question 2: there is no cycle-counter syscall in the guest ABI, so the guest
-    // cannot observe its own gas. Committed as 0; see guests/NOTES.md.
+    // cannot observe its own gas. Committed as 0; see probes/NOTES.md.
     let gas_used: u64 = 0;
 
     // F-VS question 3: status is expressed as the guest exit code.

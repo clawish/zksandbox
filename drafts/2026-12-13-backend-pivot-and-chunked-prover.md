@@ -142,6 +142,14 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 
 ## 7. Terminology amendment: rename the product guest → **interpreter** (added 2026-12-13 09:45)
 
+> **Status: APPLIED 2026-12-13 20:18** (Allan's GO). Landed in `spec/zksandbox.md` (incl. a new §2
+> glossary: interpreter / host / backend / probe), `spec/language/js.md`, `spec/WORK-ORDER.md`,
+> `README.md`; directory split done — `guests/` → `probes/` (instruments), product images now
+> `images/<image>/`. The agent review's Q7 findings were folded in: the js.md target line and the
+> `gas_used` comment landed in the same commit as the ISA change, and the WORK-ORDER lines the
+> review found missing (141, 142, 165, CLI synopsis 64) are covered. This section is kept as the
+> decision record; the edit list below is historical.
+
 **Origin.** Allan, 12-13 09:45, after the host/guest/vCPU teaching arc (12-13 morning, three rounds across two conversations) kept tripping on the same ambiguity: the module's guest is **one specific program forever**, so the generic zkVM word "guest" fails the standing scope rule (a name must bound its scope, 10-05). Ruling direction: give the product a specific name and keep the generic word out of product docs. Candidates weighed: **vinterpreter** (rejected — invented compound; the "v" needs a glossary to decode, recreating the confusion it is meant to kill) and **translator** (rejected — names the wrong component: the translator in our stack is the off-module toolchain, `compiler/crates`; the renamed program *executes*, it does not convert). Arche's recommendation, adopted as the working proposal: **interpreter** — plain, exact, needs no explanation.
 
 ### 7.1 Decisions proposed
@@ -241,6 +249,23 @@ Allan asked 11:20: "we need modify circuit anyway to be rv64im?" — initial ans
 
 **Q9 — stress-test the F-04m dispatch design:** (a) is compile-time static mul-reachability sound as stated (artifact scan + interpreter path map + conservative fallback B), or is there a class of script where the map misses a mul path? (b) does the M datapath actually bump the instance width past NW=8192 at c=2 (0% padding today), or can M ops pack into the existing width — decide whether the per-cycle constant is +15% or lower? (c) deployment skew: any verifier-side coordination needed before B-receipts are checkable network-wide (module build admission process), or is it purely per-verifier optional? (d) confirm the ⑦ decision-table design (multiply-cycle share threshold 15–20%) is the right gate for opening F-04m, or propose the correct metric.
 
+> **ANSWERED by the 12-13 review** (`drafts/2026-12-13-agent-review-of-backend-pivot.md` §9): the analysis is *opcode-gated reachability over the interpreter's handler table* (the artifact is bytecode, so there is no `mul` to scan for), sound if the handler table is static and the closure covers error/allocator/hostcall paths; M is a **2× step** (8704 → NW 16384), not +15%; break-even is **f > 50%**, not 15–20%. Superseded numbers; kept as the question record.
+
+### 8.6 Q10 — out-of-core proving: can the per-T memory wall be moved to disk? (added 2026-12-13 20:18, Allan's GO)
+
+**Origin.** Allan, 12-13 15:29: "the out-of-core rows saving is important, otherwise the smart app is almost useless — can't run even a little complicated script." The measured decomposition (§8.1 and the review's §8.1) says peak RSS is ~92% **PCS opening** at 1,495 B/cycle, and memory is the only dimension that scales with T (proof bytes are logarithmic). Chunked proving (§4, F-06b) bounds memory but multiplies evidence bytes (N × ~600 KB) and needs a recursion circuit that does not exist. **Out-of-core monolithic proving is the one path that could give both edges: one proof (evidence-optimal) with disk-bounded RAM.**
+
+**What is known.** The prover today is fully in-memory: `om-prover/src/prove.rs` collects trace columns into `Vec<>`s (`trace: Vec<TraceRecord>`, `m0_list`, `ridx`, `reg_bits`…) and there is no mmap / spill / streaming path in `om-prover` or `om-pcs` (checked 2026-12-13). Structural reason for optimism: upstream advertises **L2-tiled column-major coset NTTs**, i.e. the hot transforms already operate tile-by-tile per column — the shape that can in principle be made disk-backed (load one column/tile, transform, write back).
+
+**Q10 for the code agent — measure, do not estimate:**
+(a) **Feasibility:** can the witness → `build G` → `commit` → `pcs open` phases run disk-backed (mmap or explicit spill) on the fork as it stands, or does the PCS opening require random access across all columns at once? Name the phase that blocks it, if any.
+(b) **Achievable peak RSS:** with spilling, what does peak RSS become as a function of T — tile-size + Merkle material, or something still ∝ T? A concrete T=2^22 figure (today: 6.39 GiB).
+(c) **Wall-clock penalty:** prove time at T=2^22 with spilling vs the 94.7 s in-memory baseline. If the opening becomes I/O-bound, say so and give the number.
+(d) **Verdict:** if peak-RAM reduction is ≥ 5× for < 2× wall clock, out-of-core monolithic beats chunking for v1 and F-06b becomes the fallback for the extreme end only. Otherwise chunking stays the v2 story.
+(e) **Disk requirement:** peak scratch size, and whether it is safe to assume on an "ordinary computer" (the constraint the whole design serves).
+
+This question is **the gate** for whether §4 (chunked proving) is needed at all. Until it is answered, the residency story has two open candidates and the cheaper one is unmeasured.
+
 ---
 
-*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design). Next: agent review (§6 questions + §7.3 item 7 + §8.3 Q8 + §8.5 Q9) → Allan rulings (§3 + §7 term/dir) → amendment commit.*
+*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling — **applied 20:18**), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design), §8.6 Q10 added 20:18 (out-of-core proving, Allan's GO). Q8/Q9 answered by the 12-13 review. Open for the next agent pass: **Q10 only** (plus §3 rulings, which remain Allan's).*

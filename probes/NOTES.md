@@ -1,4 +1,4 @@
-# guests/NOTES.md — F-VS output (binding input for F-04)
+# probes/NOTES.md — F-VS output (binding input for F-04)
 
 Produced by the F-VS vertical slice: a hand-written RV32IM guest, no JS / bundler / WASM
 stage, run through zkDTVM's own toolchain. Everything below was measured on the machine
@@ -160,8 +160,8 @@ zkdtvm setup --check
 cmake -S crates/runtime/aot/native -B build/rv2x86 -DCMAKE_BUILD_TYPE=Release
 cmake --build build/rv2x86 --parallel && cmake --install build/rv2x86
 
-# the harness in guests/f-vs/ installs itself into the checkout
-bash guests/f-vs/run.sh
+# the harness in probes/f-vs/ installs itself into the checkout
+bash probes/f-vs/run.sh
 
 # or by hand, from examples/fvs/program
 zkdtvm build --elf-name fvs.elf --output-directory ../elf
@@ -382,9 +382,9 @@ both" is impossible:
 | Throughput | ~62k cycles/s (this box) | ~11k cycles/s at 2^12 on 2 vCPU |
 
 The common observable is **`x10` (a0) at halt**, so the test was built at the instruction
-level: `guests/difftest/diff3.py` hand-encodes RV64I words from the spec (no assembler),
+level: `probes/difftest/diff3.py` hand-encodes RV64I words from the spec (no assembler),
 writes a minimal ELF64 for open-magnetar and the raw words for idrees2516, and compares
-against a third implementation — `guests/difftest/rv64i_ref.py`, a ~200-line from-spec
+against a third implementation — `probes/difftest/rv64i_ref.py`, a ~200-line from-spec
 interpreter sharing no code with either.
 
 **Result: 24 of 26 cases agree across all three. The 2 divergences are both in
@@ -419,7 +419,7 @@ and the branch coverage claim is now true. The divergence set is unchanged, so t
 conclusion about idrees2516 did not depend on the broken cases.
 
 **These are not cosmetic — the circuit agrees with the buggy interpreter.** Probing with
-`guests/difftest/magnetar-soundness.rs` (`keygen` → `prove` → `verify` at `trace_len = 256`):
+`probes/difftest/magnetar-soundness.rs` (`keygen` → `prove` → `verify` at `trace_len = 256`):
 
 ```
 === slt(-1, 1) ===

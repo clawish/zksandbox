@@ -26,7 +26,7 @@ any path; the string representation maps 1:1 onto the bridge's memory model; and
 deliberate divergence from ECMAScript, not an oversight.
 
 **Where this file is silent, ECMAScript semantics apply** as of the edition recorded in
-the guest manifest field `language.ecma_edition` (framework §3.1). That field MUST be
+the interpreter image manifest field `language.ecma_edition` (framework §3.1). That field MUST be
 recorded per image and MUST NOT change within an image; a different edition is a new
 image.
 
@@ -129,7 +129,7 @@ compile reject, JS-B17), `valueOf`.
 *Banned:* `toFixed`, `toPrecision`, `toExponential`, `toLocaleString`. `toFixed` and
 `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly
 specified by ECMAScript (`toFixed` is pinned in annex A.4 and retained there), but both
-require arbitrary-precision decimal arithmetic in the guest, which is not worth the
+require arbitrary-precision decimal arithmetic in the interpreter, which is not worth the
 cycles in v1.
 
 **`Boolean.prototype`:** `toString`, `valueOf`.
@@ -168,7 +168,7 @@ No other constructor exists.
 
 **Ruling 2026-12-13: there is no host surface.** A program may not receive any value from
 outside the proof. Every builtin below reads or writes **interpreter memory only** —
-the backend's guest ABI is memory-mapped (input region, append-only output region, exit
+the backend's guest ABI — upstream's term — is memory-mapped (input region, append-only output region, exit
 code at halt), which covers the whole surface. `readInput` and `__seed` read the input
 region; `output.write` and `outbound.request` append to the output region. No host
 implementation can be substituted for any of them (framework §3.5).
@@ -342,7 +342,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | JS-B14 | `instanceof` | there are no classes, so there are no prototype chains to test; use `typeof` (six pinned results) and `message` comparison |
 | JS-B15 | property reads of `__proto__`, `constructor`, `prototype` — on any value | prototype-chain escapes via property names. These names are not record keys, so a static key whitelist cannot catch them |
 | JS-B16 | **Sparse arrays.** A constant index write that the compiler can prove exceeds the statically-known length → compile reject; any other out-of-range or non-integer index write → the run-time trap `ARRAY_BOUNDS` | no holes, ever (§2.1). The constant/dynamic split mirrors the string-boundary rule — a fully dynamic index is not statically decidable |
-| JS-B17 | **Implementation-approximated numerics.** `Math.sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/asinh/acosh/atanh/exp/expm1/log/log1p/log2/log10/pow/cbrt/hypot`; the `**` and `**=` operators; `Number.prototype.toPrecision`, `toExponential`, `toFixed`; `Number.prototype.toString` with a radix other than `10` | the transcendental and approximated functions are not correctly rounded by any standard, so bit-exact results would depend on the libm. `toFixed` and `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly specified (annex A.4) but need arbitrary-precision decimal arithmetic in the guest. v2 path in §6.6 |
+| JS-B17 | **Implementation-approximated numerics.** `Math.sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/asinh/acosh/atanh/exp/expm1/log/log1p/log2/log10/pow/cbrt/hypot`; the `**` and `**=` operators; `Number.prototype.toPrecision`, `toExponential`, `toFixed`; `Number.prototype.toString` with a radix other than `10` | the transcendental and approximated functions are not correctly rounded by any standard, so bit-exact results would depend on the libm. `toFixed` and `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly specified (annex A.4) but need arbitrary-precision decimal arithmetic in the interpreter. v2 path in §6.6 |
 | JS-B18 | **Anything not in the §2 whitelist** — unlisted syntax, operators, built-ins, properties, a `throw` operand that is not `new Error(...)`, and the constructs named as absent in §2.2/§2.3/§2.4 | the whitelist is closed; this rule makes "not listed" citeable |
 | JS-B19 | `__call` with a non-literal `name`, or a literal `name` absent from the §2.5 slot table | the I/O surface is a closed, statically known ABI implemented in the interpreter (framework §3.5) |
 
@@ -354,7 +354,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| gas | run | `gas_limit` from the I/O boundary; counted as **retired guest instructions** (deterministic under the image pin). The interpreter self-enforces it and halts cleanly — a backend trap is outside the receipt model (framework §3.3) | `GAS_LIMIT` |
+| gas | run | `gas_limit` from the I/O boundary; counted as **retired machine instructions** (deterministic under the image pin). The interpreter self-enforces it and halts cleanly — a backend trap is outside the receipt model (framework §3.3) | `GAS_LIMIT` |
 | memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -456,7 +456,7 @@ or `outbound.request`.
 | 5 | Deterministic GC | v1 has none (framework §4.1); a pinned deterministic collector is a v2 item |
 | 6 | Transcendental `Math` functions | v1 ban (JS-B17); v2 path is a **correctly-rounded** libm pinned by hash plus vectors |
 | 7 | `toFixed` / `toPrecision` / `toExponential`, non-10 radix `toString` | deferred to v2 on **cost** grounds; the algorithms are pinned (annex A.4) and need no new law |
-| 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the guest manifest (`language.unicode_version`); confirm before the first image is built |
+| 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the interpreter image manifest (`language.unicode_version`); confirm before the first image is built |
 | 9 | Async / slot-call cancellation | **closed for v1**: no async (JS-B3), no responses (§2.5), no cancellation |
 | 10 | Whether an error type vocabulary beyond one `Error` is needed | v1 has one builtin `Error`; catch-site discrimination is by `message`. Revisit if the app corpus needs typed catches |
 | 11 | Whether `throw` should accept a variable rather than only `new Error(...)` | closed for v1 as the latter (statically decidable `name`/`message`); revisit if it proves too restrictive |
@@ -609,11 +609,11 @@ order — and the `string` vectors cover it explicitly.
 ### B.4 Case mapping
 
 `toUpperCase` and `toLowerCase` decode the UTF-8 byte sequence to codepoints, apply the
-**locale-insensitive full case mappings** of the Unicode version recorded in the guest
+**locale-insensitive full case mappings** of the Unicode version recorded in the interpreter
 manifest (`language.unicode_version`), and re-encode as UTF-8. The mappings come from
 `UnicodeData.txt` plus the **unconditional** entries of `SpecialCasing.txt`, including
 the **Final_Sigma** condition for `toLowerCase`. No locale, no language tag, no
-tailoring. The tables MUST be embedded in the guest image and pinned by hash; the
+tailoring. The tables MUST be embedded in the interpreter image and pinned by hash; the
 implementation MUST NOT consult a host ICU or host locale. Known-answer vectors:
 `"ß".toUpperCase() === "SS"`, `"İ".toLowerCase()` has byte length 4,
 `"ΑΣ".toLowerCase() === "ας"` (Final_Sigma), `"ﬁ".toUpperCase() === "FI"`.
@@ -624,7 +624,7 @@ implementation MUST NOT consult a host ICU or host locale. Known-answer vectors:
 
 ### C.1 Unicode
 
-`language.unicode_version` in the guest manifest names the exact Unicode version. The
+`language.unicode_version` in the interpreter image manifest names the exact Unicode version. The
 case-mapping tables (annex B.4) and any code-point classification used by the
 implementation are pinned by hash in the manifest. A different Unicode version is a new
 image.
@@ -662,3 +662,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-12 (a) | Closed the whitelist; made JS-B4/B8/B10 statically decidable; added the memory model, the seed channel, the closed slot table, annexes A/B/C, the `limits` vector class and the oracle scope statement. |
 | 2026-12-12 (b) | Writer directives 2–5, 9 and the follow-up rulings applied. **Strings are now UTF-8 byte sequences** with free byte indexing and alignment enforced at slice boundaries and output commit (constant → compile reject, dynamic → `STRING_BOUNDARY`), plus the verbatim language-identity clause. **Arrays are dynamic** with pinned growth semantics; the "fixed-shape" contradiction is gone and JS-B16 covers holes with the constant/dynamic split. **Records are statically shaped** with the `// shape:` annotation, the pinned type grammar (incl. `null` and optional fields reading as `null`), the `JSON.parse` declared-shape ruling and the `Object.assign` restriction. **JS-B4/B8/B10 rewritten** to "no dynamic shape" / "no accessors" / "`this` is banned". **Rules renumbered**: writer's JS-B11–B16 adopted verbatim (labeled break, `for..in`, comma, `instanceof`, `__proto__`/`constructor`/`prototype`, sparse arrays); the previous B11–B13 became **B17** (approximated numerics), **B18** (catch-all), **B19** (hostcall slot-literal). **One builtin `Error` only**, no subclasses; `throw` operand pinned to `new Error(...)`. `toFixed`/`toPrecision` banned on **cost** grounds with annex A.4 retained as the pinned algorithm. `charCodeAt`/`fromCharCode`/`String.raw` removed (UTF-16 concepts). **`__seed()`** replaces the DRBG: 64 lowercase hex, raw, idempotent; no `rng.*` in v1. **Status enum pinned** (9 values) with the catchability split and the minimal outcome document whose `status` must equal the receipt's. Optional fields always serialize their key, distinct from module-level absent-≠-null. Fault table rewritten with `name` always `Error`. Oracle re-scoped to an independent vector generator with a per-vector `oracle` flag. |
 | 2026-12-13 | **No host surface** (ruling 15:50, framework §3.5). §2.5 rewritten as the in-interpreter I/O surface: `readInput`/`__seed` read the input region, `output.write`/`outbound.request` append to the output region; no host-supplied variant of any slot exists, so there is no admission step and no "slot not admitted" fault — **R-13 retired** (ID not reused) and R-17 reworded to `slot argument is not JSON-shaped`. Floats are always in-interpreter (F-00 outcome (b) retired). JS-B3/B6/B19 reworded around the in-interpreter seam. Vector class `hostcall` renamed `slot`. Target ISA set to RV64I strict (no M) per the backend ruling. Gas limit: interpreter-self-enforced, a backend trap is outside the receipt model (framework §3.3). |
+| 2026-12-13 (b) | **Terminology: guest → interpreter** (framework §2 glossary). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: `guest manifest` → `interpreter image manifest`, `in the guest` → `in the interpreter`, `retired guest instructions` → `retired machine instructions`, `guest image` → `interpreter image`. *Guest ABI* stays only where it describes the backend's own documentation. No wire change. |

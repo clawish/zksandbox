@@ -34,7 +34,7 @@ def main() -> None:
     outbound_hash = sha256(b"")
 
     status = 7 if inp[:1] == b"\xff" else 0
-    gas_used = 0  # not observable in-guest; see guests/NOTES.md
+    gas_used = 0  # not observable in-guest; see probes/NOTES.md
 
     claim = (
         '{"artifact_hash":"%s","gas_used":%d,"image_id":"%s","input_hash":"%s",'
