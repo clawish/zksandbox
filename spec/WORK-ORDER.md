@@ -11,13 +11,13 @@ A standalone provable execution module, three paths:
 ```
 COMPILE PATH (publisher-side, deterministic, seed-free):
   { script bytes, image_id, compiler_image? }
-  ──> [1] bundle ──> [2] subset check ──> [3] WASM emit ──> [4] wasm→RV32IM ──> artifact
+  ──> [1] bundle ──> [2] subset check ──> [3] WASM emit ──> [4] wasm→RV64I ──> artifact
   each stage deterministic; stage-2 rejects cite rule IDs + locations (language/js.md §3)
 
 RUN PATH (any host):
-  { artifact, input_bytes, seed, gas_limit, memory_limit, host_functions? }
-  ──> boundary checks (IO-B1…B7) ──> proof backend (zkDTVM first) ──>
-  { receipt }   ← zksandbox.md §3.3; produced for EVERY status, including non-OK
+  { artifact, input_bytes, seed, gas_limit, memory_limit }
+  ──> boundary checks (IO-B1…B5, IO-B7) ──> proof backend (the module's open-magnetar fork) ──>
+  { receipt }   ← zksandbox.md §3.3; produced for EVERY status the interpreter can reach
 
 VERIFY PATH (anyone):
   receipt ──> seal validates against image key + seal claim equals receipt fields + trusted image_id
@@ -30,8 +30,8 @@ VERIFY PATH (anyone):
 
 | ID | Feature | Acceptance |
 |---|---|---|
-| **F-00** | **Numeric-law spike (gating).** Implement `Number::toString(x,10)` per `language/js.md` annex A.3 with exact integer arithmetic, plus a correctly-rounded soft-float `+ - * / sqrt` with NaN canonicalization, and measure both under RV32 soft-float (RS-F/D emulation). | A working `fmt_f64` implementation **+ a table of cycle costs for 20 float-edge cases** + a written **go/no-go recommendation** in `docs/spike-numeric.md`. Two accepted outcomes, both pre-approved — **no re-consultation needed, but do NOT silently pick (b); the report must show the measurement**: **(a)** f64 printing proven feasible → annex A stands as written, vectors land. **(b)** proved impractical → the language goes integer-only for that image via manifest `language.floats: false` (a profile change, **not** a spec fork). Outcome (b) MUST be measured as **two separate go/no-go columns**, not one blurry result: **(b1)** f64 storage with integer-only values (still pays soft-float; saves only printing) and **(b2)** a genuine integer type (much bigger savings, much bigger language change). **Float printing NEVER moves host-side unpinned** — if float ops become host-side, the implementation is admitted only after passing the `float-edge` suite and the receipt carries `host_float_impl` (zksandbox.md §3.5). |
-| **F-VS** | **Vertical slice (gating).** A hand-written micro-program (**≤12 ops: arithmetic + a string return**) compiled **straight to RV32IM**, run in a zkDTVM guest, one seal produced and verified end-to-end. **No subset validator, no bundler, no WASM stage — the program is hand-compiled.** Purpose: surface zkDTVM's real ABI and constraints before any compiler investment. | (a) **Seal-claim compatibility, tested against the FULL seven-field tuple** `(image_id, artifact_hash, input_hash, output_hash, status, gas_used, hash(outbound_requests))` — testing only four fields could false-positive "compatible". If zkDTVM's seal commits to a fixed shape that cannot express the full tuple, **the receipt adapts before any compiler work**. (b) **Fixed proving overhead** for the trivial program measured (the floor number). (c) **Seal size** for the trivial program measured (determines whether receipts are small enough to embed). (d) All learnings written to `guests/NOTES.md`, which is **binding input for F-04's mapping table**. |
+| **F-00** | **Numeric-law spike (gating).** Implement `Number::toString(x,10)` per `language/js.md` annex A.3 with exact integer arithmetic, plus a correctly-rounded soft-float `+ - * / sqrt` with NaN canonicalization, and measure both under RV64I soft-float (no M). | A working `fmt_f64` implementation **+ a table of cycle costs for 20 float-edge cases** + a written **go/no-go recommendation** in `docs/spike-numeric.md`. Two accepted outcomes, both pre-approved — **no re-consultation needed, but do NOT silently pick (b); the report must show the measurement**: **(a)** f64 printing proven feasible → annex A stands as written, vectors land. **(b)** proved impractical → the language goes integer-only for that image via manifest `language.floats: false` (a profile change, **not** a spec fork). Outcome (b) MUST be measured as **two separate go/no-go columns**, not one blurry result: **(b1)** f64 storage with integer-only values (still pays soft-float; saves only printing) and **(b2)** a genuine integer type (much bigger savings, much bigger language change). **Floats are always in-guest** (ruling 2026-12-13): the softfloat library runs inside the interpreter, pinned by `softfloat.hash` in the manifest. The F-00 report must also state the **multiply-cycle share** of the measured workloads — the input to the M-extension gate (F-04m). |
+| **F-VS** | **Vertical slice (gating) — ✅ DONE (Phase 0, historical record; do not re-run).** A hand-written micro-program (**≤12 ops: arithmetic + a string return**) compiled **straight to RV32IM**, run in a zkDTVM guest, one seal produced and verified end-to-end. **No subset validator, no bundler, no WASM stage — the program is hand-compiled.** Purpose: surface zkDTVM's real ABI and constraints before any compiler investment. *Post-pivot note (2026-12-13): zkDTVM is not in the product path; its measured constraints live in `guests/NOTES.md`, which remains binding input for F-04's mapping table.* | (a) **Seal-claim compatibility, tested against the FULL seven-field tuple** `(image_id, artifact_hash, input_hash, output_hash, status, gas_used, hash(outbound_requests))` — testing only four fields could false-positive "compatible". If zkDTVM's seal commits to a fixed shape that cannot express the full tuple, **the receipt adapts before any compiler work**. (b) **Fixed proving overhead** for the trivial program measured (the floor number). (c) **Seal size** for the trivial program measured (determines whether receipts are small enough to embed). (d) All learnings written to `guests/NOTES.md`, which is **binding input for F-04's mapping table**. |
 
 **Phase 1 — the compiler.**
 
@@ -40,17 +40,18 @@ VERIFY PATH (anyone):
 | F-01 | Subset validator (stage 2) — rule table, AST walk, **plus the static shape checker** | all reject-vectors in `vectors/reject/` fail compile citing exact rule IDs **JS-B1…JS-B19** and a location; clean corpus passes; shape annotations are enforced (undeclared key read → compile error; `JSON.parse` without a declared shape → reject) |
 | F-02 | Bundle stage (stage 1) | deterministic: same script → bit-identical bundle bytes. Bundler pinned in `compiler/tool-versions.json`; **no lockfile-less builds**; CI runs the bundle stage **twice on two runners** and compares hashes. **Defined fallback:** if the bundler cannot be made byte-stable at its pinned version, moving the bundle stage into the Rust binary (parser + emitter in-crate) is a defined F-02 alternative — **to be decided with Allan before starting, not assumed**. `compiler_image` pins the **Node runtime and the bundler version both** |
 | F-03 | WASM emission (stage 3) | canonical WASM within the closed feature set (zksandbox.md §5); byte-identical across runs; maps 1:1 to the pipeline grammar |
-| F-04 | wasm→RV32IM bridge (stage 4) | mapping shipped as data at `compiler/crates/zkvm-bridge/mapping.toml`; all stage-4 invariants (zksandbox.md §5) hold; `guests/NOTES.md` from F-VS is honoured; bridge ELF behaves identically to the WASM on a reference interpreter — differential test green in CI |
+| F-04 | wasm→RV64I bridge (stage 4) | mapping shipped as data at `compiler/crates/zkvm-bridge/mapping.toml`; all stage-4 invariants (zksandbox.md §5) hold; `guests/NOTES.md` from F-VS is honoured; bridge ELF behaves identically to the WASM on a reference interpreter — differential test green in CI. **Also report:** interpreter startup cycles and cycles-per-interpreter-step for a hello-world artifact — these two numbers set every capacity estimate |
 
 **Phase 2 — the guest and the module.**
 
 | ID | Feature | Acceptance |
 |---|---|---|
-| F-RT | **Guest runtime library.** The deterministic runtime compiled into the guest: string methods over UTF-8 bytes, `JSON.parse`/`stringify` with the pinned canonical form, array methods, pinned stable merge sort (annex B.2), `crypto.sha256`, `__seed()`, the pinned case-mapping tables (annex B.4), and the fault table (annex C.2). Written in Rust, cross-compiled to RV32IM. | every builtin in `language/js.md` §2.4 has an implementation; the `string`, `control` and `limits` vectors pass against it; fault messages match annex C.2 byte-exactly. **This is real scope — do not discover it late.** |
-| F-05 | zkDTVM backend integration + guest manifest — **staged** | **F-05a:** integration proven locally by the builder — pinned `image_id`, one seal, and verifier output **pasted into the PR**, **plus the guest build recipe checked in and a documented local reproduction procedure** (pasted output alone is not acceptance). **F-05b:** CI-reproducible guest build, **gated on zkDTVM v1.0 / audit**. `guests/<image>/manifest.json` complete and `image_id` matches `SHA-256("zksandbox/image/v1\0" ‖ manifest_bytes)` |
-| F-06 | Receipt assembly | receipt matches zksandbox.md §3.3 **exactly** — `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}`; hashes use the §3.4 domain separation; **every status produces a receipt**, with the outcome document for non-`OK` and its `status` equal to the receipt's; `host_float_impl` is **omitted, never null**, when floats are guest-side |
+| F-RT | **Interpreter runtime library.** The deterministic runtime compiled into the interpreter: string methods over UTF-8 bytes, `JSON.parse`/`stringify` with the pinned canonical form, array methods, pinned stable merge sort (annex B.2), `crypto.sha256`, `__seed()`, the pinned case-mapping tables (annex B.4), the softfloat library, and the fault table (annex C.2). Written in Rust, cross-compiled to RV64I. **Every I/O builtin is implemented here** — there is no host-supplied fallback for any slot (zksandbox.md §3.5), so an incomplete runtime is an incomplete module, not a degraded one. | every builtin in `language/js.md` §2.4 has an implementation; the `string`, `control`, `slot` and `limits` vectors pass against it; fault messages match annex C.2 byte-exactly. **This is real scope — do not discover it late.** |
+| F-05 | Backend-fork integration + interpreter image manifest — **staged** | **F-05a:** integration proven locally by the builder — pinned `image_id`, one seal, and verifier output **pasted into the PR**, **plus the interpreter build recipe checked in and a documented local reproduction procedure** (pasted output alone is not acceptance). **F-05b:** CI-reproducible interpreter build, **gated on the backend fork's hardening milestone** (the fork is the module's own; hardening and audit are module work items, zksandbox.md §8). `guests/<image>/manifest.json` complete and `image_id` matches `SHA-256("zksandbox/image/v1\0" ‖ manifest_bytes)` |
+| F-05c | **Narrow backend boundary.** A wrapper over the fork's SDK exposing keygen/execute/prove/verify only, with the security profile **pinned at the boundary** (no caller-supplied prover params pass through), `SdkError` mapped to receipt statuses, and a distinct error for a receipt whose backend this build cannot run. | boundary surface documented + tested; profile pin enforced (unsound test profiles unreachable); no pass-through params |
+| F-06 | Receipt assembly | receipt matches zksandbox.md §3.3 **exactly** — `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests}`; hashes use the §3.4 domain separation; **every interpreter-reachable status produces a receipt**, with the outcome document for non-`OK` and its `status` equal to the receipt's; `image_id` is the manifest hash, never `vk.digest()` |
 | F-07 | Vector runner | runs all **seven** classes in `vectors/`; one command; exit code = pass/fail; runs standalone AND in CI; asserts `expected_output_hash` **and** `expected_status` |
-| F-08 | Verify wasm | `verifier/` wasm verifies a seal in browser + node without prover code; rejects `VR-B1…VR-B6` correctly |
+| F-08 | Verify wasm | `verifier/` wasm verifies a seal in browser + node without prover code; rejects `VR-B1…VR-B5` correctly |
 
 ## 3. File structure (you create these; never move spec files)
 
@@ -58,10 +59,10 @@ VERIFY PATH (anyone):
 compiler/
   tool-versions.json      # F-02: pinned Node runtime + bundler version
   crates/zkvm-subset/     # F-01: reject engine (rule table; AST walk) + static shape checker
-  crates/zkvm-bridge/     # F-04: wasm→RV32IM mapping.toml (data) + emitter
+  crates/zkvm-bridge/     # F-04: wasm→RV64I mapping.toml (data) + emitter
   crates/zkvm-receipt/    # F-06: receipt canonical assembly
-  crates/zkvm-runtime/    # F-RT: the deterministic guest runtime library
-  crates/zksandbox-cli/   # CLI: `zksandbox check|compile|run|verify|vectors|guest`
+  crates/zkvm-runtime/    # F-RT: the deterministic interpreter runtime library
+  crates/zksandbox-cli/   # CLI: `zksandbox check|compile|run|verify|vectors|image`
                           #      crate name zksandbox-cli, [[bin]] name = "zksandbox"
 guests/<image>/           # F-05: build recipe + manifest.json + pinned image ID
 guests/NOTES.md           # F-VS output; binding input for F-04
@@ -93,9 +94,10 @@ states minimums only; it does not restate the schema.
 - **control** ≥ 15: closures over loop vars, `switch` fallthrough, `try`/`finally` order,
   rest/spread bounds, `sort` stability and pinned comparison order, unlabeled
   `break`/`continue`
-- **hostcall** ≥ 8: `crypto.sha256` known-answer, `__seed()` known-answer against a
+- **slot** ≥ 8: `crypto.sha256` known-answer, `__seed()` known-answer against a
   fixed seed **plus idempotence** (same value on repeated calls), `output.write`
-  ordering, `outbound.request` ordering and its receipt field
+  ordering, `outbound.request` ordering and its receipt field — all against the
+  in-interpreter implementations
 - **reject** = exactly one per rule **JS-B1…JS-B19** (19 cases), each proving the cited
   reject fires
 - **determinism** ≥ 10: same input → same `output_hash` across the independent vector
@@ -104,7 +106,7 @@ states minimums only; it does not restate the schema.
 - **limits** ≥ 14: gas trip, memory trip, frame trip, output cap; each catchable fault
   (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) **caught and uncaught**;
   `UNCAUGHT` for a program `throw`; and one case per remaining reachable fault (R-08,
-  R-09, R-13, R-17, R-21)
+  R-09, R-17, R-21)
 
 Every case: `case.json` per `vectors/README.md` §2 + `script.js` — the hash is the truth.
 **Adding a rule to a language spec REQUIRES adding its reject vector in the same commit;
@@ -117,7 +119,7 @@ commit.**
    <location>`; `zksandbox compile script.js --image <image_id>` → artifact +
    `artifact_hash`; `zksandbox run <artifact> --input <file> --seed <hex> --gas <n>
    --memory <n>` → receipt JSON; `zksandbox verify <receipt>` → accept/reject citing
-   `VR-Bn`; `zksandbox vectors run`; `zksandbox guest info` → pinned `image_id` +
+   `VR-Bn`; `zksandbox vectors run`; `zksandbox image info` → pinned `image_id` +
    manifest hash
 2. `docs/spike-numeric.md` from F-00 (measurement table + go/no-go, both (b1) and (b2)
    columns) and `guests/NOTES.md` from F-VS
@@ -138,8 +140,8 @@ commit.**
 cargo install --locked --path compiler/crates/zksandbox-cli
 ```
 
-**Clean-clone acceptance — everything except F-05b.** The guest image build requires the
-zkDTVM toolchain at the version pinned in `guests/<image>/`; pin it, make the recipe
+**Clean-clone acceptance — everything except F-05b.** The interpreter image build requires the
+backend fork's toolchain at the version pinned in `guests/<image>/`; pin it, make the recipe
 reproducible, and do not assume network access at verify time.
 
 ```bash
@@ -159,10 +161,11 @@ zksandbox run <artifact> --input examples/input.json \
                          --gas 100000000 --memory 16777216
                                                         # expect: receipt with seal, status "OK"
 zksandbox verify <receipt>                              # expect: accept
-zksandbox guest info                                    # expect: pinned image_id + manifest hash
+zksandbox image info                                    # expect: pinned image_id + manifest hash
 ```
 
-**F-05b acceptance — separately gated** on zkDTVM v1.0 / audit: the guest build runs in
+**F-05b acceptance — separately gated** on the backend fork's hardening milestone: the
+interpreter build runs in
 CI and reproduces the pinned `image_id`. Until then, F-05a (local proof + checked-in
 recipe + documented reproduction procedure) is the accepted form, and acceptance of
 everything else proceeds on a clean clone.

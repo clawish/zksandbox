@@ -1,6 +1,6 @@
 # zksandbox.md — PRD: Provable Execution Module
 
-> **What zksandbox is:** a standalone, self-contained execution unit — zkVM + language engine — that runs any compatible program and returns a receipt. Bytes in → receipt out. Any host embeds it. Proof backends are pluggable inside it (first: zkDTVM).
+> **What zksandbox is:** a standalone, self-contained execution unit — zkVM + language engine — that runs any compatible program and returns a receipt. Bytes in → receipt out. Any host embeds it. The proof backend is the module's own zkVM fork, pluggable behind the receipt (lineage: open-magnetar). **Nothing outside the proof contributes to the result — there are no host-supplied functions.**
 
 <!-- zksandbox spec/zksandbox.md — decisions stay challengeable; rulings cite the conversation that settled them. -->
 
@@ -8,9 +8,9 @@
 |---|---|
 | **Status** | ✏️ Draft (Allan review pending) |
 | **Created** | December 11, 2026 |
-| **Updated** | December 12, 2026 |
+| **Updated** | December 13, 2026 |
 | **Owns** | Engine layer architecture, guest images, artifacts, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
-| **Defers to** | Proof-system math → the chosen backend (e.g. zkDTVM docs) · JS grammar, numeric law, status semantics → [`language/js.md`](./language/js.md) |
+| **Defers to** | Proof-system math → the module's backend fork (open-magnetar lineage) · JS grammar, numeric law, status semantics → [`language/js.md`](./language/js.md) |
 | **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition · [`WORK-ORDER.md`](./WORK-ORDER.md) — the build order |
 | **Enforced by** | `vectors/` (CI here) + every embedding host's own CI running the same vectors |
 
@@ -24,7 +24,7 @@
 
 ```
 COMPILE:  { script bytes, image_id, compiler_image? }      ──> { artifact bytes, artifact_hash } | REJECT { rule_id, location }
-RUN:      { artifact bytes, input_bytes, seed, gas_limit, memory_limit, host_functions? }
+RUN:      { artifact bytes, input_bytes, seed, gas_limit, memory_limit }
                                                           ──> { receipt } | REJECT { rule_id, location }
 VERIFY:   { receipt, image registry }                       ──> ACCEPT | REJECT { rule_id }
 ```
@@ -41,9 +41,8 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `gas_limit` | run in | positive integer, guest instructions (§3.3) |
+| `gas_limit` | run in | positive integer, retired guest instructions (§3.3). **The sandbox's native unit is the cycle count; `gas` is the host/chain's economic wrapper around it** (ruling 15:29, 2026-12-13). The field name stays `gas_limit` until a rename pass; the receipt states which unit it counts |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
-| `host_functions` | run in | optional; fills slot implementations the module does not provide (§3.5) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
 
@@ -59,7 +58,7 @@ A boundary reject produces no receipt and no seal.
 | `IO-B3` | artifact header malformed, or `artifact_format_version` unsupported |
 | `IO-B4` | artifact `backend` or `language` unknown to this module build |
 | `IO-B5` | `gas_limit` or `memory_limit` not a positive integer, or `memory_limit` above the image ceiling |
-| `IO-B6` | the host has not admitted the full v1 slot table (§3.5) for the requested backend |
+| `IO-B6` | *(retired 2026-12-13 — no host-supplied slots; the ID is not reused)* |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
 
 Compile-stage rejects cite language rule IDs (`JS-Bn`, `language/js.md` §3) for anything
@@ -76,11 +75,11 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 
 | Component | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
-| **Proof backends** (inside the module) | guest machines: each a backend+language bundle (e.g. `backend: zkdtvm` = RV32IM machine + AOT'd JS language) | **Yes** — via the artifact's backend selector | guest `image_id` |
-| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}` | No — the stable contract | this spec §3.3 |
+| **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | guest `image_id` |
+| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
 | **AOT toolchain** | compile factory (bundle → subset-check → WASM → wasm→riscv → artifact) | Yes, versioned | `compiler_image` |
 
-**The embedding host** (whatever runs zksandbox — a network node, a CLI, a browser) is *outside* this spec entirely: it fills the host-function slots, supplies inputs, and consumes receipts. zksandbox neither knows nor cares what the host is.
+**The embedding host** (whatever runs zksandbox — a network node, a CLI, a browser) is *outside* this spec entirely: it loads the image, supplies the run inputs, runs the prover, and consumes receipts. It supplies **no value the proof depends on** — no host functions, no slot implementations, no float implementations (§3.5). zksandbox neither knows nor cares what the host is.
 
 **The swap line:** proof backends are added and retired through the module's backend selector and release process. Old receipts stay valid forever under their own image pins — no migration, ever (decision 12:42/14:20).
 
@@ -99,10 +98,16 @@ definition (per `spec/language/`). The bundle is built once, pinned by hash
 **Manifest.** The bundle's manifest is canonical JSON; `image_id =
 SHA-256("zksandbox/image/v1\0" || manifest_bytes)`.
 
+> **`image_id` is the manifest hash, never the backend's `vk.digest()`** (review ruling
+> 2026-12-13). The verifying key's digest binds the machine, the code and the proof-system
+> parameters — it binds **neither the language profile, nor the limits, nor the tables**.
+> `image_id` promises all of those, so it must stay the hash of the manifest that names
+> them (the manifest in turn names the backend and its verifying key).
+
 ```
 manifest = {
   "v": 1,
-  "backend":   { "id": "zkdtvm", "version": "<string>", "verifying_key": "<hex>" },
+  "backend":   { "id": "<backend id>", "version": "<string>", "verifying_key": "<hex>" },
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
@@ -117,6 +122,7 @@ manifest = {
 
 Every field is normative.
 
+- `slots` is the closed I/O slot table (§3.5). **Every slot is implemented inside the guest**; there is no host-supplied variant, so the table is a pin, not an admission list.
 - `language.ecma_edition` and `language.unicode_version` are what make "where the spec
   is silent, ECMAScript applies" well-defined (`language/js.md` §1, annex C.1).
 - **`language.floats`** is the language profile switch. `true` = the image exposes f64
@@ -139,10 +145,10 @@ artifact := magic(8) || u16be(format_version = 1) || u16be(meta_len) || meta(met
 
 magic    = "ZKSBART\x01"
 meta     = canonical JSON:
-           { "backend": "zkdtvm", "language": "js",
+           { "backend": "<backend id>", "language": "js",
              "compiler_image": "<64 hex>", "image_id": "<64 hex>",
              "payload_len": n, "payload_sha256": "<64 hex>" }
-payload  = the RV32IM ELF produced by stage 4
+payload  = the RV64I ELF produced by stage 4
 artifact_hash = SHA-256( "zksandbox/artifact/v1\0" || artifact_bytes )
 ```
 
@@ -152,8 +158,14 @@ artifact carries no input and no seed — those are run-time inputs (§1.1).
 
 ### 3.3 Receipts
 
-Every execution that reaches the guest produces a receipt, including runs that end in
+Every execution that reaches the interpreter produces a receipt, including runs that end in
 a non-`OK` status — those are defined outcomes, not failures to produce a receipt.
+
+> **Carve-out (ruling 2026-12-13):** a run that never reaches the interpreter — a backend
+> trap such as an exceeded cycle ceiling, or any boundary reject — is **outside the
+> receipt model**. It produces no proof and therefore no receipt. It is not a receipt with
+> a limit status. All limit statuses in the enum below are interpreter-reachable by
+> construction (the interpreter self-enforces them and halts cleanly).
 
 ```
 receipt = {
@@ -166,8 +178,7 @@ receipt = {
   gas_used,           // retired guest instructions
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
                       // | GAS_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
-  outbound_requests,  // declared external calls, in call order (canonical JSON array)
-  host_float_impl     // OPTIONAL — present only when float ops are host-side (§3.5)
+  outbound_requests   // declared external calls, in call order (canonical JSON array)
 }
 ```
 
@@ -183,12 +194,18 @@ is created first, not by special rule. The receipt contains no integer-like keys
 ```
 
 `v` is a format discriminator and is **not** part of the claim. A backend whose seal
-commits to a different tuple is **not conformant**.
+attests to a different tuple is **not conformant**. (The backend's own statement shape may
+differ from this tuple — it must *attest to* these seven values, not necessarily carry them
+in this layout.)
 
 **Why `artifact_hash` is in the receipt.** Without it, a receipt proves only that *some*
 program in image X produced output Z for input Y — a verifier cannot check *which*
-program, and would have to be shipped the artifact to do so, defeating self-contained
-millisecond verification. It costs 32 bytes.
+program. It costs 32 bytes. Note (ruling 2026-12-13): the backend's statement binds the
+artifact bytes as part of the run input, so a verifier needs the artifact bytes anyway to
+re-check the proof; `artifact_hash` is therefore a **redundancy check and a stable program
+identifier**, not an enabler of artifact-free verification. The receipt is verified as
+`receipt + artifact bytes` (inline; a pointer variant is rejected — the artifact must sit
+inside the bound input region for the proof to cover it).
 
 **Why `gas_used` and `status` are in the receipt, and `memory_used` is not.** This is a
 deliberately coupled pair of decisions:
@@ -202,9 +219,10 @@ deliberately coupled pair of decisions:
   receipt** — it would silently convert an implementation freedom into a determinism
   obligation.
 
-**Verification is one uniform check:** the seal validates against the image's verifying
-key, the seal's public claim equals the receipt fields, and the receipt's `image_id` is
-one the verifier trusts. Any verifier — node, wallet, browser — checks the same bytes.
+**No unproven dependencies (ruling 2026-12-13).** The receipt carries **no flag naming an
+outside implementation**: with host-supplied functions retired (§3.5), the seal attests to
+the complete computation. A verifier needs only the image's verifying key and the artifact
+bytes — nothing the host supplied.
 
 ### 3.4 Canonical encodings & hash domain separation
 
@@ -233,46 +251,60 @@ image_id      = SHA-256( "zksandbox/image/v1\0"    || manifest_bytes )
 `input_hash` commits to **both** `input_bytes` and `seed`, because both are inputs to
 the output function (§4). The receipt therefore needs no separate seed hash.
 
+**Verification is one uniform check:** the seal validates against the image's verifying
+key, the seal's public claim equals the receipt fields, and the receipt's `image_id` is
+one the verifier trusts. Any verifier — node, wallet, browser — checks the same bytes.
+
 **Verify-stage rejects:** `VR-B1` seal does not validate against the image's verifying
 key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or untrusted
 `image_id` · `VR-B4` unsupported receipt `v` · `VR-B5` malformed canonical JSON in
-`outbound_requests` · `VR-B6` `host_float_impl` present on a receipt whose image has
-`floats: true` with guest-side floats, or absent when the image requires it.
+`outbound_requests` · `VR-B6` *(retired 2026-12-13 — no host-supplied implementations
+exist; the ID is not reused)*.
 
-### 3.5 Hostcall ABI
+### 3.5 I/O slot ABI — all inside the guest
 
-The hostcall surface is **closed and statically known** (decision 15:15, extended
-2026-12-12). The v1 slot table lives in `language/js.md` §2.5; this section defines the
-classes and the admission rule.
+**Ruling 2026-12-13 (supersedes the 12-12 hostcall design):** the module has **no
+host-supplied functions**. A user's script is general — the module cannot know what it
+will do — so every value the result depends on must come from inside the proof. A
+host-supplied implementation is a value the seal cannot attest to; it is therefore not
+admissible at all. The backend's guest ABI is pure memory-mapped I/O (input region,
+append-only output region, exit code at halt), which is sufficient for the entire v1
+surface. The host's whole job is: load the image, hand over the input bytes, run the
+prover, read the output.
 
-- **Named slots only.** A guest calls `__call(name, args)` with `name` a **string
-  literal** from the slot table. A non-literal or unlisted name is a compile reject
-  (`JS-B19`). There is no dynamic dispatch, no slot discovery, no host-defined slot
-  names in v1.
-- **The seed is not a slot.** `__seed()` is a language builtin (`language/js.md` §2.5),
-  not a hostcall: it returns the run's 32-byte seed as 64 lowercase hex characters, raw
-  and idempotent, with no hidden state. Programs derive their own stream from it. There
-  is no `rng.*` slot in v1.
-- **pure slots** — the result is a pure function of the arguments. They map to guest
-  precompiles where the backend provides them, and to host-supplied functions
-  otherwise; **the results MUST be identical either way**. A host-supplied pure slot is
-  admitted only after the `hostcall` vectors pass against that implementation.
-- **commit slots** — return no value; the guest commits bytes into `output_bytes`
+The I/O surface is **closed and statically known**. The v1 slot table lives in
+`language/js.md` §2.5; this section defines the classes and where each one lives.
+
+- **Named slots only.** The artifact selects a slot with `__call(name, args)`, `name` a
+  **string literal** from the slot table; the interpreter issues the call. A non-literal or
+  unlisted name is a compile reject (`JS-B19`). There is no dynamic dispatch and no slot
+  discovery in v1.
+- **The seed is not a slot.** `__seed()` is a language builtin (`language/js.md` §2.5):
+  it returns the run's 32-byte seed as 64 lowercase hex characters, raw and idempotent,
+  with no hidden state. The seed words are read from the input region inside the guest.
+  There is no `rng.*` slot in v1.
+- **Every slot is implemented inside the guest.** `readInput`, `__seed`, and every slot
+  below read and write guest memory only. There is no host-supplied variant of any slot,
+  so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
+- **pure slots** — the result is a pure function of the arguments, computed in-guest
+  (`crypto.sha256` is the in-guest RV64I implementation, or a backend **precompile** where
+  the module's backend provides one — a precompile is *in the circuit*, hence proven, and
+  is not a host call).
+- **commit slots** — return no value; the interpreter appends bytes to the output region
   (`output.write`).
-- **declaration slots** — return no value; the guest records a declared external call in
-  `receipt.outbound_requests` (`outbound.request`). **Declarations are one-way: no
-  response value re-enters the guest in v1.** This is what makes `outbound_requests` a
-  pure function of the program, and therefore safe to commit inside the seal.
-- **Admission.** A host MUST admit the full v1 slot table before a run; otherwise the
-  boundary rejects with `IO-B6`. A call to a slot that is not admitted at run time is a
-  defined outcome, never a crash.
-- **Host-side floats (F-00 outcome (b) only).** If an image's language profile routes
-  float operations to host-supplied implementations, those implementations are
-  admissible **only after passing the `float-edge` vector suite**, and the receipt MUST
-  carry `host_float_impl` naming the admitted implementation. Float printing NEVER moves
-  host-side unpinned — an unpinned host float implementation would make `output_hash`
-  host-dependent and silently break the determinism law (§4). When floats are guest-side
-  (the v1 default), `host_float_impl` is **omitted** from the receipt.
+- **declaration slots** — return no value; the interpreter records a declared external
+  call in `receipt.outbound_requests` (`outbound.request`) by appending to the output
+  region. **Declarations are one-way: no response value ever re-enters the interpreter in
+  v1.** This is what makes `outbound_requests` a pure function of the program, and
+  therefore safe to commit inside the seal.
+- **Floats are always in-guest.** F-00 outcome (b) (host-side floats) is retired: float
+  operations run through the manifest-pinned softfloat library inside the guest. This is
+  why `host_float_impl` is gone from the receipt and `VR-B6` is retired.
+- **Cost consequence, accepted.** Expensive primitives are guest cycles until the module's
+  backend fork grows precompiles for them. In particular, asymmetric cryptography in-guest
+  (e.g. an Ed25519 verify ≈ 10M cycles under soft-multiply) is beyond the monolithic
+  cycle ceiling; a script that needs it depends on a backend precompile. This is recorded
+  as an open design item, not a host call.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ---
@@ -290,7 +322,8 @@ defined outcome), and both are correct.
 - **No host entropy.** All randomness flows through the 32-byte `seed` supplied at the
   I/O boundary, read via `__seed()`. `input_hash` commits to the seed.
 - **No ambient authority.** No globals, no environment, no locale, no timezone, no
-  filesystem, no process state, no host-provided values that are not in the slot table.
+  filesystem, no process state, no host-provided values at all. The I/O slot table is the
+  whole outside surface, and every slot in it runs inside the guest (§3.5).
 - **Float discipline.** IEEE-754 binary64, round-to-nearest-ties-to-even, correctly
   rounded operations only, NaN canonicalized, `±0` preserved, no FMA contraction, no
   extended precision, no fast-math, no host libm (`language/js.md` annex A.2). Applies
@@ -364,7 +397,7 @@ LEB128 encodings, no padding, no custom sections except a single deterministic
 `.zksandbox` metadata section, function and type indices assigned in source order, and no
 debug-name sections.
 
-**Stage 4 mapping table.** The wasm→RV32IM mapping is **data**, not code, at
+**Stage 4 mapping table.** The wasm→RV64I mapping is **data**, not code, at
 `compiler/crates/zkvm-bridge/mapping.toml`. It MUST be a total function over the stage-3
 instruction set, and the emitter MUST satisfy these invariants:
 
@@ -376,7 +409,7 @@ instruction set, and the emitter MUST satisfy these invariants:
   NaN-producing path;
 - memory is one linear region; `memory.grow` maps to the arena ceiling and fails as a
   defined outcome (`MEMORY_LIMIT`) at the ceiling, never as an unbounded allocation;
-- the hostcall trap mechanism is a single, versioned ABI (v1) — no per-backend variants;
+- the slot-call trap mechanism is a single, versioned ABI (v1) — no per-backend variants;
 - no instruction whose result depends on host state, uninitialized memory, or
   alignment-padding bytes.
 
@@ -384,12 +417,16 @@ instruction set, and the emitter MUST satisfy these invariants:
 is the property compile-proofs attest (decision 12:42: compile and prove locally, hosts
 verify the proof).
 
-**First backend:** zkDTVM — chosen 2026-12-11 on: pure-hash security (PQC-consistent),
-consumer CPU/GPU provability, EthProofs #1, dual MIT/Apache license (MIT arm taken),
-reachable maintainers. Caveats logged: unaudited alpha, RV32IM (f64 in software — a
-measured cost, not a blocker; RV64 successors on watchlist). The backend is **swappable
-by design**; F-VS exists to verify that swappability is real before compiler investment
-(WORK-ORDER §2).
+**First backend:** the module's own fork of open-magnetar (pinned commit + `harden`
+branch) — ruled 2026-12-13. Lineage: open-magnetar measured provable on ordinary
+machines (2^17 → 230 MiB, 2^22 → 6.4 GiB) and its verifier is the enforcement point;
+the fork is the product, not a dependency — hardening, precompiles, and the hash/field
+profile are module decisions made in-tree. zkDTVM's design contributions (precompile/syscall
+ABI, reproducible guest build with emitted manifest) are harvested into the fork; the
+zkDTVM implementation itself is not in the product path. Caveat on the record: open-magnetar
+is unaudited research code, so the backend-admission rule in §8 governs what must be true
+before it counts as admitted. The backend is **swappable by design**; the receipt is the
+stable surface (WORK-ORDER §2).
 
 ---
 
@@ -434,7 +471,7 @@ Vector classes (each program: input → expected output, byte-exact):
 | float-edge | numeric law (incl. canonical printing) |
 | string | string law (byte length, UTF-8 boundaries, canonical JSON) |
 | control | grammar completeness (closures, ordering, pinned `sort`) |
-| hostcall | ABI stability across backends; pure-slot equivalence |
+| slot | I/O slot ABI stability; in-guest pure-slot equivalence |
 | reject-cases | every banned construct produces the cited rule rejection |
 | determinism | same input → same output hash, cross-run / cross-platform / cross-OS bundle |
 | limits | every limit and every runtime fault produces its defined, committed status |
@@ -477,17 +514,20 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 canonical printing under RV32 soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 canonical printing under RV64I soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
 | 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in v1** (`language/js.md` JS-B5) |
 | 3 | BigInt / `Map` / `Set` | deferred to v2 (JS-B9) |
-| 4 | Async / hostcall cancellation semantics | **closed for v1**: no async, no responses, no cancellation |
-| 5 | zkDTVM audit timeline | external; watched. F-05 is staged (a: local proof, b: CI-reproducible gated on v1.0/audit) |
+| 4 | Async / slot-call cancellation semantics | **closed for v1**: no async, no responses, no cancellation |
+| 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
 | 6 | Deterministic GC | v1 has none (§4.1); a pinned collector is a v2 item |
 | 7 | Correctly-rounded transcendental libm | v2 path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first guest build |
-| 9 | Whether zkDTVM's seal can commit to the full seven-field claim tuple | **open, and gating** — F-VS answers it before any compiler work (WORK-ORDER §2) |
-| 10 | Seal size for a trivial program | open — measured in F-VS; determines whether receipts are small enough to embed |
+| 9 | Whether the backend's seal can attest to the full seven-field claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
+| 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). The seal lives in the evidence store; the chain-level commitment is 32 B. Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative decided with Allan before starting (§5) |
+| 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
+| 13 | Backend precompiles for expensive primitives | open — asymmetric crypto in-guest is beyond the cycle ceiling under soft-multiply (§3.5). The module's backend fork has no precompile surface yet; a precompile is in-circuit (proven), unlike the retired host calls |
+| 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | open, **one-time** — the profile selects the hash used for `program_digest`/`vk_digest`, so switching later changes every digest. Measured at T=2^19: SHA-384 costs +19.3% proof bytes, +3.7% prover peak, no measurable time. Pin with the backend bundle, never pass through |
 
 ---
 
@@ -498,3 +538,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-11 | Initial draft: module boundary, architecture, guest images, receipts, determinism law, toolchain, language framework, conformance, versioning. |
 | 2026-12-12 (a) | Added INPUT/OUTPUT fields and boundary rejects `IO-B1…B7`; guest manifest schema; artifact byte format and `artifact_hash`; canonical encodings and hash domain separation; verify rejects `VR-B1…B5`; closed hostcall ABI; determinism law extended to include limits; stage-1/3/4 pinning; 9-item language qualification bar; `limits` vector class; `architecture.svg`. |
 | 2026-12-12 (b) | Writer directives 1–10 + rulings applied. Receipt finalized as `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}` with the **seven-field seal claim** and `v` as a non-claimed format discriminator. Recorded the **`gas_used`/`status` in, `memory_used` out** coupling verbatim, including the "do not re-add `memory_used`" warning. Added §4.1 memory model (allocation unobservable / no GC / deterministic `MEMORY_LIMIT`). Added `language.floats` as the per-image profile switch so F-00 outcome (b) is a manifest change, not a spec fork. Added `host_float_impl` with the rule that host floats are admitted only after passing `float-edge`, and that float printing never moves host-side unpinned. Added **absent ≠ null** for module-level canonical structures, distinct from language-level optional fields. Renamed the run input to `seed`; compile path declared seed-free. Removed `rng.*` from the v1 slot table (seed is read via `__seed()`, raw and idempotent). Added the full status enum with catchability split. Added `VR-B6` for `host_float_impl` consistency. Stage 1 now pins Node + bundler in `compiler/tool-versions.json`, runs twice on two runners, and names the Rust in-crate fallback as a decision to take with Allan. Vector oracle re-scoped to an independent generator with a per-vector `oracle` flag. Open questions 9–11 added (seal claim tuple, seal size, bundler stability). |
+| 2026-12-13 | **No host-supplied functions** (ruling 15:50). The user-facing script is general — the module cannot know what it will do — so every value the result depends on must come from inside the proof. §3.5 rewritten as the I/O slot ABI with every slot in-guest; `host_functions` removed from the RUN input; `IO-B6` and `VR-B6` retired (IDs not reused); `host_float_impl` removed from the receipt — **the seal now attests to the complete computation, with no unproven-dependency flag**. F-00 outcome (b) (host-side floats) retired; floats are always in-guest softfloat. `outbound.request` appends to the output region inside the guest. **Backend:** the module's own fork of open-magnetar (RV64I strict, no M) replaces zkDTVM as the product path; zkDTVM's design contributions (precompile/syscall ABI, reproducible guest build) are harvested, its implementation is not in the product path. `image_id` pinned as the manifest hash, **never** `vk.digest()` (which binds neither language profile, limits, nor tables). Receipt carve-out: a run that never reaches the interpreter (backend trap) is outside the receipt model, not a limit status. `artifact_hash` rationale corrected — the verifier needs the artifact bytes (they sit in the bound input), so it is a redundancy check and program identifier, not an enabler of artifact-free verification; receipts verify as `receipt + artifact bytes` inline. Seal claim reworded "attests to" (the backend's statement shape may differ). `gas_limit`: the sandbox's native unit is the cycle count; `gas` is the host/chain economic wrapper — name stays until a rename pass. §7 `hostcall` class renamed `slot`. Open questions 10 closed (seal size logarithmic in T), 12–14 added (out-of-core proving, backend precompiles, hash-profile pin). |

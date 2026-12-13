@@ -6,7 +6,7 @@
 |---|---|
 | **Status** | ✏️ Draft (Allan review pending) |
 | **Created** | December 11, 2026 |
-| **Updated** | December 12, 2026 |
+| **Updated** | December 13, 2026 |
 | **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify |
 | **Differential oracle** | an independent vector generator, not a JS runtime (§5.2) |
 | **Annexes** | [A — numeric law](#7-annex-a--numeric-law) · [B — pinned algorithms](#8-annex-b--pinned-algorithms) · [C — pinned tables](#9-annex-c--pinned-tables) |
@@ -39,9 +39,10 @@ image.
   `(artifact_hash, input_hash, gas_limit, memory_limit)` — byte-identical on every node,
   every platform, every year (framework §4). Limits are *inputs* to the function, not
   environment.
-- **Target:** RV32IM guest via the AOT pipeline (framework §5); RV64 successors inherit
-  this definition unchanged — the language is machine-independent. The numeric law
-  (annex A) is written against IEEE-754 binary64, never against a host libm.
+- **Target:** RV64I strict (no M) via the AOT pipeline (framework §5), per the 2026-12-13
+  backend ruling. The language is machine-independent: an RV64 successor inherits this
+  definition unchanged. The numeric law (annex A) is written against IEEE-754 binary64,
+  never against a host libm.
 - **Profile switch:** whether f64 arithmetic and annex A printing are available is a
   per-image manifest field `language.floats` (framework §3.1). This spec does not fork
   on it; an image with `floats: false` simply rejects every float operation at compile
@@ -163,10 +164,18 @@ pretty-printing**; canonical form per §2.8 and annex A.5).
 **Error constructor:** `new Error(message)` — `message` must be a string expression.
 No other constructor exists.
 
-### 2.5 Host surface
+### 2.5 I/O surface — everything inside the interpreter
 
-**`readInput(): string`** — the run's `input_bytes` decoded as UTF-8 (§2.8). Invalid
-UTF-8 is a **boundary reject** (framework §1, `IO-B1`), never a guest fault.
+**Ruling 2026-12-13: there is no host surface.** A program may not receive any value from
+outside the proof. Every builtin below reads or writes **interpreter memory only** —
+the backend's guest ABI is memory-mapped (input region, append-only output region, exit
+code at halt), which covers the whole surface. `readInput` and `__seed` read the input
+region; `output.write` and `outbound.request` append to the output region. No host
+implementation can be substituted for any of them (framework §3.5).
+
+**`readInput(): string`** — the run's `input_bytes` decoded as UTF-8 (§2.8), read from
+the input region. Invalid UTF-8 is a **boundary reject** (framework §1, `IO-B1`), never
+a run-time fault.
 
 **`__seed(): string`** — the run's 32-byte seed as **64 lowercase hex characters**.
 Raw and **idempotent: it returns the same value on every call, with no hidden state.**
@@ -186,14 +195,17 @@ be a JSON-shaped value, else run-time fault R-17.
 
 Slot classes are normative (framework §3.5):
 
-- **pure** — the result MUST be a pure function of the arguments. Guest precompile or
-  host-supplied, results MUST be identical; a host-supplied pure slot is admitted only
-  after the `hostcall` vectors pass against that implementation.
-- **commit / declaration** — the slot returns no value. `output.write` commits bytes into
-  `output_bytes`; `outbound.request` records a *declaration* in the receipt. **No response
-  value ever re-enters the guest in v1** — declarations are one-way. This is what keeps
+- **pure** — the result MUST be a pure function of the arguments, computed inside the
+  interpreter (or by a backend precompile, which is in-circuit and therefore proven).
+  There is no host-supplied variant: a value the proof does not cover cannot appear in a
+  receipt.
+- **commit / declaration** — the slot returns no value. `output.write` appends the string
+  to the output region; `outbound.request` appends a *declaration* to the output region,
+  from which the receipt's `outbound_requests` is read. **No response value ever
+  re-enters the interpreter in v1** — declarations are one-way. This is what keeps
   `outbound_requests` a pure function of the program.
-- A slot the host has not admitted → run-time fault R-13 (defined outcome, not a crash).
+- There is no "slot not admitted" fault: the slot table is a closed, statically known
+  set implemented in the interpreter itself.
 
 ### 2.6 Coercion, equality, ordering
 
@@ -316,10 +328,10 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 |---|---|---|
 | JS-B1 | `Math.random`, all of `Date` (including `new Date(...)` with arguments), `performance.now`, `crypto.getRandomValues`, any wall-clock or entropy read | breaks the determinism law. `__seed()` is the only entropy source (§2.5); anything not flowing through it is banned |
 | JS-B2 | `eval`, `new Function`, dynamic `import`, `Function.prototype.bind`/`call`/`apply` | dynamic codegen is uncompilable AOT; `bind`/`call`/`apply` exist only to supply `this` |
-| JS-B3 | `async`/`await`, generators, `Promise`, timers (`setTimeout` and friends), microtasks, `queueMicrotask` | async reorders observable time; hostcalls are the single I/O seam |
+| JS-B3 | `async`/`await`, generators, `Promise`, timers (`setTimeout` and friends), microtasks, `queueMicrotask` | async reorders observable time; the I/O slot table is the single seam, and every slot runs inside the interpreter |
 | JS-B4 | **No dynamic shape.** Property reads or writes of keys not present in the same scope's object literal or in a declared shape annotation; computed keys; object spread; assignment to `length`; non-index property write on an array; `delete`; `Object.assign` outside statically-known/declared shapes; `Object.defineProperty`, `Object.create`, `Object.fromEntries`, `Object.setPrototypeOf`, `Object.freeze`; the `__proto__` key; `Proxy`; `Reflect`; `JSON.parse` without a declared shape | shapes must be statically evident (§2.10). Statically evident cases reject at compile time; the one dynamic case — a parsed value that does not conform — is the run-time trap `SHAPE_MISMATCH` |
 | JS-B5 | `RegExp` — **total ban in v1** (literals and the `RegExp` constructor) | backtracking is nondeterministic in time; an RE2-safe class is a v2 item (§6.2) |
-| JS-B6 | `globalThis`, `window`, `self`, `global`, `process`, `require`, `console`, `fetch`, `XMLHttpRequest`, `localStorage`, any ambient global or host binding | no ambient authority; the only host surface is §2.5 |
+| JS-B6 | `globalThis`, `window`, `self`, `global`, `process`, `require`, `console`, `fetch`, `XMLHttpRequest`, `localStorage`, any ambient global or host binding | no ambient authority; the only outside surface is §2.5, and it is entirely in-interpreter |
 | JS-B7 | mutation of any built-in prototype (`String.prototype.x = …`, `Array.prototype`, …) | library drift is nondeterminism |
 | JS-B8 | **No accessors.** `get`/`set` in object literals, at any position; `toJSON`, `valueOf`, `toString`, `Symbol.toPrimitive` as record keys; any user-defined method that would participate in coercion | the construct itself is rejected — no side-effect test is needed or attempted, because side-effect freedom is not statically decidable. Accessors and coercion hooks would make coercion impure |
 | JS-B9 | `Symbol`, `BigInt`, `WeakMap`, `WeakSet`, `Map`, `Set`, `WeakRef`, `FinalizationRegistry`, typed arrays, `ArrayBuffer`, `DataView` | v1 scope cut — JSON-shaped data only (§6.3, §6.4) |
@@ -332,7 +344,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | JS-B16 | **Sparse arrays.** A constant index write that the compiler can prove exceeds the statically-known length → compile reject; any other out-of-range or non-integer index write → the run-time trap `ARRAY_BOUNDS` | no holes, ever (§2.1). The constant/dynamic split mirrors the string-boundary rule — a fully dynamic index is not statically decidable |
 | JS-B17 | **Implementation-approximated numerics.** `Math.sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/asinh/acosh/atanh/exp/expm1/log/log1p/log2/log10/pow/cbrt/hypot`; the `**` and `**=` operators; `Number.prototype.toPrecision`, `toExponential`, `toFixed`; `Number.prototype.toString` with a radix other than `10` | the transcendental and approximated functions are not correctly rounded by any standard, so bit-exact results would depend on the libm. `toFixed` and `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly specified (annex A.4) but need arbitrary-precision decimal arithmetic in the guest. v2 path in §6.6 |
 | JS-B18 | **Anything not in the §2 whitelist** — unlisted syntax, operators, built-ins, properties, a `throw` operand that is not `new Error(...)`, and the constructs named as absent in §2.2/§2.3/§2.4 | the whitelist is closed; this rule makes "not listed" citeable |
-| JS-B19 | `__call` with a non-literal `name`, or a literal `name` absent from the §2.5 slot table | the host surface is a closed, statically known ABI (framework §3.5) |
+| JS-B19 | `__call` with a non-literal `name`, or a literal `name` absent from the §2.5 slot table | the I/O surface is a closed, statically known ABI implemented in the interpreter (framework §3.5) |
 
 ---
 
@@ -342,7 +354,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| gas | run | `gas_limit` from the I/O boundary; counted as **retired guest instructions** (deterministic under the image pin) | `GAS_LIMIT` |
+| gas | run | `gas_limit` from the I/O boundary; counted as **retired guest instructions** (deterministic under the image pin). The interpreter self-enforces it and halts cleanly — a backend trap is outside the receipt model (framework §3.3) | `GAS_LIMIT` |
 | memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -406,10 +418,10 @@ Invariants:
 | float-edge | `float/` | shortest-roundtrip printing: `0.1+0.2`, `-0`, denormals, `2⁵³±1` **as literals** (`**` is banned — use literals and `*`), numeric-literal rounding (`9007199254740993` → `9007199254740992`), `NaN`/`±Infinity` canonical forms, `%` on negative operands |
 | string | `string/` | **byte** `length`, byte indexing, multibyte boundaries, byte length of 2/3/4-byte codepoints, `slice` alignment (constant misaligned → reject; dynamic misaligned → `STRING_BOUNDARY`), empty-separator `split`, `split`/`replace` `$` patterns, case mapping incl. `ß` → `SS` and the Final_Sigma condition (annex B.4), canonical JSON key order **with integer-like keys**, optional fields serializing as `null` |
 | control | `control/` | closures over loop vars, `switch` fallthrough, `try`/`finally` ordering, rest/spread bounds, `sort` stability and pinned comparison order (annex B.2), unlabeled `break`/`continue` |
-| hostcall | `hostcall/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field |
+| slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
-| limits | `limits/` | gas trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-13, R-17, R-21) |
+| limits | `limits/` | gas trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21) |
 
 ### 5.1 Case format
 
@@ -437,7 +449,7 @@ or `outbound.request`.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 printing cost under RV32IM soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 printing cost under RV64I soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
 | 2 | RegExp: RE2-safe class vs total ban | **closed: total ban in v1** (JS-B5). Reopen trigger: app corpus demand + an RE2-class vector set |
 | 3 | `Map`/`Set` in v1 | deferred to v2 (JS-B9) — JSON-shaped data covers the app corpus |
 | 4 | BigInt in v1 | deferred to v2 (JS-B9) |
@@ -445,7 +457,7 @@ or `outbound.request`.
 | 6 | Transcendental `Math` functions | v1 ban (JS-B17); v2 path is a **correctly-rounded** libm pinned by hash plus vectors |
 | 7 | `toFixed` / `toPrecision` / `toExponential`, non-10 radix `toString` | deferred to v2 on **cost** grounds; the algorithms are pinned (annex A.4) and need no new law |
 | 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the guest manifest (`language.unicode_version`); confirm before the first image is built |
-| 9 | Async / hostcall cancellation | **closed for v1**: no async (JS-B3), no responses (§2.5), no cancellation |
+| 9 | Async / slot-call cancellation | **closed for v1**: no async (JS-B3), no responses (§2.5), no cancellation |
 | 10 | Whether an error type vocabulary beyond one `Error` is needed | v1 has one builtin `Error`; catch-site discrimination is by `message`. Revisit if the app corpus needs typed catches |
 | 11 | Whether `throw` should accept a variable rather than only `new Error(...)` | closed for v1 as the latter (statically decidable `name`/`message`); revisit if it proves too restrictive |
 
@@ -561,7 +573,7 @@ encoded as **64 lowercase hex characters**. It is **raw and idempotent**: the sa
 on every call, no internal counter, no hidden state, no derived stream. Programs that
 need a stream derive one themselves from the seed value; the derivation is the program's
 business and is deterministic by construction. There is no `rng.*` slot in v1. If a
-pinned DRBG slot is ever added, it is a separately-decided host function with its
+pinned DRBG slot is ever added, it is a separately-decided in-interpreter builtin with its
 derivation pinned in this annex — it is not implied by `__seed()`.
 
 ### B.2 `Array.prototype.sort`
@@ -630,11 +642,12 @@ is **catchable**; it reaches `status` only when uncaught (§4.2).
 | R-03 | `Error` | `string offset is not on a codepoint boundary` | dynamic `slice`/`substring`/`split`/`codePointAt` offset is misaligned | `STRING_BOUNDARY` |
 | R-08 | `Error` | `cyclic structure in JSON.stringify` | `JSON.stringify` encounters a cycle | `UNCAUGHT` |
 | R-09 | `Error` | `invalid JSON at offset N` | `JSON.parse` fails; `N` is the byte offset in the UTF-8 input | `UNCAUGHT` |
-| R-13 | `Error` | `host slot not admitted: <name>` | a declared slot has no admitted host implementation | `UNCAUGHT` |
-| R-17 | `Error` | `hostcall argument is not JSON-shaped` | `__call` argument is not JSON-shaped | `UNCAUGHT` |
+| R-13 | — | *(retired 2026-12-13 — no host-supplied slots exist; the ID is not reused)* | — | — |
+| R-17 | `Error` | `slot argument is not JSON-shaped` | `__call` argument is not JSON-shaped | `UNCAUGHT` |
 | R-21 | `Error` | `JSON nesting depth exceeded` | canonical JSON nesting exceeds 64 | `UNCAUGHT` |
 
-`R-04`…`R-07`, `R-10`…`R-12`, `R-14`…`R-16`, `R-18`, `R-20` are **reserved**; `R-19` is
+`R-04`…`R-07`, `R-10`…`R-12`, `R-14`…`R-16`, `R-18`, `R-20` are **reserved**; `R-13` is
+retired (2026-12-13 — there are no host-supplied slots) and is not reused; `R-19` is
 reserved for the `toFixed` range fault in annex A.4, which is unreachable in v1 because
 `toFixed` is banned. The next fault added to this table takes the next free ID and MUST
 ship with a `limits` vector in the same commit.
@@ -648,3 +661,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-11 | Initial draft: grammar, laws, JS-B1…B10, limits, vectors. |
 | 2026-12-12 (a) | Closed the whitelist; made JS-B4/B8/B10 statically decidable; added the memory model, the seed channel, the closed slot table, annexes A/B/C, the `limits` vector class and the oracle scope statement. |
 | 2026-12-12 (b) | Writer directives 2–5, 9 and the follow-up rulings applied. **Strings are now UTF-8 byte sequences** with free byte indexing and alignment enforced at slice boundaries and output commit (constant → compile reject, dynamic → `STRING_BOUNDARY`), plus the verbatim language-identity clause. **Arrays are dynamic** with pinned growth semantics; the "fixed-shape" contradiction is gone and JS-B16 covers holes with the constant/dynamic split. **Records are statically shaped** with the `// shape:` annotation, the pinned type grammar (incl. `null` and optional fields reading as `null`), the `JSON.parse` declared-shape ruling and the `Object.assign` restriction. **JS-B4/B8/B10 rewritten** to "no dynamic shape" / "no accessors" / "`this` is banned". **Rules renumbered**: writer's JS-B11–B16 adopted verbatim (labeled break, `for..in`, comma, `instanceof`, `__proto__`/`constructor`/`prototype`, sparse arrays); the previous B11–B13 became **B17** (approximated numerics), **B18** (catch-all), **B19** (hostcall slot-literal). **One builtin `Error` only**, no subclasses; `throw` operand pinned to `new Error(...)`. `toFixed`/`toPrecision` banned on **cost** grounds with annex A.4 retained as the pinned algorithm. `charCodeAt`/`fromCharCode`/`String.raw` removed (UTF-16 concepts). **`__seed()`** replaces the DRBG: 64 lowercase hex, raw, idempotent; no `rng.*` in v1. **Status enum pinned** (9 values) with the catchability split and the minimal outcome document whose `status` must equal the receipt's. Optional fields always serialize their key, distinct from module-level absent-≠-null. Fault table rewritten with `name` always `Error`. Oracle re-scoped to an independent vector generator with a per-vector `oracle` flag. |
+| 2026-12-13 | **No host surface** (ruling 15:50, framework §3.5). §2.5 rewritten as the in-interpreter I/O surface: `readInput`/`__seed` read the input region, `output.write`/`outbound.request` append to the output region; no host-supplied variant of any slot exists, so there is no admission step and no "slot not admitted" fault — **R-13 retired** (ID not reused) and R-17 reworded to `slot argument is not JSON-shaped`. Floats are always in-interpreter (F-00 outcome (b) retired). JS-B3/B6/B19 reworded around the in-interpreter seam. Vector class `hostcall` renamed `slot`. Target ISA set to RV64I strict (no M) per the backend ruling. Gas limit: interpreter-self-enforced, a backend trap is outside the receipt model (framework §3.3). |

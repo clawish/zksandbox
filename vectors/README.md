@@ -10,7 +10,7 @@ embedding host's CI** against its verifier — one contract, shared truth
 | float-edge | `float/` | language/js.md §5, annex A |
 | string | `string/` | language/js.md §5, §2.1, §2.8, annex B.3/B.4 |
 | control | `control/` | language/js.md §5, annex B.2 |
-| hostcall | `hostcall/` | language/js.md §5 + zksandbox.md §3.5 |
+| slot | `slot/` | language/js.md §5 + zksandbox.md §3.5 |
 | reject-cases | `reject/` | language/js.md §3 — one case per rule **JS-B1…JS-B19** |
 | determinism | `determinism/` | zksandbox.md §4 — cross-implementation byte-identity |
 | limits | `limits/` | language/js.md §4 + annex C.2 — defined outcomes and status values |
