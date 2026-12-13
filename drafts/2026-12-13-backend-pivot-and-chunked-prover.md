@@ -187,6 +187,42 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 - Allan: confirm **interpreter** as the term + nod on the directory split.
 - Execution: single amendment commit riding the same pass as the §2–§5 amendments (zksandbox.md + language/js.md + WORK-ORDER.md + architecture.svg + optional git mv). No separate PR, no separate spec version beyond each file's own bump rule.
 
+## 8. Prover residency: the worked numbers and what is actually reducible (added 2026-12-13 11:12)
+
+**Origin.** Allan, 12-13 11:12, from the worked example (7,000-cycle run × 15 iterations = 105,000 cycles → "105k rows × 1 KiB ≈ 100 MB — can each row be reduced?"). The example is right in shape; this section fixes the constant, names the real lever, and adds the reviewer question about the underlying constants.
+
+### 8.1 The corrected arithmetic (measured anchors from NOTES §6)
+
+- 105,000 cycles pads to **T = 2^17 = 131,072 rows** (power-of-two padding, `run_padded`); NOTES measured **230 MiB peak RSS** at 2^17 — consistent with the constant.
+- The constant is **≈ 1.6–1.85 KiB per cycle** (NOTES §6: "prover memory is linear in T … the only thing that scales"), NOT ~1 KiB. It is the prover's **amortized working memory per cycle**: trace columns (registers, memory checks — 16 B GF(2¹²⁸) field elements, dozens per row) + commitment trees over them + sumcheck/NTT intermediates. Proof *bytes* are size-independent (~390–600 KB across 2^17→2^22) — memory is the only scaling dimension.
+- Corrected block model: "a block packs a few rows" is backwards — a block packs **2^14–2^17 rows** (fewer multiplies chain-link overhead). The unit that shrinks under chunking is **residency** (rows alive at once), not row size.
+
+### 8.2 The three levers and their verdicts
+
+| Lever | What it touches | Verdict |
+|---|---|---|
+| **L1 — fewer rows resident** (chunked blocks, §4/F-06b) | our orchestration only | ✅ **the real lever**; already named in §4, gated on F-06b |
+| **L2 — fewer columns per row** (CPU-circuit redesign) | Magnetar `om-circuit`/`om-mosaic` → new vk | possible on `harden`, bounded upside, not scheduled |
+| **L3 — smaller field elements** (< GF(2¹²⁸)) | the security profile itself | ❌ off-limits — 16 B/element is the Provable-120 floor |
+
+**L1 worked table (block size 2^14, resident ≈ 16,384 × 1.7 KiB ≈ 27 MiB):**
+
+| Run | Monolithic (today) | Chunked 2^14 |
+|---|---|---|
+| 105k cycles (Allan's example) | 230 MiB — fits a laptop | ~27 MiB per block |
+| 1M cycles | ~1.7 GiB — tight | ~27 MiB per block |
+| 4M cycles (2^22) | 6.4 GiB — fails ordinary machines | ~55 MiB per block |
+
+Non-lever recorded for completeness: the `test` profile has lower query budget (less memory) but is unsound by its own docs; boundary pin (§3 ruling ⑤) already rejects it.
+
+### 8.3 Reviewer question (adds to §6 set)
+
+**Q8 — can the per-cycle constant be improved, and by how much?** Sources of the 1.6–1.85 KiB/cycle: (i) trace columns per row in `cpu_circuit` (spec 10: per-cycle widths 64/32/16/8/4/128 bits + 512-bit per-instance state at `c=2`, NW = 8192 bits/instance, currently **0% padding at c=2** — the packing is already tight); (ii) commitment trees + NTT/sumcheck intermediates (PCS-side, scales with row count not row width). Reviewer asked to: (a) decompose the constant into trace-vs-PCS shares (measure or estimate — which half dominates?); (b) state whether any **column reduction** in the CPU circuit is realistic on `harden` without breaking the vk/security profile, with an estimated ceiling (Arche's prior: 20–40% at best, treating it as fork work, not Phase-1 scope); (c) confirm L3 is closed (GF(2¹²⁸) is the profile floor) or name a concrete smaller-field alternative with its security analysis. Expected conclusion: residency (L1) is the lever that ships; L2 is a bounded harden-branch item; L3 closed.
+
+### 8.4 ISA question — RV64IM vs RV64I (answered for the record, reviewer to double-check)
+
+Allan asked 11:20: "we need modify circuit anyway to be rv64im?" — **No. The pivot plan targets RV64I strict (no M), and the circuit does not change for it.** Chain of facts: (1) Magnetar is already RV64I (the fork's circuit was built for it — no circuit modification needed to *run* RV64I); (2) the draft's F-04 amendment (§5 item 2) targets RV64I strict for the interpreter, same as Magnetar — no ISA mismatch; (3) **M (mul/div) is deliberately excluded**: the interpreter needs 64×64 multiplies, and spec 09's resolved question 1 shows the pattern — only register-amount shifts get multi-cycle expansion (6 cycles), everything else 1 cycle; a multiply without M is a **soft-multiply libcall** (`compiler_builtins` supplies `__muldi3` — spec 14 resolved question 1), i.e. ordinary RV64I instructions the existing circuit already proves. Cost is the known F-00 number (~522 cycles per 64×64, table-driven ~2× better — §3 ruling ⑦). Adding M would mean: new decode logic, new datapath constraints, new multi-cycle expansions in the circuit — fork-scale work to *save* cycles on multiply-heavy code. Not planned; revisit only if the F-00 re-read (⑦) shows f64 costs make `floats: true` profiles impractical on soft-multiply.
+
 ---
 
-*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 from the 12-13 terminology ruling. Next: agent review (§6 questions + §7.3 item 7) → Allan rulings (§3 + §7 term/dir) → amendment commit.*
+*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling), §8 added 11:12 (residency numbers + Q8 + RV64IM answer) from the 12-13 morning arc. Next: agent review (§6 questions + §7.3 item 7 + §8.3 Q8) → Allan rulings (§3 + §7 term/dir) → amendment commit.*
