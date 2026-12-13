@@ -115,7 +115,8 @@ SHA-384("zksandbox/image/v1\0" || manifest_bytes)`.
 ```
 manifest = {
   "v": 1,
-  "backend":   { "id": "<backend id>", "version": "<string>", "verifying_key": "<hex>",
+  "backend":   { "id": "<backend id>", "version": "<string>",
+                 "verifying_key": "<hex>",   // the full vk blob (measured 2,818 B), not a digest
                  "pcs": "ligerito", "pcs_profile": "provable-120", "hash_profile": "sha384" },
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
@@ -215,6 +216,27 @@ attests to a different tuple is **not conformant**. (The backend's own statement
 differ from this tuple — it must *attest to* these seven values, not necessarily carry them
 in this layout.)
 
+**How each field gets its authority** (the backend's statement binds exactly
+`(vk digest, T, input, output, exit_code)`; everything else is committed by the
+interpreter into the bound output — review ruling 2026-12-13):
+
+| Receipt field | Authority | Note |
+|---|---|---|
+| `image_id` | the manifest hash, **not** `vk.digest()` (§3.1) | the manifest names the verifying key, so the seal validates under it |
+| `artifact_hash` | interpreter commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
+| `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
+| `output_hash` | **read out of** the bound claim tuple | the interpreter's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
+| `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
+| `gas_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as gas |
+| `outbound_requests` | digest committed in the bound claim tuple | append-only, in call order |
+
+**`status` ↔ `exit_code` mapping (normative).** The map from the status enum to `exit_code`
+MUST be **total and injective**, and `exit_code` is a free `u64` on the wire — so a prover
+can claim any value. A verifier MUST therefore reject an `exit_code` outside the status
+image (`VR-B7`), and MUST reject a non-`OK` receipt whose outcome document's `status`
+disagrees with it (`language/js.md` §4.3). Backend-level limit statuses do not exist: a
+backend trap yields no proof and is outside the receipt model (§3.3 carve-out).
+
 **Why `artifact_hash` is in the receipt.** Without it, a receipt proves only that *some*
 program in image X produced output Z for input Y — a verifier cannot check *which*
 program. It costs 48 bytes. Note (ruling 2026-12-13): the backend's statement binds the
@@ -287,7 +309,8 @@ one the verifier trusts. Any verifier — node, wallet, browser — checks the s
 key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or untrusted
 `image_id` · `VR-B4` unsupported receipt `v` · `VR-B5` malformed canonical JSON in
 `outbound_requests` · `VR-B6` *(retired 2026-12-13 — no host-supplied implementations
-exist; the ID is not reused)*.
+exist; the ID is not reused)* · `VR-B7` `exit_code` outside the status image, or a non-`OK`
+receipt whose outcome document `status` disagrees with it (§3.3).
 
 ### 3.5 I/O slot ABI — all inside the interpreter
 
@@ -445,6 +468,29 @@ MEMORY_LIMIT`, with the same failure shape across every host — a defined outco
 committed outcome document, never a crash, never a hang, never a host-dependent
 allocation failure. `memory_limit` MAY lower the manifest ceiling and MUST NOT raise it
 (`IO-B5`).
+
+### 4.2 State discipline — four rules (review ruling 2026-12-13, Q5)
+
+The step counter (§3.3) is what would freeze clean boundaries if chunked proving is ever
+adopted, but it is **necessary, not sufficient**. The binding constraint is that the
+interpreter must be able to snapshot its complete state at an arbitrary step boundary and
+resume from it exactly. Four rules follow. All four are free to honour in Phase 1 — each
+describes code v1 writes anyway — and violating any one of them forces a rewrite later.
+
+1. **All mutable state lives in interpreter memory.** No host-side shadow state, and no
+   allocator bookkeeping outside the interpreter's own RAM. §4.1's allocator freedom is
+   freedom of *strategy*, not freedom to keep state outside the boundary.
+2. **A slot call is atomic with respect to a step boundary.** A boundary must never fall
+   inside a slot-call sequence, or pending slot state becomes part of the snapshot. The v1
+   ABI makes this free — declarations are one-way and no response re-enters the interpreter
+   (§3.5). **Keep it that way:** a v2 slot that returns a value into the interpreter would
+   break this rule.
+3. **The artifact is read into RAM once, at step 0, and never re-read from `input`.**
+   Otherwise every block's input would have to carry the full artifact, making per-block
+   instances O(artifact) and a chain's public data O(N × artifact).
+4. **The snapshot is a fixed-size commitment** — registers + RAM commitment + step counter
+   + pending state. Uniform blocks require a uniform snapshot shape; a variable-size
+   snapshot would force a heterogeneous chain.
 
 ---
 
@@ -632,3 +678,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 (d) | **Rulings ⑤⑥: backend profile pinned at the boundary** (Allan, 23:09). Manifest `backend` gains `pcs` / `pcs_profile` / `hash_profile`, admissible values `ligerito` / `provable-120` / `sha384` only; new boundary reject `IO-B8` for any other profile or a profile that disagrees with the verifying key. The backend's `test` profile (8 queries per level ≈ 5 bits) and `conjectured-100` are unreachable. Hash profile = SHA-384 (ruling ⑥): SHA-256's ~2^85 quantum collision cost sits below the 120-bit bar the rest of the system is built to; measured +19.3% proof bytes, +3.7% prover peak, no time cost; one-time because the profile feeds `program_digest`/`vk_digest`. Open question 14 closed; 15 added — the module's *own* commitment hashes (§3.4) are still SHA-256 and are a separate wire decision. |
 | 2026-12-13 (e) | **Ruling: all commitments use SHA-384** (Allan, 23:42, "all use sha384"). `image_id`, artifact meta + `artifact_hash`, the claim tuple's `outbound_requests` digest, and all four §3.4 commitments move 32 → 48 bytes (96 hex); labels keep `v1`. Seed unchanged at 32 bytes (entropy, not a commitment). `crypto.sha256` unchanged (script-visible builtin, not a module commitment). `vectors/README.md` `expected_output_hash` follows. **Ruling: 64×64 multiply and divide become precompiles; the M extension is not planned.** §3.5 gains the gadget paragraph (per-use component vs M's per-cycle datapath on a zero-headroom circuit); open question 13 reframed around the blocking decode question — one new per-cycle bit is itself a 2× step; F-00's multiply-share report now sizes the gadget's value, not an M gate. |
 | 2026-12-13 (f) | **Ruling: we build our own precompiles, and only what the language needs** (Allan, 12-14 00:47). New **§3.6**: the menu (Tier 1 `mul64` + `divrem64`; Tier 2 `sha256_compress` / `sha256_extend`, `keccak_permute` on demand; Tier 3 asymmetric crypto / 256-bit arith deferred until a workload asks), four design rules (one `ecall`/selector invocation mechanism modelled on zkDTVM's; **no per-cycle widening** — the zero-headroom gate; one separately-accepted feature each with KATs; closed, image-pinned menu), and explicit exclusions (private-input `HINT_*`, debug, EVM helpers). Manifest gains `precompiles` next to `slots`. Open question 13 points at §3.6; the blocking decode question is unchanged. |
+| 2026-12-13 (g) | **Review items closed** (code agent's 12-13 review, Q1/Q5/Q6). §3.3 gains the field→authority table (which receipt field is bound by the backend statement, which the interpreter commits, which the verifier recomputes) and the normative `status` ↔ `exit_code` mapping — total and injective, with new reject **`VR-B7`** for an out-of-image exit code or an outcome document that disagrees. New **§4.2 State discipline**: the four snapshot rules (all state in interpreter memory · slot calls atomic vs step boundaries · artifact read once at step 0 · fixed-size snapshot) — free in Phase 1, each one a rewrite if violated later. Manifest names the verifying key as the full vk blob, not a digest. WORK-ORDER: F-RT and F-04 acceptance name the rules; F-05b's reproduction procedure requires `memtrace` (the only instrument that makes the residency claims checkable); **F-06b** and **Q10** registered as v2/out-of-scope rows. |
