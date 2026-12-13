@@ -123,6 +123,7 @@ manifest = {
   "limits":    { "max_memory_bytes": n, "max_frames": 1024, "max_output_bytes": n,
                  "max_script_bytes": n, "max_artifact_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
+  "precompiles": [ "mul64", "divrem64" ],   // the image's precompile menu (§3.6)
   "allocator": { "id": "<string>" },
   "softfloat": { "id": "<string>", "hash": "<hex>" },
   "tables":    { "case_mapping": "<hex>" }
@@ -344,6 +345,55 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   design is not yet real. Division is the multiply check plus a range check on the remainder.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
+### 3.6 Precompiles — the module's own set
+
+**Ruling 2026-12-14 00:47: we build our own, and only what our language needs.** A
+precompile is a gadget *inside the backend circuit*: the proof covers it, it costs far less
+than the same operation as interpreter instructions, and it is not a host call (§3.5). The
+fork has **no precompile surface today** (`ECALL` with `a7 ≠ 0` is unprovable), so this is
+fork work — feature **F-04p**. The list below is the module's menu; everything outside it
+does not exist, and scripts must not be able to reach anything else.
+
+**Design rules (apply to every entry).**
+
+1. **One invocation mechanism.** `ecall` with the selector in a register, arguments in
+   `a0`/`a1`, result where the selector was — the shape zkDTVM's `syscalls.rs` already
+   uses, so the design is a known-good reference rather than an invention.
+2. **Each precompile is a new component in the committed table**, paid per use — never a
+   per-cycle column. The circuit sits at exactly `NW = 8192` (0% padding), so *one* added
+   per-cycle bit is a 2× memory step for every run. **Gate:** a precompile may not widen
+   the per-cycle witness; if it cannot be decoded in the existing width it is deferred
+   until the circuit is re-laid out.
+3. **Each one is a separately-accepted feature** with its own KAT vectors and its own
+   measured cycle cost. A precompile is never bundled in silently.
+4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
+   a script can call a precompile only if its image has it, exactly like a slot.
+
+**Tier 1 — required for the interpreter to be usable at all.**
+
+| Precompile | Why | Reference |
+|---|---|---|
+| `mul64` — 64×64 → 128-bit product | the interpreter's multiply today is a soft libcall at ≈522 cycles per multiply (measured). This is the single biggest cycle saver in the runtime, and the reason the M extension is not planned | zkDTVM's 32-bit `alu/mul.rs` chip (row layout), not portable as-is |
+| `divrem64` — 64-bit quotient + remainder | division is the multiply check plus a range check on the remainder; without it, `%` and `/` stay ≈500+ cycles | zkDTVM's `alu/divrem.rs` |
+
+**Tier 2 — cheap wins on the module's own hot paths.**
+
+| Precompile | Why |
+|---|---|
+| `sha256_compress` — one 64-word block | `crypto.sha256` is a slot the module's own apps lean on; in-interpreter it is byte-oriented code at ≈66k cycles for four hashes (measured F-VS floor). The compression function is the primitive; padding and length encoding stay in the interpreter |
+| `sha256_extend` — message-schedule expansion | same reason; the pair is what makes a hash cost a hash instead of a program |
+| `keccak_permute` — one 24-round permutation | only if a script needs Keccak (Ethereum-adjacent data). Deferred until a real script asks |
+
+**Tier 3 — deferred until a script demonstrates need.** Asymmetric cryptography
+(Ed25519/secp256k1 verify ≈ 10M cycles in-interpreter, past the monolithic ceiling), 256-bit
+modular arithmetic, field-tower operations. zkDTVM ships these as precompiles; we do not
+port them speculatively — each is a circuit component someone must justify with a workload.
+
+**Explicitly excluded.** Private-input channels (zkDTVM's `HINT_*`) — they are unproven
+inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum-specific
+helpers (jumpdest scan, RLP branch scan, …). A general-purpose interpreter has no use for
+them, and every one of them is columns on a zero-headroom circuit.
+
 ---
 
 ## 4. Determinism Law
@@ -563,7 +613,7 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). The seal lives in the evidence store; the chain-level commitment is 32 B. Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative decided with Allan before starting (§5) |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
-| 13 | Backend precompiles — **first targets: 64×64 multiply and divide** (ruling 2026-12-13 23:42; the M extension is not planned) | open — the fork has no precompile surface today (`ECALL` with `a7 ≠ 0` is unprovable). **Blocking question:** can a custom multiply/divide opcode be decoded in an undecodable slot with **no** new per-cycle column? The circuit sits at exactly NW = 8192 (0% padding), so one added bit per cycle is itself a 2× step. If yes, the multiply check is a per-use component and cost tracks actual use; if no, the 2× step is unavoidable and the M-extension arithmetic applies to the gadget too. Division = multiply check + remainder range check. Later targets: asymmetric crypto |
+| 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14 00:47) | **menu decided; implementation open.** Tier 1 `mul64` + `divrem64`, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred until a workload asks, private-input and EVM helpers excluded. **Blocking question, unchanged:** can a precompile be decoded with **no** new per-cycle column? The circuit is at exactly NW = 8192 (0% padding), so one added bit is itself a 2× step — this is design rule 2 in §3.6 and it gates every entry. Division = multiply check + remainder range check |
 | 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13 23:09). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
 | 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13 23:42, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
@@ -581,3 +631,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 (c) | **Ruling ①: `gas_used` is provable** (Allan, 22:31). The interpreter counts its own steps and commits the count into the bound claim tuple; the backend's `T` is a ceiling and is never reported as gas. §1.1 `gas_limit` row, §3.3 comment and rationale updated; js.md §4.1 gas row + §4.3 outcome-document note; WORK-ORDER F-RT gains the step counter as runtime scope. |
 | 2026-12-13 (d) | **Rulings ⑤⑥: backend profile pinned at the boundary** (Allan, 23:09). Manifest `backend` gains `pcs` / `pcs_profile` / `hash_profile`, admissible values `ligerito` / `provable-120` / `sha384` only; new boundary reject `IO-B8` for any other profile or a profile that disagrees with the verifying key. The backend's `test` profile (8 queries per level ≈ 5 bits) and `conjectured-100` are unreachable. Hash profile = SHA-384 (ruling ⑥): SHA-256's ~2^85 quantum collision cost sits below the 120-bit bar the rest of the system is built to; measured +19.3% proof bytes, +3.7% prover peak, no time cost; one-time because the profile feeds `program_digest`/`vk_digest`. Open question 14 closed; 15 added — the module's *own* commitment hashes (§3.4) are still SHA-256 and are a separate wire decision. |
 | 2026-12-13 (e) | **Ruling: all commitments use SHA-384** (Allan, 23:42, "all use sha384"). `image_id`, artifact meta + `artifact_hash`, the claim tuple's `outbound_requests` digest, and all four §3.4 commitments move 32 → 48 bytes (96 hex); labels keep `v1`. Seed unchanged at 32 bytes (entropy, not a commitment). `crypto.sha256` unchanged (script-visible builtin, not a module commitment). `vectors/README.md` `expected_output_hash` follows. **Ruling: 64×64 multiply and divide become precompiles; the M extension is not planned.** §3.5 gains the gadget paragraph (per-use component vs M's per-cycle datapath on a zero-headroom circuit); open question 13 reframed around the blocking decode question — one new per-cycle bit is itself a 2× step; F-00's multiply-share report now sizes the gadget's value, not an M gate. |
+| 2026-12-13 (f) | **Ruling: we build our own precompiles, and only what the language needs** (Allan, 12-14 00:47). New **§3.6**: the menu (Tier 1 `mul64` + `divrem64`; Tier 2 `sha256_compress` / `sha256_extend`, `keccak_permute` on demand; Tier 3 asymmetric crypto / 256-bit arith deferred until a workload asks), four design rules (one `ecall`/selector invocation mechanism modelled on zkDTVM's; **no per-cycle widening** — the zero-headroom gate; one separately-accepted feature each with KATs; closed, image-pinned menu), and explicit exclusions (private-input `HINT_*`, debug, EVM helpers). Manifest gains `precompiles` next to `slots`. Open question 13 points at §3.6; the blocking decode question is unchanged. |
