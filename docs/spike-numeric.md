@@ -129,6 +129,8 @@ the two rounding-interval bounds computed **once per value** — two comparisons
 of a search. Or accept soft division in the hot path and measure it.
 
 ## 6. Not measured
+
+- **Annex A.3 printing** — attempted and failed; see §5. This is the gap that keeps F-00 open.
 - **Annex A.1 decimal-literal parsing** — out of scope by design; operands are fed as bit
   patterns.
 - **`%` (truncating remainder) as a float operation** — the case named in WORK-ORDER was
