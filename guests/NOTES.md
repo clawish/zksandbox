@@ -475,6 +475,44 @@ surface a narrow backend interface would have to sit on, plus three facts that c
 the receipt. Every claim here was read out of the source or measured, and the file/line
 references are to this pin.
 
+## 8.0 The plan this section is executing
+
+Three steps, in order. Each one is only worth doing if the previous one is settled, because
+the interface cannot be narrower than what the receipt actually needs and cannot be wider
+than what the backend actually binds.
+
+**Step 1 — Survey the API surface.** *What exists, and what does a proof actually bind?*
+Output: §8.1–8.6. **Done** (commit `19e86ab`). Findings that constrain the rest: a proof
+binds exactly `(vk digest, T, input, output, exit_code)`; `T` is a ceiling rather than a
+measurement; the guest cannot read a cycle counter; budget exhaustion yields no proof;
+`SdkParams::test_profile()` makes an unsound configuration one call away.
+
+**Step 2 — Map the receipt onto `PublicInstance`.** *For each receipt field
+`{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status,
+outbound_requests, host_float_impl?}`, where does its authority come from?* Each field gets
+exactly one of four verdicts:
+
+| Verdict | Meaning |
+|---|---|
+| **Bound** | inside the Fiat-Shamir statement of §8.2; the backend authenticates it directly |
+| **Guest-committed** | must be carried inside `output` by the interpreter guest; the backend binds it only because it binds `output` |
+| **Derived** | the verifier can recompute it from `vk` / `instance` without trusting the prover (e.g. a digest the verifier hashes itself) |
+| **Unprovable** | no place to put it; either drop it, or it becomes a claim about something other than this execution |
+
+Output: §9, one table plus the reasoning for every non-obvious row. The fields that land on
+**Unprovable** are the real output of this step — they are what forces a spec change.
+
+**Step 3 — Write the narrow backend interface.** *What is the minimum set of operations
+zksandbox depends on?* Three operations — keygen for a fixed image, prove given input,
+verify given receipt — with everything else explicitly out of scope. Must also: pin
+`pcs = Ligerito` / `pcs_profile = Provable120` / hash profile at the boundary and reject
+anything else (§8.5); state the no-private-input consequence for the receipt format; and
+state the runner/prover re-execution cost (§8.5) as a known property rather than hiding it.
+
+Output: §10, with a Rust trait sketch. **Open question to settle before writing it:** does
+this land as spec text under `spec/`, or as a crate in the fork? The first is cheaper and
+reversible; the second is what actually constrains the code.
+
 ## 8.1 The seam is `om-sdk`
 
 `crates/om-sdk/src/lib.rs` is 467 lines and already is the host-facing boundary: it wraps
