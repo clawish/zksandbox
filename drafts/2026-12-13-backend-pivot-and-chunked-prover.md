@@ -8,7 +8,7 @@
 
 ## 0. One-paragraph summary
 
-Phase-0 gates are effectively done: F-VS executed (Nebula, verified independently by Arche on a second machine — every load-bearing claim reproduced byte-exact or within machine noise) and F-00's measurement inputs exist. The evidence forces a backend pivot: **zkDTVM is demoted to execute/reference role; open-magnetar becomes the proving backend** for the stated constraint ("any ordinary computer can be a node"). This draft (a) records that decision and its seven receipt consequences, (b) proposes the WORK-ORDER amendments needed before Phase 1 continues, and (c) captures the v2 "chunked/recursive prover" direction that emerged from the 12-12 evening design discussion — correctly identified as proof-carrying-data / recursive composition, to be named and gated, not silently adopted.
+Phase-0 gates are effectively done: F-VS executed (Nebula, verified independently by Arche on a second machine — every load-bearing claim reproduced byte-exact or within machine noise) and F-00's measurement inputs exist. The evidence forces a backend pivot: **zkDTVM is demoted to execute/reference role; open-magnetar becomes the proving backend** for the stated constraint ("any ordinary computer can be a node"). This draft (a) records that decision and its seven receipt consequences, (b) proposes the WORK-ORDER amendments needed before Phase 1 continues, and (c) captures the v2 "chunked/recursive prover" direction that emerged from the 12-12 evening design discussion — correctly identified as proof-carrying-data / recursive composition, to be named and gated, not silently adopted. It also records (d) a terminology amendment: rename the product "guest" → **interpreter** (§7), added 12-13 after the host/guest teaching arc.
 
 ---
 
@@ -54,7 +54,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 
 | Receipt field | Binding path | Notes |
 |---|---|---|
-| `image_id` | `= vk.digest()` (proven directly) | one fixed interpreter guest; artifact arrives as input → **stable image_id across runs** |
+| `image_id` | `= vk.digest()` (proven directly) | one fixed interpreter; artifact arrives as input → **stable image_id across runs** |
 | `artifact_hash` | guest commits (artifact is inside `input`) | also recoverable from `input_hash` composition |
 | `input_hash` | guest commits / derived from bound `input` | |
 | `output_hash` | derived from bound `output` | public output MUST be exactly the canonical claim-tuple encoding — no extra bytes |
@@ -125,6 +125,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 4. **New F-05c (boundary wrapper)**: narrow interface over `om-sdk` — pins profile, maps `SdkError` → receipt statuses, exposes keygen/execute/prove/verify only. No pass-through of caller params.
 5. **Phase-0 closure note**: F-VS complete (evidence = NOTES.md §1–§8 + Arche's independent reproduction); F-00 closes with the ⑦ re-read; Phase 1 opens on Allan's GO.
 6. **F-06b** registered as v2 direction (§4), explicitly out of Phase 1 scope.
+7. **Terminology rename guest → interpreter per §7** — folds into the F-04/F-05/F-RT row rewrites above; no wire change.
 
 ---
 
@@ -139,6 +140,53 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 
 **Reviewer output expected:** a written response per question (agree / disagree + reason), a cycle-cost estimate for (4), and a list of any spec sections you believe the amendments above would contradict. No code changes from this review; spec edits wait for Allan's rulings.
 
+## 7. Terminology amendment: rename the product guest → **interpreter** (added 2026-12-13 09:45)
+
+**Origin.** Allan, 12-13 09:45, after the host/guest/vCPU teaching arc (12-13 morning, three rounds across two conversations) kept tripping on the same ambiguity: the module's guest is **one specific program forever**, so the generic zkVM word "guest" fails the standing scope rule (a name must bound its scope, 10-05). Ruling direction: give the product a specific name and keep the generic word out of product docs. Candidates weighed: **vinterpreter** (rejected — invented compound; the "v" needs a glossary to decode, recreating the confusion it is meant to kill) and **translator** (rejected — names the wrong component: the translator in our stack is the off-module toolchain, `compiler/crates`; the renamed program *executes*, it does not convert). Arche's recommendation, adopted as the working proposal: **interpreter** — plain, exact, needs no explanation.
+
+### 7.1 Decisions proposed
+
+1. **Product term: interpreter.** The fixed program the image carries that executes artifact bytes. "Guest" is retired as a product term in all spec and user-facing material.
+2. **"guest" survives in exactly two narrow roles:**
+   - a **glossary field-alias** (one line) so upstream zkVM literature stays readable — the interpreter plays the role other projects call "guest" (RISC Zero, SP1, zkDTVM, Magnetar all use host/guest in the field sense);
+   - the **generic term for backend-validation instruments** that are not interpreters: the F-VS micro-guest (`fvs.elf`, arithmetic), the difftest soundness probes, upstream workload ELFs. Generic word for generic instruments; specific word for the product.
+3. **Upstream-named material keeps upstream's terms** — e.g. `guests/NOTES.md` §1 rows "Host Rust / Guest Rust" describe zkDTVM's own toolchain naming. We rename our words, not other people's docs.
+4. **What does NOT change:** `host`, `backend`, VM/vCPU (all keep field meaning — the 12-13 teaching arc concluded these are correct as-is); the wire name `image_id` and the manifest tag `zksandbox/image/v1\0` (the image bundle concept is untouched — this is a pure terminology pass, **zero wire change**); receipt field names; dated draft documents (historical records are not retro-edited).
+
+### 7.2 Spec edit list (execute only after Allan confirms the term)
+
+**zksandbox.md** (20 occurrences):
+- §0 tagline "Proof backends … (first: zkDTVM)" unchanged; §1 "Owns" row: guest images → interpreter images.
+- §2: "before any guest code runs" → "before any interpreter code runs"; backends table row: "guest machines" → reworded around the interpreter image; "guest `image_id`" → "interpreter `image_id`"; `gas_limit` row "guest instructions" → "interpreter instructions".
+- §2 NEW glossary block (three sentences, from the 12-13 discussion):
+  > *interpreter — the fixed program carried by the image that executes artifact bytes; the module's proven core. (Field alias: guest.)*
+  > *host — the unproven program outside the boundary that loads the image, supplies inputs, fills hostcall slots, consumes receipts. Outside this spec entirely.*
+  > *backend — the swappable zkVM machinery (vCPU + prover + verifier) the interpreter runs on.*
+- §3 heading "Guest Images, Artifacts & Receipts" → "Interpreter Images, …"; §3.1 likewise; §3.3 `image_id` comment ("which guest bundle ran") and `gas_used` comment ("retired guest instructions"); §3.3 intro "reaches the guest"; §3.5 hostcall ABI prose ("A guest calls `__call`", pure/commit/declaration slot sentences, "value ever re-enters the guest", "floats are guest-side") and the VR-B6 wording ("guest-side floats").
+- §5.2 factory note "`image_id` pins the guest" → "pins the interpreter"; §6 open item 8 "first guest build" → "first interpreter build".
+- Changelog: add 2026-12-13 entry — terminology rename guest → interpreter + glossary block; rationale recorded (module's guest is a single fixed program; scope rule).
+
+**language/js.md** (11 occurrences; spec version bumps per its rule):
+- §1 target line "RV32IM guest via the AOT pipeline" → "RV32IM interpreter build via the AOT pipeline" (RV64-successor note likewise).
+- "in the guest" → "in the interpreter" (decimal-arithmetic cost note §… toFixed/toPrecision, UTF-8 boundary-reject note, outbound one-way note, JS-B17 row).
+- annex gas row "retired guest instructions" → "retired interpreter instructions"; open item 8 "guest manifest" → "interpreter manifest".
+
+**WORK-ORDER.md:**
+- F-RT row: "Guest runtime library" → "Interpreter runtime library" (it is a component OF the interpreter — definitely renamed).
+- F-05 row: "guest manifest" → "interpreter manifest"; path `guests/<image>/manifest.json` → `images/<image>/manifest.json` (see directory item); "CI-reproducible guest build" → "interpreter build".
+- Phase-2 heading "the guest and the module" → "the interpreter and the module"; acceptance lines `zksandbox guest info` → `zksandbox image info` (CLI subcommand rename, ×2).
+- F-VS row: "run in a zkDTVM guest" **stays** — the micro-program is a validation instrument, not the interpreter (role 2 above). `guests/NOTES.md` references update per the directory decision.
+
+**architecture.svg:** text "guest bundle · image_id" → "interpreter bundle · image_id".
+
+**Directory move — the one item needing Allan's explicit nod (it churns PR paths):** propose `guests/` → split: product images to `images/<image>/` (F-05 path), backend-validation instruments (`f-vs/`, `difftest/`) to `probes/`, `NOTES.md` → `probes/NOTES.md`. Rationale: today the directory is pure instruments, but F-05 is about to put the product interpreter image inside it — one directory holding the product and its test fixtures violates the same scope rule. Cheap now (git mv + ~8 path references, no downstream consumers yet); churn grows every week. Arche's lean: rename in the same amendment commit.
+
+### 7.3 Reviewer + sequencing
+
+- Reviewer: add to the §6 question set — (7) does the rename contradict any spec section or create ambiguity with `image_id`, the manifest tag, or `language/js.md` cross-references? Expected answer: none (pure terminology, no wire change), but verify §3.5's slot prose and the §5.2 factory section read correctly after the sweep.
+- Allan: confirm **interpreter** as the term + nod on the directory split.
+- Execution: single amendment commit riding the same pass as the §2–§5 amendments (zksandbox.md + language/js.md + WORK-ORDER.md + architecture.svg + optional git mv). No separate PR, no separate spec version beyond each file's own bump rule.
+
 ---
 
-*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence. Next: agent review → Allan rulings (§3) → amendment commit.*
+*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 from the 12-13 terminology ruling. Next: agent review (§6 questions + §7.3 item 7) → Allan rulings (§3 + §7 term/dir) → amendment commit.*
