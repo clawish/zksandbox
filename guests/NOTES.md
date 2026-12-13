@@ -499,8 +499,18 @@ exactly one of four verdicts:
 | **Derived** | the verifier can recompute it from `vk` / `instance` without trusting the prover (e.g. a digest the verifier hashes itself) |
 | **Unprovable** | no place to put it; either drop it, or it becomes a claim about something other than this execution |
 
-Output: §9, one table plus the reasoning for every non-obvious row. The fields that land on
-**Unprovable** are the real output of this step — they are what forces a spec change.
+**Where this step actually landed.** Not §9 — the receipt mapping was drafted in
+`drafts/2026-12-13-backend-pivot-and-chunked-prover.md` §2 (Arche, 12-13) before this plan
+reached it, and the reviewer response in
+`drafts/2026-12-13-agent-review-of-backend-pivot.md` §1–§2, §6 checks it against the source
+readings above and corrects four rows: `vk` is missing from the verification material
+(2,818 B, not a digest); `image_id` must not be `vk.digest()`, which binds neither language
+profile nor limits nor tables; `output_hash` is read *out of* the bound claim tuple, not
+derived from it; and the artifact ceiling is set by `I`, which sits inside
+`program_digest`, so pointer+hash buys receipt size and nothing else. The **Unprovable**
+column came back with one member — `gas_used` — plus the discovery that backend-level limit
+statuses cannot appear in a verified receipt at all, since `Trap::MaxCyclesExceeded` yields
+no proof. §9 was reassigned to the residency measurements those rulings needed.
 
 **Step 3 — Write the narrow backend interface.** *What is the minimum set of operations
 zksandbox depends on?* Three operations — keygen for a fixed image, prove given input,
@@ -665,3 +675,190 @@ machines, that is a real cost to account for, not something the current API avoi
 is being claimed, but proving and verifying always go through the `T` form, and the SDK says
 so: "No semantics are forked: proving and verifying always go through the `T` form, exactly
 as in Python."
+
+---
+
+# 9. Prover residency: the measured per-cycle constant
+
+Measured 2026-12-13 on `nebularen/open-magnetar` @ `harden` (`febfc0e` + `ed123f2`). Nothing
+in the prover, verifier or circuit was modified; every number comes from the tree's own
+instrumentation (`OM_TRACE=1`, `cpu_circuit.stats()`) or from bisecting an existing CLI
+threshold. Reproduction in §9.6.
+
+This section exists because the residency question in
+`drafts/2026-12-13-backend-pivot-and-chunked-prover.md` §8 could not be answered from the
+§6 scaling table: that table gives peak RSS at four trace lengths, which fixes the constant
+but not its composition. The composition is what decides whether the constant is reducible,
+and it is not — not by the amount the draft assumed.
+
+## 9.1 Circuit shape: zero padding, therefore zero headroom
+
+`reference/openmagnetar/cpu_circuit.py::stats()` with default `Params`
+(`ram_log_words = 16`, `log_cycles = 2`, i.e. 4 cycles per SIMD instance):
+
+```
+NW = 8192   cycles_per_instance = 4   used_bits = 8192
+direct_bits_per_cycle = 1108   virtual_bits_per_cycle = 812
+direct_bits_per_instance_state = 512
+s1_rows = 862 (215/cycle)   s2_rows = 123 (30/cycle)
+s1_nnz = 5750               s2_nnz = 16089
+```
+
+`used_bits` = `(1108 + 812) × 4 + 512` = **8192 exactly**, and
+`num_w_cols = used_bits.next_power_of_two()` (`om-circuit/src/circuit.rs:329`), so
+`NW = 8192` with **0% padding**. The columns, from `FIELDS`:
+
+| group | bits/cycle | largest members |
+|---|---|---|
+| direct | 1108 | `stc` 128 (router-store sources), then nine 64-bit ALU / shift / load-barrel segments |
+| virtual | 812 | six 64-bit values (`v1 v2 rdv rw ridx Y`), then the ShoutBytecode decode fields (`imm kc rpc rf Q_lo` 64 each, `upc seq tgt` 32 each) |
+| per-instance state | 512 total | `S_in` 256 + `S_out` 256 |
+
+`G` — the packed hypercube the PCS opens — is also exactly tight. At `T = 2^19`,
+`G = 2^30` bits = `NW × T / 8` = 2048 bits/cycle, i.e. `ell = 30` with 0% padding.
+`Layout.ell = max(ceil_log2(Σ 2^log_size), max log_size, ell_min)`
+(`om-mosaic/src/mosaic.rs:119`).
+
+So both roundings are saturated. That is the single fact §9.3 turns on.
+
+## 9.2 Per-phase memory decomposition
+
+`om-prover` ships an opt-in phase tracer: `OM_TRACE=1` makes `memtrace::mark()` print peak
+RSS after each phase, and the `om` CLI installs `CountingAlloc` as its global allocator
+(`crates/om/src/main.rs:385`) so each line also reports peak heap *within* that phase. No
+instrumentation was added. `probe.elf`, mode 0, at three trace lengths:
+
+| phase | T=2^14 | T=2^19 | T=2^22 | B/cycle |
+|---|---|---|---|---|
+| execute | 7.4 | 193.4 | 1537.4 | 384 |
+| witness | 11.4 | 325.2 | 2593.2 | 648 |
+| component witnesses | 13.0 | 359.7 | 2865.7 | 716 |
+| build G | 11.2 | 303.7 | 2417.7 | 604 |
+| commit | 21.0 | 583.8 | 4657.8 | 1164 |
+| spartan | 21.1 | 404.7 | 3218.7 | 804 |
+| register twist | 14.4 | 336.6 | 2691.2 | 673 |
+| ram twist | 18.3 | 305.0 | 2404.6 | 600 |
+| routers | 12.9 | 216.5 | 1702.3 | 425 |
+| shout | 10.4 | 215.7 | 1714.0 | 428 |
+| mosaic batch | 13.1 | 226.8 | 1801.8 | 450 |
+| **pcs open** | 28.8 | 753.8 | **5985.8** | **1495** |
+| *RSS peak, whole process* | *47.3* | *858.4* | *6554.0* | ***1627*** |
+
+Phase columns are peak heap within the phase (MiB); the B/cycle column is computed from the
+2^19 → 2^22 delta (ΔT = 3,670,016). The 2^14 → 2^19 delta reproduces the same constants to
+within 0.1%, so the scaling is linear across eight doublings. Phases overlap — they are
+peaks, not a partition.
+
+**The Ligerito opening dominates, and it is not close.** `pcs open` peaks at 1495 B/cycle,
+**92% of the 1627 B/cycle marginal RSS**. The data it opens is 256 B/cycle (both `w` and `G`,
+§9.1), so **the opening costs ~5.8× the size of the data it opens** — the NTT/sumcheck
+working set over GF(2^128) at 16 B per field element. Fixed overhead is ~21 MiB, so
+essentially the whole figure is marginal.
+
+The host-side `TraceRecord` vector (384 B/cycle) is freed before `G` is built — `prove.rs`
+drops it explicitly, with the comment "the trace (hundreds of bytes per cycle) is freed
+before G is built" — so it overlaps the later phases rather than adding to them.
+
+This inverts the attribution in the draft's §8.1, which credits "trace columns + commitment
+trees". The trace columns are 16% of the constant.
+
+## 9.3 Two consequences that follow by arithmetic, not estimation
+
+**(a) Column reduction pays nothing below a 50% cut.** Both `NW` and `ell` round up to a
+power of two, and both sit exactly on a boundary today. A 20% column cut moves `used_bits`
+to ~6554, which still rounds to 8192, and moves `G`'s content to ~0.8 × 2^30, which is still
+above 2^29 — so `ell` stays 30. **Zero bytes saved.** The first quantum of payoff requires
+cutting the total column count by more than half: at c=2, from 1920 bits/cycle to ≤1024.
+That is a different circuit, not a tuning pass.
+
+**(b) Adding columns is a 2× step, and one bit is enough to trigger it.**
+
+```
+today:  per-cycle 1108 + 812 = 1920 bits
+        used_bits = 1920 × 4 + 512 = 8192   →  NW = 8192
+
++1 bit/cycle:  8196  →  NW = 16384        (2×)
++M's ~128:     8704  →  NW = 16384        (2×)
+```
+
+`G` doubles, `pcs open` doubles, peak RSS and prove time roughly double. Raising `c` does
+not help: bits/cycle stays at 2048 only while `cols ≤ 2048 − 512/2^c`, and 2048 leaves
+nothing for the instance state at any `c`. Headroom without additions is
+`128 − 512/2^c` bits/cycle — 0 at c=2, 64 at c=3, 96 at c=4, 120 at c=6, 126 at c=8 — and
+never reaches 128.
+
+Avoiding the step means freeing ≥128 bits/cycle elsewhere. The obvious candidate is `ridx`
+64 → 16 (a RAM index for `A=16` needs 16 bits), but its width is deliberate: the `FIELDS`
+comment says it is 64 wide "so its Spartan claim shares the point of `rw`". `Q_lo` (64) and
+`stc` (128) are the other candidates, each with a stated reason for its current width.
+
+**Field size is the one lever that is not quantised.** `params.py` pins `FIELD_BITS = 128`
+and `TARGET = 120`; 16 B per element is most of the 1495 B/cycle. Halving the field roughly
+halves the constant and roughly halves the security margin (GF(2^64) ≈ 60-bit security). It
+is closed as a v1 *decision*, but it is a trade, not a wall — worth recording as such,
+because every other lever is quantised.
+
+## 9.4 Cycle model
+
+`--max-cycles` is a trap threshold, not a padding budget (`run_padded` pads to the smallest
+power of two exceeding the real cycle count — see §8.4(a)), so bisecting on it with
+`om run` yields exact cycle counts, which `om run` does not print:
+
+| probe mode | n=1000 | n=20000 | marginal | fixed |
+|---|---|---|---|---|
+| 0 — spin (load/add/shift/store) | 15,123 | 300,123 | **15.0 cycles/iteration** | 123 |
+| 1 — software 64×64 multiply | 522,127 | 10,440,127 | **522.0 cycles/multiply** | 127 |
+
+The 522 figure in §7.6 is confirmed exactly. `522 / 64 = 8.16` cycles per inner iteration of
+a shift-and-add loop whose body is ~8 instructions; the mode-0 body is ~14 instructions for
+15 cycles. Both give **≈1.0–1.1 cycles per RV64I instruction**.
+
+A register-resident step counter with a budget check is `addi` + `bgeu` = 2 instructions
+≈ **2 cycles per interpreter step**, i.e. 5–10% against a 15–40 cycle bytecode dispatch.
+The counter is paid per interpreter step, which is exactly the quantity `gas_used` reports,
+so it is gas accounting rather than overhead on top of it.
+
+## 9.5 Hash profile cost
+
+Same input and vk shape (`A=16, I=14, O=14`, `provable-120`, `ligerito`), T=2^19:
+
+| | sha256 | sha384 | Δ |
+|---|---|---|---|
+| vk | 2,818 B | 2,818 B | — |
+| proof | 429,990 B | 512,854 B | +19.3% |
+| prove wall | 10.67 s | 10.47 s | none (noise) |
+| prove peak RSS | 879,024 kB | 911,260 kB | +3.7% |
+| verify wall | 0.19 s | 0.15 s | none |
+| verify peak RSS | 24,656 kB | 24,692 kB | none |
+
+Verifier time is unchanged, which is the property the design rests on. Note that the hash
+profile selects the digest function — `program_digest` is
+`p.hash_profile.digest(&preimage)` (`om-elf/src/abi.rs:346`), with the profile absent from
+the preimage but choosing the hash — so re-pinning the profile later changes every
+`program_digest` and `vk_digest`.
+
+## 9.6 Reproduction
+
+All of it runs against the `harden` pin with no source changes.
+
+```bash
+# §9.1 — circuit statistics (Python reference the Rust mirrors)
+cd reference && python3 -c "
+from openmagnetar import cpu_circuit as cc
+for k, v in sorted(cc.stats(cc.Params()).items()): print('%-34s %s' % (k, v))"
+
+# §9.2 — per-phase memory; probe.elf input is 16 bytes LE (mode, n)
+python3 -c "import struct; open('/tmp/probe_in.bin','wb').write(struct.pack('<QQ', 0, 20000))"
+OM_TRACE=1 ./target/release/om prove --vk /tmp/probe.vk --elf guest/examples/probe.elf \
+  --input /tmp/probe_in.bin --out /tmp/p.pf --instance /tmp/p.inst --max-cycles 4194304
+
+# §9.4 — exact cycle count: bisect the trap threshold
+#   smallest --max-cycles for which `om run` does not print "max_cycles exceeded"
+
+# §9.5 — same input, --hash sha256 vs --hash sha384
+```
+
+`probe.vk` is `om keygen --elf guest/examples/probe.elf --profile provable-120
+--ram-log-words 16 --input-log-words 14 --output-log-words 14`. The guest sources are
+`guest/examples/probe.c` and `guest/examples/difftest.S`, added on `harden` in `ed123f2`
+precisely so these numbers stay reproducible.
