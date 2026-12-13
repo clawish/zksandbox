@@ -104,7 +104,7 @@ definition (per `spec/language/`). The bundle is built once, pinned by hash
 (`image_id`), and never mutated — a change is a new image.
 
 **Manifest.** The bundle's manifest is canonical JSON; `image_id =
-SHA-256("zksandbox/image/v1\0" || manifest_bytes)`.
+SHA-384("zksandbox/image/v1\0" || manifest_bytes)`.
 
 > **`image_id` is the manifest hash, never the backend's `vk.digest()`** (review ruling
 > 2026-12-13). The verifying key's digest binds the machine, the code and the proof-system
@@ -162,10 +162,10 @@ artifact := magic(8) || u16be(format_version = 1) || u16be(meta_len) || meta(met
 magic    = "ZKSBART\x01"
 meta     = canonical JSON:
            { "backend": "<backend id>", "language": "js",
-             "compiler_image": "<64 hex>", "image_id": "<64 hex>",
-             "payload_len": n, "payload_sha256": "<64 hex>" }
+             "compiler_image": "<96 hex>", "image_id": "<96 hex>",
+             "payload_len": n, "payload_sha384": "<96 hex>" }
 payload  = the RV64I ELF produced by stage 4
-artifact_hash = SHA-256( "zksandbox/artifact/v1\0" || artifact_bytes )
+artifact_hash = SHA-384( "zksandbox/artifact/v1\0" || artifact_bytes )
 ```
 
 The payload MUST be deterministic: no timestamps, no build IDs, no absolute or
@@ -206,7 +206,7 @@ is created first, not by special rule. The receipt contains no integer-like keys
 
 ```
 ( image_id, artifact_hash, input_hash, output_hash, status, gas_used,
-  SHA-256(canonical_json(outbound_requests)) )
+  SHA-384(canonical_json(outbound_requests)) )
 ```
 
 `v` is a format discriminator and is **not** part of the claim. A backend whose seal
@@ -216,7 +216,7 @@ in this layout.)
 
 **Why `artifact_hash` is in the receipt.** Without it, a receipt proves only that *some*
 program in image X produced output Z for input Y — a verifier cannot check *which*
-program. It costs 32 bytes. Note (ruling 2026-12-13): the backend's statement binds the
+program. It costs 48 bytes. Note (ruling 2026-12-13): the backend's statement binds the
 artifact bytes as part of the run input, so a verifier needs the artifact bytes anyway to
 re-check the proof; `artifact_hash` is therefore a **redundancy check and a stable program
 identifier**, not an enabler of artifact-free verification. The receipt is verified as
@@ -260,14 +260,19 @@ bytes — nothing the host supplied.
   (`language/js.md` §2.1, §2.8).
 - **UTF-8** — well-formed. The language cannot construct a lone surrogate
   (`language/js.md` §2.1), so UTF-8 output is well-formed by construction.
-- **Hashes are SHA-256 over the canonical serialization**, each prefixed with a distinct
-  ASCII label and `0x00` so no two commitment types can collide:
+- **Hashes are SHA-384 over the canonical serialization** (ruling 2026-12-13 23:42: *all*
+  commitments use SHA-384), each prefixed with a distinct ASCII label and `0x00` so no two
+  commitment types can collide. Every digest below is **48 bytes / 96 lowercase hex**. The
+  labels keep their `v1` — they name the commitment scheme, not the hash function, and no
+  artifact or receipt has ever been produced under these labels (the pipeline is unbuilt), so
+  there is no earlier `v1` to be incompatible with. The **seed is not a commitment**: it stays
+  32 bytes of entropy.
 
 ```
-input_hash    = SHA-256( "zksandbox/input/v1\0"    || u64be(len(input_bytes)) || input_bytes || seed )
-output_hash   = SHA-256( "zksandbox/output/v1\0"   || u64be(len(output_bytes)) || output_bytes )
-artifact_hash = SHA-256( "zksandbox/artifact/v1\0" || artifact_bytes )
-image_id      = SHA-256( "zksandbox/image/v1\0"    || manifest_bytes )
+input_hash    = SHA-384( "zksandbox/input/v1\0"    || u64be(len(input_bytes)) || input_bytes || seed )
+output_hash   = SHA-384( "zksandbox/output/v1\0"   || u64be(len(output_bytes)) || output_bytes )
+artifact_hash = SHA-384( "zksandbox/artifact/v1\0" || artifact_bytes )
+image_id      = SHA-384( "zksandbox/image/v1\0"    || manifest_bytes )
 ```
 
 `input_hash` commits to **both** `input_bytes` and `seed`, because both are inputs to
@@ -328,6 +333,15 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   (e.g. an Ed25519 verify ≈ 10M cycles under soft-multiply) is beyond the monolithic
   cycle ceiling; a script that needs it depends on a backend precompile. This is recorded
   as an open design item, not a host call.
+- **64×64 multiply and divide are precompiles, not an ISA extension** (ruling 2026-12-13 23:42).
+  The interpreter target stays **RV64I strict (no M)**: the multiplication check
+  (`a × b = lo:hi`) is a per-use component in the committed table, so a multiply-light
+  script pays nothing and a multiply-heavy one pays per multiply instead of ≈522 cycles
+  each. The M extension was the alternative and is **not planned** — it adds a per-cycle
+  datapath (+128 bits/cycle) on a circuit with zero column headroom, a guaranteed 2×
+  memory step for every run. **Open:** whether a custom opcode can be decoded with no new
+  per-cycle column at all (zero headroom cuts both ways); until that is answered the gadget
+  design is not yet real. Division is the multiply check plus a range check on the remainder.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ---
@@ -549,9 +563,9 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). The seal lives in the evidence store; the chain-level commitment is 32 B. Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative decided with Allan before starting (§5) |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
-| 13 | Backend precompiles for expensive primitives | open — asymmetric crypto in the interpreter is beyond the cycle ceiling under soft-multiply (§3.5). The module's backend fork has no precompile surface yet; a precompile is in-circuit (proven), unlike the retired host calls |
+| 13 | Backend precompiles — **first targets: 64×64 multiply and divide** (ruling 2026-12-13 23:42; the M extension is not planned) | open — the fork has no precompile surface today (`ECALL` with `a7 ≠ 0` is unprovable). **Blocking question:** can a custom multiply/divide opcode be decoded in an undecodable slot with **no** new per-cycle column? The circuit sits at exactly NW = 8192 (0% padding), so one added bit per cycle is itself a 2× step. If yes, the multiply check is a per-use component and cost tracks actual use; if no, the 2× step is unavoidable and the M-extension arithmetic applies to the gadget too. Division = multiply check + remainder range check. Later targets: asymmetric crypto |
 | 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13 23:09). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
-| 15 | Module-level commitment hashes (`input_hash`, `output_hash`, `artifact_hash`, `image_id`, the `outbound_requests` digest): SHA-256 → SHA-384 for the same post-quantum margin? | open — the backend profile (item 14) does not cover these; they are the module's own commitments (§3.4). SHA-384 would widen four receipt fields 32 → 48 bytes (+64 B per receipt, negligible against a ~600 KB seal) and is a wire change — free pre-mainnet. Arche's lean: yes, for one uniform PQ margin; but it is a separate ruling from ⑥ |
+| 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13 23:42, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
 ---
 
@@ -566,3 +580,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 (b) | **Terminology: guest → interpreter** (ruling 09:45 + 20:18). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: §3 "Interpreter Images", §3.1 "Interpreter images", `image_id` comments, §3.5 heading, §5.2, §6 item 6, §7 slot class, §8 all reworded. Added the §2 **glossary** (interpreter / host / backend / probe) — *interpreter* is the module's word; *guest ABI* / *guest ELF* / *guest build* stay only where they quote or describe the backend's own documentation. **Directory split:** `guests/` → `probes/` (F-VS, difftest, NOTES.md — all non-product instruments); product interpreter images land in `images/<image>/` (F-05). No wire change: `image_id`, the manifest tag `zksandbox/image/v1\0`, and every receipt field keep their names. |
 | 2026-12-13 (c) | **Ruling ①: `gas_used` is provable** (Allan, 22:31). The interpreter counts its own steps and commits the count into the bound claim tuple; the backend's `T` is a ceiling and is never reported as gas. §1.1 `gas_limit` row, §3.3 comment and rationale updated; js.md §4.1 gas row + §4.3 outcome-document note; WORK-ORDER F-RT gains the step counter as runtime scope. |
 | 2026-12-13 (d) | **Rulings ⑤⑥: backend profile pinned at the boundary** (Allan, 23:09). Manifest `backend` gains `pcs` / `pcs_profile` / `hash_profile`, admissible values `ligerito` / `provable-120` / `sha384` only; new boundary reject `IO-B8` for any other profile or a profile that disagrees with the verifying key. The backend's `test` profile (8 queries per level ≈ 5 bits) and `conjectured-100` are unreachable. Hash profile = SHA-384 (ruling ⑥): SHA-256's ~2^85 quantum collision cost sits below the 120-bit bar the rest of the system is built to; measured +19.3% proof bytes, +3.7% prover peak, no time cost; one-time because the profile feeds `program_digest`/`vk_digest`. Open question 14 closed; 15 added — the module's *own* commitment hashes (§3.4) are still SHA-256 and are a separate wire decision. |
+| 2026-12-13 (e) | **Ruling: all commitments use SHA-384** (Allan, 23:42, "all use sha384"). `image_id`, artifact meta + `artifact_hash`, the claim tuple's `outbound_requests` digest, and all four §3.4 commitments move 32 → 48 bytes (96 hex); labels keep `v1`. Seed unchanged at 32 bytes (entropy, not a commitment). `crypto.sha256` unchanged (script-visible builtin, not a module commitment). `vectors/README.md` `expected_output_hash` follows. **Ruling: 64×64 multiply and divide become precompiles; the M extension is not planned.** §3.5 gains the gadget paragraph (per-use component vs M's per-cycle datapath on a zero-headroom circuit); open question 13 reframed around the blocking decode question — one new per-cycle bit is itself a 2× step; F-00's multiply-share report now sizes the gadget's value, not an M gate. |

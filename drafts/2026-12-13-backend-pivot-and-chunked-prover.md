@@ -231,6 +231,15 @@ Non-lever recorded for completeness: the `test` profile has lower query budget (
 
 Allan asked 11:20: "we need modify circuit anyway to be rv64im?" — initial answer was no (circuit stays untouched in Phase 1). **Allan pushed back 11:45: the M trade is real** — M buys ~500× cycle reduction per multiply (soft-mul ≈ 522 cycles 64×64, table-driven ≈ 260, vs 1–2 cycles native), and the circuit cost is mostly one-time. The subsequent arithmetic: the trade is **conditional** — f64-heavy `floats: true` workloads are an estimated 30–60% multiply cycles (f64 op ≈ 1.5–3k cycles, mostly soft-mul), where M cuts total T ≈ 10× → prover memory ≈ 10× (linear in T), annihilating the +15%/cycle constant that M's wider datapath adds (product bits + quotient/remainder ≈ +128 columns; at 0% padding today this likely bumps instance width); typical string/JSON/control-flow scripts multiply rarely, where M saves nothing and costs the constant + fork risk on an unaudited backend.
 
+> **SUPERSEDED 2026-12-13 23:42.** Allan ruled: 64×64 multiply and divide become **backend
+> precompiles** (per-use components in the committed table), and the **M extension is not
+> planned**. One image, cost proportional to actual multiply use — so the dual-image
+> A/B dispatch below is unnecessary (no precheck, no second image, no deployment skew).
+> The blocking question moved to the gadget: can a custom opcode be decoded with **no** new
+> per-cycle column? Zero headroom cuts both ways — one added bit is itself a 2× step.
+> Recorded in zksandbox.md §3.5 and open question 13. The section below is kept as the
+> decision record of the path not taken.
+
 **F-04m proposal (dual-image dynamic dispatch) — Allan 12:08–12:27, refined by Arche:**
 
 | | Image A (RV64I build) | Image B (RV64IM build) |
@@ -268,4 +277,4 @@ This question is **the gate** for whether §4 (chunked proving) is needed at all
 
 ---
 
-*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling — **applied 20:18**), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design), §8.6 Q10 added 20:18 (out-of-core proving, Allan's GO). Q8/Q9 answered by the 12-13 review. Open for the next agent pass: **Q10 only** (plus §3 rulings, which remain Allan's).*
+*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling — **applied 20:18**), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design), §8.6 Q10 added 20:18 (out-of-core proving, Allan's GO). Q8/Q9 answered by the 12-13 review. **23:42: F-04m superseded** — multiply/divide become precompiles, M not planned (zksandbox.md §3.5, OQ 13). Open for the next agent pass: **Q10** (out-of-core), the **gadget decode question** (OQ 13), and F-00 (ruling ⑦, not yet run).*

@@ -22,7 +22,7 @@ structure + the harness contract below.
 
 - Each vector directory holds `case.json` + `script.js` (+ `input.bin` when the case
   has non-empty input).
-- `expected_output_hash` = SHA-256 of `output_bytes` under the domain separation in
+- `expected_output_hash` = SHA-384 of `output_bytes` under the domain separation in
   zksandbox.md §3.4 — **the only field CI asserts about output**.
 - `expected_status` is asserted alongside the hash.
 - The oracle field (`oracle_output`) is documentation; the hash is the truth.
@@ -50,7 +50,7 @@ it and do not restate it.
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
                                     // | UNCAUGHT | GAS_LIMIT | MEMORY_LIMIT
                                     // | FRAME_LIMIT | OUTPUT_LIMIT | reject
-  "expected_output_hash": "9f86…",  // 64 lowercase hex; omitted for reject cases
+  "expected_output_hash": "9f86…",  // 96 lowercase hex; omitted for reject cases
   "oracle": true,                   // is this vector inside the oracle's scope? (§3)
   "oracle_output": "0.30000000000000004"  // documentation only, never asserted
 }
