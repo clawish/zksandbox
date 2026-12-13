@@ -231,6 +231,7 @@ int main(void) {
     }
     om_write_u64(r);
 #ifdef HAVE_FMT
+    extern int fmt_f64(u64 b, char *buf);
     if (want_print) {
         char buf[64];
         int n = fmt_f64(r, buf);          /* part 2 — the annex A.3 printer */

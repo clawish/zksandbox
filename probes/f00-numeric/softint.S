@@ -138,3 +138,23 @@ div128:
     mv    a0, t0
     ret
     .size div128, .-div128
+
+/* void *memcpy(void *dst, const void *src, unsigned long n)
+ * clang emits a call to this for struct assignment (bi_mul's `*r = t`) even under
+ * -fno-builtin, and -nostdlib provides nothing. */
+    .globl memcpy
+    .type memcpy, @function
+memcpy:
+    mv    t0, a0
+1:
+    beqz  a2, 2f
+    lbu   t1, 0(a1)
+    sb    t1, 0(a0)
+    addi  a0, a0, 1
+    addi  a1, a1, 1
+    addi  a2, a2, -1
+    j     1b
+2:
+    mv    a0, t0
+    ret
+    .size memcpy, .-memcpy

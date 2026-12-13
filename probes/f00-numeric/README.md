@@ -56,6 +56,34 @@ bits LE. Ops: 1 add · 2 sub · 3 mul · 4 div · 5 sqrt · 6 pass-through · 8 
 | `oracle.py` | oracle + driver + the 30 named cases and the 64-pattern sweep |
 | `build.sh` | reproducible build with the memory-map derivation |
 
+## Status of the printing half
+
+**`fmt.c` is a failed attempt and is marked as such in its own header.** It tried to keep
+the shortest-digits search division-free; it cannot work, and the reason is a real
+constraint rather than a bug to fix:
+
+> For a fixed `(n, k)`, "does `s · 10^(n−k)` round to x" is true for `s` in a contiguous
+> range and false on **both** sides — an interval indicator, not a monotone predicate.
+> A binary search needs monotonicity to decide a direction, so one probe cannot tell you
+> which way to move.
+
+`oracle_a3.py` does not hit this because it computes the interval bounds directly, which
+requires **dividing by a power of ten** — exactly what the division-free attempt was
+avoiding. So a correct printer pays for soft division (~726 cycles each) or soft
+multiplication on a path that cannot be made cheap by cleverness. That is a measured
+constraint on the printing law, and it is the most useful thing this attempt produced.
+
+The k=1 cases (`1`, `0.1`, `1e+21`, `1e-6`, `1e+23`, `0.000001`) do come out correct;
+anything needing k≥2 digits returns `?` or exhausts the cycle budget.
+
+**What a working version needs** (unverified): scale x's mantissa by 10^k once per k with
+big-integer multiplication, then compare against the two rounding-interval bounds computed
+**once per value** — two comparisons per k instead of a search. Or accept soft division in
+the hot path and measure it; printing already runs to hundreds of thousands of cycles, so
+the divide may be affordable.
+
+`check_print.py` is the driver that compares the guest's string to `oracle_a3.py`.
+
 ## Notes for whoever picks this up
 
 - `mul128` must shift the **whole** accumulator each iteration; shifting only the high half

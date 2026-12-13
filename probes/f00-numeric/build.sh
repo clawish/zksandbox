@@ -16,8 +16,12 @@ IN_BASE_WORD=$(( (1 << A) - (1 << (M + 1)) ))
 OUT_BASE_WORD=$(( IN_BASE_WORD + (1 << M) ))
 RAM_BASE=2147483648
 
+# FMT_SRC=fmt.c links the annex-A.3 printer and enables the harness's print path.
+CFLAGS_EXTRA=()
+if [ -n "${FMT_SRC:-}" ]; then CFLAGS_EXTRA+=(-DHAVE_FMT); fi
+
 export PATH="/usr/lib/llvm-14/bin:$PATH"
-clang-14 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+clang-14 "${CFLAGS_EXTRA[@]}" --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin \
   -I"$GUEST" -I"$GUEST/rt" -I"$HERE" \
   -fuse-ld=lld -nostdlib -static \

@@ -92,10 +92,43 @@ where the cost is expected to concentrate. The two outcome columns the F-00 row 
 (b1) f64 storage with integer-only values, (b2) a genuine integer type — both turn on what
 printing costs. That number does not exist yet.
 
-## 5. Not measured
+## 5. The printing half — attempted, and it does not work
 
-- **Annex A.3 printing (`fmt_f64`)** — not implemented. The harness has a `#ifdef HAVE_FMT`
-  hook for it. This is the gap that keeps F-00 open.
+`fmt.c` implements an annex-A.3 printer that keeps the hot path **division-free**: it
+searches digit counts k = 1..17 and tests candidate significands with an exact
+rounding-interval comparison (multiplies, shifts, compares only). **It is wrong, and the
+reason is a constraint rather than a bug:**
+
+> For a fixed `(n, k)`, "does `s · 10^(n−k)` round to x" is true for `s` in a contiguous
+> range and false on **both** sides — an interval indicator, not a monotone predicate.
+> A binary search needs monotonicity to decide a direction, so a single probe can only
+> say "not here", never "go up" or "go down".
+
+The independent oracle (`oracle_a3.py`, 12/12 on its own self-checks) does not have this
+problem because it derives the candidate interval directly — which requires **dividing by
+a power of ten**. That is precisely what the division-free attempt was avoiding.
+
+**So the measurement that matters: a correct printer cannot avoid soft division (≈726
+cycles each) or soft multiplication on its search path.** Printing already runs to
+hundreds of thousands of cycles, so this may be affordable — but it is not free, and no
+amount of cleverness in the search removes it.
+
+Observed behaviour: k=1 cases (`1`, `0.1`, `1e+21`, `1e-6`, `1e+23`, `0.000001`) are
+correct; anything needing k≥2 digits returns `?` or exhausts the 20M-cycle budget.
+
+**Two bugs found on the way that a working version must not repeat:**
+- The overflow boundary is **exclusive** for the largest finite double: a value at or above
+  `x + ulp/2` overflows to infinity, it does not round to `MAX`.
+- The half-ulp rule (the predecessor is only half an ulp below) applies **only** to powers
+  of two strictly inside the normal range — not to subnormals, and not to the smallest
+  normal, whose predecessor is a subnormal a full ulp below.
+
+**What a working implementation would need** (unverified, left for whoever picks this up):
+scale x's mantissa by 10^k once per k with big-integer multiplication, then compare against
+the two rounding-interval bounds computed **once per value** — two comparisons per k instead
+of a search. Or accept soft division in the hot path and measure it.
+
+## 6. Not measured
 - **Annex A.1 decimal-literal parsing** — out of scope by design; operands are fed as bit
   patterns.
 - **`%` (truncating remainder) as a float operation** — the case named in WORK-ORDER was
