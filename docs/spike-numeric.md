@@ -1,0 +1,106 @@
+# F-00 — numeric-law spike: measured report
+
+**Status: PARTIAL.** The arithmetic half is implemented, oracle-verified and measured. The
+printing half (annex A.3) is **not implemented**, so the go/no-go question F-00 exists to
+answer is only half-answered. See "Not measured" below.
+
+Built and measured 2026-12-14 on this machine. Source: `probes/f00-numeric/`.
+
+---
+
+## 1. What was built
+
+| File | What |
+|---|---|
+| `softint.S` | 64×64→128 multiply (`__muldi3`, `mul128`) and 64-bit divide (`__udivdi3`, `__umoddi3`, `div128`) in shift-and-add / shift-and-subtract assembly. RV64I has no M, so nothing provides these under `-nostdlib` |
+| `sf.c` | Correctly-rounded binary64 `add` / `sub` / `mul` / `div` / `sqrt` in integer arithmetic — round-to-nearest-ties-to-even, NaN canonicalised to `0x7FF8000000000000`, ±0 preserved, subnormals handled (annex A.2) |
+| `oracle.py` | Independent from-spec oracle + driver. Python floats supply the *operation* result only; nothing about formatting is delegated |
+| `build.sh` | Reproducible build; derives the memory map exactly as `guest/Makefile` does |
+
+Target: RV64I strict, no M, `-O2 -nostdlib -ffreestanding -fno-builtin`, clang-14 + ld.lld-14.
+Executed with `om run` (no proving) on open-magnetar's fork; cycle counts by bisecting
+`--max-cycles`, the method validated earlier against upstream `fib`.
+
+## 2. Correctness — the oracle agreement
+
+| Suite | Result |
+|---|---|
+| Named float-edge cases (the 20 from WORK-ORDER §4, plus 10 multiply/sqrt cases added because the original list exercised no `mul`) | **30 / 30 bit-for-bit** |
+| Property sweep — 64 pinned bit patterns × 5 operations | **315 / 315 bit-for-bit** |
+
+The sweep's patterns include ±0, the smallest and largest subnormals, `MAX_VALUE`,
+`MIN_VALUE`, ±Infinity, NaN, powers of two, and random words from a fixed seed.
+
+Four bugs were found and fixed by this cross-check, not by inspection: the accumulator in
+the multiply never shifted its low half (high bits lost), the multiply's normalisation
+threshold was off by one bit, its exponent off by six, and the sqrt's bit-pair offset
+started at bit 1 (computing `sqrt(N >> 1)`). The last one only showed on subnormal inputs.
+**The oracle earned its keep — every one of those was wrong in a way that looked plausible.**
+
+## 3. Measured cycle costs
+
+Baseline (pass an argument through and write 8 bytes): **124 cycles**. Net figures are
+total minus that baseline, so they are the operation's own cost including its unpack/pack.
+
+| Operation | Case | Total | Net |
+|---|---|---:|---:|
+| add | 0.1 + 0.2 | 245 | **121** |
+| add | MAX + MAX (overflow to ∞) | 231 | 107 |
+| add | smallest denormal + itself | 683 | **559** |
+| sub | 1.0 − 0.5 | 262 | 138 |
+| mul | 1.5 × 2.25 | 845 | **721** |
+| mul | 0.1 × 0.2 | 920 | 796 |
+| mul | MAX × MAX | 991 | 867 |
+| div | 1 / 3 | 949 | **825** |
+| div | MAX / 2 | 991 | 867 |
+| div | 1 / −0 (immediate ∞) | 192 | 68 |
+| sqrt | √2 | 1,615 | **1,491** |
+| sqrt | √MAX | 1,663 | 1,539 |
+| sqrt | √smallest denormal | 1,812 | 1,688 |
+| primitive | 64×64→128 soft multiply | 852 | **728** |
+| primitive | 64-bit soft divide | 850 | **726** |
+
+**Soft multiply ≈ 728 cycles** for this shift-and-add implementation. The code agent's
+figure was 522 for a tighter 64×64 loop returning 64 bits; mine returns both halves, so the
+same order with the extra carry handling. Either way the number is *hundreds* of cycles for
+one multiply — which is what sizes the `mul64` precompile (zksandbox.md §3.6, Tier 1).
+
+**Denormal addition costs 4–5× a normal addition** (559 vs ~110–140). That is the
+normalisation loop walking a subnormal up to 2^52, one shift at a time. A script doing
+subnormal arithmetic pays visibly more; a table-driven or count-leading-zeros normalisation
+would close most of the gap. Worth noting as a known cost, not a blocker.
+
+**sqrt is the most expensive** at ~1,500–1,700 cycles: 56 iterations of restoring
+bit-by-bit integer square root. A Newton iteration with a good initial estimate would be
+several times cheaper, at the price of a proof that it is correctly rounded.
+
+## 4. The go/no-go question — half answered
+
+F-00 asks whether f64 arithmetic plus printing is affordable on RV64I without M. What the
+measurements support:
+
+- **Arithmetic is affordable.** 110–870 cycles per operation, 1,500–1,700 for sqrt. Against
+  a 2^22-cycle ceiling (~4.2M) a script can afford thousands of float operations. The
+  worry was never a single op; it is the *print* path, which needs multi-precision integers
+  and many multiplies.
+- **The multiply is the lever.** At ~730 cycles per soft multiply, any path that does
+  hundreds of multiplies costs hundreds of thousands of cycles. That is exactly the
+  `mul64` precompile's value proposition — and it is now measured, not assumed.
+
+**No recommendation is made**, because the printing half is unmeasured and printing is
+where the cost is expected to concentrate. The two outcome columns the F-00 row demands —
+(b1) f64 storage with integer-only values, (b2) a genuine integer type — both turn on what
+printing costs. That number does not exist yet.
+
+## 5. Not measured
+
+- **Annex A.3 printing (`fmt_f64`)** — not implemented. The harness has a `#ifdef HAVE_FMT`
+  hook for it. This is the gap that keeps F-00 open.
+- **Annex A.1 decimal-literal parsing** — out of scope by design; operands are fed as bit
+  patterns.
+- **`%` (truncating remainder) as a float operation** — the case named in WORK-ORDER was
+  measured through `div`; the truncating-remainder step itself is not implemented.
+- **Precompile cost model** — what `mul64` would cost as a gadget vs the 728 cycles it
+  replaces is a circuit question, not measured here.
+- The F-00 row's **multiply-cycle share** of a realistic workload — not measurable until
+  there is an interpreter to profile.
