@@ -60,6 +60,7 @@ A boundary reject produces no receipt and no seal.
 | `IO-B5` | `gas_limit` or `memory_limit` not a positive integer, or `memory_limit` above the image ceiling |
 | `IO-B6` | *(retired 2026-12-13 — no host-supplied slots; the ID is not reused)* |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
+| `IO-B8` | artifact or image names a backend profile outside the pinned set (`ligerito` / `provable-120` / `sha384`), or the named profile disagrees with the verifying key (§3.1) |
 
 Compile-stage rejects cite language rule IDs (`JS-Bn`, `language/js.md` §3) for anything
 the subset validator decides, and `IO-Bn` for boundary conditions. Run-stage rejects
@@ -114,7 +115,8 @@ SHA-256("zksandbox/image/v1\0" || manifest_bytes)`.
 ```
 manifest = {
   "v": 1,
-  "backend":   { "id": "<backend id>", "version": "<string>", "verifying_key": "<hex>" },
+  "backend":   { "id": "<backend id>", "version": "<string>", "verifying_key": "<hex>",
+                 "pcs": "ligerito", "pcs_profile": "provable-120", "hash_profile": "sha384" },
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
@@ -129,6 +131,13 @@ manifest = {
 
 Every field is normative.
 
+- `backend.pcs` / `backend.pcs_profile` / `backend.hash_profile` are **pinned at the module
+  boundary** (rulings ⑤⑥, 2026-12-13 23:09). The only admissible values are `ligerito`,
+  `provable-120` and `sha384`; the backend boundary MUST reject any other parameter set, and
+  the values MUST match the verifying key's own parameters (`IO-B8`). In particular the
+  backend's `test` profile (8 queries per level — about 5 bits of soundness) and
+  `conjectured-100` (an unproven bound) are **unreachable**: a receipt's soundness claim is
+  meaningful only under a provable parameter set.
 - `slots` is the closed I/O slot table (§3.5). **Every slot is implemented inside the interpreter**; there is no host-supplied variant, so the table is a pin, not an admission list. The interpreter is the module's name for the program the zkVM field calls the *guest* (§2 glossary).
 - `language.ecma_edition` and `language.unicode_version` are what make "where the spec
   is silent, ECMAScript applies" well-defined (`language/js.md` §1, annex C.1).
@@ -541,7 +550,8 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative decided with Allan before starting (§5) |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
 | 13 | Backend precompiles for expensive primitives | open — asymmetric crypto in the interpreter is beyond the cycle ceiling under soft-multiply (§3.5). The module's backend fork has no precompile surface yet; a precompile is in-circuit (proven), unlike the retired host calls |
-| 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | open, **one-time** — the profile selects the hash used for `program_digest`/`vk_digest`, so switching later changes every digest. Measured at T=2^19: SHA-384 costs +19.3% proof bytes, +3.7% prover peak, no measurable time. Pin with the backend bundle, never pass through |
+| 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13 23:09). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
+| 15 | Module-level commitment hashes (`input_hash`, `output_hash`, `artifact_hash`, `image_id`, the `outbound_requests` digest): SHA-256 → SHA-384 for the same post-quantum margin? | open — the backend profile (item 14) does not cover these; they are the module's own commitments (§3.4). SHA-384 would widen four receipt fields 32 → 48 bytes (+64 B per receipt, negligible against a ~600 KB seal) and is a wire change — free pre-mainnet. Arche's lean: yes, for one uniform PQ margin; but it is a separate ruling from ⑥ |
 
 ---
 
@@ -555,3 +565,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 | **No host-supplied functions** (ruling 15:50). The user-facing script is general — the module cannot know what it will do — so every value the result depends on must come from inside the proof. §3.5 rewritten as the I/O slot ABI with every slot in-guest; `host_functions` removed from the RUN input; `IO-B6` and `VR-B6` retired (IDs not reused); `host_float_impl` removed from the receipt — **the seal now attests to the complete computation, with no unproven-dependency flag**. F-00 outcome (b) (host-side floats) retired; floats are always in-guest softfloat. `outbound.request` appends to the output region inside the guest. **Backend:** the module's own fork of open-magnetar (RV64I strict, no M) replaces zkDTVM as the product path; zkDTVM's design contributions (precompile/syscall ABI, reproducible guest build) are harvested, its implementation is not in the product path. `image_id` pinned as the manifest hash, **never** `vk.digest()` (which binds neither language profile, limits, nor tables). Receipt carve-out: a run that never reaches the interpreter (backend trap) is outside the receipt model, not a limit status. `artifact_hash` rationale corrected — the verifier needs the artifact bytes (they sit in the bound input), so it is a redundancy check and program identifier, not an enabler of artifact-free verification; receipts verify as `receipt + artifact bytes` inline. Seal claim reworded "attests to" (the backend's statement shape may differ). `gas_limit`: the sandbox's native unit is the cycle count; `gas` is the host/chain economic wrapper — name stays until a rename pass. §7 `hostcall` class renamed `slot`. Open questions 10 closed (seal size logarithmic in T), 12–14 added (out-of-core proving, backend precompiles, hash-profile pin). |
 | 2026-12-13 (b) | **Terminology: guest → interpreter** (ruling 09:45 + 20:18). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: §3 "Interpreter Images", §3.1 "Interpreter images", `image_id` comments, §3.5 heading, §5.2, §6 item 6, §7 slot class, §8 all reworded. Added the §2 **glossary** (interpreter / host / backend / probe) — *interpreter* is the module's word; *guest ABI* / *guest ELF* / *guest build* stay only where they quote or describe the backend's own documentation. **Directory split:** `guests/` → `probes/` (F-VS, difftest, NOTES.md — all non-product instruments); product interpreter images land in `images/<image>/` (F-05). No wire change: `image_id`, the manifest tag `zksandbox/image/v1\0`, and every receipt field keep their names. |
 | 2026-12-13 (c) | **Ruling ①: `gas_used` is provable** (Allan, 22:31). The interpreter counts its own steps and commits the count into the bound claim tuple; the backend's `T` is a ceiling and is never reported as gas. §1.1 `gas_limit` row, §3.3 comment and rationale updated; js.md §4.1 gas row + §4.3 outcome-document note; WORK-ORDER F-RT gains the step counter as runtime scope. |
+| 2026-12-13 (d) | **Rulings ⑤⑥: backend profile pinned at the boundary** (Allan, 23:09). Manifest `backend` gains `pcs` / `pcs_profile` / `hash_profile`, admissible values `ligerito` / `provable-120` / `sha384` only; new boundary reject `IO-B8` for any other profile or a profile that disagrees with the verifying key. The backend's `test` profile (8 queries per level ≈ 5 bits) and `conjectured-100` are unreachable. Hash profile = SHA-384 (ruling ⑥): SHA-256's ~2^85 quantum collision cost sits below the 120-bit bar the rest of the system is built to; measured +19.3% proof bytes, +3.7% prover peak, no time cost; one-time because the profile feeds `program_digest`/`vk_digest`. Open question 14 closed; 15 added — the module's *own* commitment hashes (§3.4) are still SHA-256 and are a separate wire decision. |

@@ -81,8 +81,8 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 | ② | Receipt carries artifact | state "receipt + program" in §3.3 explicitly (pointer or inline bytes) | **settled by measurement + already in spec** (inline artifact; review §2) |
 | ③ | `T` reporting | prohibit T-as-gas language; T may appear only as ceiling metadata | **settled** — spec says steps/cycles; `T` is a ceiling, never reported |
 | ④ | Limit statuses | guest self-enforces budgets; backend `--max-cycles` set above guest limit; status committed in-guest | **settled + already in spec** — interpreter self-enforces; backend trap is outside the receipt model |
-| ⑤ | Backend profile pin | Ligerito + Provable-120 mandatory at boundary; `test_profile` unreachable | adopt |
-| ⑥ | Hash profile | SHA-256 (~85-bit PQ under BHT) vs SHA-384 (~128-bit) | decide with re-genesis bundle constraints; either way pin, never pass through |
+| ⑤ | Backend profile pin | Ligerito + Provable-120 mandatory at boundary; `test_profile` unreachable | **RULED adopt** — Allan, 2026-12-13 23:09 ("proveable 120 is fine"). Applied: manifest `backend` gains `pcs`/`pcs_profile`/`hash_profile`; new reject `IO-B8`; `test` (≈5 bits) and `conjectured-100` unreachable. |
+| ⑥ | Hash profile | SHA-256 (~85-bit PQ under BHT) vs SHA-384 (~128-bit) | **RULED SHA-384** — Allan, 2026-12-13 23:09 ("sha384 ok"). Applied as `hash_profile: sha384` in the manifest pin. The module's *own* commitment hashes (§3.4) stay SHA-256 for now — spec open question 15, a separate wire decision. |
 | ⑦ | F-00 re-read | re-run the f64 go/no-go against **RV64I soft-multiply** costs (522 cycles 64×64; table-driven multiply ~2× better, measure before runtime work; f64 op ≈ 1.5–3k cycles) | keep both outcome columns (b1)/(b2); numbers now have a concrete cost anchor |
 
 ---
