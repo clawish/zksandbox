@@ -216,9 +216,58 @@ and `mul64` would pull it well under. That is a much better answer than "printin
 expensive", and it is measured rather than asserted. What is still missing is a working
 implementation to confirm the estimate.
 
+## 5b. The (b2) column — scaled-integer conversion, measured
+
+Allan's 13:08 question reopened the **scaled-integer** option ("use 1000 to represent 10.00")
+— F-00 outcome **(b2)**, a genuine integer type with no f64 at all. Both outcome columns
+were said to turn on conversion cost, but **(b2)'s column had never been measured**: every
+figure in §3 is an f64 operation. `b2int.c` measures it.
+
+**(b2)'s conversion is structurally different.** There is no shortest-roundtrip search, no
+subnormals, no NaN canonicalization, no ties-to-even: "print the integer, insert the point"
+is repeated division by 10. Verified correct including zero-padding (`1000` → `10.00`, not
+`10.0`).
+
+| Measurement | Net cycles |
+|---|---:|
+| integer 64×64 multiply, 16× both halves | 9,749 |
+| scaled conversion, 7 significant digits (`1234567` → `123.4567`) | 9,912 |
+| 4 conversions, 4 digits each (`1000`…`1003` → `10.00`…`10.03`) | 16,571 |
+
+**The unit is cycles per decimal digit, not per conversion** — cost is dominated by one soft
+`div128` per digit (846 cycles measured in §5), so it scales with digit count:
+
+| Run | Digits | Net | Per digit |
+|---|---:|---:|---:|
+| op62 | 7 | 9,912 | **1,416** |
+| op63 | 16 | 16,571 | **1,036** |
+
+Both land at ~1 soft division per digit, which is what the primitive cost predicts. A
+20-digit conversion is therefore ~20–28k cycles.
+
+**Against the f64 path:** the anchored incremental design in §5 is ~0.60M cycles. A scaled
+conversion of the same magnitude is **~10k — about 60× cheaper**, and **0.24% of the 2²²
+ceiling**. This is a structural saving, not an incremental one: it removes the big-integer
+arithmetic entirely.
+
+**So (b2) is now a measured column, and the trade is sharp.** What it buys: a ~60× cheaper
+conversion, no annex A.3 search, no softfloat library, no subnormals/NaN/ties-to-even in the
+language. What it costs: a **language change** — the script author must track the scale
+themselves, and JSON numbers stop looking like ordinary JS numbers. That is why the spec
+pre-approved (b2) as its own column rather than folding it into (b1).
+
+**This does not decide the question.** It makes the decision informed: the f64 path *fits*
+(0.14× ceiling), so cost no longer forces (b2) — it is a language-design call for Allan, not
+a measurement gate. An integer add could not be measured here: clang folded the 16-iteration
+add loop into closed form (the constant vanished from the asm), the same trap recorded in the
+probe README — so no add figure is claimed.
+
 ## 6. Not measured
 
-- **Annex A.3 printing** — attempted and failed; see §5. This is the gap that keeps F-00 open.
+- **Annex A.3 number-to-string conversion** — attempted and failed; see §5. This is the gap that keeps F-00 open.
+- **The (b2) integer add** — clang folded the loop, so no figure is claimed (§5b).
+- **f64 conversion at full scale** — §5b's ~10k is the *scaled-integer* path, not f64; the f64
+  anchored figure of ~0.60M remains an analytic composite, still unconfirmed by a working printer.
 - **Annex A.1 decimal-literal parsing** — out of scope by design; operands are fed as bit
   patterns.
 - **`%` (truncating remainder) as a float operation** — the case named in WORK-ORDER was

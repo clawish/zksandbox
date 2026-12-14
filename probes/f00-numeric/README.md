@@ -143,6 +143,32 @@ clang into `slli 6` — 64 adds of a value became one shift — so it measured ~
 work that should cost thousands and would have produced a meaningless 100%-share claim.
 Count the calls and multiply by a measured per-call cost instead.
 
+## The (b2) column — scaled-integer conversion
+
+`b2int.c` measures the **scaled-integer** option (F-00 outcome (b2), "use 1000 to represent
+10.00"), which had no measurement at all — every §3 figure is an f64 operation. Its conversion
+is structurally different: **print the integer, insert the point**. No shortest-roundtrip search,
+no subnormals, no NaN canonicalization, no ties-to-even. Verified correct including zero-padding
+(`1000` → `10.00`, not `10.0`).
+
+**The unit is cycles per decimal DIGIT, not per conversion** — one soft `div128` (846 cycles)
+per digit dominates, so cost scales with digit count. Measured: 7 digits → net 9,912
+(**1,416/digit**); 16 digits across 4 conversions → net 16,571 (**1,036/digit**). Both match
+the primitive cost. A 20-digit conversion is ~20–28k cycles.
+
+Against the f64 anchored design (~0.60M cycles) that is **~60× cheaper, 0.24% of the 2²²
+ceiling** — a structural saving, because the big-integer arithmetic disappears entirely.
+
+**This does not decide (a) vs (b2).** The f64 path fits at 0.14×, so cost no longer forces the
+choice; it is a language-design call (author must track the scale, JSON numbers stop looking
+like JS). What it does is make the decision informed instead of blind.
+
+**Trap:** the integer-add case could not be measured — clang folded the 16-iteration add loop
+into closed form and the constant vanished from the asm, so it reported baseline (78 = 78).
+**No add figure is claimed.** Same shape as the `addonly()` fold recorded above: check that a
+measured number is *possible* before trusting it, and count calls rather than building
+counterfactuals.
+
 ## Notes for whoever picks this up
 
 - `mul128` must shift the **whole** accumulator each iteration; shifting only the high half
