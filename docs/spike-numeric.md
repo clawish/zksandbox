@@ -126,10 +126,41 @@ correct; anything needing k≥2 digits returns `?` or exhausts the 20M-cycle bud
   of two strictly inside the normal range — not to subnormals, and not to the smallest
   normal, whose predecessor is a subnormal a full ulp below.
 
-**What a working implementation would need** (unverified, left for whoever picks this up):
-scale x's mantissa by 10^k once per k with big-integer multiplication, then compare against
-the two rounding-interval bounds computed **once per value** — two comparisons per k instead
-of a search. Or accept soft division in the hot path and measure it.
+**What a working implementation would need — and the measured cost of it.** `costprobe.c`
+measures the four primitives any printer is built from, all of them already validated by the
+arithmetic half, so the figures are trustworthy:
+
+| Primitive | Cycles | % of the 2²² ceiling |
+|---|---:|---:|
+| `bi_pow10(300)` — materialise 10³⁰⁰ (16 limbs) | 212,759 | 5.1% |
+| one schoolbook multiply, ~1196 × ~1196 bits (19×19 limbs) | 855,476 | 20.4% |
+| one mul-by-10 sweep on a 2400-bit value | 105,140 | 2.5% |
+| one 128/64 division step (`div128`) | 846 | 0.02% |
+
+Those four numbers decide the design:
+
+- **`fmt.c` was structurally over budget by ~50×.** It recomputes a big multiply in
+  `rounds_to` for *every* candidate, and probes ~5 candidates × 3 n-values × up to 17 digit
+  counts ≈ 255 times. 255 × 855,476 ≈ **218M cycles = 52× the ceiling.** The 20M-cycle
+  exhaustion was the law's cost only in the sense that this particular design cannot fit —
+  not a property of printing itself.
+- **An anchored incremental printer FITS.** Compute the two rounding-interval bounds **once**
+  per value, then scale by 10 per digit count (the 105,140-cycle sweep) and compare:
+  17 × 105,140 + one `pow10` ≈ **2.0M cycles = 0.48× the ceiling.** This is the design the
+  constraint above points at, and it is affordable.
+- **One long division per k does NOT fit.** A 2400/1200-bit long division is ~38×38
+  `div128` steps ≈ 1.22M cycles; seventeen of them ≈ **20.8M = 5× the ceiling.**
+
+**The multiply dominates every one of these.** A soft 64×64 multiply is ~728 cycles and the
+big operations are thousands of them — which makes `mul64` (zksandbox.md §3.6, Tier 1) the
+difference between a printer that fits comfortably and one that scrapes the ceiling. The
+precompile was already justified by the arithmetic half; the printing half raises its value.
+
+**So the go/no-go question now has a shape, even without a working printer:** printing is
+*not* inherently over budget — an anchored incremental design fits at ~0.48× the ceiling,
+and `mul64` would pull it well under. That is a much better answer than "printing is
+expensive", and it is measured rather than asserted. What is still missing is a working
+implementation to confirm the estimate.
 
 ## 6. Not measured
 

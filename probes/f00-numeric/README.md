@@ -84,6 +84,21 @@ the divide may be affordable.
 
 `check_print.py` is the driver that compares the guest's string to `oracle_a3.py`.
 
+## Cost structure — which designs can fit at all
+
+`costprobe.c` measures the four primitives any printer is built from (all validated by the
+arithmetic half): `bi_pow10(300)` 212,759 cycles · one 19×19-limb multiply 855,476 · one
+mul-by-10 sweep on 2400 bits 105,140 · one `div128` step 846. Against the 2²² ceiling:
+
+| Design | Cycles | Verdict |
+|---|---:|---|
+| `fmt.c` as written (~255 probes × a big multiply) | ~218M | 52× over — the design cannot fit |
+| anchored incremental (bounds once, scale by 10 per k) | ~2.0M | **0.48× — fits** |
+| one long division per digit count | ~20.8M | 5× over |
+
+So printing is not inherently over budget; `fmt.c`'s per-candidate big multiply was. The
+multiplier dominates all four primitives, which raises the value of the `mul64` precompile.
+
 ## Notes for whoever picks this up
 
 - `mul128` must shift the **whole** accumulator each iteration; shifting only the high half
