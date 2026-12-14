@@ -449,7 +449,7 @@ or `outbound.request`.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 number-to-string conversion cost under RV64I soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 number-to-string conversion cost under RV64I soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values (a profile restriction — `number` stays binary64) and (b2) a genuine integer type (a **language change**, not a profile change — §2.1 pins `number` as the one and only numeric type) as two separate go/no-go columns |
 | 2 | RegExp: RE2-safe class vs total ban | **closed: total ban in v1** (JS-B5). Reopen trigger: app corpus demand + an RE2-class vector set |
 | 3 | `Map`/`Set` in v1 | deferred to v2 (JS-B9) — JSON-shaped data covers the app corpus |
 | 4 | BigInt in v1 | deferred to v2 (JS-B9) |

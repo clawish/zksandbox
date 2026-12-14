@@ -652,7 +652,7 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 canonical number-to-string conversion under RV64I soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 canonical number-to-string conversion under RV64I soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values (a profile restriction — `number` stays binary64) and (b2) a genuine integer type (a **language change**, not a profile change — `js.md` §2.1 pins `number` as the one and only numeric type) as two separate go/no-go columns |
 | 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in v1** (`language/js.md` JS-B5) |
 | 3 | BigInt / `Map` / `Set` | deferred to v2 (JS-B9) |
 | 4 | Async / slot-call cancellation semantics | **closed for v1**: no async, no responses, no cancellation |
