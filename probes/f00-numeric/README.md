@@ -1,9 +1,15 @@
 # F-00 numeric spike — soft-float on RV64I strict (no M)
 
+> **Terminology note (2026-12-14).** "Printing" in this file means **number-to-string
+> conversion** — `numberToString(x, 10)`, annex A.3. Nothing is printed to a screen or stream.
+> The spec renamed the term on 2026-12-14 (Allan: "printing is like convert and output, it's
+> confusing"); this probe README keeps the old word in its body as the historical record of the
+> measurement, so read it as `numberToString`.
+
 Correctly-rounded binary64 arithmetic in pure integer arithmetic, plus an independent
 oracle and a cycle-cost measurement. This is the arithmetic half of the F-00 spike;
 `docs/spike-numeric.md` is the report and states what is **not** covered (annex A.3
-printing is not implemented).
+number-to-string conversion is not implemented).
 
 ## Build
 
