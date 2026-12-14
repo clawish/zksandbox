@@ -363,9 +363,14 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   script pays nothing and a multiply-heavy one pays per multiply instead of ≈522 cycles
   each. The M extension was the alternative and is **not planned** — it adds a per-cycle
   datapath (+128 bits/cycle) on a circuit with zero column headroom, a guaranteed 2×
-  memory step for every run. **Open:** whether a custom opcode can be decoded with no new
-  per-cycle column at all (zero headroom cuts both ways); until that is answered the gadget
-  design is not yet real. Division is the multiply check plus a range check on the remainder.
+  memory step for every run. **Answered 2026-12-14 (`docs/oq13-gadget-decode.md`):** the
+  headroom claim is exact — `used_bits = 8192 = NW`, zero spare, so one added per-cycle bit
+  really is a 2× step — but a selector needs no new column, because the packed ROM flag word
+  `rf` already exists in the witness and has **16 free bits (48..63)**. The decode gate is
+  therefore **open**, and the remaining question is a *design* one, not a width one: the
+  product's high half has no home today (`lo` is `rdv`; `stc` is the store path; `fl` holds
+  16 single-bit witnesses), and `Op` has no spare variant. See F-04p. Division is the
+  multiply check plus a range check on the remainder.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
