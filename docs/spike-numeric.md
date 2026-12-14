@@ -134,8 +134,26 @@ arithmetic half, so the figures are trustworthy:
 |---|---:|---:|
 | `bi_pow10(300)` — materialise 10³⁰⁰ (16 limbs) | 212,759 | 5.1% |
 | one schoolbook multiply, ~1196 × ~1196 bits (19×19 limbs) | 855,476 | 20.4% |
-| one mul-by-10 sweep on a 2400-bit value | 105,140 | 2.5% |
+| one mul-by-10 sweep on a 2400-bit value | 22,914 | 0.5% |
 | one 128/64 division step (`div128`) | 846 | 0.02% |
+
+> **Correction (2026-12-14, after re-measurement).** The sweep row was first published as
+> **105,140**. Re-bisecting `costprobe.c` op 13 on the same binary gives **1,051,404** — a
+> dropped digit. The other three rows reproduce exactly (212,759 · 855,476 · 846), so the
+> method is fine and only this figure was wrong.
+>
+> The decomposition explains the error precisely. Op 13 runs `bi_pow10(720)` **once** and
+> then ten sweeps, and the one-time setup dominates: 667 big + 636 small multiply calls at
+> the measured per-call rates (651.6 / 600.4) ≈ 816k cycles, plus 10 × 38 × 600.4 ≈ 228k for
+> the sweeps = 1,044,624 modelled against 1,051,404 measured (**−0.64%**). The published
+> figure divided the *whole* op by ten, smearing the setup across every sweep. The true
+> per-sweep cost on a 2400-bit (38-limb) value is 38 × 603 ≈ **22,914**, and the direct
+> measurement agrees: `sweepcost.c` gives a net 9,651 for one sweep on 16 limbs = 603/call.
+>
+> **Effect on the conclusion: it gets stronger, not weaker.** The anchored design drops from
+> 0.48× to **0.14×** the ceiling. The direction of every conclusion in this report is
+> unchanged. The arithmetic half, the oracle agreement, and the `fmt.c` failure analysis are
+> untouched — none of them use this row.
 
 Those four numbers decide the design:
 
@@ -145,19 +163,43 @@ Those four numbers decide the design:
   exhaustion was the law's cost only in the sense that this particular design cannot fit —
   not a property of printing itself.
 - **An anchored incremental printer FITS.** Compute the two rounding-interval bounds **once**
-  per value, then scale by 10 per digit count (the 105,140-cycle sweep) and compare:
-  17 × 105,140 + one `pow10` ≈ **2.0M cycles = 0.48× the ceiling.** This is the design the
+  per value, then scale by 10 per digit count (the 22,914-cycle sweep) and compare:
+  17 × 22,914 + one `pow10` ≈ **0.60M cycles = 0.14× the ceiling.** This is the design the
   constraint above points at, and it is affordable.
 - **One long division per k does NOT fit.** A 2400/1200-bit long division is ~38×38
   `div128` steps ≈ 1.22M cycles; seventeen of them ≈ **20.8M = 5× the ceiling.**
 
-**The multiply dominates every one of these.** A soft 64×64 multiply is ~728 cycles and the
-big operations are thousands of them — which makes `mul64` (zksandbox.md §3.6, Tier 1) the
-difference between a printer that fits comfortably and one that scrapes the ceiling. The
-precompile was already justified by the arithmetic half; the printing half raises its value.
+**The multiply dominates every one of these — now measured, not inferred.** `mulcost.c`
+measures the soft multiply's cost against the multipliers these paths actually use.
+`mul128` is shift-and-add with a *conditional* add, so its cost tracks the multiplier's
+popcount:
+
+| Multiplier | popcount | cycles per `mul128` |
+|---|---:|---:|
+| `0xFEDCBA9876543210` (the §3 report constant) | 32 | 690.7 |
+| `10^19` (pow10's big step) | 19 | 651.6 |
+| `10` (the ×10 sweep) | 2 | 600.4 |
+| all-ones (worst case) | 64 | 786.4 |
+
+`mulcount.c` counts the calls exactly (a separate instrumented binary — never used for
+timing, so the published cycle figures stay clean): `pow10(300)` = **342** calls,
+`pow10(360)` = 491, `pow10(720)` = 1,303, the schoolbook 19×19 body = 361. Against the
+sweep cost measured directly by `sweepcost.c`, **a mul-by-10 sweep is 99.5% multiply** —
+16 calls × 600.4 = 9,606 of a net 9,651.
+
+That is the number that sizes `mul64` (zksandbox.md §3.6, Tier 1): printing is *almost
+entirely* soft-multiply cycles, so a `mul64` gadget does not shave a percentage off
+printing, it replaces nearly all of it. The arithmetic half already justified the
+precompile; this says the printing half is the strongest case for it in the whole runtime.
+
+**Note on the 728-cycle figure in §3.** That was measured once, against the fixed probe
+constant (popcount 32), and stands as the per-multiply figure for a *generic* multiplier.
+The table above shows the spread (600–786), so any cost model built on 728 should be read as
+±15% depending on operand shape. `342 × 728 = 248,976` exceeding `pow10(300)`'s measured
+212,759 is what prompted this measurement — the real average on that path is 651.6, not 728.
 
 **So the go/no-go question now has a shape, even without a working printer:** printing is
-*not* inherently over budget — an anchored incremental design fits at ~0.48× the ceiling,
+*not* inherently over budget — an anchored incremental design fits at ~0.14× the ceiling,
 and `mul64` would pull it well under. That is a much better answer than "printing is
 expensive", and it is measured rather than asserted. What is still missing is a working
 implementation to confirm the estimate.

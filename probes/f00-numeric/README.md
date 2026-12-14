@@ -88,16 +88,54 @@ the divide may be affordable.
 
 `costprobe.c` measures the four primitives any printer is built from (all validated by the
 arithmetic half): `bi_pow10(300)` 212,759 cycles · one 19×19-limb multiply 855,476 · one
-mul-by-10 sweep on 2400 bits 105,140 · one `div128` step 846. Against the 2²² ceiling:
+mul-by-10 sweep on 2400 bits **22,914** · one `div128` step 846. Against the 2²² ceiling:
 
 | Design | Cycles | Verdict |
 |---|---:|---|
 | `fmt.c` as written (~255 probes × a big multiply) | ~218M | 52× over — the design cannot fit |
-| anchored incremental (bounds once, scale by 10 per k) | ~2.0M | **0.48× — fits** |
+| anchored incremental (bounds once, scale by 10 per k) | ~0.60M | **0.14× — fits** |
 | one long division per digit count | ~20.8M | 5× over |
 
 So printing is not inherently over budget; `fmt.c`'s per-candidate big multiply was. The
 multiplier dominates all four primitives, which raises the value of the `mul64` precompile.
+
+> **The sweep row was first published as 105,140 and is wrong.** Re-bisecting the same
+> binary gives **1,051,404** for op 13 — a dropped digit. Op 13 runs `bi_pow10(720)` once
+> and then ten sweeps; the one-time setup (~816k) dominates, and dividing the *whole* op by
+> ten smeared it across every sweep. True per-sweep cost on 2400 bits is 38 limbs × 603 ≈
+> **22,914**, confirmed directly by `sweepcost.c`. The other three primitives reproduce
+> exactly. The conclusion only gets stronger: the anchored design fits at **0.14×**, not
+> 0.48×. Full decomposition in `docs/spike-numeric.md` §5.
+
+## Multiply cost and share — measured
+
+`mulcost.c` measures `mul128` against the multipliers these paths actually use. It is
+shift-and-add with a *conditional* add, so cost tracks the multiplier's popcount:
+
+| Multiplier | popcount | cycles/call |
+|---|---:|---:|
+| `0xFEDCBA9876543210` (§3 report constant) | 32 | 690.7 |
+| `10^19` (pow10 big step) | 19 | 651.6 |
+| `10` (×10 sweep) | 2 | 600.4 |
+| all-ones (worst) | 64 | 786.4 |
+
+So §3's **728** is the figure for a generic multiplier, with a measured 600–786 spread by
+operand shape — any cost model on it should be read as ±15%. `342 × 728 = 248,976` exceeding
+`pow10(300)`'s measured 212,759 is what forced this measurement.
+
+`mulcount.c` counts calls exactly (a separate instrumented binary, never used for timing, so
+the published cycle figures stay clean): `pow10(300)` = **342**, `pow10(360)` = 491,
+`pow10(720)` = 1,303, schoolbook 19×19 body = 361. **A mul-by-10 sweep is 99.5% multiply**
+(16 × 600.4 = 9,606 of a net 9,651, measured by `sweepcost.c`).
+
+That is what sizes `mul64`: printing is *almost entirely* soft-multiply cycles, so the
+gadget does not shave a percentage off printing — it replaces nearly all of it.
+
+One trap for whoever extends these probes: a counterfactual "add-only" variant is **not
+usable** for measuring a multiply's share. `addonly()` in an earlier draft was folded by
+clang into `slli 6` — 64 adds of a value became one shift — so it measured ~125 cycles for
+work that should cost thousands and would have produced a meaningless 100%-share claim.
+Count the calls and multiply by a measured per-call cost instead.
 
 ## Notes for whoever picks this up
 
