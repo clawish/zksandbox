@@ -1,8 +1,14 @@
 # F-00 — numeric-law spike: measured report
 
+> **Terminology note (2026-12-14).** "Printing" throughout this report means **number-to-string
+> conversion** (`numberToString`, annex A.3) — nothing is printed to a screen or stream. The
+> name was renamed in the spec on 2026-12-14 (Allan's ruling: "printing is like convert and
+> output, it's confusing"). This report is kept as the historical measurement record, so the
+> old word stays in its body; read it as `numberToString`.
+
 **Status: PARTIAL.** The arithmetic half is implemented, oracle-verified and measured. The
-printing half (annex A.3) was **attempted and does not work** — but the attempt produced a
-real constraint about what any correct printer must pay (§5). The go/no-go question F-00
+number-to-string half (annex A.3) was **attempted and does not work** — but the attempt produced a
+real constraint about what any correct `numberToString` must pay (§5). The go/no-go question F-00
 exists to answer is therefore still open.
 
 Built and measured 2026-12-14 on this machine. Source: `probes/f00-numeric/`.

@@ -144,7 +144,7 @@ Every field is normative.
 - `language.ecma_edition` and `language.unicode_version` are what make "where the spec
   is silent, ECMAScript applies" well-defined (`language/js.md` §1, annex C.1).
 - **`language.floats`** is the language profile switch. `true` = the image exposes f64
-  arithmetic and annex A printing. `false` = the image's language profile bans every
+  arithmetic and annex A number-to-string conversion. `false` = the image's language profile bans every
   float operation, and the subset validator rejects them. This is how the F-00 outcome
   (b) lands **as a manifest change, not a spec fork** — the language spec does not fork,
   the image profile does. A program compiled against a `floats: false` image is a
@@ -575,7 +575,7 @@ proves determinism. The qualification bar:
 
 1. **Grammar** — a **closed whitelist** (what exists), with an explicit catch-all reject
    rule for "not listed". Blacklists are not acceptable.
-2. **Laws** — numeric semantics, string semantics, canonical printing, canonical
+2. **Laws** — numeric semantics, string semantics, canonical number-to-string conversion, canonical
    encodings: all pinned byte-exact, in normative annexes.
 3. **Banned constructs with rule IDs** — every rejection is citeable, and every rule is
    **statically decidable** (no rule may depend on a property that cannot be decided at
@@ -606,7 +606,7 @@ Vector classes (each program: input → expected output, byte-exact):
 
 | Class | Proves |
 |---|---|
-| float-edge | numeric law (incl. canonical printing) |
+| float-edge | numeric law (incl. canonical number-to-string conversion) |
 | string | string law (byte length, UTF-8 boundaries, canonical JSON) |
 | control | grammar completeness (closures, ordering, pinned `sort`) |
 | slot | I/O slot ABI stability; in-interpreter pure-slot equivalence |
@@ -618,7 +618,7 @@ Vector classes (each program: input → expected output, byte-exact):
 backend; every embedding host's CI runs the same vectors against its verifier. The
 vectors are the shared truth. The differential oracle is an **independent vector
 generator**, not a JS runtime — a throwaway reference implementation of the pinned laws
-(for annex A.3, any correctly-rounded shortest-roundtrip printer) that produces
+(for annex A.3, any correctly-rounded shortest-roundtrip `numberToString`) that produces
 `expected_output_hash` values. Its scope is decided **per vector** by the `oracle` flag
 (`vectors/README.md` §3).
 
@@ -652,7 +652,7 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 canonical printing under RV64I soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 canonical number-to-string conversion under RV64I soft-float — cost | **law closed** (`language/js.md` annex A); **cost open** — measured in F-00, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
 | 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in v1** (`language/js.md` JS-B5) |
 | 3 | BigInt / `Map` / `Set` | deferred to v2 (JS-B9) |
 | 4 | Async / slot-call cancellation semantics | **closed for v1**: no async, no responses, no cancellation |
@@ -684,3 +684,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 (e) | **Ruling: all commitments use SHA-384** (Allan, 23:42, "all use sha384"). `image_id`, artifact meta + `artifact_hash`, the claim tuple's `outbound_requests` digest, and all four §3.4 commitments move 32 → 48 bytes (96 hex); labels keep `v1`. Seed unchanged at 32 bytes (entropy, not a commitment). `crypto.sha256` unchanged (script-visible builtin, not a module commitment). `vectors/README.md` `expected_output_hash` follows. **Ruling: 64×64 multiply and divide become precompiles; the M extension is not planned.** §3.5 gains the gadget paragraph (per-use component vs M's per-cycle datapath on a zero-headroom circuit); open question 13 reframed around the blocking decode question — one new per-cycle bit is itself a 2× step; F-00's multiply-share report now sizes the gadget's value, not an M gate. |
 | 2026-12-13 (f) | **Ruling: we build our own precompiles, and only what the language needs** (Allan, 12-14 00:47). New **§3.6**: the menu (Tier 1 `mul64` + `divrem64`; Tier 2 `sha256_compress` / `sha256_extend`, `keccak_permute` on demand; Tier 3 asymmetric crypto / 256-bit arith deferred until a workload asks), four design rules (one `ecall`/selector invocation mechanism modelled on zkDTVM's; **no per-cycle widening** — the zero-headroom gate; one separately-accepted feature each with KATs; closed, image-pinned menu), and explicit exclusions (private-input `HINT_*`, debug, EVM helpers). Manifest gains `precompiles` next to `slots`. Open question 13 points at §3.6; the blocking decode question is unchanged. |
 | 2026-12-13 (g) | **Review items closed** (code agent's 12-13 review, Q1/Q5/Q6). §3.3 gains the field→authority table (which receipt field is bound by the backend statement, which the interpreter commits, which the verifier recomputes) and the normative `status` ↔ `exit_code` mapping — total and injective, with new reject **`VR-B7`** for an out-of-image exit code or an outcome document that disagrees. New **§4.2 State discipline**: the four snapshot rules (all state in interpreter memory · slot calls atomic vs step boundaries · artifact read once at step 0 · fixed-size snapshot) — free in Phase 1, each one a rewrite if violated later. Manifest names the verifying key as the full vk blob, not a digest. WORK-ORDER: F-RT and F-04 acceptance name the rules; F-05b's reproduction procedure requires `memtrace` (the only instrument that makes the residency claims checkable); **F-06b** and **Q10** registered as v2/out-of-scope rows. |
+| 2026-12-14 (a) | **Terminology: printing → number-to-string conversion** (Allan, 12:34: "printing is like convert and output, it's confusing"). Nothing is printed — no screen, no stream — so the word named something the module never does. `printing` / `printer` / `the printing law` → **`numberToString`** and "number-to-string conversion"; annex A.3's heading keeps the ECMAScript identity (`Number::toString(x, 10)`) with an explicit note that no output occurs. Applied across zksandbox.md §3.1, §6, §3.2 vector table, §9 open-question 1; js.md §1 profile switch, §2.9 heading, float-edge row, §6 oracle scope, annex A.3 heading + step 2 + vector list; WORK-ORDER F-00 and its vector list. **Wire unchanged** — no field, ID or vector name moves; this is prose only. `docs/spike-numeric.md` keeps the old word in its body as the historical measurement record, with a terminology note at the top. Rejected: `numConvert` (names a family, not this function — parsing is the opposite direction and is annex A.1), bare `toString` (collides with the script-visible method, which is what made the old name read as an output call). |

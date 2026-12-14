@@ -43,7 +43,7 @@ image.
   backend ruling. The language is machine-independent: an RV64 successor inherits this
   definition unchanged. The numeric law (annex A) is written against IEEE-754 binary64,
   never against a host libm.
-- **Profile switch:** whether f64 arithmetic and annex A printing are available is a
+- **Profile switch:** whether f64 arithmetic and annex A number-to-string conversion are available is a
   per-image manifest field `language.floats` (framework §3.1). This spec does not fork
   on it; an image with `floats: false` simply rejects every float operation at compile
   time under JS-B18.
@@ -258,11 +258,11 @@ no GC in v1, deterministic `MEMORY_LIMIT` at the ceiling). Language-level conseq
   non-`OK` status, `output_bytes` is replaced by the canonical JSON outcome document
   (§4) and the partial writes are discarded.
 
-### 2.9 Canonical printing
+### 2.9 Canonical number-to-string conversion (`numberToString`)
 
 `Number` → `string` conversion (`String(x)`, `x.toString()`, template interpolation,
 `JSON.stringify` of a number, string concatenation with a number) is the ECMAScript
-`Number::toString(x, 10)` **shortest-roundtrip** form, pinned in **annex A.3**. Printing
+`Number::toString(x, 10)` **shortest-roundtrip** form, pinned in **annex A.3**. This conversion
 is the most common cross-platform determinism failure in JS porting — the `float-edge`
 vectors (§5) exist precisely for this. Applies only to images with `floats: true`.
 
@@ -415,7 +415,7 @@ Invariants:
 
 | Class | Path | Contents |
 |---|---|---|
-| float-edge | `float/` | shortest-roundtrip printing: `0.1+0.2`, `-0`, denormals, `2⁵³±1` **as literals** (`**` is banned — use literals and `*`), numeric-literal rounding (`9007199254740993` → `9007199254740992`), `NaN`/`±Infinity` canonical forms, `%` on negative operands |
+| float-edge | `float/` | shortest-roundtrip number-to-string: `0.1+0.2`, `-0`, denormals, `2⁵³±1` **as literals** (`**` is banned — use literals and `*`), numeric-literal rounding (`9007199254740993` → `9007199254740992`), `NaN`/`±Infinity` canonical forms, `%` on negative operands |
 | string | `string/` | **byte** `length`, byte indexing, multibyte boundaries, byte length of 2/3/4-byte codepoints, `slice` alignment (constant misaligned → reject; dynamic misaligned → `STRING_BOUNDARY`), empty-separator `split`, `split`/`replace` `$` patterns, case mapping incl. `ß` → `SS` and the Final_Sigma condition (annex B.4), canonical JSON key order **with integer-like keys**, optional fields serializing as `null` |
 | control | `control/` | closures over loop vars, `switch` fallthrough, `try`/`finally` ordering, rest/spread bounds, `sort` stability and pinned comparison order (annex B.2), unlabeled `break`/`continue` |
 | slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
@@ -434,7 +434,7 @@ v0.3). `expected_output_hash` and `expected_status` are the fields CI asserts;
 The differential oracle is an **independent vector generator**, not a JS runtime — a
 throwaway reference implementation of the pinned laws that produces
 `expected_output_hash` values. For annex A.3 it only needs a correctly-rounded
-shortest-roundtrip printer; for canonical JSON it only needs the pinned key order and
+shortest-roundtrip `numberToString`; for canonical JSON it only needs the pinned key order and
 escaping. No JS engine is adopted, and none may become the reference.
 
 Oracle membership is decided **per vector** by the `oracle` flag in `case.json`
@@ -449,7 +449,7 @@ or `outbound.request`.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 printing cost under RV64I soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
+| 1 | f64 number-to-string conversion cost under RV64I soft-float | **law closed** (annex A is normative); **cost open** — F-00 measures it, with (b1) f64 storage + integer-only values and (b2) a genuine integer type as two separate go/no-go columns |
 | 2 | RegExp: RE2-safe class vs total ban | **closed: total ban in v1** (JS-B5). Reopen trigger: app corpus demand + an RE2-class vector set |
 | 3 | `Map`/`Set` in v1 | deferred to v2 (JS-B9) — JSON-shaped data covers the app corpus |
 | 4 | BigInt in v1 | deferred to v2 (JS-B9) |
@@ -496,13 +496,17 @@ on a host `strtod` unless that routine is proven correctly rounded and pinned.
 - Integer-exact operations (`ToInt32`, `ToUint32`, shifts, `imul`, `clz32`) are exact
   and MUST NOT be implemented via floating point.
 
-### A.3 `Number::toString(x, 10)` — the printing law
+### A.3 `numberToString(x, 10)` — the number-to-string law
+
+*(`Number::toString(x, 10)` in ECMAScript terms. Nothing is printed: no screen, no stream.
+This is the pure function number → string, and the name used throughout this spec is
+`numberToString`.)*
 
 `String(x)`, `x.toString()`, template interpolation, string concatenation with a
 number, and `JSON.stringify` of a number all use exactly this algorithm:
 
 1. If `x` is NaN, return `"NaN"`.
-2. If `x` is `+0` or `-0`, return `"0"`. *(The sign of zero is not printed.)*
+2. If `x` is `+0` or `-0`, return `"0"`. *(The sign of zero is not part of the string.)*
 3. If `x < 0`, return `"-"` concatenated with this algorithm applied to `-x`.
 4. If `x` is `+∞`, return `"Infinity"`.
 5. Otherwise, let `n`, `k`, `s` be integers such that `k ≥ 1`,
@@ -550,14 +554,14 @@ no thousands separators or locale formatting exist.
 
 ### A.6 Conformance method
 
-The `float-edge` vectors MUST cover, at minimum: `0.1 + 0.2`, `-0` and `-0` printing,
+The `float-edge` vectors MUST cover, at minimum: `0.1 + 0.2`, `-0` and `-0` conversion,
 `1 / -0`, the smallest and largest denormals, `Number.MAX_VALUE`, `Number.MIN_VALUE`,
 `2^53` and `2^53 + 1` as literals, `2^53 + 2`, `9007199254740993` as a literal,
 `(2^53).toString()`, `1e21`, `1e-7`, `123456789012345680000`, `0.000001`, `5e-324`,
 `1.7976931348623157e308`, `NaN`, `-Infinity`, and `%` on negative operands (`-7 % 2`,
 `7 % -2`, `-7 % -2`). The suite MUST additionally include a generated property test: for
 a pinned pseudorandom sequence of binary64 bit patterns, the implementation's
-`Number::toString` output MUST equal a reference implementation that computes annex A.3
+`numberToString` output MUST equal a reference implementation that computes annex A.3
 with exact integer arithmetic. Round-tripping (`Number(String(x)) === x` for all finite
 `x`) MUST hold for every generated pattern. The reference is the independent vector
 generator (§5.2), not a JS engine.
