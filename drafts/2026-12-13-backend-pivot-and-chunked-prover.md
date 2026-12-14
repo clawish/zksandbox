@@ -1,6 +1,29 @@
 # Discussion Draft: Backend Pivot, Receipt Design and the Chunked-Prover Direction
 
 > **Status:** DRAFT for review — to be reviewed by the code agent (2026-12-13), then ruled on by Allan before any spec edit lands.
+>
+> ---
+> ## ⚠️ STATUS: APPLIED / SUPERSEDED IN PART (added 2026-12-14 17:50)
+>
+> This draft was **ruled on and largely applied**; it is now a historical record, not a
+> pending proposal. Read it with `spec/zksandbox.md` and `spec/WORK-ORDER.md` as the sources of
+> truth. Specifically:
+>
+> - **Applied:** the backend pivot (open-magnetar is the proving backend), the receipt
+>   consequences, the guest→interpreter rename (§7, applied 12-13 20:18), the precompile menu
+>   (§3.6, ruled 12-14 00:47).
+> - **Superseded:** §8.4's M-extension trade and the F-04m trigger — **12-13 23:42: multiply and
+>   divide become precompiles; the M extension is not planned.** Do not re-open F-04m from this file.
+> - **Stale paths:** every `guests/NOTES.md` reference is now **`probes/NOTES.md`**.
+>   `guests/NOTES.md` no longer exists.
+> - **Stale target:** `js.md:42` is now "RV64I strict (no M)", not RV32IM.
+> - **⑦ F-00 re-read: DONE.** Ran twice on 12-14. Allan ruled **outcome (a)** at 14:54 —
+>   v1 ships `floats: true`; (b1)/(b2) declined on language grounds. The F-00 arithmetic half is
+>   measured and oracle-verified. **Still owed: a working f64 `numberToString`** — an anchored
+>   draft exists at `probes/f00-numeric/fmt2.c` (6/14 named cases pass); see the probe README.
+> - **Open questions that are genuinely still open:** Q10 (out-of-core proving), and F-04p
+>   (blocked on OQ 13 — answered 12-14 in `docs/oq13-gadget-decode.md`; the precompiles
+>   themselves do not exist yet).
 > **Authors:** conversation record — Allan (direction, questions, decisions), Arche (verification, measurements, drafting). Nebula's F-VS output is the evidence base (`guests/NOTES.md`, commits 54486f7 / e849a48 / 19e86ab).
 > **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `spec/WORK-ORDER.md`, `guests/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.
 

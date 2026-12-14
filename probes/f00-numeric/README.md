@@ -34,8 +34,16 @@ supply the *operation* only, never formatting.
 
 ## Measure cycles
 
-`om run` executes without proving, so memory is not a constraint. `--max-cycles` is a trap
-threshold, not a padding budget — bisect on it to get an exact count:
+**`om run` does NOT prove, but it is NOT memory-free — this file used to claim otherwise and
+that claim was wrong.** The runner allocates in proportion to `--max-cycles`: a 4M-cycle run
+on an unbounded guest asked for a **1.5 GiB** allocation. On this host (7.6 GB, **no swap**)
+that is exactly how `om` got OOM-killed at 17:00 on 2026-12-14. Rules for every probe run:
+
+1. **Cap the process**: wrap with `preexec_fn` setting `RLIMIT_AS` to ~1.2 GB.
+2. **Start the budget LOW and bisect UP** (`lo=1`), never start at a generous number.
+3. `free -h` first — if available memory is under ~2 GB, skip the run.
+
+`--max-cycles` is a trap threshold, not a padding budget — bisect on it to get an exact count:
 
 ```bash
 # smallest N for which the guest exits 0
@@ -61,8 +69,61 @@ bits LE. Ops: 1 add · 2 sub · 3 mul · 4 div · 5 sqrt · 6 pass-through · 8 
 | `sf.c` | unpack / pack / add / sub / mul / div / sqrt + the harness `main` |
 | `oracle.py` | oracle + driver + the 30 named cases and the 64-pattern sweep |
 | `build.sh` | reproducible build with the memory-map derivation |
+| `fmt2.c` | **the ANCHORED `numberToString` draft** — interval of x once, closed-form `s`-range per `(k,nn)`, no search. Builds and runs; passes 6/14 named oracle cases. See "Status of the numberToString half" below |
+| `fmt.c` | the first, failed attempt — kept for its structural lesson (see below) |
 
-## Status of the printing half
+## Status of the numberToString half — UPDATED 2026-12-14 17:45
+
+**This section supersedes "Status of the printing half" below, which describes only the first
+failed attempt.** `fmt2.c` is the anchored design that section asked for, and it is now built,
+run and measured.
+
+**It is a working draft, not a finished printer. 6 of 14 named oracle cases pass.**
+
+| Result | Cases |
+|---|---|
+| pass | `1.0` `1.5` `100` `1e21` `2^53` `-2.5` |
+| fail | `0.5` `0.1` `0.1+0.2` `1e-7` `1e-6` `1/3` (all x<1 — **unbounded**) · `5e-324` → prints `1e-327` (wrong) · `MAX` (traps) |
+
+**Measured cost of the passing cases — much better than the analysis predicted:**
+
+| Case | Cycles |
+|---|---:|
+| `100` | 107,800 |
+| `1.0` | 114,556 |
+| `1.5` | 227,698 |
+
+§5 of `docs/spike-numeric.md` modelled the anchored design at **~0.60M** cycles from primitive
+costs. The real implementation costs **108k–228k** where it completes — the analytic composite
+was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report states, not weaker.
+
+**Three defects located, two fixed-adjacent, none fully resolved:**
+
+1. **FIXED — `bi_pow10(p)` returns `1` for `p < 0`** (both `while` loops skip). The n-search's
+   `x >= 2^S * 10^(n-1)` therefore degenerated to `x >= 1` for every x < 1, so the loop
+   decremented `n` until its guard ran out and no candidate was ever found. Replaced with
+   `ge_pow10(x, q)`, exact for negative `q`: `x >= 2^S*10^q  <=>  floor(x/2^S/10^q) >= 1`.
+   **This was a real defect but NOT the cause of the x<1 hang** — the hang survived the fix.
+   Do not report it as the cause.
+2. **OPEN — `cmp_dist` passes `NULL` as `bi_div_pow10`'s remainder out-param** (`fmt2.c:525,528`),
+   but `bi_div_pow10` does `bi_zero(r)` unconditionally on its second line. Writing to guest
+   address 0 is the `access out of range at 0x0` trap that kills the `MAX` case. Needs a scratch
+   `bi` or a NULL-tolerant branch.
+3. **OPEN — `5e-324` prints `1e-327`**: a denormal exponent error of exactly 3. The value law for
+   denormals (`e = -1074`, no implicit bit) and the n-search estimate disagree. **This is a wrong
+   OUTPUT, not a hang** — the failure mode that slips through a passing-harness check.
+4. **OPEN — the x<1 hang, source not located.** Ruled out: the n-search (fixed), the k-loop
+   (bounded at 17), `bi_div_pow10`'s chunk loop (exits for `p <= 0`). Remaining suspects:
+   `render_digits`' `while (!bi_is_zero(&t))` if a quotient fails to shrink, or a `bi_trim` that
+   fails to drop a high limb on a value whose top limbs are zero.
+
+**Build it:** `FMT_SRC=fmt2.c ./build.sh /tmp/f00_fmt2.elf`. A standalone cycle-accounting
+harness (calls `fmt_f64` alone, not in the probe tree) is at `/tmp/fmt2harness.c`.
+
+**Deliberately NOT committed** — a printer that fails 8/14 named cases should not enter the tree
+looking like F-00's answer. Pre-fix backup: `/tmp/fmt2.c.bak-1735`.
+
+## Status of the printing half (historical — first attempt only)
 
 **`fmt.c` is a failed attempt and is marked as such in its own header.** It tried to keep
 the shortest-digits search division-free; it cannot work, and the reason is a real

@@ -4,6 +4,25 @@
 > **Reviewer:** Nebula (code agent), 2026-12-13.
 > **Scope:** answers §6 Q1–Q6, §7.3 item 7, §8.3 Q8, §8.5 Q9. No code changes; no spec edits. Rulings stay with Allan.
 > **Pin:** `nebularen/open-magnetar` @ `harden` (`febfc0e` + `ed123f2`). Prover, verifier and circuit unmodified.
+>
+> ---
+> ## ⚠️ RESOLVED SINCE THIS REVIEW (added 2026-12-14 17:50)
+>
+> This is a dated 12-13 conversation record and is kept verbatim. Two of its findings have
+> since been **applied in-tree**, and the code agent's 12-14 14:40 reply cited both as still
+> open — so do not re-raise them from this file:
+>
+> | This review says | Reality now |
+> |---|---|
+> | `language/js.md:42` reads "Target: RV32IM guest" and contradicts the §5 F-04 amendment | **fixed** — `js.md:42` now reads "**Target:** RV64I strict (no M)" |
+> | `guests/NOTES.md` (path) | **renamed** to `probes/NOTES.md` (12-13 ruling: `guests/` → `probes/`); `guests/NOTES.md` no longer exists |
+> | §8.4/§7 M-extension gate (`f > 50%`) | **superseded 12-13 23:42** — multiply/divide become precompiles (zksandbox.md §3.6 Tier 1 `mul64`/`divrem64`); the M extension is NOT planned, F-04m closed |
+> | ⑦ F-00 re-read "not yet run" | **run twice on 12-14**; outcome (a) ruled by Allan 14:54. Arithmetic half measured 107–1,688 cyc/op, oracle 30/30 + 315/315 |
+>
+> **The M-trade analysis here is now historical** — its numbers remain correct measurements,
+> but the decision it gated (build an M image?) was answered differently (precompiles).
+> **The f64 cost estimates ("1.5–3k cycles per f64 op") were an estimate, stated as such**;
+> measured reality is 107–1,688, the bottom of that range.
 > **Evidence:** every number below was measured on this pin today or read out of the source at the cited line. The measurement method is in §11.
 
 ---

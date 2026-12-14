@@ -6,10 +6,16 @@
 > output, it's confusing"). This report is kept as the historical measurement record, so the
 > old word stays in its body; read it as `numberToString`.
 
-**Status: PARTIAL.** The arithmetic half is implemented, oracle-verified and measured. The
-number-to-string half (annex A.3) was **attempted and does not work** — but the attempt produced a
-real constraint about what any correct `numberToString` must pay (§5). The go/no-go question F-00
-exists to answer is therefore still open.
+**Status: PARTIAL — and the missing half now has a working draft with real numbers.** The
+arithmetic half is implemented, oracle-verified and measured. The number-to-string half
+(annex A.3) has an **anchored implementation (`probes/f00-numeric/fmt2.c`) that builds, runs
+and passes 6 of 14 named oracle cases** — see `probes/f00-numeric/README.md`, "Status of the
+numberToString half", for the measured costs and the three open defects. Its passing cases
+cost **108k–228k cycles**, well under the ~0.60M this report modelled in §5.
+
+**§5's ~0.60M is an analytic composite that the implementation has now contradicted in the
+favourable direction** (~2.6–5.6× pessimistic). §6 below is retained as the record of what
+was unmeasured when this report was written; read it with that correction.
 
 Built and measured 2026-12-14 on this machine. Source: `probes/f00-numeric/`.
 
@@ -263,6 +269,10 @@ add loop into closed form (the constant vanished from the asm), the same trap re
 probe README — so no add figure is claimed.
 
 ## 6. Not measured
+
+> **Superseded in part (2026-12-14 17:45).** The first bullet no longer holds: the anchored
+> printer now exists as `fmt2.c` and has real measurements. See the probe README for the
+> current state. Kept verbatim as the record of this report as written.
 
 - **Annex A.3 number-to-string conversion** — attempted and failed; see §5. This is the gap that keeps F-00 open.
 - **The (b2) integer add** — clang folded the loop, so no figure is claimed (§5b).
