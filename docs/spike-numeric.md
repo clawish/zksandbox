@@ -198,6 +198,12 @@ The table above shows the spread (600–786), so any cost model built on 728 sho
 ±15% depending on operand shape. `342 × 728 = 248,976` exceeding `pow10(300)`'s measured
 212,759 is what prompted this measurement — the real average on that path is 651.6, not 728.
 
+**Relation to the spec's ≈522 (zksandbox.md §3.6).** That figure is the code agent's, from a
+tighter loop returning 64 bits; `mul128` here returns both halves and carries, hence 600–786.
+Both are real measurements of different implementations — not a contradiction. F-04p's
+acceptance baseline ("`mul64` vs ≈522 cycles") is therefore the optimistic end of the range,
+and the honest comparison is against whichever soft path the interpreter actually ships.
+
 **So the go/no-go question now has a shape, even without a working printer:** printing is
 *not* inherently over budget — an anchored incremental design fits at ~0.14× the ceiling,
 and `mul64` would pull it well under. That is a much better answer than "printing is
