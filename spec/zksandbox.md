@@ -192,6 +192,10 @@ a non-`OK` status — those are defined outcomes, not failures to produce a rece
 > a limit status. All limit statuses in the enum below are interpreter-reachable by
 > construction (the interpreter self-enforces them and halts cleanly).
 
+An **interpreter-internal fault** (e.g. an access to reserved guest address 0) is **not**
+a backend trap: the interpreter detects the violation of its own invariant, halts cleanly,
+and the run produces a receipt with `status = INTERNAL_FAULT` (`language/js.md` §4.2).
+
 ```
 receipt = {
   v,                  // receipt format version, = 1. Listed first: creation order.
@@ -205,6 +209,7 @@ receipt = {
   steps_used,           // interpreter steps, self-counted and committed in the bound claim tuple
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
                       // | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
+                      // | INTERNAL_FAULT
   outbound_requests   // declared external calls, in call order (canonical JSON array)
 }
 ```
@@ -708,6 +713,9 @@ generator**, not a JS runtime — a throwaway reference implementation of the pi
 **Reject-vector discipline:** adding a rule to a language spec REQUIRES adding its reject
 vector in the same commit; adding a runtime error or a status value REQUIRES adding its
 `limits` vector in the same commit. A rule without a vector is not enforced.
+A status value that no script can reach (`INTERNAL_FAULT`) is covered by a verifier-side
+synthetic receipt instead — the `exit_code` map still owes it an entry and `VR-B7` still
+checks it.
 
 ---
 
@@ -773,3 +781,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-16 | **§3.7 Verification paths and evidence retention** (ruling 02:03, from the 12-15/16 teaching thread). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG), so retain inputs, not seals; a ledger anchors a digest and the seal lives in the evidence store. New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from Allan's 12-15/16 questions). |
 | 2026-12-16 (b) | **Ruling (Allan, 02:06): claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, WORK-ORDER F-06 / F-VS tuple, architecture.svg updated. |
 | 2026-12-16 (c) | **Verify-stage reject `VR-B6` reused for the output-bytes check; verify inputs become `receipt + artifact bytes + output bytes`** (Allan, 07:08: "just replace the item, its a new spec, not yet implemented"). The 12-13 `VR-B6` (`host_float_impl` consistency) is gone with host floats, and nothing implements or cites the ID yet — so the slot is filled with the new rule rather than left retired with a hole: `VR-B6` = supplied output bytes do not hash to `output_hash` (program output, or the outcome document for non-`OK`). §3.3 verify sentence updated to name both extra payloads inline; verifier hashes the supplied output and compares against the tuple's `output_hash`. The "IDs are not reused" convention now holds only **after** an ID is implemented — the historical rows keep the retirement record at its date. | 
+| 2026-12-16 (d) | **Ruling (Allan, 07:22): add the 10th status `INTERNAL_FAULT`.** The status enum is ours, not the circuit's — the backend only sees a `u64` exit code and the claim tuple, bridged by the total injective map (§3.3). `INTERNAL_FAULT` is the interpreter's own-invariant status (e.g. an access to reserved guest address 0): terminal, never catchable, self-detected and halted cleanly so the run still produces a receipt — it is **not** the 12-13 backend-trap carve-out (§3.3). Added to the receipt listing, the enum comment and the §7 vector-discipline note (covered by a verifier-side synthetic receipt, since no script can reach it). `language/js.md` §4.2/§4.3 and WORK-ORDER F-06/F-08 updated. |

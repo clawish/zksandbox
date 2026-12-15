@@ -369,7 +369,7 @@ general; the frame cap is the contract.
 
 ```
 OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
-   | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
+   | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT | INTERNAL_FAULT
 ```
 
 **Catchability split** — this is normative, because it changes the language:
@@ -377,10 +377,17 @@ OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
 - **Catchable by `try/catch`:** `ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`.
   These are program-level faults. A caught fault never reaches `status`; it surfaces as
   an `Error` value with a pinned message (annex C.2).
-- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `FRAME_LIMIT`, `OUTPUT_LIMIT`.
+- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `FRAME_LIMIT`, `OUTPUT_LIMIT`,
+  `INTERNAL_FAULT`.
   Resource exhaustion MUST NOT be catchable — catching a step-limit trip would make
   the limit meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
   program threw it or the engine raised it.
+
+`INTERNAL_FAULT` is the interpreter's own-invariant status: set when the interpreter
+detects a violation of its own memory or execution rules (for example, an access to
+reserved guest address 0) and halts cleanly. No program compiled under this spec is
+supposed to reach it; it exists so that an interpreter-internal fault is a defined halt
+that still produces a receipt, never a backend trap. It is terminal and never catchable.
 
 `status` appears in the receipt (framework §3.3) and is part of the seal claim. A
 catchable fault reaches `status` **only when uncaught**.
@@ -397,6 +404,7 @@ the partial writes are discarded:
 { "status": "SHAPE_MISMATCH", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "STRING_BOUNDARY", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "UNCAUGHT", "error": { "name": "Error", "message": "<program's or pinned>" } }
+{ "status": "INTERNAL_FAULT" }
 ```
 
 Invariants:
@@ -421,7 +429,7 @@ Invariants:
 | slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
-| limits | `limits/` | step trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21) |
+| limits | `limits/` | step trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
 
 ### 5.1 Case format
 
@@ -669,3 +677,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-13 (b) | **Terminology: guest → interpreter** (framework §2 glossary). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: `guest manifest` → `interpreter image manifest`, `in the guest` → `in the interpreter`, `retired guest instructions` → `retired machine instructions`, `guest image` → `interpreter image`. *Guest ABI* stays only where it describes the backend's own documentation. No wire change. |
 | 2026-12-13 (c) | **Ruling ① (framework §3.3):** the gas limit counts **interpreter steps**, self-counted and committed by the interpreter in the bound claim tuple — not retired machine instructions. The outcome document still does not repeat the count. |
 | 2026-12-15 | **Rename (framework §4.3, ruling 2026-12-15):** `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`. §4.1 table row label `gas` → `steps`; §4.2 catchability sentence and §6 limits vector wording follow; annex B.2's "charged to gas" → "charged in steps". Historical rows keep the names in force at their dates. |
+| 2026-12-16 | **Tenth status `INTERNAL_FAULT` added** (framework ruling, Allan 07:22). The interpreter's own-invariant status: set when the interpreter detects a violation of its own memory or execution rules (e.g. an access to reserved guest address 0) and halts cleanly. Terminal, never catchable; no program compiled under this spec is supposed to reach it. §4.2 enum + catchability split and §4.3 outcome document updated; the `limits` vector class notes the verifier-side synthetic receipt that covers it instead of a script vector. |
