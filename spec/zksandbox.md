@@ -268,9 +268,10 @@ the verifier hashes the supplied output bytes and compares the result against
 **Why `steps_used` and `status` are in the receipt, and `memory_used` is not.** This is a
 deliberately coupled pair of decisions:
 
-- `steps_used` + `status` make the limits contract **verifiable**: a verifier can check
-  that a run stayed within its limits, or ended in a defined limit status, without
-  re-execution.
+- `steps_used` + `status` make the **step** contract verifiable: a verifier can check
+  that a run stayed within `step_limit`, or ended in a defined limit status, without
+  re-execution. The memory ceiling is an input only — with `memory_used` absent (§4.1),
+  nobody can check memory usage from the receipt.
 - `steps_used` is **provable** (ruling ①, 2026-12-13): the interpreter counts its own steps
   and commits the count into the bound claim tuple, so the seal covers it. The backend's
   own cycle count `T` is a **ceiling, not a measurement**, and is never reported as `steps_used`.
@@ -513,6 +514,9 @@ seal binds the backend's own trace convention. This is why `memory_used` is abse
 the receipt (§3.3) and why `allocator` is identified but not hash-pinned in the manifest
 (§3.1). Capacity is bounded by the memory ceiling; growth policy (e.g. amortized
 doubling) is an implementation freedom because it is not observable in output.
+Guest address 0 is **reserved** and is never valid scratch; an access to it is an
+interpreter-internal invariant fault (`INTERNAL_FAULT`, `language/js.md` §4.2), not a
+limit status and not a backend trap.
 
 **GC.** None in v1. Records, arrays and strings live for the whole run; freeing is the
 allocator's business and is unobservable. Rationale: GC timing is a classic
@@ -782,3 +786,4 @@ checks it.
 | 2026-12-16 (b) | **Ruling (Allan, 02:06): claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, WORK-ORDER F-06 / F-VS tuple, architecture.svg updated. |
 | 2026-12-16 (c) | **Verify-stage reject `VR-B6` reused for the output-bytes check; verify inputs become `receipt + artifact bytes + output bytes`** (Allan, 07:08: "just replace the item, its a new spec, not yet implemented"). The 12-13 `VR-B6` (`host_float_impl` consistency) is gone with host floats, and nothing implements or cites the ID yet — so the slot is filled with the new rule rather than left retired with a hole: `VR-B6` = supplied output bytes do not hash to `output_hash` (program output, or the outcome document for non-`OK`). §3.3 verify sentence updated to name both extra payloads inline; verifier hashes the supplied output and compares against the tuple's `output_hash`. The "IDs are not reused" convention now holds only **after** an ID is implemented — the historical rows keep the retirement record at its date. | 
 | 2026-12-16 (d) | **Ruling (Allan, 07:22): add the 10th status `INTERNAL_FAULT`.** The status enum is ours, not the circuit's — the backend only sees a `u64` exit code and the claim tuple, bridged by the total injective map (§3.3). `INTERNAL_FAULT` is the interpreter's own-invariant status (e.g. an access to reserved guest address 0): terminal, never catchable, self-detected and halted cleanly so the run still produces a receipt — it is **not** the 12-13 backend-trap carve-out (§3.3). Added to the receipt listing, the enum comment and the §7 vector-discipline note (covered by a verifier-side synthetic receipt, since no script can reach it). `language/js.md` §4.2/§4.3 and WORK-ORDER F-06/F-08 updated. |
+| 2026-12-16 (e) | **Two review clarifications.** (1) §3.3 limits sentence narrowed: `steps_used` + `status` verify the **step** contract only — `memory_limit` is an input, and with `memory_used` absent nobody can check memory usage from the receipt. (2) §4.1 Allocation gains the reserved-address rule: guest address 0 is never valid scratch; an access is an interpreter-internal invariant fault (`INTERNAL_FAULT`), not a limit status and not a backend trap. |
