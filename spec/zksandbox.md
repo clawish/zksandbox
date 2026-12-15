@@ -429,6 +429,32 @@ inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum
 helpers (jumpdest scan, RLP branch scan, …). A general-purpose interpreter has no use for
 them, and every one of them is columns on a zero-headroom circuit.
 
+### 3.7 Verification paths and evidence retention (ruling 2026-12-16 02:03)
+
+Two ways exist to check a result, and they do not need the same artifacts:
+
+1. **Verify by proof.** Check the `seal` against the public instance under the §3.4 verify
+   rules. No re-execution. This is the path for a verifier who will not or cannot re-run
+   the program: a public chain, a third party, an auditor, a future reader.
+2. **Verify by re-execution.** Re-run the artifact on the same `input_bytes` and `seed`
+   with the same limits, and compare `output_hash`, `status` and `steps_used`. The §4
+   determinism law makes the outcome a pure function of the inputs, so this path needs
+   no seal.
+
+The seal earns its keep only in path 1. A `seal` that has convinced such a verifier may
+be discarded afterwards; what remains is the result (tiny).
+
+**The seal is recomputable.** The prover is deterministic (Fiat–Shamir challenges, no
+randomness), so a rerun on the same run inputs reproduces the same statement and seal.
+What must be retained is the small thing — artifact bytes, `input_bytes`, `seed`, the
+limits, and the image — not the seal. Old images stay pinned and retrievable (§2); that
+is what keeps re-proving and re-verification possible.
+
+**Evidence vs anchor.** A ledger anchors a single digest; the seal (≈86 KB at T=2^8,
+≈605 KB at T=2^22) belongs in the evidence store and need not be kept per request.
+Retaining every seal for a long interactive session (tens of MB) is a storage choice,
+not a protocol requirement.
+
 ---
 
 ## 4. Determinism Law
@@ -731,3 +757,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-14 (a) | **Terminology: printing → number-to-string conversion** (Allan, 12:34: "printing is like convert and output, it's confusing"). Nothing is printed — no screen, no stream — so the word named something the module never does. `printing` / `printer` / `the printing law` → **`numberToString`** and "number-to-string conversion"; annex A.3's heading keeps the ECMAScript identity (`Number::toString(x, 10)`) with an explicit note that no output occurs. Applied across zksandbox.md §3.1, §6, §3.2 vector table, §9 open-question 1; js.md §1 profile switch, §2.9 heading, float-edge row, §6 oracle scope, annex A.3 heading + step 2 + vector list; WORK-ORDER F-00 and its vector list. **Wire unchanged** — no field, ID or vector name moves; this is prose only. `docs/spike-numeric.md` keeps the old word in its body as the historical measurement record, with a terminology note at the top. Rejected: `numConvert` (names a family, not this function — parsing is the opposite direction and is annex A.1), bare `toString` (collides with the script-visible method, which is what made the old name read as an output call). |
 | 2026-12-14 (b) | **Ruling: v1 ships `floats: true` — f64 stays** (Allan, 14:54: "i think keep f64 since we can remain natural js. if we want integer, might use other language native with integer"). Closes F-00's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `docs/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but F-00's acceptance still requires the implementation. |
 | 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`** (Allan, 19:10: "no more gas name, it should be called step limit and step used"). `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, WORK-ORDER (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |
+| 2026-12-16 | **§3.7 Verification paths and evidence retention** (ruling 02:03, from the 12-15/16 teaching thread). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG), so retain inputs, not seals; a ledger anchors a digest and the seal lives in the evidence store. New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from Allan's 12-15/16 questions). |
