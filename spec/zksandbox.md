@@ -24,7 +24,7 @@
 
 ```
 COMPILE:  { script bytes, image_id, compiler_image? }      ──> { artifact bytes, artifact_hash } | REJECT { rule_id, location }
-RUN:      { artifact bytes, input_bytes, seed, gas_limit, memory_limit }
+RUN:      { artifact bytes, input_bytes, seed, step_limit, memory_limit }
                                                           ──> { receipt } | REJECT { rule_id, location }
 VERIFY:   { receipt, image registry }                       ──> ACCEPT | REJECT { rule_id }
 ```
@@ -41,7 +41,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `gas_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit; `gas` is the host/chain's economic wrapper around that count (ruling 15:29). The field name stays `gas_limit` until a rename pass |
+| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit; `gas` is the host/chain's economic wrapper around that count (ruling 15:29) — a price, never a receipt field. Renamed from `gas_limit` 2026-12-15 |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
@@ -57,7 +57,7 @@ A boundary reject produces no receipt and no seal.
 | `IO-B2` | `seed` missing, or not exactly 32 bytes |
 | `IO-B3` | artifact header malformed, or `artifact_format_version` unsupported |
 | `IO-B4` | artifact `backend` or `language` unknown to this module build |
-| `IO-B5` | `gas_limit` or `memory_limit` not a positive integer, or `memory_limit` above the image ceiling |
+| `IO-B5` | `step_limit` or `memory_limit` not a positive integer, or `memory_limit` above the image ceiling |
 | `IO-B6` | *(retired 2026-12-13 — no host-supplied slots; the ID is not reused)* |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
 | `IO-B8` | artifact or image names a backend profile outside the pinned set (`ligerito` / `provable-120` / `sha384`), or the named profile disagrees with the verifying key (§3.1) |
@@ -77,14 +77,14 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 | Component | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
 | **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | interpreter `image_id` |
-| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
+| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
 | **AOT toolchain** | compile factory (bundle → subset-check → WASM → wasm→riscv → artifact) | Yes, versioned | `compiler_image` |
 
 **The embedding host** (whatever runs zksandbox — a network node, a CLI, a browser) is *outside* this spec entirely: it loads the image, supplies the run inputs, runs the prover, and consumes receipts. It supplies **no value the proof depends on** — no host functions, no slot implementations, no float implementations (§3.5). zksandbox neither knows nor cares what the host is.
 
 **Glossary (ruling 2026-12-13 — the module's terms, fixed):**
 
-- **interpreter** — the fixed program carried by the image that executes artifact bytes; the module's proven core. The product term for what the zkVM field generically calls the *guest*. The backend's own ABI documentation keeps the field's word (*guest ABI*, *guest ELF*); this spec uses **interpreter** for the module's program.
+- **interpreter** — the program the module proves: the artifact's compiled script together with the image's fixed runtime library (builtins, softfloat, slot implementations, the step counter), running on the backend. The product term for what the zkVM field generically calls the *guest*. The backend's own ABI documentation keeps the field's word (*guest ABI*, *guest ELF*); this spec uses **interpreter** for the module's program.
 - **host** — the unproven program outside the boundary that loads the image, supplies inputs, runs the prover, consumes receipts. Outside this spec entirely.
 - **backend** — the swappable zkVM machinery (vCPU + prover + verifier) the interpreter runs on. It is neither host nor interpreter: the host *invokes* it, the interpreter *runs on* it.
 - **probe** — a non-product program used to measure or validate a backend (F-VS micro-program, differential-test guests, upstream workload ELFs). Probes are instruments, not the interpreter; they live under `probes/`, never under the product image directory.
@@ -200,9 +200,9 @@ receipt = {
   seal,               // the proof-system's attestation (opaque, lowercase hex)
   input_hash,         // canonical input commitment (§3.4)
   output_hash,        // canonical output commitment (§3.4)
-  gas_used,           // interpreter steps, self-counted and committed in the bound claim tuple
+  steps_used,           // interpreter steps, self-counted and committed in the bound claim tuple
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
-                      // | GAS_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
+                      // | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
   outbound_requests   // declared external calls, in call order (canonical JSON array)
 }
 ```
@@ -214,7 +214,7 @@ is created first, not by special rule. The receipt contains no integer-like keys
 **What the seal covers.** The seal attests to the complete seven-field claim tuple:
 
 ```
-( image_id, artifact_hash, input_hash, output_hash, status, gas_used,
+( image_id, artifact_hash, input_hash, output_hash, status, steps_used,
   SHA-384(canonical_json(outbound_requests)) )
 ```
 
@@ -234,7 +234,7 @@ interpreter into the bound output — review ruling 2026-12-13):
 | `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
 | `output_hash` | **read out of** the bound claim tuple | the interpreter's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
 | `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
-| `gas_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as gas |
+| `steps_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
 | `outbound_requests` | digest committed in the bound claim tuple | append-only, in call order |
 
 **`status` ↔ `exit_code` mapping (normative).** The map from the status enum to `exit_code`
@@ -253,15 +253,15 @@ identifier**, not an enabler of artifact-free verification. The receipt is verif
 `receipt + artifact bytes` (inline; a pointer variant is rejected — the artifact must sit
 inside the bound input region for the proof to cover it).
 
-**Why `gas_used` and `status` are in the receipt, and `memory_used` is not.** This is a
+**Why `steps_used` and `status` are in the receipt, and `memory_used` is not.** This is a
 deliberately coupled pair of decisions:
 
-- `gas_used` + `status` make the limits contract **verifiable**: a verifier can check
+- `steps_used` + `status` make the limits contract **verifiable**: a verifier can check
   that a run stayed within its limits, or ended in a defined limit status, without
   re-execution.
-- `gas_used` is **provable** (ruling ①, 2026-12-13): the interpreter counts its own steps
+- `steps_used` is **provable** (ruling ①, 2026-12-13): the interpreter counts its own steps
   and commits the count into the bound claim tuple, so the seal covers it. The backend's
-  own cycle count `T` is a **ceiling, not a measurement**, and is never reported as gas.
+  own cycle count `T` is a **ceiling, not a measurement**, and is never reported as `steps_used`.
   The counter costs ≈2 cycles per interpreter step (measured ≈5–10% on a bytecode
   dispatch); it is also the mechanism that would freeze block boundaries if chunked
   proving is ever adopted.
@@ -434,7 +434,7 @@ them, and every one of them is columns on a zero-headroom circuit.
 ## 4. Determinism Law
 
 **The law:** for any program in a qualified language, `output_bytes` is a **pure function
-of `(artifact_hash, input_hash, gas_limit, memory_limit)`** — byte-identical across every
+of `(artifact_hash, input_hash, step_limit, memory_limit)`** — byte-identical across every
 node, every platform, every year. Limits are *inputs* to the function, not environment:
 two runs with different limits MAY produce different `output_bytes` (a limit trip is a
 defined outcome), and both are correct.
@@ -451,7 +451,7 @@ defined outcome), and both are correct.
   extended precision, no fast-math, no host libm (`language/js.md` annex A.2). Applies
   only to images whose profile has `floats: true`.
 - **Limits are part of the contract.** Static limits at publish (script size, artifact
-  size) and dynamic limits at run (gas, memory, frames, output size) — a run that trips
+  size) and dynamic limits at run (steps, memory, frames, output size) — a run that trips
   a limit is a *defined* outcome with a committed outcome document, not a crash.
 - **No identity-derived observables.** Identifiers are content-derived, never counters;
   nothing observable may be derived from an address, an allocation count, or an object
@@ -503,6 +503,34 @@ describes code v1 writes anyway — and violating any one of them forces a rewri
 4. **The snapshot is a fixed-size commitment** — registers + RAM commitment + step counter
    + pending state. Uniform blocks require a uniform snapshot shape; a variable-size
    snapshot would force a heterogeneous chain.
+
+### 4.3 Execution and metering model (ruling 2026-12-15)
+
+How one run actually happens — the mechanics the rest of the spec assumes:
+
+1. **Compile (publisher side, once per script).** Stage 4 emits the artifact (§3.2): the
+   script's own RV64I code plus the image's runtime library (F-RT — builtins, softfloat,
+   slot implementations, the step counter). Nothing is translated or linked at run time.
+2. **Run.** The backend's vCPU executes the artifact's RV64I instructions against the
+   input region. One RV64I instruction = **one cycle** = one trace row. The vCPU counts
+   nothing and has no limit logic; it executes.
+3. **Steps.** The runtime in the artifact keeps its own counter: `addi` (increment) +
+   `bgeu` (compare with `step_limit`) at each wasm-instruction boundary. One step is
+   whatever stage 4 emits for one wasm op — many RV64I instructions, not one. Reaching
+   the limit halts the guest cleanly and reports `status = STEP_LIMIT`.
+4. **No cycle counter in the guest.** RV64I strict has no CSR and no `rdcycle` (opcode
+   `0x73` accepts ECALL and EBREAK only). The exact cycle count is the trace length,
+   known to the prover once the trace exists; the statement binds only `T`, the padded
+   trace size (§3.3). The only cycle ceiling is the backend's own budget
+   (`--max-cycles`), which traps outside the receipt model.
+5. **Prove.** Once the trace exists the prover builds the witness, commits the rows,
+   opens the PCS, and produces the seal. The statement binds
+   `(vk digest, T, input, output, exit_code)`; `steps_used` and `status` ride inside the
+   committed output (the claim tuple), so the seal covers them.
+
+Consequence: **`step_limit` is the receipt-level limit** — the only one the guest can
+enforce, and therefore the only one that yields a `STEP_LIMIT` outcome. Cycles are the
+prover's unit: `T`, chunk boundaries, out-of-core row storage.
 
 ---
 
@@ -693,3 +721,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-13 (g) | **Review items closed** (code agent's 12-13 review, Q1/Q5/Q6). §3.3 gains the field→authority table (which receipt field is bound by the backend statement, which the interpreter commits, which the verifier recomputes) and the normative `status` ↔ `exit_code` mapping — total and injective, with new reject **`VR-B7`** for an out-of-image exit code or an outcome document that disagrees. New **§4.2 State discipline**: the four snapshot rules (all state in interpreter memory · slot calls atomic vs step boundaries · artifact read once at step 0 · fixed-size snapshot) — free in Phase 1, each one a rewrite if violated later. Manifest names the verifying key as the full vk blob, not a digest. WORK-ORDER: F-RT and F-04 acceptance name the rules; F-05b's reproduction procedure requires `memtrace` (the only instrument that makes the residency claims checkable); **F-06b** and **Q10** registered as v2/out-of-scope rows. |
 | 2026-12-14 (a) | **Terminology: printing → number-to-string conversion** (Allan, 12:34: "printing is like convert and output, it's confusing"). Nothing is printed — no screen, no stream — so the word named something the module never does. `printing` / `printer` / `the printing law` → **`numberToString`** and "number-to-string conversion"; annex A.3's heading keeps the ECMAScript identity (`Number::toString(x, 10)`) with an explicit note that no output occurs. Applied across zksandbox.md §3.1, §6, §3.2 vector table, §9 open-question 1; js.md §1 profile switch, §2.9 heading, float-edge row, §6 oracle scope, annex A.3 heading + step 2 + vector list; WORK-ORDER F-00 and its vector list. **Wire unchanged** — no field, ID or vector name moves; this is prose only. `docs/spike-numeric.md` keeps the old word in its body as the historical measurement record, with a terminology note at the top. Rejected: `numConvert` (names a family, not this function — parsing is the opposite direction and is annex A.1), bare `toString` (collides with the script-visible method, which is what made the old name read as an output call). |
 | 2026-12-14 (b) | **Ruling: v1 ships `floats: true` — f64 stays** (Allan, 14:54: "i think keep f64 since we can remain natural js. if we want integer, might use other language native with integer"). Closes F-00's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `docs/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but F-00's acceptance still requires the implementation. |
+| 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`** (Allan, 19:10: "no more gas name, it should be called step limit and step used"). `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, WORK-ORDER (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |

@@ -36,7 +36,7 @@ image.
 
 - **Name:** provable JS, artifact language field value `js`
 - **Contract:** for any program in this language, `output_bytes` is a pure function of
-  `(artifact_hash, input_hash, gas_limit, memory_limit)` — byte-identical on every node,
+  `(artifact_hash, input_hash, step_limit, memory_limit)` — byte-identical on every node,
   every platform, every year (framework §4). Limits are *inputs* to the function, not
   environment.
 - **Target:** RV64I strict (no M) via the AOT pipeline (framework §5), per the 2026-12-13
@@ -354,7 +354,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| gas | run | `gas_limit` from the I/O boundary; counted as **interpreter steps** — the interpreter counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `GAS_LIMIT` |
+| steps | run | `step_limit` from the I/O boundary; counted as **interpreter steps** — the interpreter counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
 | memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -369,7 +369,7 @@ general; the frame cap is the contract.
 
 ```
 OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
-   | GAS_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
+   | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
 ```
 
 **Catchability split** — this is normative, because it changes the language:
@@ -377,9 +377,9 @@ OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
 - **Catchable by `try/catch`:** `ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`.
   These are program-level faults. A caught fault never reaches `status`; it surfaces as
   an `Error` value with a pinned message (annex C.2).
-- **Terminal:** `UNCAUGHT`, `GAS_LIMIT`, `MEMORY_LIMIT`, `FRAME_LIMIT`, `OUTPUT_LIMIT`.
-  Resource exhaustion MUST NOT be catchable — catching a gas trip would make gas
-  meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
+- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `FRAME_LIMIT`, `OUTPUT_LIMIT`.
+  Resource exhaustion MUST NOT be catchable — catching a step-limit trip would make
+  the limit meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
   program threw it or the engine raised it.
 
 `status` appears in the receipt (framework §3.3) and is part of the seal claim. A
@@ -392,7 +392,7 @@ On any non-`OK` status, `output_bytes` is replaced by this canonical JSON docume
 the partial writes are discarded:
 
 ```json
-{ "status": "GAS_LIMIT" }
+{ "status": "STEP_LIMIT" }
 { "status": "ARRAY_BOUNDS", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "SHAPE_MISMATCH", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "STRING_BOUNDARY", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
@@ -403,7 +403,7 @@ Invariants:
 
 - **The document's `status` MUST equal the receipt's `status`.** They are two views of
   one fact; divergence is a conformance bug.
-- The document is **minimal**: it does not repeat `gas_used` or `memory_used`. The step
+- The document is **minimal**: it does not repeat `steps_used` or `memory_used`. The step
   count lives in the claim tuple (framework §3.3), which the interpreter commits once;
   repeating it in this document would create two sources of truth that can diverge.
 - Keys are emitted in the order shown (creation order).
@@ -421,7 +421,7 @@ Invariants:
 | slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
-| limits | `limits/` | gas trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21) |
+| limits | `limits/` | step trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21) |
 
 ### 5.1 Case format
 
@@ -600,7 +600,7 @@ result is deterministic even if the comparator is not pure:
 
 `reverse`, `fill`, `copyWithin`, `push`, `pop`, `shift`, `unshift` operate in place with
 ECMAScript semantics; `shift`/`unshift` are O(n) by contract, not an implementation
-detail, because the cost is charged to gas.
+detail, because the cost is charged in steps.
 
 ### B.3 Key order (`OwnPropertyKeys`)
 
@@ -668,3 +668,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-13 | **No host surface** (ruling 15:50, framework §3.5). §2.5 rewritten as the in-interpreter I/O surface: `readInput`/`__seed` read the input region, `output.write`/`outbound.request` append to the output region; no host-supplied variant of any slot exists, so there is no admission step and no "slot not admitted" fault — **R-13 retired** (ID not reused) and R-17 reworded to `slot argument is not JSON-shaped`. Floats are always in-interpreter (F-00 outcome (b) retired). JS-B3/B6/B19 reworded around the in-interpreter seam. Vector class `hostcall` renamed `slot`. Target ISA set to RV64I strict (no M) per the backend ruling. Gas limit: interpreter-self-enforced, a backend trap is outside the receipt model (framework §3.3). |
 | 2026-12-13 (b) | **Terminology: guest → interpreter** (framework §2 glossary). The module's program is one fixed thing, so the generic zkVM word is retired as a product term: `guest manifest` → `interpreter image manifest`, `in the guest` → `in the interpreter`, `retired guest instructions` → `retired machine instructions`, `guest image` → `interpreter image`. *Guest ABI* stays only where it describes the backend's own documentation. No wire change. |
 | 2026-12-13 (c) | **Ruling ① (framework §3.3):** the gas limit counts **interpreter steps**, self-counted and committed by the interpreter in the bound claim tuple — not retired machine instructions. The outcome document still does not repeat the count. |
+| 2026-12-15 | **Rename (framework §4.3, ruling 2026-12-15):** `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`. §4.1 table row label `gas` → `steps`; §4.2 catchability sentence and §6 limits vector wording follow; annex B.2's "charged to gas" → "charged in steps". Historical rows keep the names in force at their dates. |

@@ -45,10 +45,10 @@ it and do not restate it.
   "script": "script.js",            // relative path
   "input": "input.bin",             // relative path to raw input_bytes; omit for empty input
   "seed": "0000…00",                // 64 lowercase hex chars = 32 bytes; omit for all-zero
-  "gas_limit": 100000000,           // optional; harness default otherwise
+  "step_limit": 100000000,           // optional; harness default otherwise
   "memory_limit": null,             // optional; null = image manifest ceiling
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
-                                    // | UNCAUGHT | GAS_LIMIT | MEMORY_LIMIT
+                                    // | UNCAUGHT | STEP_LIMIT | MEMORY_LIMIT
                                     // | FRAME_LIMIT | OUTPUT_LIMIT | reject
   "expected_output_hash": "9f86…",  // 96 lowercase hex; omitted for reject cases
   "oracle": true,                   // is this vector inside the oracle's scope? (§3)
