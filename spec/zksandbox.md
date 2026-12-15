@@ -77,7 +77,7 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 | Component | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
 | **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | interpreter `image_id` |
-| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
+| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, step_limit, memory_limit, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
 | **AOT toolchain** | compile factory (bundle → subset-check → WASM → wasm→riscv → artifact) | Yes, versioned | `compiler_image` |
 
 **The embedding host** (whatever runs zksandbox — a network node, a CLI, a browser) is *outside* this spec entirely: it loads the image, supplies the run inputs, runs the prover, and consumes receipts. It supplies **no value the proof depends on** — no host functions, no slot implementations, no float implementations (§3.5). zksandbox neither knows nor cares what the host is.
@@ -199,6 +199,8 @@ receipt = {
   artifact_hash,      // which program ran  ← binds output to program
   seal,               // the proof-system's attestation (opaque, lowercase hex)
   input_hash,         // canonical input commitment (§3.4)
+  step_limit,         // the run's step budget (§1.1) — committed in the bound claim tuple
+  memory_limit,       // the run's memory ceiling (§1.1) — committed in the bound claim tuple
   output_hash,        // canonical output commitment (§3.4)
   steps_used,           // interpreter steps, self-counted and committed in the bound claim tuple
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
@@ -211,16 +213,17 @@ Field order in this listing is **creation order**. Canonical serialization still
 the pinned key-order law (`language/js.md` annex B.3); `v` serializes first because it
 is created first, not by special rule. The receipt contains no integer-like keys.
 
-**What the seal covers.** The seal attests to the complete seven-field claim tuple:
+**What the seal covers.** The seal attests to the complete nine-field claim tuple:
 
 ```
-( image_id, artifact_hash, input_hash, output_hash, status, steps_used,
+( image_id, artifact_hash, input_hash, step_limit, memory_limit,
+  output_hash, status, steps_used,
   SHA-384(canonical_json(outbound_requests)) )
 ```
 
 `v` is a format discriminator and is **not** part of the claim. A backend whose seal
 attests to a different tuple is **not conformant**. (The backend's own statement shape may
-differ from this tuple — it must *attest to* these seven values, not necessarily carry them
+differ from this tuple — it must *attest to* these nine values, not necessarily carry them
 in this layout.)
 
 **How each field gets its authority** (the backend's statement binds exactly
@@ -232,6 +235,8 @@ interpreter into the bound output — review ruling 2026-12-13):
 | `image_id` | the manifest hash, **not** `vk.digest()` (§3.1) | the manifest names the verifying key, so the seal validates under it |
 | `artifact_hash` | interpreter commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
 | `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
+| `step_limit` | run input; interpreter commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
+| `memory_limit` | run input; interpreter commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
 | `output_hash` | **read out of** the bound claim tuple | the interpreter's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
 | `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
 | `steps_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
@@ -270,6 +275,11 @@ deliberately coupled pair of decisions:
   it out is what buys the allocator freedom in §4.1. **Do not re-add `memory_used` to the
   receipt** — it would silently convert an implementation freedom into a determinism
   obligation.
+- `step_limit` and `memory_limit` are **inputs, not observations** (ruling 2026-12-16
+  02:06). §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit,
+  memory_limit)`; without both limits in the claim tuple the receipt commits only two of
+  the four arguments and two runs differing only in a limit are indistinguishable.
+  Committing the memory *ceiling* does not pin the allocator — `memory_used` stays out.
 
 **No unproven dependencies (ruling 2026-12-13).** The receipt carries **no flag naming an
 outside implementation**: with host-supplied functions retired (§3.5), the seal attests to
@@ -730,7 +740,7 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 6 | Deterministic GC | v1 has none (§4.1); a pinned collector is a v2 item |
 | 7 | Correctly-rounded transcendental libm | v2 path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first interpreter build |
-| 9 | Whether the backend's seal can attest to the full seven-field claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
+| 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). The seal lives in the evidence store; the chain-level commitment is 32 B. Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative decided with Allan before starting (§5) |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
@@ -758,3 +768,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-14 (b) | **Ruling: v1 ships `floats: true` — f64 stays** (Allan, 14:54: "i think keep f64 since we can remain natural js. if we want integer, might use other language native with integer"). Closes F-00's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `docs/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but F-00's acceptance still requires the implementation. |
 | 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`** (Allan, 19:10: "no more gas name, it should be called step limit and step used"). `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, WORK-ORDER (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |
 | 2026-12-16 | **§3.7 Verification paths and evidence retention** (ruling 02:03, from the 12-15/16 teaching thread). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG), so retain inputs, not seals; a ledger anchors a digest and the seal lives in the evidence store. New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from Allan's 12-15/16 questions). |
+| 2026-12-16 (b) | **Ruling (Allan, 02:06): claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, WORK-ORDER F-06 / F-VS tuple, architecture.svg updated. |

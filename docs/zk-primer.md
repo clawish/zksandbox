@@ -164,3 +164,68 @@ Storage picture: the ledger anchors a single digest; the seal belongs in an evid
 store; retaining every seal for a long interactive session (tens of MB) is a choice, not a
 protocol requirement. Old receipts stay valid forever under their image pins
 (`spec/zksandbox.md` §2); old images stay pinned so re-proof stays possible.
+
+## 7. The whole running process, end to end
+
+The normative text is `spec/zksandbox.md` §4.3; this is the same pipeline in one place.
+
+```
+COMPILE  (publisher side, once per script — no input involved)
+  script
+    → 1. bundle & prune        pinned bundler, normalized
+    → 2. subset check          the language validator (JS-Bn, rule + location)
+    → 3. WASM emission         canonical WASM 1.0 MVP
+    → 4. wasm → RV64I          the mapping table (data) → RV64I ELF
+  → artifact = magic ‖ ver ‖ meta ‖ payload        artifact_hash = SHA-384(label ‖ bytes)
+```
+
+The artifact is self-describing: `meta` names backend, language, `compiler_image`,
+`image_id`, `payload_len`, `payload_sha384`. The image (manifest hash `image_id`) pins the
+machine (vk), the language profile, the limits, the slot table, the precompiles, the
+softfloat and case tables.
+
+```
+RUN  (per input: artifact bytes, input_bytes, seed, step_limit, memory_limit)
+  boundary rejects IO-B1…B5, B7, B8
+  → the backend's vCPU executes the artifact's RV64I instructions
+        one virtual cycle = one trace row   (an instruction is one cycle,
+        except register-amount shifts: 5–6)
+  → the runtime counts its own steps:  addi (count) + bgeu (vs step_limit)
+        at each wasm-instruction boundary; on reaching the limit → halt,
+        status = STEP_LIMIT, outcome document { "status": "STEP_LIMIT" }
+  → memory ceiling (memory_limit) → MEMORY_LIMIT; frames → FRAME_LIMIT;
+        output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
+  → the interpreter writes the claim tuple into the output region:
+        (image_id, artifact_hash, input_hash, step_limit, memory_limit,
+         output_hash, status, steps_used, SHA-384(canonical_json(outbound_requests)))
+  → after the run: run_padded appends HALTED rows until the trace length is a
+        power of two T (≥ 4) above the real cycle count
+```
+
+Nobody in the guest reads a cycle counter — RV64I strict has no CSR and no `rdcycle`
+(`0x73` accepts ECALL/EBREAK only) — so the exact cycle count is known only to the prover
+(the trace length before padding).
+
+```
+PROVE  (after the trace exists)
+  trace rows → witness columns → commitments (PCS) → seal
+  public statement: (vk digest, T, input, output, exit_code)  +  the seal
+```
+
+```
+RECEIPT
+  { v, image_id, artifact_hash, seal, input_hash, step_limit, memory_limit,
+    output_hash, steps_used, status, outbound_requests }
+  (the nine-field claim tuple is what the seal attests to — §3.3)
+```
+
+```
+VERIFY
+  by proof:          seal + public instance → ACCEPT | REJECT (VR-Bn)     — no re-execution
+  by re-execution:   rerun, compare output_hash / status / steps_used     — no seal
+```
+
+Who does what: the **host** (outside the spec) loads the image, supplies the run inputs,
+runs the prover and consumes receipts; the **backend** is vCPU + prover + verifier; the
+**interpreter** (the artifact's compiled code plus the image's runtime library) is what
+gets proven. Nothing the host supplies is a value in the proof.
