@@ -255,8 +255,10 @@ program. It costs 48 bytes. Note (ruling 2026-12-13): the backend's statement bi
 artifact bytes as part of the run input, so a verifier needs the artifact bytes anyway to
 re-check the proof; `artifact_hash` is therefore a **redundancy check and a stable program
 identifier**, not an enabler of artifact-free verification. The receipt is verified as
-`receipt + artifact bytes` (inline; a pointer variant is rejected — the artifact must sit
-inside the bound input region for the proof to cover it).
+`receipt + artifact bytes + output bytes` (both inline; a pointer variant is rejected).
+The artifact bytes must sit inside the bound input region for the proof to cover them;
+the verifier hashes the supplied output bytes and compares the result against
+`output_hash` (`VR-B6`).
 
 **Why `steps_used` and `status` are in the receipt, and `memory_used` is not.** This is a
 deliberately coupled pair of decisions:
@@ -325,9 +327,10 @@ one the verifier trusts. Any verifier — node, wallet, browser — checks the s
 **Verify-stage rejects:** `VR-B1` seal does not validate against the image's verifying
 key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or untrusted
 `image_id` · `VR-B4` unsupported receipt `v` · `VR-B5` malformed canonical JSON in
-`outbound_requests` · `VR-B6` *(retired 2026-12-13 — no host-supplied implementations
-exist; the ID is not reused)* · `VR-B7` `exit_code` outside the status image, or a non-`OK`
-receipt whose outcome document `status` disagrees with it (§3.3).
+`outbound_requests` · `VR-B6` supplied output bytes do not hash to `output_hash` (the
+supplied bytes are the program's output, or the outcome document when `status ≠ OK`) ·
+`VR-B7` `exit_code` outside the status image, or a non-`OK` receipt whose outcome document
+`status` disagrees with it (§3.3).
 
 ### 3.5 I/O slot ABI — all inside the interpreter
 
@@ -368,7 +371,7 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   therefore safe to commit inside the seal.
 - **Floats are always in the interpreter.** F-00 outcome (b) (host-side floats) is retired: float
   operations run through the manifest-pinned softfloat library inside the interpreter. This is
-  why `host_float_impl` is gone from the receipt and `VR-B6` is retired.
+  why `host_float_impl` is gone from the receipt.
 - **Cost consequence, accepted.** Expensive primitives are interpreter cycles until the module's
   backend fork grows precompiles for them. In particular, asymmetric cryptography in the interpreter
   (e.g. an Ed25519 verify ≈ 10M cycles under soft-multiply) is beyond the monolithic
@@ -769,3 +772,4 @@ vector in the same commit; adding a runtime error or a status value REQUIRES add
 | 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`** (Allan, 19:10: "no more gas name, it should be called step limit and step used"). `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, WORK-ORDER (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |
 | 2026-12-16 | **§3.7 Verification paths and evidence retention** (ruling 02:03, from the 12-15/16 teaching thread). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG), so retain inputs, not seals; a ledger anchors a digest and the seal lives in the evidence store. New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from Allan's 12-15/16 questions). |
 | 2026-12-16 (b) | **Ruling (Allan, 02:06): claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, WORK-ORDER F-06 / F-VS tuple, architecture.svg updated. |
+| 2026-12-16 (c) | **Verify-stage reject `VR-B6` reused for the output-bytes check; verify inputs become `receipt + artifact bytes + output bytes`** (Allan, 07:08: "just replace the item, its a new spec, not yet implemented"). The 12-13 `VR-B6` (`host_float_impl` consistency) is gone with host floats, and nothing implements or cites the ID yet — so the slot is filled with the new rule rather than left retired with a hole: `VR-B6` = supplied output bytes do not hash to `output_hash` (program output, or the outcome document for non-`OK`). §3.3 verify sentence updated to name both extra payloads inline; verifier hashes the supplied output and compares against the tuple's `output_hash`. The "IDs are not reused" convention now holds only **after** an ID is implemented — the historical rows keep the retirement record at its date. | 
