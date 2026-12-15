@@ -512,8 +512,11 @@ How one run actually happens — the mechanics the rest of the spec assumes:
    script's own RV64I code plus the image's runtime library (F-RT — builtins, softfloat,
    slot implementations, the step counter). Nothing is translated or linked at run time.
 2. **Run.** The backend's vCPU executes the artifact's RV64I instructions against the
-   input region. One RV64I instruction = **one cycle** = one trace row. The vCPU counts
-   nothing and has no limit logic; it executes.
+   input region. One virtual cycle = **one trace row**; an instruction is one cycle
+   except register-amount shifts (5–6). The trace is then padded with `HALTED` rows to
+   `T`, the next power of two above the real length (the padding rows are not zero
+   rows). The exact count — the trace length before padding — is held by the prover
+   only. The vCPU counts nothing and has no limit logic; it executes.
 3. **Steps.** The runtime in the artifact keeps its own counter: `addi` (increment) +
    `bgeu` (compare with `step_limit`) at each wasm-instruction boundary. One step is
    whatever stage 4 emits for one wasm op — many RV64I instructions, not one. Reaching
