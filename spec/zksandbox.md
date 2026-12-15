@@ -535,6 +535,12 @@ Consequence: **`step_limit` is the receipt-level limit** — the only one the gu
 enforce, and therefore the only one that yields a `STEP_LIMIT` outcome. Cycles are the
 prover's unit: `T`, chunk boundaries, out-of-core row storage.
 
+**Cost basis (ruling 2026-12-15 23:42).** A host prices a run by `T`, the attested
+trace length, **padding included** — padding rows are committed rows in the same
+structure, so no exact-cycle or padding field is added to the instance. `T` can be up to
+~2× the real cycle count (smallest power of two above it; ~1.4× on average) — accepted
+for simplicity.
+
 ---
 
 ## 5. AOT Toolchain
