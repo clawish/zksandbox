@@ -12,7 +12,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 
 1. **Provable-language sandbox.** Runs JavaScript and other language subsets, returning output with a cryptographic proof. *Why special: you prove programs in a language you already write, with semantics fixed by a spec — not raw instructions.*
 2. **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
-3. **Deterministic execution.** The same program, input and limits always produce the same output bytes on any machine, anywhere.
+3. **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
 4. **Proves on ordinary computers.** Measured 2.9 s / 230 MiB to prove at T = 2¹⁷ on laptop-class hardware; verification takes ~0.1–0.25 s and ~25 MiB. No special hardware or server farm required.
 5. **Swappable proof backend.** The proof backend is pluggable and pinned per image. Rotate to a better or audited backend later — old receipts keep verifying under their original image.
 6. **Swappable languages.** A new language is a new spec plus a new image, not a fork of the sandbox; the manifest pins its profile (ECMAScript edition, Unicode version, float policy, tables).
