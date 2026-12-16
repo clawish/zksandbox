@@ -41,7 +41,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, **not an economic meter**; `gas` is the host/chain's economic wrapper, priced on `T` (padded trace length, §4.3) — a price, never a receipt field. Renamed from `gas_limit` 2026-12-15 |
+| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, **not an economic meter**; gas/pricing, if a host has one, is a host concern outside this spec and is never a receipt field. Renamed from `gas_limit` 2026-12-15 |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
@@ -471,18 +471,17 @@ Two ways exist to check a result, and they do not need the same artifacts:
    determinism law makes the outcome a pure function of the inputs, so this path needs
    no seal.
 
-The seal earns its keep only in path 1. A `seal` that has convinced a verifier may be
-discarded afterwards only if nobody (that verifier included) will later need to re-check
-or hand the proof on: **a discarded seal cannot be verified again, only re-proved.**
+The seal earns its keep only in path 1. **Whether a seal is kept is the caller's
+decision — retention is not part of this protocol.** That said, the trade-off is a fact
+worth knowing: a discarded seal cannot be verified again by path 1, only re-proved.
 
-**The seal is recomputable — at prover cost.** The prover is deterministic (Fiat–Shamir
-challenges, no randomness), so a rerun on the same run inputs reproduces the same
-statement and seal. The small thing that MUST be retained is the inputs — artifact bytes,
-`input_bytes`, `seed`, the limits, and the image — because that is what makes re-proving
-possible; old images stay pinned and retrievable (§2). But re-proving is not verification:
-it costs a full proof (seconds to minutes, GiB-scale for large `T`). So wherever path 1
-must stay available — a public anchor, an audit record, a future reader — **retain the
-seal**; discarding it trades direct proof-verification for re-proof.
+**The seal is recomputable.** The prover is deterministic (Fiat–Shamir challenges, no
+randomness), so a rerun on the same run inputs reproduces the same statement and seal;
+the inputs that make this possible are artifact bytes, `input_bytes`, `seed`, the limits
+and the image (old images stay pinned and retrievable, §2). Re-proving is not
+verification, though — it costs a full proof (seconds to minutes, GiB-scale for large
+`T`). A caller who expects to need path 1 later (a public anchor, an audit record, a
+future reader) may therefore choose to keep the seal; the sandbox does not require it.
 
 **Evidence vs anchor.** A ledger anchors a single digest; the seal (≈86 KB at T=2^8,
 ≈605 KB at T=2^22) belongs in the evidence store and need not be kept per request.
@@ -598,11 +597,12 @@ Consequence: **`step_limit` is the receipt-level limit** — the only one the gu
 enforce, and therefore the only one that yields a `STEP_LIMIT` outcome. Cycles are the
 prover's unit: `T`, chunk boundaries, out-of-core row storage.
 
-**Cost basis (ruling 2026-12-15 23:42).** A host prices a run by `T`, the attested
-trace length, **padding included** — padding rows are committed rows in the same
-structure, so no exact-cycle or padding field is added to the instance. `T` can be up to
-~2× the real cycle count (smallest power of two above it; ~1.4× on average) — accepted
-for simplicity.
+**Cost basis (host pricing note — outside the protocol; ruling 2026-12-15 23:42).** A
+host that prices a run does so by `T`, the attested trace length, **padding included** —
+padding rows are committed rows in the same structure, so no exact-cycle or padding
+field is added to the instance. `T` can be up to ~2× the real cycle count (smallest power
+of two above it; ~1.4× on average) — accepted for simplicity. The sandbox itself mints
+no price and carries no gas field.
 
 ---
 
@@ -803,3 +803,4 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-16 (d) | **Ruling (Allan, 07:22): add the 10th status `INTERNAL_FAULT`.** The status enum is ours, not the circuit's — the backend only sees a `u64` exit code and the claim tuple, bridged by the total injective map (§3.3). `INTERNAL_FAULT` is the interpreter's own-invariant status (e.g. an access to reserved guest address 0): terminal, never catchable, self-detected and halted cleanly so the run still produces a receipt — it is **not** the 12-13 backend-trap carve-out (§3.3). Added to the receipt listing, the enum comment and the §7 vector-discipline note (covered by a verifier-side synthetic receipt, since no script can reach it). `language/js.md` §4.2/§4.3 and WORK-ORDER F-06/F-08 updated. |
 | 2026-12-16 (e) | **Two review clarifications.** (1) §3.3 limits sentence narrowed: `steps_used` + `status` verify the **step** contract only — `memory_limit` is an input, and with `memory_used` absent nobody can check memory usage from the receipt. (2) §4.1 Allocation gains the reserved-address rule: guest address 0 is never valid scratch; an access is an interpreter-internal invariant fault (`INTERNAL_FAULT`), not a limit status and not a backend trap. |
 | 2026-12-16 (f) | **Review response (code agent's 11:30 round): four spec fixes.** (1) §3.3 **pins the ten `exit_code` values**: `OK=0, ARRAY_BOUNDS=1, SHAPE_MISMATCH=2, STRING_BOUNDARY=3, UNCAUGHT=4, STEP_LIMIT=5, MEMORY_LIMIT=6, FRAME_LIMIT=7, OUTPUT_LIMIT=8, INTERNAL_FAULT=9` — no manifest field; one map for all builds (VR-B7 implementable, receipts portable). §7 "owes it an entry" → carries it. (2) §3.3 authority rows for `step_limit`/`memory_limit` + new §3.5 bullet: both limits are placed in the **bound `input` region** by the boundary and read from there before being committed to the claim tuple. (3) §1.1 pricing wording: `steps_used` is a deterministic result, not an economic meter; `gas` prices on `T` (§4.3). (4) §3.7 evidence retention corrected: a discarded seal cannot be re-verified, only re-proved — retain the seal wherever verify-by-proof must stay available. | 
+| 2026-12-16 (g) | **Scope ruling (Allan, 11:41): seal retention and gas pricing are caller/host concerns, not sandbox protocol.** §3.7 reworded: keeping a seal is the caller's decision (the fact that a discarded seal can only be re-proved stays as a note); no normative "must retain". §1.1 `step_limit` row drops the gas-pricing clause — `steps_used` is a deterministic interpreter result, not an economic meter; gas/pricing, if a host has one, is outside this spec. §4.3 cost-basis paragraph relabelled a host pricing note (outside the protocol); sandbox mints no price and carries no gas field. |
