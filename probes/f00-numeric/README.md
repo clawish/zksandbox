@@ -124,6 +124,8 @@ was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report 
 **Build it:** `FMT_SRC=fmt2.c ./build.sh /tmp/f00_fmt2.elf`. The cycle-accounting harness
 (calls `fmt_f64` alone) is committed as `fmt2_harness.c`; build it with
 `./build_probe.sh fmt2_harness.c /tmp/fmt2h.elf fmt2.c` (passes `fmt2.c` as an extra source).
+Both scripts take `CLANG=clang-18` (default `clang-14`) — use one compiler for the whole
+final cycle table and record its version in `docs/spike-numeric.md`.
 
 **Committed 2026-12-16 as a working draft** (`fmt2.c` + `fmt2_harness.c`) — still fails 8/14
 of the earlier hand-picked subset; never treat it as F-00's answer until the 31-`NAMED` +
