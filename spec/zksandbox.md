@@ -39,7 +39,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, **not an economic meter**; gas/pricing, if a host has one, is a host concern outside this spec and is never a receipt field. Renamed from `gas_limit` 2026-12-15 |
+| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
@@ -330,7 +330,7 @@ the output function (§4). The receipt therefore needs no separate seed hash.
 
 **Verification is one uniform check:** the seal validates against the image's verifying
 key, the seal's public claim equals the receipt fields, and the receipt's `image_id` is
-one the verifier trusts. Any verifier — node, wallet, browser — checks the same bytes.
+one the verifier trusts. Any verifier checks the same bytes.
 
 **Verify-stage rejects:** `VR-B1` seal does not validate against the image's verifying
 key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or untrusted
@@ -456,34 +456,20 @@ inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum
 helpers (jumpdest scan, RLP branch scan, …). A general-purpose interpreter has no use for
 them, and every one of them is columns on a zero-headroom circuit.
 
-### 3.7 Verification paths and evidence retention (2026-12-16)
+### 3.7 Verification paths
 
 Two ways exist to check a result, and they do not need the same artifacts:
 
 1. **Verify by proof.** Check the `seal` against the public instance under the §3.4 verify
-   rules. No re-execution. This is the path for a verifier who will not or cannot re-run
-   the program: a public chain, a third party, an auditor, a future reader.
+   rules. No re-execution.
 2. **Verify by re-execution.** Re-run the artifact on the same `input_bytes` and `seed`
    with the same limits, and compare `output_hash`, `status` and `steps_used`. The §4
    determinism law makes the outcome a pure function of the inputs, so this path needs
    no seal.
 
-The seal earns its keep only in path 1. **Whether a seal is kept is the caller's
-decision — retention is not part of this protocol.** That said, the trade-off is a fact
-worth knowing: a discarded seal cannot be verified again by path 1, only re-proved.
-
-**The seal is recomputable.** The prover is deterministic (Fiat–Shamir challenges, no
-randomness), so a rerun on the same run inputs reproduces the same statement and seal;
-the inputs that make this possible are artifact bytes, `input_bytes`, `seed`, the limits
-and the image (old images stay pinned and retrievable, §2). Re-proving is not
-verification, though — it costs a full proof (seconds to minutes, GiB-scale for large
-`T`). A caller who expects to need path 1 later (a public anchor, an audit record, a
-future reader) may therefore choose to keep the seal; the sandbox does not require it.
-
-**Evidence vs anchor.** A ledger anchors a single digest; the seal (≈86 KB at T=2^8,
-≈605 KB at T=2^22) belongs in the evidence store and need not be kept per request.
-Retaining every seal for a long interactive session (tens of MB) is a storage choice,
-not a protocol requirement.
+The seal is recomputable: the prover is deterministic (Fiat–Shamir challenges, no
+randomness), so a rerun on the same run inputs reproduces the same statement and seal.
+Old images stay pinned and retrievable (§2), which is what keeps a rerun possible.
 
 ---
 
@@ -594,12 +580,6 @@ Consequence: **`step_limit` is the receipt-level limit** — the only one the gu
 enforce, and therefore the only one that yields a `STEP_LIMIT` outcome. Cycles are the
 prover's unit: `T`, chunk boundaries, out-of-core row storage.
 
-**Cost basis (host pricing note — outside the protocol; ruling 2026-12-15).** A
-host that prices a run does so by `T`, the attested trace length, **padding included** —
-padding rows are committed rows in the same structure, so no exact-cycle or padding
-field is added to the instance. `T` can be up to ~2× the real cycle count (smallest power
-of two above it; ~1.4× on average) — accepted for simplicity. The sandbox itself mints
-no price and carries no gas field.
 
 ---
 
@@ -766,7 +746,7 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 7 | Correctly-rounded transcendental libm | v2 path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first interpreter build |
 | 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
-| 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). The seal lives in the evidence store; the chain-level commitment is 32 B. Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
+| 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative, decided before starting (§5) |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
 | 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14) | **menu decided; implementation open.** Tier 1 `mul64` + `divrem64`, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred until a workload asks, private-input and EVM helpers excluded. **Blocking question, unchanged:** can a precompile be decoded with **no** new per-cycle column? The circuit is at exactly NW = 8192 (0% padding), so one added bit is itself a 2× step — this is design rule 2 in §3.6 and it gates every entry. Division = multiply check + remainder range check |
@@ -792,10 +772,11 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-14 (a) | **Terminology: printing → number-to-string conversion**. Nothing is printed — no screen, no stream — so the word named something the module never does. `printing` / `printer` / `the printing law` → **`numberToString`** and "number-to-string conversion"; annex A.3's heading keeps the ECMAScript identity (`Number::toString(x, 10)`) with an explicit note that no output occurs. Applied across zksandbox.md §3.1, §6, §3.2 vector table, §9 open-question 1; js.md §1 profile switch, §2.9 heading, float-edge row, §6 oracle scope, annex A.3 heading + step 2 + vector list; WORK-ORDER F-00 and its vector list. **Wire unchanged** — no field, ID or vector name moves; this is prose only. `docs/spike-numeric.md` keeps the old word in its body as the historical measurement record, with a terminology note at the top. Rejected: `numConvert` (names a family, not this function — parsing is the opposite direction and is annex A.1), bare `toString` (collides with the script-visible method, which is what made the old name read as an output call). |
 | 2026-12-14 (b) | **Ruling: v1 ships `floats: true` — f64 stays**. Closes F-00's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `docs/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but F-00's acceptance still requires the implementation. |
 | 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`**. `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, WORK-ORDER (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |
-| 2026-12-16 | **§3.7 Verification paths and evidence retention** (from the 2026-12-15/16 review). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG), so retain inputs, not seals; a ledger anchors a digest and the seal lives in the evidence store. New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from the 2026-12-15/16 questions). |
+| 2026-12-16 | **§3.7 Verification paths and evidence retention** (from the 2026-12-15/16 review). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG). New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from the 2026-12-15/16 questions). |
 | 2026-12-16 (b) | **Ruling: claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, WORK-ORDER F-06 / F-VS tuple, architecture.svg updated. |
 | 2026-12-16 (c) | **Verify-stage reject `VR-B6` reused for the output-bytes check; verify inputs become `receipt + artifact bytes + output bytes`**. The 12-13 `VR-B6` (`host_float_impl` consistency) is gone with host floats, and nothing implements or cites the ID yet — so the slot is filled with the new rule rather than left retired with a hole: `VR-B6` = supplied output bytes do not hash to `output_hash` (program output, or the outcome document for non-`OK`). §3.3 verify sentence updated to name both extra payloads inline; verifier hashes the supplied output and compares against the tuple's `output_hash`. The "IDs are not reused" convention now holds only **after** an ID is implemented — the historical rows keep the retirement record at its date. | 
 | 2026-12-16 (d) | **Ruling: add the 10th status `INTERNAL_FAULT`.** The status enum is ours, not the circuit's — the backend only sees a `u64` exit code and the claim tuple, bridged by the total injective map (§3.3). `INTERNAL_FAULT` is the interpreter's own-invariant status (e.g. an access to reserved guest address 0): terminal, never catchable, self-detected and halted cleanly so the run still produces a receipt — it is **not** the 12-13 backend-trap carve-out (§3.3). Added to the receipt listing, the enum comment and the §7 vector-discipline note (covered by a verifier-side synthetic receipt, since no script can reach it). `language/js.md` §4.2/§4.3 and WORK-ORDER F-06/F-08 updated. |
 | 2026-12-16 (e) | **Two review clarifications.** (1) §3.3 limits sentence narrowed: `steps_used` + `status` verify the **step** contract only — `memory_limit` is an input, and with `memory_used` absent nobody can check memory usage from the receipt. (2) §4.1 Allocation gains the reserved-address rule: guest address 0 is never valid scratch; an access is an interpreter-internal invariant fault (`INTERNAL_FAULT`), not a limit status and not a backend trap. |
 | 2026-12-16 (f) | **Review response (code agent's review round): four spec fixes.** (1) §3.3 **pins the ten `exit_code` values**: `OK=0, ARRAY_BOUNDS=1, SHAPE_MISMATCH=2, STRING_BOUNDARY=3, UNCAUGHT=4, STEP_LIMIT=5, MEMORY_LIMIT=6, FRAME_LIMIT=7, OUTPUT_LIMIT=8, INTERNAL_FAULT=9` — no manifest field; one map for all builds (VR-B7 implementable, receipts portable). §7 "owes it an entry" → carries it. (2) §3.3 authority rows for `step_limit`/`memory_limit` + new §3.5 bullet: both limits are placed in the **bound `input` region** by the boundary and read from there before being committed to the claim tuple. (3) §1.1 pricing wording: `steps_used` is a deterministic result, not an economic meter; `gas` prices on `T` (§4.3). (4) §3.7 evidence retention corrected: a discarded seal cannot be re-verified, only re-proved — retain the seal wherever verify-by-proof must stay available. | 
 | 2026-12-16 (g) | **Scope ruling: seal retention and gas pricing are caller/host concerns, not sandbox protocol.** §3.7 reworded: keeping a seal is the caller's decision (the fact that a discarded seal can only be re-proved stays as a note); no normative "must retain". §1.1 `step_limit` row drops the gas-pricing clause — `steps_used` is a deterministic interpreter result, not an economic meter; gas/pricing, if a host has one, is outside this spec. §4.3 cost-basis paragraph relabelled a host pricing note (outside the protocol); sandbox mints no price and carries no gas field. |
+| 2026-12-16 (h) | **Standalone-doc cleanup:** person attributions, chat quotes, clock stamps and conversation references removed across the spec files; §3.7 trimmed to the two verification paths (retention/ledger/evidence material removed), §4.3 host pricing note removed, §1.1 gas clause removed, verifier examples trimmed. |
