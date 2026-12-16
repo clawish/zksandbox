@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 13, 2026 |
+| **Updated** | December 16, 2026 |
 | **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify |
 | **Differential oracle** | an independent vector generator, not a JS runtime (§5.2) |
 | **Annexes** | [A — numeric law](#7-annex-a--numeric-law) · [B — pinned algorithms](#8-annex-b--pinned-algorithms) · [C — pinned tables](#9-annex-c--pinned-tables) |

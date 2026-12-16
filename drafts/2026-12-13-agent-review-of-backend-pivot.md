@@ -176,7 +176,7 @@ So `program_digest` already decouples image identity from ruling ⑤ (PCS pin) b
 - `image_id` and the manifest tag `zksandbox/image/v1\0` are untouched. The bundle concept is unchanged; the rename is to the program inside it.
 - §5.2's "`image_id` pins the guest" → "pins the interpreter" is a slight narrowing (per §3.3's own comment it pins the *bundle*, which includes machine + language profile + limits + tables). Recommend "pins the interpreter image" to keep it exact.
 - The F-VS row's "run in a zkDTVM guest" correctly stays — the micro-program is a validation instrument, not the product.
-- `guests/NOTES.md` §1's "Host Rust / Guest Rust" correctly keeps upstream's terms. (Note: if the directory split moves the file to `probes/NOTES.md`, the path in the draft's own decision 3 becomes stale.)
+- `probes/NOTES.md` §1's "Host Rust / Guest Rust" correctly keeps upstream's terms. (Note: if the directory split moves the file to `probes/NOTES.md`, the path in the draft's own decision 3 becomes stale.)
 
 **Problem 1 — the terminology pass contradicts the §5 F-04 amendment.** `language/js.md:42` reads "**Target:** RV32IM guest via the AOT pipeline". §7.2's edit list turns this into "RV32IM interpreter build via the AOT pipeline". But §5 amendment 2 moves F-04 to **RV64I (strict, no M)**. Applying §7.2 as written would leave `js.md` declaring a target ISA that the F-04 amendment has just replaced. These must land in the same commit, with the target line rewritten to RV64I, or the two amendments contradict each other in-tree.
 

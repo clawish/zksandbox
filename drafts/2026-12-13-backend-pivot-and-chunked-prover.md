@@ -14,8 +14,6 @@
 >   (§3.6, ruled 12-14 00:47).
 > - **Superseded:** §8.4's M-extension trade and the F-04m trigger — **12-13 23:42: multiply and
 >   divide become precompiles; the M extension is not planned.** Do not re-open F-04m from this file.
-> - **Stale paths:** every `guests/NOTES.md` reference is now **`probes/NOTES.md`**.
->   `guests/NOTES.md` no longer exists.
 > - **Stale target:** `js.md:42` is now "RV64I strict (no M)", not RV32IM.
 > - **⑦ F-00 re-read: DONE.** Ran twice on 12-14. Allan ruled **outcome (a)** at 14:54 —
 >   v1 ships `floats: true`; (b1)/(b2) declined on language grounds. The F-00 arithmetic half is
@@ -24,8 +22,8 @@
 > - **Open questions that are genuinely still open:** Q10 (out-of-core proving), and F-04p
 >   (blocked on OQ 13 — answered 12-14 in `docs/oq13-gadget-decode.md`; the precompiles
 >   themselves do not exist yet).
-> **Authors:** conversation record — Allan (direction, questions, decisions), Arche (verification, measurements, drafting). Nebula's F-VS output is the evidence base (`guests/NOTES.md`, commits 54486f7 / e849a48 / 19e86ab).
-> **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `spec/WORK-ORDER.md`, `guests/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.
+> **Authors:** conversation record — Allan (direction, questions, decisions), Arche (verification, measurements, drafting). Nebula's F-VS output is the evidence base (`probes/NOTES.md`, commits 54486f7 / e849a48 / 19e86ab).
+> **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `spec/WORK-ORDER.md`, `probes/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.
 
 ---
 
@@ -181,7 +179,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 2. **"guest" survives in exactly two narrow roles:**
    - a **glossary field-alias** (one line) so upstream zkVM literature stays readable — the interpreter plays the role other projects call "guest" (RISC Zero, SP1, zkDTVM, Magnetar all use host/guest in the field sense);
    - the **generic term for backend-validation instruments** that are not interpreters: the F-VS micro-guest (`fvs.elf`, arithmetic), the difftest soundness probes, upstream workload ELFs. Generic word for generic instruments; specific word for the product.
-3. **Upstream-named material keeps upstream's terms** — e.g. `guests/NOTES.md` §1 rows "Host Rust / Guest Rust" describe zkDTVM's own toolchain naming. We rename our words, not other people's docs.
+3. **Upstream-named material keeps upstream's terms** — e.g. `probes/NOTES.md` §1 rows "Host Rust / Guest Rust" describe zkDTVM's own toolchain naming. We rename our words, not other people's docs.
 4. **What does NOT change:** `host`, `backend`, VM/vCPU (all keep field meaning — the 12-13 teaching arc concluded these are correct as-is); the wire name `image_id` and the manifest tag `zksandbox/image/v1\0` (the image bundle concept is untouched — this is a pure terminology pass, **zero wire change**); receipt field names; dated draft documents (historical records are not retro-edited).
 
 ### 7.2 Spec edit list (execute only after Allan confirms the term)
@@ -206,7 +204,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 - F-RT row: "Guest runtime library" → "Interpreter runtime library" (it is a component OF the interpreter — definitely renamed).
 - F-05 row: "guest manifest" → "interpreter manifest"; path `guests/<image>/manifest.json` → `images/<image>/manifest.json` (see directory item); "CI-reproducible guest build" → "interpreter build".
 - Phase-2 heading "the guest and the module" → "the interpreter and the module"; acceptance lines `zksandbox guest info` → `zksandbox image info` (CLI subcommand rename, ×2).
-- F-VS row: "run in a zkDTVM guest" **stays** — the micro-program is a validation instrument, not the interpreter (role 2 above). `guests/NOTES.md` references update per the directory decision.
+- F-VS row: "run in a zkDTVM guest" **stays** — the micro-program is a validation instrument, not the interpreter (role 2 above). `probes/NOTES.md` references update per the directory decision.
 
 **architecture.svg:** text "guest bundle · image_id" → "interpreter bundle · image_id".
 

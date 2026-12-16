@@ -6,7 +6,7 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 13, 2026 |
+| **Updated** | December 16, 2026 |
 | **Owns** | Engine layer architecture, interpreter images, artifacts, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
 | **Defers to** | Proof-system math → the module's backend fork (open-magnetar lineage) · JS grammar, numeric law, status semantics → [`language/js.md`](./language/js.md) |
 | **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition · [`WORK-ORDER.md`](./WORK-ORDER.md) — the build order |
@@ -251,11 +251,12 @@ can claim any value. **v1 pins the ten values** (`language/js.md` §4.2; no mani
 carries them — every conforming build uses this one map, so receipts are portable):
 `OK = 0` · `ARRAY_BOUNDS = 1` · `SHAPE_MISMATCH = 2` · `STRING_BOUNDARY = 3` ·
 `UNCAUGHT = 4` · `STEP_LIMIT = 5` · `MEMORY_LIMIT = 6` · `FRAME_LIMIT = 7` ·
-`OUTPUT_LIMIT = 8` · `INTERNAL_FAULT = 9`. A verifier MUST therefore reject an
-`exit_code` outside the status image (`VR-B7`), and MUST reject a non-`OK` receipt whose
-outcome document's `status` disagrees with it (`language/js.md` §4.3). Backend-level
-limit statuses do not exist: a backend trap yields no proof and is outside the receipt
-model (§3.3 carve-out).
+`OUTPUT_LIMIT = 8` · `INTERNAL_FAULT = 9`. The map is fixed per receipt format `v`: any
+change to it MUST bump `v` (so old receipts are never reinterpreted; a verifier rejects
+an unsupported `v` with `VR-B4`). A verifier MUST therefore reject an `exit_code` outside
+the status image (`VR-B7`), and MUST reject a non-`OK` receipt whose outcome document's
+`status` disagrees with it (`language/js.md` §4.3). Backend-level limit statuses do not
+exist: a backend trap yields no proof and is outside the receipt model (§3.3 carve-out).
 
 **Why `artifact_hash` is in the receipt.** Without it, a receipt proves only that *some*
 program in image X produced output Z for input Y — a verifier cannot check *which*
@@ -338,7 +339,9 @@ key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or u
 `outbound_requests` · `VR-B6` supplied output bytes do not hash to `output_hash` (the
 supplied bytes are the program's output, or the outcome document when `status ≠ OK`) ·
 `VR-B7` `exit_code` outside the status image, or a non-`OK` receipt whose outcome document
-`status` disagrees with it (§3.3).
+`status` disagrees with it (§3.3) · `VR-B8` the claim tuple's `step_limit` or
+`memory_limit` disagrees with the corresponding `u64be` field of the bound input region
+(§3.5).
 
 ### 3.5 I/O slot ABI — all inside the interpreter
 
@@ -367,8 +370,26 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   `input_bytes`, the 32-byte `seed`, and both limits (`step_limit`, `memory_limit`) in the
   input region before the run — the backend's statement binds that region as `input`.
   The interpreter reads the limits from there and commits the same values into the claim
-  tuple. A limit committed in the tuple that disagrees with the bound input is not a
-  valid run.
+  tuple. A limit committed in the tuple that disagrees with the bound input is rejected
+  (`VR-B8`).
+
+  **Input-region layout (normative).** The bound `input` is one byte string, exactly:
+
+  | # | Bytes | Content |
+  |---|---|---:|
+  | 1 | 8 | `len(artifact_bytes)` as `u64be` |
+  | 2 | `len(artifact_bytes)` | artifact bytes (§3.2) |
+  | 3 | 8 | `len(input_bytes)` as `u64be` |
+  | 4 | `len(input_bytes)` | `input_bytes` |
+  | 5 | 32 | `seed` |
+  | 6 | 8 | `step_limit` as `u64be` |
+  | 7 | 8 | `memory_limit` as `u64be` |
+
+  No padding, no other bytes; total length = `8 + len(artifact) + 8 + len(input) + 32 + 8 + 8`.
+  The verifier locates every field by these lengths. `input_hash` remains the §3.4 formula
+  over fields 4–5 only (it does not hash this layout); the verifier recomputes it from the
+  bound input, and compares the claim tuple's `step_limit`/`memory_limit` with fields 6–7
+  (`VR-B8`). Re-execution rebuilds the same region from the same values.
 - **Every slot is implemented inside the interpreter.** `readInput`, `__seed`, and every slot
   below read and write interpreter memory only. There is no host-supplied variant of any slot,
   so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
@@ -780,3 +801,4 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-16 (f) | **Review response (code agent's review round): four spec fixes.** (1) §3.3 **pins the ten `exit_code` values**: `OK=0, ARRAY_BOUNDS=1, SHAPE_MISMATCH=2, STRING_BOUNDARY=3, UNCAUGHT=4, STEP_LIMIT=5, MEMORY_LIMIT=6, FRAME_LIMIT=7, OUTPUT_LIMIT=8, INTERNAL_FAULT=9` — no manifest field; one map for all builds (VR-B7 implementable, receipts portable). §7 "owes it an entry" → carries it. (2) §3.3 authority rows for `step_limit`/`memory_limit` + new §3.5 bullet: both limits are placed in the **bound `input` region** by the boundary and read from there before being committed to the claim tuple. (3) §1.1 pricing wording: `steps_used` is a deterministic result, not an economic meter; `gas` prices on `T` (§4.3). (4) §3.7 evidence retention corrected: a discarded seal cannot be re-verified, only re-proved — retain the seal wherever verify-by-proof must stay available. | 
 | 2026-12-16 (g) | **Scope ruling: seal retention and gas pricing are caller/host concerns, not sandbox protocol.** §3.7 reworded: keeping a seal is the caller's decision (the fact that a discarded seal can only be re-proved stays as a note); no normative "must retain". §1.1 `step_limit` row drops the gas-pricing clause — `steps_used` is a deterministic interpreter result, not an economic meter; gas/pricing, if a host has one, is outside this spec. §4.3 cost-basis paragraph relabelled a host pricing note (outside the protocol); sandbox mints no price and carries no gas field. |
 | 2026-12-16 (h) | **Standalone-doc cleanup:** person attributions, chat quotes, clock stamps and conversation references removed across the spec files; §3.7 trimmed to the two verification paths (retention/ledger/evidence material removed), §4.3 host pricing note removed, §1.1 gas clause removed, verifier examples trimmed. |
+| 2026-12-16 (i) | **Third review fixes.** (1) §3.5 pins the **input-region byte layout**: `u64be(len(artifact)) ⧺ artifact ⧺ u64be(len(input)) ⧺ input ⧺ seed(32) ⧺ u64be(step_limit) ⧺ u64be(memory_limit)`, no padding; `input_hash` stays the §3.4 formula over input+seed only. (2) New verify reject `VR-B8`: tuple `step_limit`/`memory_limit` disagrees with the bound input region. (3) §3.3: the `status`↔`exit_code` map is fixed per receipt format `v`; changing it MUST bump `v`. (4) `Updated` date. |
