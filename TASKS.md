@@ -17,10 +17,8 @@
   - [x] fix ② x<1 hang — root causes fixed (`decimal_exponent` floor, `ge_pow10` negative exponent, division remainder); `render_digits` bounded
   - [x] fix ④ denormal exponent — predecessor-zero lower bound and s-nearest choice fixed (`5e-324` prints `5e-324`)
   - [x] 31/31 `NAMED` + 64/64 sweep pass (oracle + A.6 round-trip) on the guest
-  - [ ] 20-case float-edge cycle-cost table + final go/no-go note in
-        `docs/spike-numeric.md`
-  - [ ] promote the named cases into `vectors/` in the same commit as the printer fix
-        (vector law)
+  - [x] 20-case float-edge cycle-cost table + final go/no-go note in `docs/spike-numeric.md` (§7, 2026-12-17)
+  - [x] promote the NAMED cases into `vectors/float/` (+ A.6 extras) — 37 vectors, `ce8ae97`
   - [x] commit `probes/f00-numeric/fmt2.c` (+ harness) — committed 2026-12-16; fixes 2026-12-17
 
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
