@@ -18,9 +18,8 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 6. **Multi-language support.** Provable JavaScript interpreter ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 7. **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
 8. **Provable metering.** Each run is metered in cycles; trace bound in proof gives one attested measure for resource cost.
-9. **Closed surfaces, explicit growth.** A fixed slot table and a closed, image-pinned precompile menu reached through one `ecall` + selector ABI; each entry ships its own KAT vectors and measured cycle cost and may not widen the per-cycle witness.
-10. **Standard receipt format.** One fixed receipt shape with a nine-field claim inside the seal, ten defined statuses and pinned verify rules — consumers integrate once, and the implementation can evolve behind it.
-11. **Two verification paths.** Verify by checking the seal (no re-execution, ~0.1–0.25 s), or verify by re-executing and comparing `output_hash`, `status` and `steps_used` — the determinism law makes the outcome reproducible either way.
+9. **Standard receipt format.** One fixed receipt shape with a nine-field claim inside the seal, ten defined statuses and pinned verify rules — consumers integrate once, and the implementation can evolve behind it.
+10. **Two verification paths.** Verify by checking the seal (no re-execution, ~0.1–0.25 s), or verify by re-executing and comparing `output_hash`, `status` and `steps_used` — the determinism law makes the outcome reproducible either way.
 
 ## Status
 
