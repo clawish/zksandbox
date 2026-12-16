@@ -16,7 +16,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 4. **Low resource requirements.** Runs on ordinary computer CPU with modest memory, no GPU required.
 5. **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 6. **Multi-language support.** Provable JavaScript interpreter ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
-7. **Standalone execution unit.** Bytes in → receipt out; the embedding host sits outside the spec. No host functions, all I/O inside the interpreter, and run inputs (artifact, input bytes, seed, limits) in the bound input region.
+7. **Host-agnostic execution.** Bytes in → receipt out; the embedding host sits outside the spec. No host functions, all I/O inside the interpreter, and run inputs (artifact, input bytes, seed, limits) in the bound input region.
 8. **Provable step metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; both limits are committed inputs; `memory_used` is never observed, so allocator strategy stays free.
 9. **Every reachable outcome is defined.** Ten statuses with a catchable/terminal split, outcome documents on non-`OK`, a total injective `status ↔ exit_code` map, and `INTERNAL_FAULT` for interpreter-invariant violations.
 10. **Pinned interpreter images.** `image_id` is the manifest hash, pinning backend key and profile, language profile, limits, slots, precompile menu, allocator, softfloat and tables — "what ran" is one unambiguous, retrievable object.
