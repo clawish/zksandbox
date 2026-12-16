@@ -235,6 +235,7 @@ int main(void) {
     if (want_print) {
         char buf[64];
         int n = fmt_f64(r, buf);          /* part 2 — the annex A.3 printer */
+        if (n < 0) return 3;              /* bounded-loop invariant violation */
         om_write(buf, (unsigned)n);
     }
 #else

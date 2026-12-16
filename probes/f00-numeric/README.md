@@ -72,7 +72,15 @@ bits LE. Ops: 1 add · 2 sub · 3 mul · 4 div · 5 sqrt · 6 pass-through · 8 
 | `fmt2.c` | **the ANCHORED `numberToString` draft** — interval of x once, closed-form `s`-range per `(k,nn)`, no search. Builds and runs; passes 6/14 named oracle cases. See "Status of the numberToString half" below |
 | `fmt.c` | the first, failed attempt — kept for its structural lesson (see below) |
 
-## Status of the numberToString half — UPDATED 2026-12-14 17:45
+## Status of the numberToString half — UPDATED 2026-12-17
+
+**UPDATED 2026-12-17: `fmt2.c` now passes the gate.** On the RV64I-strict guest:
+31/31 `NAMED` oracle cases + 64/64 generated-pattern sweep, with the A.6 round-trip
+check passing on every finite pattern. Fixed the four 12-14 defects (NULL remainder
+out-param; denormal bounds / 5e-324; decimal_exponent floor; ge_pow10 negative
+exponent) plus chunked-division remainder for p not a multiple of 19, s-nearest
+selection in wide ranges, and the large-x 17-digit cost (10^p + scaled-bound caching
+and incremental decimal step). The 12-14 notes below are kept as history.
 
 **This section supersedes "Status of the printing half" below, which describes only the first
 failed attempt.** `fmt2.c` is the anchored design that section asked for, and it is now built,

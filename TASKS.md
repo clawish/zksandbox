@@ -13,21 +13,15 @@
   uncommitted draft, 6/14 named oracle cases pass; details in
   `probes/f00-numeric/README.md`). Outcome already ruled: **(a) `floats: true`**.
   Remaining acceptance work:
-  - [ ] fix ① `cmp_dist` NULL out-param — pass a scratch `bi` (or make `bi_div_pow10`
-        NULL-tolerant); never write guest address 0
-  - [ ] fix ② x<1 hang — give `render_digits`' `while (!bi_is_zero(&t))` a provable
-        bound (digit count ≤ 17 + guard) and trap instead of spinning; bisect with low
-        `--max-cycles` and an `RLIMIT_AS` cap
-  - [ ] fix ④ denormal exponent — derive from the bit pattern only (`e = -1074`, no
-        implicit bit), never from the n-search estimate (`5e-324` currently prints
-        `1e-327`)
-  - [ ] 31/31 `NAMED` oracle cases + 64/64 generated-pattern sweep pass, with the A.6
-        round-trip check on every finite sweep pattern
+  - [x] fix ① `cmp_dist` NULL out-param — pass a scratch `bi`; never write guest address 0
+  - [x] fix ② x<1 hang — root causes fixed (`decimal_exponent` floor, `ge_pow10` negative exponent, division remainder); `render_digits` bounded
+  - [x] fix ④ denormal exponent — predecessor-zero lower bound and s-nearest choice fixed (`5e-324` prints `5e-324`)
+  - [x] 31/31 `NAMED` + 64/64 sweep pass (oracle + A.6 round-trip) on the guest
   - [ ] 20-case float-edge cycle-cost table + final go/no-go note in
         `docs/spike-numeric.md`
   - [ ] promote the named cases into `vectors/` in the same commit as the printer fix
         (vector law)
-  - [ ] commit `probes/f00-numeric/fmt2.c` (currently untracked)
+  - [x] commit `probes/f00-numeric/fmt2.c` (+ harness) — committed 2026-12-16; fixes 2026-12-17
 
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
 

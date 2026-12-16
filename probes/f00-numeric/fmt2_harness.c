@@ -14,6 +14,7 @@ int main(void) {
     for (int i = 7; i >= 0; i--) b = (b << 8) | in[1 + i];
     static char buf[96];
     int n = fmt_f64(b, buf);
+    if (n < 0) return 3;
     om_write_u64((u64)n);
     if (op == 1) om_write(buf, (unsigned)n);
     return 0;

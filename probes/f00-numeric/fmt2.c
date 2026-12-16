@@ -15,6 +15,19 @@
  *   Measured cost where it completes: 108k-228k cycles (the report's ~0.60M estimate
  *   was ~2.6-5.6x pessimistic).
  *
+/* F-00 — numberToString(x, 10) per js.md annex A.3. THE ANCHORED DESIGN.
+ *
+ * STATUS 2026-12-17: WORKING — gate passes on guest: 31/31 NAMED oracle cases and
+ *   64/64 generated-pattern sweep, plus A.6 round-trip on all finite patterns.
+ *   Fixed since the 12-14 draft: decimal_exponent floor (was one low for all x<1);
+ *   ge_pow10 negative exponent (multiplied instead of dividing); denormal lower bound
+ *   (predecessor zero included, 5e-324); top-double upper bound bound; choose s nearest
+ *   x inside the range (denormals); chunked-division remainder accumulation (wrong for
+ *   p not a multiple of 19); NULL remainder out-param in cmp_dist (MAX trap);
+ *   bounded render_digits; 10^p caching, per-k scaled-bound caching and the incremental
+ *   decimal path for large-x 17-digit cases.
+ *   Full status/build: probes/f00-numeric/README.md "Status of the numberToString half".
+ *
  * The first attempt (fmt.c) is kept in this directory and is wrong for a structural reason:
  * for fixed (n,k), "does s*10^(n-k) round to x" is true on a CONTIGUOUS RANGE and false on
  * both sides — an interval indicator, not a monotone predicate — so one probe cannot tell a
@@ -225,12 +238,17 @@ static void bi_div_pow10(bi *q, bi *r, const bi *a, int p) {
     bi t;
     bi_copy(&t, a);
     bi_zero(r);
+    /* Remainder across chunks: after dividing q_prev by a chunk d, the new remainder is
+     * carry * Dprev + r_old, where Dprev is the product of the chunks already consumed.
+     * The (buggy) older version did r = r * d + carry — wrong for unequal chunk sizes
+     * (every p not a multiple of 19), which made the ceil/remainder tests wrong. */
+    bi Dprev;
+    bi_set_u64(&Dprev, 1ULL);
     for (int c = 0; c < p; c += 19) {
         int step = p - c;
         if (step > 19) step = 19;
         u64 d = 1;
         for (int i = 0; i < step; i++) d *= 10ULL;
-        /* t = t / d, collecting the remainder digit-by-digit into r */
         u64 carry = 0;
         for (int j = t.n - 1; j >= 0; j--) {
             u64 rem;
@@ -239,11 +257,10 @@ static void bi_div_pow10(bi *q, bi *r, const bi *a, int p) {
             carry = rem;
         }
         bi_trim(&t);
-        /* r = r * d + carry */
-        bi_mul_u64(r, r, d);
-        bi digit;
-        bi_set_u64(&digit, carry);
-        bi_add(r, r, &digit);
+        bi part;
+        bi_mul_u64(&part, &Dprev, carry);
+        bi_add(r, r, &part);
+        bi_mul_u64(&Dprev, &Dprev, d);
     }
     bi_copy(q, &t);
     bi_trim(r);
@@ -304,9 +321,14 @@ static void interval_of(u64 b, bi *x, bi *lo, bi *hi,
 
     u64 pmag = mag - 1, smag = mag + 1;
 
-    *have_lo = !(pmag == 0 || ((pmag >> 52) & 0x7FF) == 0x7FF);
-    *have_hi = !(((smag >> 52) & 0x7FF) == 0x7FF);
+    /* pmag == 0 is the +0 neighbour of the smallest subnormal: the midpoint
+     * (0 + x)/2 = x/2 IS the lower rounding boundary (a tie; for |x| odd it rounds
+     * to zero, so it is exclusive). Treat it as a real bound — skipping it made the
+     * s-range start at 1 and printed the smallest denormal as "1e-324". */
+    *have_lo = !(((pmag >> 52) & 0x7FF) == 0x7FF);
+    *have_hi = 1;                  /* always: top uses x + ulp/2 as an exclusive bound */
     *top = 0;
+    if (((smag >> 52) & 0x7FF) == 0x7FF) *top = 1;
 
     if (*have_lo) {
         bi p;
@@ -317,7 +339,7 @@ static void interval_of(u64 b, bi *x, bi *lo, bi *hi,
         bi_zero(lo);
     }
 
-    if (*have_hi) {
+    if (!*top) {
         bi s;
         scaled_of_mag(smag, &s);
         bi_add(hi, &s, x);
@@ -330,7 +352,6 @@ static void interval_of(u64 b, bi *x, bi *lo, bi *hi,
         bi_shl(&u, &u, ulp_e + S);
         bi_shr(&u, &u, 1);            /* ulp/2 */
         bi_add(hi, x, &u);
-        *top = 1;
     }
 }
 
@@ -357,6 +378,7 @@ static int render_digits(const bi *s, unsigned char *buf) {
     bi_copy(&t, s);
     int n = 0;
     while (!bi_is_zero(&t)) {
+        if (n >= 78) return -1;        /* bounded: a valid s is < 10^17 (< 18 digits) */
         u64 carry = 0;
         for (int j = t.n - 1; j >= 0; j--) {
             u64 rem;
@@ -411,8 +433,12 @@ static const unsigned int T[64] = {
     /* m = 2^(bl-1) * (32+idx)/32, so log10(m) = (bl-1)*log10(2) + log10((32+idx)/32) */
     long long logm_q32 = ((long long)(bl - 1) * LOG10_2_Q32) + (long long)T[idx];
     long long logx_q32 = logm_q32 + (long long)e * LOG10_2_Q32;
-    long long fl = logx_q32 >> 32;
-    if (logx_q32 < 0 && (logx_q32 & 0xFFFFFFFFLL)) fl -= 1;
+    /* floor(logx_q32 / 2^32) — do the floor explicitly; a signed >> is already
+     * arithmetic on clang, and subtracting for the remainder double-counted it
+     * (every x < 1 came out one power of ten low, which derailed the n-search). */
+    long long fl;
+    if (logx_q32 >= 0) fl = logx_q32 >> 32;
+    else fl = -(((-logx_q32) + 0xFFFFFFFFLL) >> 32);
     return (int)fl;      /* floor(log10(x)); the caller adds 1 and corrects exactly */
 }
 
@@ -442,11 +468,28 @@ static int ge_pow10(const bi *x, int q) {
         bi_shl(&psc, &p, S);
         return bi_cmp(x, &psc) >= 0;
     }
-    bi t;
-    bi_shr(&t, x, S);              /* floor(x / 2^S) */
-    bi q1, r1;
-    bi_div_pow10(&q1, &r1, &t, -q);
-    return !bi_is_zero(&q1);       /* floor(...) >= 1 */
+    /* x >= 2^S * 10^q  <=>  x * 10^(-q) >= 2^S.  Multiply (don't divide):
+     * the old code did floor(x/2^S / 10^(-q)) >= 1, which is the inequality
+     * with 10^q inverted, so every x < 1 read as "below 10^(n-1)" and n ran
+     * away — the reported x<1 failure. */
+    bi p, q1, twoS;
+    bi_pow10(&p, -q);
+    bi_mul(&q1, x, &p);
+    bi_set_u64(&twoS, 1ULL);
+    bi_shl(&twoS, &twoS, S);
+    return bi_cmp(&q1, &twoS) >= 0;
+}
+
+
+/* Cache the last 10^p used by s_range: for fixed nn the p values of consecutive k
+ * differ by 1, so one 10x multiply advances the power instead of rebuilding it
+ * (bi_pow10 from scratch cost ~80k cycles per call and made 17-digit cases slow). */
+static bi g_p10; static int g_p10_exp = -999999; static int g_p10_valid = 0;
+static void pow10_cached(bi *out, int p) {
+    if (!g_p10_valid || p < 0) { bi_pow10(&g_p10, p >= 0 ? p : 0); g_p10_exp = p; g_p10_valid = 1; }
+    else if (p == g_p10_exp + 1) { bi_mul_u64(&g_p10, &g_p10, 10ULL); g_p10_exp = p; }
+    else if (p != g_p10_exp) { bi_pow10(&g_p10, p); g_p10_exp = p; }
+    bi_copy(out, &g_p10);
 }
 
 /* ---- the algorithm ------------------------------------------------------------ */
@@ -463,61 +506,70 @@ static int s_range(const bi *lo, const bi *hi, int have_lo, int have_hi, int top
                    bi *s_lo, bi *s_hi) {
     int p = k - nn;
 
-    bi a_lo, a_hi;      /* the interval after scaling, in units of 2^-S */
+    bi a_lo, a_hi;
     if (p >= 0) {
-        bi pw;
-        bi_pow10(&pw, p);
-        if (have_lo) bi_mul(&a_lo, lo, &pw); else bi_zero(&a_lo);
-        if (have_hi) bi_mul(&a_hi, hi, &pw); else bi_copy(&a_hi, ten_hi);
+        static bi g_alo, g_ahi;
+        static int g_ap_exp = -999999, g_ap_valid = 0;
+        if (g_ap_valid && p == g_ap_exp) {
+            bi_copy(&a_lo, &g_alo);
+            bi_copy(&a_hi, &g_ahi);
+        } else if (g_ap_valid && p == g_ap_exp + 1) {
+            bi_mul_u64(&g_alo, &g_alo, 10ULL);
+            bi_mul_u64(&g_ahi, &g_ahi, 10ULL);
+            g_ap_exp = p;
+            bi_copy(&a_lo, &g_alo);
+            bi_copy(&a_hi, &g_ahi);
+        } else {
+            bi pw;
+            pow10_cached(&pw, p);
+            bi_mul(&g_alo, lo, &pw);
+            bi_mul(&g_ahi, hi, &pw);
+            g_ap_exp = p; g_ap_valid = 1;
+            bi_copy(&a_lo, &g_alo);
+            bi_copy(&a_hi, &g_ahi);
+        }
     } else {
         bi_copy(&a_lo, lo);
         bi_copy(&a_hi, hi);
     }
 
-    /* Divide by 2^S with a SHIFT (the whole reason values are scaled to 2^-S), then by
-     * 10^(-p) with the chunked long division. No generic big division anywhere.
-     *
-     * The ceil on the lower bound must be applied on BOTH branches. It was originally
-     * only in the p<0 branch, which made a p>=0 range like [14,15] intersect [1,9] as
-     * non-empty: k=1 then won with s=1 and 1.5 printed as "1". A range is only real when
-     * the bound is a true ceil. */
-    if (have_lo) {
-        bi t, q, r;
-        bi_shr(&t, &a_lo, S);
-        int dropped = bi_low_bits_set(&a_lo, S);    /* did the >> S discard any 1 bit? */
-        if (p < 0) {
-            bi_div_pow10(&q, &r, &t, -p);
-            if (!bi_is_zero(&r)) dropped = 1;
-            bi_copy(s_lo, &q);
-        } else {
+    if (p >= 0) {
+        if (have_lo) {
+            bi t;
+            bi_shr(&t, &a_lo, S);
+            int dropped = bi_low_bits_set(&a_lo, S);
             bi_copy(s_lo, &t);
-        }
-        if (dropped) bi_inc(s_lo, s_lo);
-    } else {
-        bi_copy(s_lo, ten_lo);
-    }
-
-    /* s_hi = floor(a_hi / 2^S / 10^(-p)); one less when the boundary is hit exactly and
-     * must be excluded (the top case is exclusive) */
-    if (have_hi) {
-        bi t, q, r;
-        bi_shr(&t, &a_hi, S);
-        if (p < 0) {
-            bi_div_pow10(&q, &r, &t, -p);
-            bi_copy(s_hi, &q);
-            if (top && bi_is_zero(&r)) {
-                bi one; bi_set_u64(&one, 1ULL);
-                bi_sub(s_hi, &q, &one);
-            }
+            if (dropped) bi_inc(s_lo, s_lo);
         } else {
+            bi_copy(s_lo, ten_lo);
+        }
+        if (have_hi) {
+            bi t;
+            bi_shr(&t, &a_hi, S);
             bi_copy(s_hi, &t);
-            if (top) {
+            if (top && !bi_low_bits_set(&a_hi, S)) {
                 bi one; bi_set_u64(&one, 1ULL);
                 bi_sub(s_hi, &t, &one);
             }
+        } else {
+            bi_copy(s_hi, ten_hi);
         }
     } else {
-        bi_copy(s_hi, ten_hi);
+        bi tlo, thi;
+        bi_shr(&tlo, &a_lo, S);
+        int dlo = bi_low_bits_set(&a_lo, S);
+        bi q, r;
+        bi_div_pow10(&q, &r, &tlo, -p);
+        bi_copy(s_lo, &q);
+        if (dlo || !bi_is_zero(&r)) bi_inc(s_lo, s_lo);
+
+        bi_shr(&thi, &a_hi, S);
+        bi_div_pow10(&q, &r, &thi, -p);
+        bi_copy(s_hi, &q);
+        if (top && bi_is_zero(&r)) {
+            bi one; bi_set_u64(&one, 1ULL);
+            bi_sub(s_hi, &q, &one);
+        }
     }
 
     /* intersect with [10^(k-1), 10^k - 1] */
@@ -537,10 +589,10 @@ static int cmp_dist(const bi *sa, int na, int ka, const bi *sb, int nb, int kb,
     int pa = ka - na, pb = kb - nb;
 
     if (pa >= 0) { bi pw; bi_pow10(&pw, pa); bi_mul(&va, sa, &pw); bi_shl(&va, &va, S); }
-    else         { bi t; bi_shl(&t, sa, S); bi_div_pow10(&va, 0, &t, -pa); }
+    else         { bi t, rem; bi_shl(&t, sa, S); bi_div_pow10(&va, &rem, &t, -pa); }
 
     if (pb >= 0) { bi pw; bi_pow10(&pw, pb); bi_mul(&vb, sb, &pw); bi_shl(&vb, &vb, S); }
-    else         { bi t; bi_shl(&t, sb, S); bi_div_pow10(&vb, 0, &t, -pb); }
+    else         { bi t, rem; bi_shl(&t, sb, S); bi_div_pow10(&vb, &rem, &t, -pb); }
 
     bi da, db;
     if (bi_cmp(&va, x) >= 0) bi_sub(&da, &va, x); else bi_sub(&da, x, &va);
@@ -579,6 +631,54 @@ void dbg_ranges(u64 b) {
     }
 }
 
+
+
+/* One decimal step for the incremental fast path: q = floor(t*10^j / D1),
+ * rem = (t*10^j) mod D1. Bring to j+1. */
+static void adv10(bi *q, bi *rem, const bi *D1) {
+    bi r10, q10;
+    bi_mul_u64(&r10, rem, 10ULL);
+    bi_mul_u64(&q10, q, 10ULL);
+    int dig = 0;
+    while (bi_cmp(&r10, D1) >= 0) { bi_sub(&r10, &r10, D1); dig++; }
+    if (dig) { bi d; bi_set_u64(&d, (u64)dig); bi_add(&q10, &q10, &d); }
+    bi_copy(q, &q10);
+    bi_copy(rem, &r10);
+}
+
+/* Choose the integer s in [slo, shi] whose value s*10^(nn-k) is closest to x.
+ * s_range returns a whole RANGE (the rounding interval is wide for denormals), and
+ * the first pass took s_lo blindly: the smallest subnormal printed "3e-324" instead of
+ * "5e-324".  Compute target = x * 10^(k-nn) exactly as a rational, round half-to-even
+ * to an integer, clamp to the range. */
+static void pick_s_in_range(const bi *slo, const bi *shi, const bi *x,
+                            int k, int nn, bi *out) {
+    if (bi_cmp(slo, shi) == 0) { bi_copy(out, slo); return; }
+    int p = k - nn;
+    bi A, B;                       /* target = A / (B * 2^S) */
+    bi_copy(&A, x);
+    bi_set_u64(&B, 1ULL);
+    if (p >= 0) { bi p10; bi_pow10(&p10, p); bi_mul(&A, x, &p10); }
+    else        { bi_pow10(&B, -p); }
+
+    /* q1 = floor(A / B) */
+    bi q1, r1;
+    if (B.n == 1 && B.l[0] == 1) bi_copy(&q1, &A);
+    else bi_div_pow10(&q1, &r1, &A, -p);
+    (void)r1;
+    bi q; bi_shr(&q, &q1, S);            /* floor(target) */
+    /* exact remainder = A - q * (B << S); compare 2*rem with B<<S */
+    bi D; bi_copy(&D, &B); bi_shl(&D, &D, S);
+    bi qB; bi_mul(&qB, &q, &B); bi_shl(&qB, &qB, S);
+    bi rem; bi_sub(&rem, &A, &qB);
+    bi rem2; bi_add(&rem2, &rem, &rem);
+    int c = bi_cmp(&rem2, &D);
+    if (c > 0 || (c == 0 && (q.n > 0 && (q.l[0] & 1)))) bi_inc(&q, &q);
+    if (bi_cmp(&q, slo) < 0) bi_copy(&q, slo);
+    if (bi_cmp(&q, shi) > 0) bi_copy(&q, shi);
+    bi_copy(out, &q);
+}
+
 /* returns the number of bytes written to buf (buf needs >= 32 bytes) */
 int fmt_f64(u64 b, char *buf) {
     g_out = buf;
@@ -604,11 +704,51 @@ int fmt_f64(u64 b, char *buf) {
         break;
     }
 
+    /* Can nn = n-1 or n+1 ever overlap?  Only when the rounding interval crosses
+     * a power-of-ten boundary — for almost every x only nn = n can produce a
+     * candidate. Testing both extra exponents for every k was most of MAX's cost
+     * (3x the expensive p<0 divisions). */
+    int allow_m1, allow_p1;
+    if (n - 1 >= 0) {
+        bi b; bi_pow10(&b, n - 1); bi_shl(&b, &b, S);
+        allow_m1 = bi_cmp(&lo, &b) <= 0;
+    } else {
+        allow_m1 = !ge_pow10(&lo, n - 1);
+    }
+    if (n >= 0) {
+        bi b; bi_pow10(&b, n); bi_shl(&b, &b, S);
+        allow_p1 = bi_cmp(&hi, &b) >= 0;
+    } else {
+        allow_p1 = ge_pow10(&hi, n);
+    }
+
     int best_n = 0, best_k = 0;
     bi best_s; bi_zero(&best_s);
     int found = 0;
     bi ten_lo_k, ten_hi_k;
     bi_zero(&ten_lo_k); bi_zero(&ten_hi_k);
+
+    /* Fast path for x with n > 17 and no decade-boundary neighbour: only nn = n can
+     * match, and its k-th range is floor(t / 10^(n-k)). One division at k = 1, then
+     * each k is a decimal digit step (x10, compare, subtract) over D1 = 10^(n-1) —
+     * no big division per k. This is what removes MAX's multi-million-cycle cost. */
+    int fast = (n > 17 && !allow_m1 && !allow_p1);
+    bi fD1, f_qlo, f_remlo, f_qhi, f_remhi;
+    if (fast) {
+        bi tlo, thi;
+        bi_shr(&tlo, &lo, S);
+        bi_shr(&thi, &hi, S);
+        bi_pow10(&fD1, n - 1);
+        /* t / D1 has a single-digit quotient here (n is floor(log10 x)+1), so subtract
+         * instead of running the expensive chunked division: 0..9 subtractions of an
+         * 18-limb number vs ~500 div128 calls. */
+        bi_copy(&f_remlo, &tlo);
+        bi_set_u64(&f_qlo, 0ULL);
+        while (bi_cmp(&f_remlo, &fD1) >= 0) { bi_sub(&f_remlo, &f_remlo, &fD1); bi_inc(&f_qlo, &f_qlo); }
+        bi_copy(&f_remhi, &thi);
+        bi_set_u64(&f_qhi, 0ULL);
+        while (bi_cmp(&f_remhi, &fD1) >= 0) { bi_sub(&f_remhi, &f_remhi, &fD1); bi_inc(&f_qhi, &f_qhi); }
+    }
 
     for (int k = 1; k <= 17 && !found; k++) {
         static const int offs[3] = {0, -1, 1};
@@ -622,17 +762,39 @@ int fmt_f64(u64 b, char *buf) {
         else        { bi_mul_u64(&ten_lo_k, &ten_lo_k, 10ULL); bi_mul_u64(&ten_hi_k, &ten_hi_k, 10ULL); }
 
         for (int oi = 0; oi < 3; oi++) {
+            if (oi == 1 && !allow_m1) continue;
+            if (oi == 2 && !allow_p1) continue;
             int nn = n + offs[oi];
             bi slo, shi;
-            cand_ok[oi] = s_range(&lo, &hi, have_lo, have_hi, top, k, nn,
-                                  &ten_lo_k, &ten_hi_k, &slo, &shi);
+            if (fast && oi == 0) {
+                bi_copy(&slo, &f_qlo);
+                if (bi_low_bits_set(&lo, S) || !bi_is_zero(&f_remlo)) bi_inc(&slo, &slo);
+                bi_copy(&shi, &f_qhi);
+                if (top && bi_is_zero(&f_remhi)) {
+                    bi one; bi_set_u64(&one, 1ULL);
+                    bi_sub(&shi, &f_qhi, &one);
+                }
+                if (bi_cmp(&slo, &ten_lo_k) < 0) bi_copy(&slo, &ten_lo_k);
+                bi one; bi_set_u64(&one, 1ULL);
+                bi thm; bi_sub(&thm, &ten_hi_k, &one);
+                if (bi_cmp(&shi, &thm) > 0) bi_copy(&shi, &thm);
+                cand_ok[oi] = bi_cmp(&slo, &shi) <= 0;
+            } else {
+                cand_ok[oi] = s_range(&lo, &hi, have_lo, have_hi, top, k, nn,
+                                      &ten_lo_k, &ten_hi_k, &slo, &shi);
+            }
             cand_n[oi] = nn;
-            bi_copy(&cand_s[oi], &slo);
-            if (!cand_ok[oi]) continue;
+            if (!cand_ok[oi]) { cand_s[oi].n = 0; continue; }
+            if (bi_cmp(&slo, &shi) == 0) bi_copy(&cand_s[oi], &slo);
+            else pick_s_in_range(&slo, &shi, &x, k, nn, &cand_s[oi]);
             if (pick < 0) { pick = oi; continue; }
             int c = cmp_dist(&cand_s[pick], cand_n[pick], k,
                              &cand_s[oi], cand_n[oi], k, &x);
             if (c > 0 || (c == 0 && cand_n[oi] > cand_n[pick])) pick = oi;
+        }
+        if (fast) {
+            adv10(&f_qlo, &f_remlo, &fD1);
+            adv10(&f_qhi, &f_remhi, &fD1);
         }
 
         if (pick >= 0) {
@@ -649,6 +811,7 @@ int fmt_f64(u64 b, char *buf) {
 
     unsigned char digs[80];
     int sdig = render_digits(&best_s, digs);
+    if (sdig < 0) return -1;           /* invariant broken: caller turns this into a nonzero exit */
 
     /* s may carry fewer digits than k; pad on the left */
     int pad = best_k - sdig;

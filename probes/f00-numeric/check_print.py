@@ -4,7 +4,7 @@
 Runs the guest with the 0x80 flag set so it emits the decimal string after the 8 raw
 result bytes, and compares that string to oracle_a3.format_a3 on the same bits.
 """
-import struct, subprocess, sys, os
+import struct, subprocess, sys, os, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle
 import oracle_a3
@@ -40,6 +40,17 @@ def f(x):
     return struct.unpack("<Q", struct.pack("<d", x))[0]
 
 
+
+def roundtrip_ok(b, s):
+    """A.6 round-trip: Number(String(x)) === x for finite x (numeric equality)."""
+    x = struct.unpack("<d", struct.pack("<Q", b))[0]
+    if not math.isfinite(x):
+        return True
+    try:
+        return float(s) == x
+    except Exception:
+        return False
+
 NAMED = [
     ("0.1+0.2 result", f(0.30000000000000004)),
     ("1", f(1.0)), ("-0", f(-0.0)), ("0", f(0.0)),
@@ -72,6 +83,7 @@ def sweep(n=64, seed=20261214):
 
 if __name__ == "__main__":
     nok = nbad = 0
+    nrt = 0
     print("== named printing cases ==")
     for name, b in NAMED:
         got, log = guest_print(b)
@@ -80,14 +92,16 @@ if __name__ == "__main__":
             print(f"RUNFAIL   {name:26s} {log[:90]}"); nbad += 1; continue
         ok = got == want
         nok += ok; nbad += not ok
-        print(f"{'OK ' if ok else 'BAD'}       {name:26s} guest={got!r}" +
+        rt = roundtrip_ok(b, got) if got is not None else False
+        nrt += rt
+        print(f"{'OK ' if ok else 'BAD'}       {name:26s} guest={got!r} rt={'ok' if rt else 'FAIL'}" +
               ("" if ok else f"  oracle={want!r}"))
 
-    print(f"\n{nok}/{nok+nbad} named printing cases match\n")
+    print(f"\n{nok}/{nok+nbad} named printing cases match; round-trip {nrt}/{nok+nbad}\n")
 
     print("== property sweep ==")
     pats = sweep()
-    sok = sbad = 0
+    sok = sbad = srt = 0
     shown = 0
     for b in pats:
         got, log = guest_print(b)
@@ -102,4 +116,10 @@ if __name__ == "__main__":
             sbad += 1
             if shown < 8:
                 print(f"  BAD {b:#018x} guest={got!r} oracle={want!r}"); shown += 1
-    print(f"{sok}/{sok+sbad} sweep printing cases match")
+        if roundtrip_ok(b, got):
+            srt += 1
+        else:
+            srt += 0
+            if shown < 8:
+                print(f"  RTFAIL {b:#018x} guest={got!r}"); shown += 1
+    print(f"{sok}/{sok+sbad} sweep printing cases match; round-trip {srt}/{sok+sbad}")
