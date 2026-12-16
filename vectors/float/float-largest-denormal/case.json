@@ -1,0 +1,11 @@
+{
+  "name": "float-largest-denormal",
+  "class": "float-edge",
+  "rule": null,
+  "script": "script.js",
+  "memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "b108d028ea9f35e3eb035fe65736f59f5f699c3d7d6f986737d5eff5b4aa649f21c074deda1404e879799fdfab698635",
+  "oracle": true,
+  "oracle_output": "2.225073858507201e-308"
+}

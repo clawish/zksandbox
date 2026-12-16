@@ -1,0 +1,11 @@
+{
+  "name": "float-1-5",
+  "class": "float-edge",
+  "rule": null,
+  "script": "script.js",
+  "memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "2917f76ed4f1a33d45271ec64524a8a8c84e77a999cf874b6d03298fce804cdb23bc1409bf2e22b8891f62a2926f2b7b",
+  "oracle": true,
+  "oracle_output": "1.5"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "float-7-mod-neg2",
+  "class": "float-edge",
+  "rule": null,
+  "script": "script.js",
+  "memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "9022ca4cb6f9164da6168f940e062889d39d840de80aa990c7e49145920ab205382eaffb44f7ba6190121a3abe59c84c",
+  "oracle": true,
+  "oracle_output": "1"
+}
