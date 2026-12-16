@@ -80,6 +80,10 @@ run and measured.
 
 **It is a working draft, not a finished printer. 6 of 14 named oracle cases pass.**
 
+> Gate note (2026-12-16): `check_print.py`'s `NAMED` list has **31** cases and the property
+> sweep has **64** patterns; F-00's gate is **31/31 NAMED + 64/64 sweep**, not just the
+> 14-case subset quoted in this 12-14 status block.
+
 | Result | Cases |
 |---|---|
 | pass | `1.0` `1.5` `100` `1e21` `2^53` `-2.5` |
@@ -119,11 +123,11 @@ was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report 
 
 **Build it:** `FMT_SRC=fmt2.c ./build.sh /tmp/f00_fmt2.elf`. The cycle-accounting harness
 (calls `fmt_f64` alone) is committed as `fmt2_harness.c`; build it with
-`./build_probe.sh fmt2_harness.c /tmp/fmt2h.elf` (needs `FMT_SRC`/`fmt2.c` too — see the
-harness comment).
+`./build_probe.sh fmt2_harness.c /tmp/fmt2h.elf fmt2.c` (passes `fmt2.c` as an extra source).
 
-**Deliberately NOT committed** — a printer that fails 8/14 named cases should not enter the tree
-looking like F-00's answer. Pre-fix backup: `/tmp/fmt2.c.bak-1735`.
+**Committed 2026-12-16 as a working draft** (`fmt2.c` + `fmt2_harness.c`) — still fails 8/14
+of the earlier hand-picked subset; never treat it as F-00's answer until the 31-`NAMED` +
+64-pattern gate passes.
 
 ## Status of the printing half (historical — first attempt only)
 

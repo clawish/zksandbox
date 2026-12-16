@@ -2,6 +2,8 @@
 # Build an arbitrary extra guest source against the same RV64I-strict memory map as build.sh.
 set -euo pipefail
 SRC=${1:?source}; OUT=${2:-/tmp/probe.elf}
+if [ "$#" -ge 2 ]; then shift 2; else shift 1; fi
+EXTRA=("$@")
 A=${A:-16}; I=${I:-12}; O=${O:-8}; STACK_SIZE=${STACK_SIZE:-65536}
 GUEST=/home/ubuntu/om-fork/guest
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,5 +21,5 @@ clang-14 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2
   -Wl,--defsym=__input_base=$(( RAM_BASE + 8 * IN_BASE_WORD )) \
   -Wl,--defsym=__output_base=$(( RAM_BASE + 8 * OUT_BASE_WORD )) \
   -Wl,--defsym=__stack_size=$STACK_SIZE \
-  "$GUEST/rt/start.S" "$HERE/softint.S" "$SRC" -o "$OUT"
+  "$GUEST/rt/start.S" "$HERE/softint.S" "$SRC" ${EXTRA[@]+"${EXTRA[@]}"} -o "$OUT"
 echo "built $OUT from $SRC"
