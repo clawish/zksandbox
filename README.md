@@ -8,20 +8,20 @@ artifact + input ──> zksandbox ──> output + seal = receipt
 receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 ```
 
-## Why zksandbox is special
+## Feature highlights
 
-1. **Language-first, not VM-first.** Languages enter as specs, not as VM instructions: a qualified language gets a pinned interpreter image with its own grammar, semantics and rule-cited rejects. First language: **Provable JS** (a deterministic subset of JavaScript). *Proving a language people already write, with semantics that are written down.*
-2. **Byte-exact determinism.** `output_bytes` is a pure function of `(artifact_hash, input_hash, step_limit, memory_limit)` — identical bytes on every machine, every year. *A result is a reproducible fact, not a runtime accident.*
-3. **The receipt is the product.** Fixed receipt shape; a nine-field claim sits inside the seal; ten defined statuses and pinned verify rules. *Integrations bind once to the receipt — everything behind it can evolve and receipts still verify.*
-4. **Nothing outside the proof contributes.** No host-supplied functions; all I/O is an in-interpreter memory-mapped ABI, and run inputs (artifact, bytes, seed, both limits) live in the bound input region. *There is no host trust to audit.*
-5. **Swappable proof backend, post-quantum by construction.** The backend is pluggable and image-pinned; the first is our open-magnetar fork — binary-field, hash-only (SHA-384), no curves, no lattices, no Poseidon, no Reed–Solomon proximity-gap assumption. *Receipts outlive any one proof system: rotate the backend, old receipts still verify.*
-6. **Swappable language on the same machine.** A new language is a new spec file and a new image — not a fork of the module. The manifest pins the language profile (`ecma_edition`, `unicode_version`, `floats`, tables). *One sandbox, many languages.*
-7. **Provable metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; limits are committed inputs; `memory_used` is deliberately never observed, so allocator strategy stays free. *A receipt can reproduce its own run.*
-8. **Image-pinned identity.** `image_id` is the hash of the manifest — which pins the backend key and profile, language profile, limits, slots, precompile menu, allocator, softfloat and tables. *"What ran" is one unambiguous, retrievable object; old images stay pinned forever.*
-9. **Every reachable outcome is defined.** Ten statuses with a catchable/terminal split, defined outcome documents on non-`OK`, a total injective `status ↔ exit_code` map, and an explicit `INTERNAL_FAULT` for interpreter-invariant violations. *No undefined failure modes inside the model.*
-10. **Ordinary-computer proving.** Measured on a laptop-class machine: 2.9 s / 230 MiB at T = 2¹⁷; verification ~0.1–0.25 s, ~25 MiB, size-independent. *No special hardware and no server farm needed to produce a proof.*
-11. **Closed surfaces, explicit growth.** The slot table is closed; the precompile menu is closed, image-pinned and reachable through one `ecall` + selector ABI; each entry ships its own KAT vectors and measured cycle cost, and may not widen the per-cycle witness. *Capabilities are declared, paid for, and cannot appear silently.*
-12. **Standalone by contract.** Bytes in → receipt out; the embedding host is outside the spec and contributes no value the proof depends on. *Embed it anywhere without giving up the determinism contract.*
+1. **Language-based zkVM.** Runs *provable languages*: each language has a formal spec and a pinned interpreter image, and programs are compiled into its artifacts. First language: **Provable JS** — a deterministic subset of JavaScript.
+2. **Byte-exact determinism.** The same artifact, input, seed and limits produce identical output bytes on every machine, every year — the outcome is a pure function of the inputs, not a runtime accident.
+3. **The receipt is the product.** The receipt has a fixed shape, a nine-field claim inside the seal, ten defined statuses and pinned verify rules — integrations bind to the receipt while the implementation evolves behind it.
+4. **Nothing outside the proof contributes.** No host-supplied functions; all I/O runs inside the interpreter, and the run inputs (artifact, input bytes, seed, both limits) sit in the bound input region — there is no host trust to audit.
+5. **Swappable proof backend, post-quantum.** The backend is pluggable and pinned per image; the first is our open-magnetar fork — binary-field, hash-only (SHA-384), no curves, no lattices, no Poseidon, no Reed–Solomon proximity-gap assumption. Rotate the backend and old receipts still verify.
+6. **Swappable language on the same machine.** A new language is a new spec plus a new image, not a fork of the sandbox; the manifest pins its profile (ECMAScript edition, Unicode version, float policy, tables).
+7. **Provable metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; the limits are committed inputs; `memory_used` is never observed, so allocator strategy stays free.
+8. **Image-pinned identity.** `image_id` is the manifest hash, pinning backend key and profile, language profile, limits, slots, precompile menu, allocator, softfloat and tables — "what ran" is one unambiguous, retrievable object.
+9. **Every reachable outcome is defined.** Ten statuses with a catchable/terminal split, outcome documents on non-`OK`, a total injective `status ↔ exit_code` map, and `INTERNAL_FAULT` for interpreter-invariant violations — no undefined failure mode inside the model.
+10. **Runs on ordinary computers.** Measured 2.9 s / 230 MiB to prove at T = 2¹⁷; verification ~0.1–0.25 s and ~25 MiB, size-independent — no special hardware needed.
+11. **Closed surfaces, explicit growth.** A fixed slot table and a closed, image-pinned precompile menu reached through one `ecall` + selector ABI; each entry ships with its own KAT vectors and measured cycle cost and may not widen the per-cycle witness.
+12. **Standalone by contract.** Bytes in → receipt out; the embedding host sits outside the spec and contributes no value the proof depends on.
 
 ## Status
 
