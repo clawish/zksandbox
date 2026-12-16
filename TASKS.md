@@ -21,7 +21,8 @@
   - [ ] fix ④ denormal exponent — derive from the bit pattern only (`e = -1074`, no
         implicit bit), never from the n-search estimate (`5e-324` currently prints
         `1e-327`)
-  - [ ] 31/31 `NAMED` oracle cases (check_print.py) + 64/64 generated-pattern sweep pass
+  - [ ] 31/31 `NAMED` oracle cases + 64/64 generated-pattern sweep pass, with the A.6
+        round-trip check on every finite sweep pattern
   - [ ] 20-case float-edge cycle-cost table + final go/no-go note in
         `docs/spike-numeric.md`
   - [ ] promote the named cases into `vectors/` in the same commit as the printer fix
