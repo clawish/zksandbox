@@ -9,10 +9,10 @@
 
 - [x] **F-VS** — vertical slice: micro-program → one seal produced and verified end-to-end.
   *Historical, do not re-run.*
-- [ ] **F-00** — numeric-law spike — **in progress** (`probes/f00-numeric/fmt2.c`,
-  uncommitted draft, 6/14 named oracle cases pass; details in
-  `probes/f00-numeric/README.md`). Outcome already ruled: **(a) `floats: true`**.
-  Remaining acceptance work:
+- [x] **F-00** — numeric-law spike — **green**: printer passes the gate, cost table
+  in `docs/spike-numeric.md` §7, NAMED cases promoted to `vectors/float/`.
+  Outcome: **(a) `floats: true`**. Details in `probes/f00-numeric/README.md`.
+  Acceptance work:
   - [x] fix ① `cmp_dist` NULL out-param — pass a scratch `bi`; never write guest address 0
   - [x] fix ② x<1 hang — root causes fixed (`decimal_exponent` floor, `ge_pow10` negative exponent, division remainder); `render_digits` bounded
   - [x] fix ④ denormal exponent — predecessor-zero lower bound and s-nearest choice fixed (`5e-324` prints `5e-324`)
