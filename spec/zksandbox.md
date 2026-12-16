@@ -37,7 +37,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `image_id` | compile in | **required** — the target interpreter image. Supplies the backend selector, the language profile, and the publish-time limits the artifact is built against |
 | `compiler_image` | compile in | optional; defaults to the module's pinned compiler. Pins the factory **including the Node runtime and the bundler version** (§5) |
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
-| `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
+| `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`); size ≤ manifest `max_input_bytes` (`IO-B6`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
 | `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
@@ -56,7 +56,7 @@ A boundary reject produces no receipt and no seal.
 | `IO-B3` | artifact header malformed, or `artifact_format_version` unsupported |
 | `IO-B4` | artifact `backend` or `language` unknown to this module build |
 | `IO-B5` | `step_limit` or `memory_limit` not a positive integer, or `memory_limit` above the image ceiling |
-| `IO-B6` | *(retired 2026-12-13 — no host-supplied slots; the ID is not reused)* |
+| `IO-B6` | `input_bytes` size exceeds the manifest's `max_input_bytes` |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
 | `IO-B8` | artifact or image names a backend profile outside the pinned set (`ligerito` / `provable-120` / `sha384`), or the named profile disagrees with the verifying key (§3.1) |
 
@@ -120,7 +120,7 @@ manifest = {
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
   "limits":    { "max_memory_bytes": n, "max_frames": 1024, "max_output_bytes": n,
-                 "max_script_bytes": n, "max_artifact_bytes": n },
+                 "max_script_bytes": n, "max_artifact_bytes": n, "max_input_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
   "precompiles": [ "mul64", "divrem64" ],   // the image's precompile menu (§3.6)
   "allocator": { "id": "<string>" },
@@ -389,7 +389,8 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   The verifier locates every field by these lengths. `input_hash` remains the §3.4 formula
   over fields 4–5 only (it does not hash this layout); the verifier recomputes it from the
   bound input, and compares the claim tuple's `step_limit`/`memory_limit` with fields 6–7
-  (`VR-B8`). Re-execution rebuilds the same region from the same values.
+  (`VR-B8`). Re-execution rebuilds the same region from the same values. **The layout is
+  fixed per receipt format `v`: any change to it MUST bump `v`.**
 - **Every slot is implemented inside the interpreter.** `readInput`, `__seed`, and every slot
   below read and write interpreter memory only. There is no host-supplied variant of any slot,
   so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
@@ -802,3 +803,4 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-16 (g) | **Scope ruling: seal retention and gas pricing are caller/host concerns, not sandbox protocol.** §3.7 reworded: keeping a seal is the caller's decision (the fact that a discarded seal can only be re-proved stays as a note); no normative "must retain". §1.1 `step_limit` row drops the gas-pricing clause — `steps_used` is a deterministic interpreter result, not an economic meter; gas/pricing, if a host has one, is outside this spec. §4.3 cost-basis paragraph relabelled a host pricing note (outside the protocol); sandbox mints no price and carries no gas field. |
 | 2026-12-16 (h) | **Standalone-doc cleanup:** person attributions, chat quotes, clock stamps and conversation references removed across the spec files; §3.7 trimmed to the two verification paths (retention/ledger/evidence material removed), §4.3 host pricing note removed, §1.1 gas clause removed, verifier examples trimmed. |
 | 2026-12-16 (i) | **Third review fixes.** (1) §3.5 pins the **input-region byte layout**: `u64be(len(artifact)) ⧺ artifact ⧺ u64be(len(input)) ⧺ input ⧺ seed(32) ⧺ u64be(step_limit) ⧺ u64be(memory_limit)`, no padding; `input_hash` stays the §3.4 formula over input+seed only. (2) New verify reject `VR-B8`: tuple `step_limit`/`memory_limit` disagrees with the bound input region. (3) §3.3: the `status`↔`exit_code` map is fixed per receipt format `v`; changing it MUST bump `v`. (4) `Updated` date. |
+| 2026-12-16 (j) | **Fourth review fixes.** (1) §3.5 input-region layout is fixed per receipt format `v`; any change MUST bump `v`. (2) New manifest limit **`max_input_bytes`** (run in); `input_bytes` over it is boundary reject **`IO-B6`** (slot reused — nothing implemented; the 12-13 hostcall retirement stays in history). The input region is materialized before the run, so `memory_limit` cannot be its bound; the boundary limit covers it. |

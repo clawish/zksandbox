@@ -358,6 +358,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
 | script size | publish | manifest `max_script_bytes` | publish reject |
 | artifact size | publish | manifest `max_artifact_bytes` | publish reject |
+| input size | run | manifest `max_input_bytes` | boundary reject (`IO-B6`, no receipt) |
 | JSON nesting depth | run | 64 | R-21 (catchable) |
 
 No static recursion check is claimed — bounding recursion statically is undecidable in
@@ -683,3 +684,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-15 | **Rename (framework §4.3, ruling 2026-12-15):** `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`. §4.1 table row label `gas` → `steps`; §4.2 catchability sentence and §6 limits vector wording follow; annex B.2's "charged to gas" → "charged in steps". Historical rows keep the names in force at their dates. |
 | 2026-12-16 | **Tenth status `INTERNAL_FAULT` added** (framework ruling, 2026-12-16). The interpreter's own-invariant status: set when the interpreter detects a violation of its own memory or execution rules (e.g. an access to reserved guest address 0) and halts cleanly. Terminal, never catchable; no program compiled under this spec is supposed to reach it. §4.2 enum + catchability split and §4.3 outcome document updated; the `limits` vector class notes the verifier-side synthetic receipt that covers it instead of a script vector. |
 | 2026-12-16 (b) | **`exit_code` values pinned** (framework §3.3): `OK=0 … INTERNAL_FAULT=9`, in enum order; verifier `VR-B7` checks against this one map. `INTERNAL_FAULT` outcome document explicitly carries no sub-code in v1 — diagnostics out-of-band (the image build + a reproducing case identify the invariant). | 
+| 2026-12-16 | **Input size limit:** `input_bytes` ≤ manifest `max_input_bytes`, enforced at the boundary (`IO-B6`); listed in the §4.1 limits table (framework §1.1, §1.2). |
