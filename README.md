@@ -5,7 +5,7 @@ A self-contained provable execution unit — **zkVM + language engine** — that
 ```
 script ──> compile (publisher-side, deterministic) ──> artifact
 artifact + input ──> zksandbox (proof backend) ──> output + seal = receipt
-receipt ──> anyone verifies (milliseconds, no re-execution)
+receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 ```
 
 - **Standalone package**: bytes in → receipt out; any host can embed it.
@@ -32,3 +32,11 @@ The build work order lives at [`spec/WORK-ORDER.md`](spec/WORK-ORDER.md) — fea
 ## License
 
 MIT. (open-magnetar lineage is dual MIT/Apache-2.0; we take the MIT arm.)
+
+## Measured reality (v0, honest limits)
+
+- **Proving is heavy.** Measured on the fork: T = 2¹⁷ → 2.9 s / 230 MiB; T = 2²¹ → 44 s / 3.3 GiB; T = 2²² → 95 s / 6.4 GiB. Verification is light: ~0.1–0.25 s, ~25 MiB, size-independent.
+- **Receipts are big.** Seal ≈86 KB at T = 2^8, ≈400–605 KB at T = 2^17–2^22, plus a 2.8 KB `vk` and the artifact. This is not an L1/wallet-sized object; the verifier path is in-process wasm.
+- **Integrity, not confidentiality.** The proof attests to what ran and what it produced; the backend has no private input, so inputs are public. Privacy, if wanted, belongs to an application layer.
+- **Unaudited backend.** The proof backend is a module fork of open-magnetar — research code, in hardening, not yet audited. No production reliance before the audit gate (`spec/zksandbox.md` §8).
+- **Status.** Spec-first: the contract is written and reviewed; the builder implementation starts at F-00 (see `TASKS.md`). CI is a placeholder until product code lands.
