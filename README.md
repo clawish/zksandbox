@@ -14,7 +14,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 2. **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
 3. **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
 4. **Low resource requirements.** Runs on ordinary computer CPU with modest memory, no GPU required.
-5. **Swappable proof engine.** Prover and verifier module is replaceable; every receipt keeps verifying under its original image.
+5. **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 6. **Swappable languages.** A new language is a new spec plus a new image, not a fork of the sandbox; the manifest pins its profile (ECMAScript edition, Unicode version, float policy, tables).
 7. **Standalone, no host trust.** Bytes in → receipt out; the embedding host sits outside the spec. No host functions, all I/O inside the interpreter, and run inputs (artifact, input bytes, seed, limits) in the bound input region.
 8. **Provable step metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; both limits are committed inputs; `memory_used` is never observed, so allocator strategy stays free.
