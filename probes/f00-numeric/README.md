@@ -117,8 +117,10 @@ was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report 
    `render_digits`' `while (!bi_is_zero(&t))` if a quotient fails to shrink, or a `bi_trim` that
    fails to drop a high limb on a value whose top limbs are zero.
 
-**Build it:** `FMT_SRC=fmt2.c ./build.sh /tmp/f00_fmt2.elf`. A standalone cycle-accounting
-harness (calls `fmt_f64` alone, not in the probe tree) is at `/tmp/fmt2harness.c`.
+**Build it:** `FMT_SRC=fmt2.c ./build.sh /tmp/f00_fmt2.elf`. The cycle-accounting harness
+(calls `fmt_f64` alone) is committed as `fmt2_harness.c`; build it with
+`./build_probe.sh fmt2_harness.c /tmp/fmt2h.elf` (needs `FMT_SRC`/`fmt2.c` too — see the
+harness comment).
 
 **Deliberately NOT committed** — a printer that fails 8/14 named cases should not enter the tree
 looking like F-00's answer. Pre-fix backup: `/tmp/fmt2.c.bak-1735`.
