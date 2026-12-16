@@ -30,7 +30,7 @@ Built and measured 2026-12-14 on this machine. Source: `probes/f00-numeric/`.
 | `oracle.py` | Independent from-spec oracle + driver. Python floats supply the *operation* result only; nothing about formatting is delegated |
 | `build.sh` | Reproducible build; derives the memory map exactly as `guest/Makefile` does |
 
-Target: RV64I strict, no M, `-O2 -nostdlib -ffreestanding -fno-builtin`, clang-14 + ld.lld-14.
+Target: RV64I strict, no M, `-O2 -nostdlib -ffreestanding -fno-builtin`, clang-18 + ld.lld-18.
 Executed with `om run` (no proving) on open-magnetar's fork; cycle counts by bisecting
 `--max-cycles`, the method validated earlier against upstream `fib`.
 
@@ -297,42 +297,42 @@ additional root causes were fixed in `probes/f00-numeric/fmt2.c` (see the probe 
 
 **The 20-case float-edge cost table.** Cycle cost = the smallest `--max-cycles` budget at
 which the `fmt2.c` guest completes the print path with `exit_code: 0`, measured with
-`om run` (no proving), A=16 I=12 O=8, built with **clang 14.0.6** (`-O2`, `-march=rv64i`,
+`om run` (no proving), A=16 I=12 O=8, built with **clang 18.1.3** (`-O2`, `-march=rv64i`,
 `-mabi=lp64`). Cases cover the annex A.6 categories: decade ends, ±0, both denormals, the
 two normal extremes, the 2^53 family, both scientific-cutover examples, NaN, −Infinity,
 and negative `%`.
 
 | Case | Cycles |
 |---|---:|
-| `-0` → `"0"` | 203 |
-| `1 / -0` → `"-Infinity"` | 312 |
-| `NaN` → `"NaN"` | 220 |
-| `-Infinity` → `"-Infinity"` | 312 |
-| `-7 % 2` → `"-1"` | 98,644 |
-| `7 % -2` → `"1"` | 98,632 |
-| `-7 % -2` → `"-1"` | 98,644 |
-| `1e21` | 194,579 |
-| `0.000001` | 221,390 |
-| `1e-7` | 234,419 |
-| `123456789012345680000` | 702,423 |
-| `0.1 + 0.2` | 755,457 |
-| `2^53+2` (`9007199254740994`) | 791,928 |
-| `2^53` / `2^53+1` literal / `(2^53).toString()` | 793,777 |
-| `5e-324` (smallest denormal) | 850,699 |
-| `2.225073858507201e-308` (largest denormal) | 1,371,362 |
-| `2.2250738585072014e-308` (smallest normal) | 1,557,649 |
-| `Number.MAX_VALUE` | 2,584,091 |
+| `-0` → `"0"` | 196 |
+| `1 / -0` → `"-Infinity"` | 297 |
+| `NaN` → `"NaN"` | 211 |
+| `-Infinity` → `"-Infinity"` | 297 |
+| `-7 % 2` → `"-1"` | 93,086 |
+| `7 % -2` → `"1"` | 93,075 |
+| `-7 % -2` → `"-1"` | 93,086 |
+| `1e21` | 184,398 |
+| `0.000001` | 209,953 |
+| `1e-7` | 222,358 |
+| `123456789012345680000` | 648,612 |
+| `0.1 + 0.2` | 724,651 |
+| `2^53+2` (`9007199254740994`) | 746,725 |
+| `2^53` / `2^53+1` literal / `(2^53).toString()` | 748,356 |
+| `5e-324` (smallest denormal) | 833,849 |
+| `2.225073858507201e-308` (largest denormal) | 1,335,282 |
+| `2.2250738585072014e-308` (smallest normal) | 1,517,101 |
+| `Number.MAX_VALUE` | 2,512,384 |
 
 (The 2^53 family entries share one value after literal rounding: `9007199254740993`
 rounds to 2^53; `9007199254740994` is the distinct 2^53+2 case. `5e-324` is
 `Number.MIN_VALUE`.)
 
-**Reading the numbers.** Short outputs and specials are trivial (203–312 cycles — mostly
-the guest harness floor). One 1/3-style conversion with 16 digits is ~755k cycles;
-17-digit extreme-mantissa cases are 0.85–1.56M; MAX is 2.58M. The analytic §5 estimate
+**Reading the numbers.** Short outputs and specials are trivial (196–297 cycles — mostly
+the guest harness floor). One 1/3-style conversion with 16 digits is ~725k cycles;
+17-digit extreme-mantissa cases are 0.83–1.52M; MAX is 2.51M. The analytic §5 estimate
 (~0.60M) was a typical-case figure; the earlier 108k–228k draft figures were for short
 cases before the fixes. The relevant ceiling check is unchanged: even MAX is well inside
-the 2^22 = 4.19M budget, and a normal case is ~0.14–0.45× of it.
+the 2^22 = 4.19M budget, and a typical case is ~0.17–0.36× of it (MAX 0.60×).
 
 **Multiply-cycle share.** Not measured on an interpreter workload yet (there is no F-RT
 runtime to profile); what is measured is the primitive: soft `mul64` ≈522 cycles and

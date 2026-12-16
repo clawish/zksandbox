@@ -20,7 +20,7 @@ RAM_BASE=2147483648
 CFLAGS_EXTRA=()
 if [ -n "${FMT_SRC:-}" ]; then CFLAGS_EXTRA+=(-DHAVE_FMT); fi
 
-CLANG=${CLANG:-clang-14}
+CLANG=${CLANG:-clang-18}
 if [ "$CLANG" = "clang-14" ]; then export PATH="/usr/lib/llvm-14/bin:$PATH"; fi
 "$CLANG" "${CFLAGS_EXTRA[@]}" --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin \

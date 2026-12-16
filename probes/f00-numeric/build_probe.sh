@@ -11,7 +11,7 @@ M=$(( I > O ? I : O ))
 IN_BASE_WORD=$(( (1 << A) - (1 << (M + 1)) ))
 OUT_BASE_WORD=$(( IN_BASE_WORD + (1 << M) ))
 RAM_BASE=2147483648
-CLANG=${CLANG:-clang-14}
+CLANG=${CLANG:-clang-18}
 if [ "$CLANG" = "clang-14" ]; then export PATH="/usr/lib/llvm-14/bin:$PATH"; fi
 "$CLANG" --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin \
