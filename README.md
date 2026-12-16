@@ -17,7 +17,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 5. **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 6. **Multi-language support.** Provable JavaScript interpreter ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 7. **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
-8. **Provable step metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; both limits are committed inputs; `memory_used` is never observed, so allocator strategy stays free.
+8. **Provable metering.** The interpreter counts its own steps and commits `steps_used` in the claim tuple; both limits are committed inputs; `memory_used` is never observed, so allocator strategy stays free.
 9. **Every reachable outcome is defined.** Ten statuses with a catchable/terminal split, outcome documents on non-`OK`, a total injective `status ↔ exit_code` map, and `INTERNAL_FAULT` for interpreter-invariant violations.
 10. **Pinned interpreter images.** `image_id` is the manifest hash, pinning backend key and profile, language profile, limits, slots, precompile menu, allocator, softfloat and tables — "what ran" is one unambiguous, retrievable object.
 11. **Closed surfaces, explicit growth.** A fixed slot table and a closed, image-pinned precompile menu reached through one `ecall` + selector ABI; each entry ships its own KAT vectors and measured cycle cost and may not widen the per-cycle witness.
