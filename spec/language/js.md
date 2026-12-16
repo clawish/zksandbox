@@ -389,8 +389,9 @@ reserved guest address 0) and halts cleanly. No program compiled under this spec
 supposed to reach it; it exists so that an interpreter-internal fault is a defined halt
 that still produces a receipt, never a backend trap. It is terminal and never catchable.
 
-`status` appears in the receipt (framework §3.3) and is part of the seal claim. A
-catchable fault reaches `status` **only when uncaught**.
+`status` appears in the receipt (framework §3.3) and is part of the seal claim; its
+`exit_code` values are pinned in framework §3.3 (`OK = 0` … `INTERNAL_FAULT = 9`, in the
+enum order above). A catchable fault reaches `status` **only when uncaught**.
 
 ### 4.3 Outcome document
 
@@ -406,6 +407,11 @@ the partial writes are discarded:
 { "status": "UNCAUGHT", "error": { "name": "Error", "message": "<program's or pinned>" } }
 { "status": "INTERNAL_FAULT" }
 ```
+
+`INTERNAL_FAULT` carries **no invariant sub-code in v1**: the document is exactly the one
+key above. Diagnostics are out-of-band — the image build plus a reproducing case identifies
+the invariant; a pinned sub-code (e.g. `RESERVED_ADDRESS`) may be added only if a second
+invariant class makes it necessary. A sub-code MUST NOT carry addresses or allocator state.
 
 Invariants:
 
@@ -678,3 +684,4 @@ ship with a `limits` vector in the same commit.
 | 2026-12-13 (c) | **Ruling ① (framework §3.3):** the gas limit counts **interpreter steps**, self-counted and committed by the interpreter in the bound claim tuple — not retired machine instructions. The outcome document still does not repeat the count. |
 | 2026-12-15 | **Rename (framework §4.3, ruling 2026-12-15):** `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`. §4.1 table row label `gas` → `steps`; §4.2 catchability sentence and §6 limits vector wording follow; annex B.2's "charged to gas" → "charged in steps". Historical rows keep the names in force at their dates. |
 | 2026-12-16 | **Tenth status `INTERNAL_FAULT` added** (framework ruling, Allan 07:22). The interpreter's own-invariant status: set when the interpreter detects a violation of its own memory or execution rules (e.g. an access to reserved guest address 0) and halts cleanly. Terminal, never catchable; no program compiled under this spec is supposed to reach it. §4.2 enum + catchability split and §4.3 outcome document updated; the `limits` vector class notes the verifier-side synthetic receipt that covers it instead of a script vector. |
+| 2026-12-16 (b) | **`exit_code` values pinned** (framework §3.3): `OK=0 … INTERNAL_FAULT=9`, in enum order; verifier `VR-B7` checks against this one map. `INTERNAL_FAULT` outcome document explicitly carries no sub-code in v1 — diagnostics out-of-band (the image build + a reproducing case identify the invariant). | 

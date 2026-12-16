@@ -41,7 +41,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit; `gas` is the host/chain's economic wrapper around that count (ruling 15:29) — a price, never a receipt field. Renamed from `gas_limit` 2026-12-15 |
+| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13 22:31). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, **not an economic meter**; `gas` is the host/chain's economic wrapper, priced on `T` (padded trace length, §4.3) — a price, never a receipt field. Renamed from `gas_limit` 2026-12-15 |
 | `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
@@ -240,8 +240,8 @@ interpreter into the bound output — review ruling 2026-12-13):
 | `image_id` | the manifest hash, **not** `vk.digest()` (§3.1) | the manifest names the verifying key, so the seal validates under it |
 | `artifact_hash` | interpreter commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
 | `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
-| `step_limit` | run input; interpreter commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
-| `memory_limit` | run input; interpreter commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
+| `step_limit` | run input; sits in the bound `input` region (§3.5), read from there; interpreter commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
+| `memory_limit` | run input; sits in the bound `input` region (§3.5), read from there; interpreter commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
 | `output_hash` | **read out of** the bound claim tuple | the interpreter's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
 | `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
 | `steps_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
@@ -249,10 +249,15 @@ interpreter into the bound output — review ruling 2026-12-13):
 
 **`status` ↔ `exit_code` mapping (normative).** The map from the status enum to `exit_code`
 MUST be **total and injective**, and `exit_code` is a free `u64` on the wire — so a prover
-can claim any value. A verifier MUST therefore reject an `exit_code` outside the status
-image (`VR-B7`), and MUST reject a non-`OK` receipt whose outcome document's `status`
-disagrees with it (`language/js.md` §4.3). Backend-level limit statuses do not exist: a
-backend trap yields no proof and is outside the receipt model (§3.3 carve-out).
+can claim any value. **v1 pins the ten values** (`language/js.md` §4.2; no manifest field
+carries them — every conforming build uses this one map, so receipts are portable):
+`OK = 0` · `ARRAY_BOUNDS = 1` · `SHAPE_MISMATCH = 2` · `STRING_BOUNDARY = 3` ·
+`UNCAUGHT = 4` · `STEP_LIMIT = 5` · `MEMORY_LIMIT = 6` · `FRAME_LIMIT = 7` ·
+`OUTPUT_LIMIT = 8` · `INTERNAL_FAULT = 9`. A verifier MUST therefore reject an
+`exit_code` outside the status image (`VR-B7`), and MUST reject a non-`OK` receipt whose
+outcome document's `status` disagrees with it (`language/js.md` §4.3). Backend-level
+limit statuses do not exist: a backend trap yields no proof and is outside the receipt
+model (§3.3 carve-out).
 
 **Why `artifact_hash` is in the receipt.** Without it, a receipt proves only that *some*
 program in image X produced output Z for input Y — a verifier cannot check *which*
@@ -361,6 +366,12 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   it returns the run's 32-byte seed as 64 lowercase hex characters, raw and idempotent,
   with no hidden state. The seed words are read from the input region inside the interpreter.
   There is no `rng.*` slot in v1.
+- **Run inputs are inside the bound input region.** The boundary places the artifact bytes,
+  `input_bytes`, the 32-byte `seed`, and both limits (`step_limit`, `memory_limit`) in the
+  input region before the run — the backend's statement binds that region as `input`.
+  The interpreter reads the limits from there and commits the same values into the claim
+  tuple. A limit committed in the tuple that disagrees with the bound input is not a
+  valid run.
 - **Every slot is implemented inside the interpreter.** `readInput`, `__seed`, and every slot
   below read and write interpreter memory only. There is no host-supplied variant of any slot,
   so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
@@ -460,14 +471,18 @@ Two ways exist to check a result, and they do not need the same artifacts:
    determinism law makes the outcome a pure function of the inputs, so this path needs
    no seal.
 
-The seal earns its keep only in path 1. A `seal` that has convinced such a verifier may
-be discarded afterwards; what remains is the result (tiny).
+The seal earns its keep only in path 1. A `seal` that has convinced a verifier may be
+discarded afterwards only if nobody (that verifier included) will later need to re-check
+or hand the proof on: **a discarded seal cannot be verified again, only re-proved.**
 
-**The seal is recomputable.** The prover is deterministic (Fiat–Shamir challenges, no
-randomness), so a rerun on the same run inputs reproduces the same statement and seal.
-What must be retained is the small thing — artifact bytes, `input_bytes`, `seed`, the
-limits, and the image — not the seal. Old images stay pinned and retrievable (§2); that
-is what keeps re-proving and re-verification possible.
+**The seal is recomputable — at prover cost.** The prover is deterministic (Fiat–Shamir
+challenges, no randomness), so a rerun on the same run inputs reproduces the same
+statement and seal. The small thing that MUST be retained is the inputs — artifact bytes,
+`input_bytes`, `seed`, the limits, and the image — because that is what makes re-proving
+possible; old images stay pinned and retrievable (§2). But re-proving is not verification:
+it costs a full proof (seconds to minutes, GiB-scale for large `T`). So wherever path 1
+must stay available — a public anchor, an audit record, a future reader — **retain the
+seal**; discarding it trades direct proof-verification for re-proof.
 
 **Evidence vs anchor.** A ledger anchors a single digest; the seal (≈86 KB at T=2^8,
 ≈605 KB at T=2^22) belongs in the evidence store and need not be kept per request.
@@ -718,8 +733,8 @@ generator**, not a JS runtime — a throwaway reference implementation of the pi
 vector in the same commit; adding a runtime error or a status value REQUIRES adding its
 `limits` vector in the same commit. A rule without a vector is not enforced.
 A status value that no script can reach (`INTERNAL_FAULT`) is covered by a verifier-side
-synthetic receipt instead — the `exit_code` map still owes it an entry and `VR-B7` still
-checks it.
+synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.3) and
+`VR-B7` still checks it.
 
 ---
 
@@ -787,3 +802,4 @@ checks it.
 | 2026-12-16 (c) | **Verify-stage reject `VR-B6` reused for the output-bytes check; verify inputs become `receipt + artifact bytes + output bytes`** (Allan, 07:08: "just replace the item, its a new spec, not yet implemented"). The 12-13 `VR-B6` (`host_float_impl` consistency) is gone with host floats, and nothing implements or cites the ID yet — so the slot is filled with the new rule rather than left retired with a hole: `VR-B6` = supplied output bytes do not hash to `output_hash` (program output, or the outcome document for non-`OK`). §3.3 verify sentence updated to name both extra payloads inline; verifier hashes the supplied output and compares against the tuple's `output_hash`. The "IDs are not reused" convention now holds only **after** an ID is implemented — the historical rows keep the retirement record at its date. | 
 | 2026-12-16 (d) | **Ruling (Allan, 07:22): add the 10th status `INTERNAL_FAULT`.** The status enum is ours, not the circuit's — the backend only sees a `u64` exit code and the claim tuple, bridged by the total injective map (§3.3). `INTERNAL_FAULT` is the interpreter's own-invariant status (e.g. an access to reserved guest address 0): terminal, never catchable, self-detected and halted cleanly so the run still produces a receipt — it is **not** the 12-13 backend-trap carve-out (§3.3). Added to the receipt listing, the enum comment and the §7 vector-discipline note (covered by a verifier-side synthetic receipt, since no script can reach it). `language/js.md` §4.2/§4.3 and WORK-ORDER F-06/F-08 updated. |
 | 2026-12-16 (e) | **Two review clarifications.** (1) §3.3 limits sentence narrowed: `steps_used` + `status` verify the **step** contract only — `memory_limit` is an input, and with `memory_used` absent nobody can check memory usage from the receipt. (2) §4.1 Allocation gains the reserved-address rule: guest address 0 is never valid scratch; an access is an interpreter-internal invariant fault (`INTERNAL_FAULT`), not a limit status and not a backend trap. |
+| 2026-12-16 (f) | **Review response (code agent's 11:30 round): four spec fixes.** (1) §3.3 **pins the ten `exit_code` values**: `OK=0, ARRAY_BOUNDS=1, SHAPE_MISMATCH=2, STRING_BOUNDARY=3, UNCAUGHT=4, STEP_LIMIT=5, MEMORY_LIMIT=6, FRAME_LIMIT=7, OUTPUT_LIMIT=8, INTERNAL_FAULT=9` — no manifest field; one map for all builds (VR-B7 implementable, receipts portable). §7 "owes it an entry" → carries it. (2) §3.3 authority rows for `step_limit`/`memory_limit` + new §3.5 bullet: both limits are placed in the **bound `input` region** by the boundary and read from there before being committed to the claim tuple. (3) §1.1 pricing wording: `steps_used` is a deterministic result, not an economic meter; `gas` prices on `T` (§4.3). (4) §3.7 evidence retention corrected: a discarded seal cannot be re-verified, only re-proved — retain the seal wherever verify-by-proof must stay available. | 
