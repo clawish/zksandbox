@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+pub mod emit;
 pub fn mapping_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mapping.toml")
 }
