@@ -415,18 +415,19 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   as an open design item, not a host call.
 - **64×64 multiply and divide are precompiles, not an ISA extension** (ruling 2026-12-13).
   The interpreter target stays **RV64I strict (no M)**: the multiplication check
-  (`a × b = lo:hi`) is a per-use component in the committed table, so a multiply-light
-  script pays nothing and a multiply-heavy one pays per multiply instead of ≈522 cycles
-  each. The M extension was the alternative and is **not planned** — it adds a per-cycle
-  datapath (+128 bits/cycle) on a circuit with zero column headroom, a guaranteed 2×
-  memory step for every run. **Answered 2026-12-14 (`docs/oq13-gadget-decode.md`):** the
-  headroom claim is exact — `used_bits = 8192 = NW`, zero spare, so one added per-cycle bit
-  really is a 2× step — but a selector needs no new column, because the packed ROM flag word
-  `rf` already exists in the witness and has **16 free bits (48..63)**. The decode gate is
-  therefore **open**, and the remaining question is a *design* one, not a width one: the
-  product's high half has no home today (`lo` is `rdv`; `stc` is the store path; `fl` holds
-  16 single-bit witnesses), and `Op` has no spare variant. See F-04p. Division is the
-  multiply check plus a range check on the remainder.
+  (`a × b = lo:hi`) is a gadget inside the backend circuit, so a multiply-light script pays
+  nothing and a multiply-heavy one pays per call instead of ≈522 cycles each. The M
+  extension was the alternative and is **not planned**. `docs/oq13-gadget-decode.md`
+  established that a selector needs no new column because the packed ROM flag word `rf`
+  already has **16 free bits (48..63)**.
+  **RULED 2026-12-17 (layout c=6):** the backend fork's SIMD instance is widened to
+  **64 cycles (`c=6`), `NW = 131,072` bits**. Per-cycle fields are `1,920×64 = 122,880` +
+  the fixed 512-bit instance state = `123,392` used, leaving **7,680 bits/instance (120
+  bits/cycle)** reserved for precompile gadget witness. Committed bits per cycle is
+  unchanged (`131,072/64 = 2,048 = 8,192/4`), so this costs **no memory** versus the old
+  4-cycle layout; `S_in`/`S_out` stay 256 bits each (162 used, ~94 spare each). **Both Tier-1
+  precompiles (`mul64`, `divrem64`) are mandatory v1 requirements.** See §3.6 and F-04p.
+  Division is the multiply check plus a range check on the remainder.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
@@ -443,11 +444,17 @@ does not exist, and scripts must not be able to reach anything else.
 1. **One invocation mechanism.** `ecall` with the selector in a register, arguments in
    `a0`/`a1`, result where the selector was — the shape zkDTVM's `syscalls.rs` already
    uses, so the design is a known-good reference rather than an invention.
-2. **Each precompile is a new component in the committed table**, paid per use — never a
-   per-cycle column. The circuit sits at exactly `NW = 8192` (0% padding), so *one* added
-   per-cycle bit is a 2× memory step for every run. **Gate:** a precompile may not widen
-   the per-cycle witness; if it cannot be decoded in the existing width it is deferred
-   until the circuit is re-laid out.
+2. **Precompiles use the reserved precompile witness pool, paid per use — no unbounded
+   per-cycle widening.** **RULED 2026-12-17 (layout c=6):** a SIMD instance covers **64
+   cycles** (`c=6`) with **`NW = 131,072` bits**; per-cycle fields are `1,920×64 = 122,880`
+   plus the 512-bit instance state (`123,392` used), leaving **7,680 bits/instance (120
+   bits/cycle)** reserved for precompile gadget witness. Committed bits per cycle stays
+   **2,048** (`131,072/64 = 8,192/4`), so the re-layout costs **no memory** versus the
+   old 4-cycle instance; `S_in`/`S_out` remain 256 bits each. The reserve is partitioned
+   into new witness fields of power-of-two widths per cycle summing to ≤120 bits. A
+   precompile may not exceed this reserve; if a gadget needs more, re-layout by raising
+   `c` (NW doubles with `c`, bits/cycle stays 2,048) or accept a wider witness with its
+   memory cost measured. Decode selectors live in the 16 free bits of `rf` (48..63).
 3. **Each one is a separately-accepted feature** with its own KAT vectors and its own
    measured cycle cost. A precompile is never bundled in silently.
 4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
@@ -458,7 +465,15 @@ does not exist, and scripts must not be able to reach anything else.
 | Precompile | Why | Reference |
 |---|---|---|
 | `mul64` — 64×64 → 128-bit product | the interpreter's multiply today is a soft libcall at ≈522 cycles per multiply (measured). This is the single biggest cycle saver in the runtime, and the reason the M extension is not planned. **RULED 2026-12-17: `mul64` is a mandatory v1 requirement** — the v1 budget is baseline T = 2^18 (262,144 cycles, ~473 MiB prover RSS) with a <1 GiB ceiling at T = 2^19; `numberToString` at soft-multiply cost needs T = 2^20–2^22 (1.8–6.4 GiB), and conversion is 99.5% multiply | zkDTVM's 32-bit `alu/mul.rs` chip (row layout), not portable as-is |
-| `divrem64` — 64-bit quotient + remainder | division is the multiply check plus a range check on the remainder; without it, `%` and `/` stay ≈500+ cycles | zkDTVM's `alu/divrem.rs` |
+| `divrem64` — 64-bit quotient + remainder | division is the multiply check plus a range check on the remainder; without it, `%` and `/` stay ≈500+ cycles. **RULED 2026-12-17: mandatory v1 precompile** (both Tier-1 entries are mandatory) | zkDTVM's `alu/divrem.rs` |
+
+**RULED 2026-12-17: higher tiers compose from the Tier-1 leaves.** 256-bit arithmetic,
+field towers and curve operations are ordinary proven library code over `mul64`/`divrem64`
+(the proof covers the whole execution), not separate gadgets; a new precompile is added
+only for a hot primitive that cannot be composed efficiently. SHA-256/Keccak are the
+exception — their work is 32-bit add/XOR/rotate with no multiply — so their worthwhile
+precompiles are block-level (`sha256_compress`/`sha256_extend`, `keccak_permute` on
+demand), consuming the Tier-2 format.
 
 **Tier 2 — cheap wins on the module's own hot paths.**
 
@@ -805,3 +820,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-16 (i) | **Third review fixes.** (1) §3.5 pins the **input-region byte layout**: `u64be(len(artifact)) ⧺ artifact ⧺ u64be(len(input)) ⧺ input ⧺ seed(32) ⧺ u64be(step_limit) ⧺ u64be(memory_limit)`, no padding; `input_hash` stays the §3.4 formula over input+seed only. (2) New verify reject `VR-B8`: tuple `step_limit`/`memory_limit` disagrees with the bound input region. (3) §3.3: the `status`↔`exit_code` map is fixed per receipt format `v`; changing it MUST bump `v`. (4) `Updated` date. |
 | 2026-12-16 (j) | **Fourth review fixes.** (1) §3.5 input-region layout is fixed per receipt format `v`; any change MUST bump `v`. (2) New manifest limit **`max_input_bytes`** (run in); `input_bytes` over it is boundary reject **`IO-B6`** (slot reused — nothing implemented; the 12-13 hostcall retirement stays in history). The input region is materialized before the run, so `memory_limit` cannot be its bound; the boundary limit covers it. |
 | 2026-12-17 | **Ruling: v1 prover-memory budget — baseline T = 2^18 (262,144 cycles, ~473 MiB peak RSS), <1 GiB ceiling T = 2^19 (524,288 cycles, ~858 MiB); `mul64` is a mandatory v1 precompile.** Prover memory is set by padded trace length (`T`, the next power of two above the real cycle count), measured ≈1.6–1.85 KiB/cycle (2^17 → 230 MiB, 2^19 → 858 MiB, 2^22 → 6.39 GiB). The F-00 soft-multiply `numberToString` needs T = 2^20–2^22 (typical 649k–748k cycles; MAX 2.51M), over the budget; because conversion is 99.5% multiply, `mul64` (Tier 1, §3.6) moves from planned to required and must bring typical conversions within the ceiling. No wire change — budget is a module/backend target, not a receipt field. |
+
+| 2026-12-17 (b) | **Ruling: backend layout `c=6` (64 cycles/SIMD instance), `NW=131,072`; 7,680 bits/instance (120 bits/cycle) reserved for precompile witness; `mul64` and `divrem64` both mandatory v1; higher tiers compose from Tier-1 leaves.** Per-cycle fields `1,920×64 = 122,880` + 512-bit instance state = `123,392` used; committed bits/cycle stays `2,048` (`131,072/64 = 8,192/4`), so the re-layout is memory-neutral. `S_in`/`S_out` remain 256 bits each (162 used, ~94 spare each). Supersedes the "NW=8192 zero headroom, any per-cycle bit = 2× memory" constraint as a fixed-layout statement: widening is allowed through `c`, with the reserve used only by precompile gadgets. Adds the composition rule (§3.6): 256-bit/field/curve work runs as ordinary code over `mul64`/`divrem64`; SHA-256/Keccak are the non-composable exceptions (block-level Tier-2 gadgets or multi-instance). |

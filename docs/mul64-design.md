@@ -1,6 +1,11 @@
 # `mul64` precompile — design note (F-04p)
 
-Status: **design in progress** (2026-12-17). No circuit code yet. This note fixes the
+Status: **design in progress** (2026-12-17). No circuit code yet.
+**Decision 2026-12-17: go `c=6`, `NW=131,072` — 64 cycles/instance, 7,680 free bits/instance
+(120 bits/cycle) for precompile witness, committed bits/cycle unchanged at 2,048 (memory
+neutral). `mul64` and `divrem64` are mandatory v1; higher tiers compose from them as
+library code. The widened-layout free-pool route is the chosen implementation path; the
+committed-call-component route in §4 is kept as the memory-optimal analysis.** This note fixes the
 interface questions that F-04p's acceptance names: the ABI (where the 128-bit product's
 high half lives), the `Op`/ROM-row extension, and the shape of the in-circuit gadget.
 
@@ -185,9 +190,10 @@ B/cycle); because PCS opening scales with `G`, estimated peak RSS rises from ~47
 Bigger `c` (e.g. 64 cycles/instance) amortizes state further but does not raise the
 bits/cycle above 2,048 without another `NW` step.
 
-**Implication:** the committed call component (§4) is the memory-optimal route (keeps
-`NW=8192`), while a same-R1CS gadget using a widened per-cycle witness field is the
-simpler-to-wire route if we accept the ~2× witness-memory step that still lands under
-1 GiB at the T=2^18 baseline. Both need the same KATs and the same re-measured table;
-the choice is an implementation-cost/memory trade, to be settled before the circuit
-slice.
+**Implication and decision (2026-12-17):** the committed call component (§4) is the
+memory-optimal route (keeps `NW=8192`), while a free witness pool obtained by scaling `c`
+keeps memory neutral and is simpler to wire. **Decided: go `c=6`, `NW=131,072`, 64
+cycles/instance — 7,680 free bits/instance (120 bits/cycle), used_bits 123,392, committed
+bits/cycle 2,048 (unchanged).** `S_in`/`S_out` stay 256 bits. Higher tiers compose from
+`mul64`/`divrem64`; only non-composable block primitives (SHA-256/Keccak) get later
+gadgets. Both routes need the same KATs and the same re-measured table.

@@ -24,10 +24,13 @@
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
 
 - [ ] **F-04p — `mul64` precompile (MOVED UP: mandatory v1, first priority)** — design note
-      `docs/mul64-design.md` (`f7973db`); build the committed call component + gated `rdv`
-      row + ECALL dispatch, KATs, measured cycles/call; then re-measure F-00 conversion
-      against baseline T = 2^18 / <1 GiB ceiling T = 2^19. Remaining menu (`divrem64`,
-      `sha256_compress`, `sha256_extend`) follows and may not widen the per-cycle witness.
+      `docs/mul64-design.md`; **layout decided: `c=6`, `NW=131,072`, 64 cycles/instance,
+      7,680 free bits/instance reserved for precompile witness, memory neutral (2,048
+      bits/cycle)**. Build `mul64` + `divrem64` (both mandatory), ECALL dispatch, KATs,
+      measured cycles/call; then re-measure F-00 conversion against baseline T = 2^18 /
+      <1 GiB ceiling T = 2^19. Then `sha256_compress` / `sha256_extend` (block-level, may
+      span instances), `keccak_permute` on demand. Higher tiers (256-bit, field towers,
+      curves) compose as ordinary code over `mul64`/`divrem64`.
 - [ ] **F-01** — subset validator (stage 2) + static shape checker; `vectors/reject/`
       one case per JS-B1…JS-B19 in the same commit; minimal `zksandbox check`/`compile`
       CLI (and vector-runner scaffolding F-07 needs already) lands with it
