@@ -23,14 +23,19 @@
 
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
 
-- [ ] **F-04p — `mul64` precompile (MOVED UP: mandatory v1, first priority)** — design note
-      `docs/mul64-design.md`; **layout decided: `c=6`, `NW=131,072`, 64 cycles/instance,
-      7,680 free bits/instance reserved for precompile witness, memory neutral (2,048
-      bits/cycle)**. Build `mul64` + `divrem64` (both mandatory), ECALL dispatch, KATs,
-      measured cycles/call; then re-measure F-00 conversion against baseline T = 2^18 /
-      <1 GiB ceiling T = 2^19. Then `sha256_compress` / `sha256_extend` (block-level, may
-      span instances), `keccak_permute` on demand. Higher tiers (256-bit, field towers,
-      curves) compose as ordinary code over `mul64`/`divrem64`.
+- [ ] **F-04p — `mul64`/`divrem64` precompiles (mandatory v1, first priority)** — full
+      agent-facing breakdown in **`docs/F-04p-tasks.md`**. Design `docs/mul64-design.md`;
+      layout c=6 `NW=131,072`, 7,680 bits/instance `pw` reserve, memory neutral.
+      Subtasks (each one commit + tests):
+  - [x] F-04p.1a layout c=6 + pw fields + min T=64 (`2d65615`, `26ad74e`, `907bdf9`)
+  - [x] F-04p.1b `pmul8` 8×8 tile R1CS gadget + witness fill, exhaustive test (`ea06197`)
+  - [ ] F-04p.2 `pmul8` VM/reference semantics + row-level KATs and proof smoke
+  - [ ] F-04p.3 `mul64` ~230-row macro + ECALL a7=0/1 dispatch (local labels), KATs + cycle count
+  - [ ] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count
+  - [ ] F-04p.5 F-00 re-measurement with precompile path (gate + 20-case table, T/RSS)
+  - [ ] F-04p.6 menu/ABI/manifest spec alignment
+  - [ ] F-04p.7 old c=2 fixture/vector cleanup
+      Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
 - [ ] **F-01** — subset validator (stage 2) + static shape checker; `vectors/reject/`
       one case per JS-B1…JS-B19 in the same commit; minimal `zksandbox check`/`compile`
       CLI (and vector-runner scaffolding F-07 needs already) lands with it
