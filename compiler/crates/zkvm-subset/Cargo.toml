@@ -6,3 +6,7 @@ license.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+
+[[bin]]
+name = "zksandbox"
+path = "src/bin/zksandbox.rs"
