@@ -10,3 +10,4 @@ license = "MIT"
 [workspace.dependencies]
 # pinned at P1 kickoff; bumps are deliberate, cited in commit messages
 sha2 = "0.10"
+serde_json = "1.0"

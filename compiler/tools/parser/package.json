@@ -1,0 +1,9 @@
+{
+  "name": "zkvm-subset-parser",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned Acorn ASTM bridge for stage-2 subset validation",
+  "dependencies": {
+    "acorn": "8.19.0"
+  }
+}
