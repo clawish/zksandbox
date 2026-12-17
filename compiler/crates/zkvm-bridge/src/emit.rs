@@ -164,7 +164,7 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                     let off = uleb(body, &mut p)?;
                     (op, None, None, Some(off))
                 }
-                0x6a | 0x6b | 0x6c | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 => (op, None, None, None),
+                0x46 | 0x47 | 0x48 | 0x49 | 0x4a | 0x4b | 0x4c | 0x4d | 0x4e | 0x4f | 0x6a | 0x6b | 0x6c | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 => (op, None, None, None),
                 other => return Err(format!("opcode 0x{other:02x} not supported by emitter slice")),
             };
             ops.push(item);
@@ -272,6 +272,27 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                     asm.push_str("  li t2, 1\n  slli t2, t2, 31\n  add t0, t0, t2\n");
                     asm.push_str("  sw t1, 0(t0)\n");
                     ops_used.push("i32.store".into());
+                }
+                0x46 | 0x47 | 0x48 | 0x49 | 0x4a | 0x4b | 0x4c | 0x4d | 0x4e | 0x4f => {
+                    depth -= 1;
+                    load_slot(&mut asm, "t2", slot_off(depth, false));
+                    depth -= 1;
+                    load_slot(&mut asm, "t1", slot_off(depth, false));
+                    let name = match op {
+                        0x46 => { asm.push_str("  xor t0, t1, t2\n  seqz t0, t0\n"); "i32.eq" }
+                        0x47 => { asm.push_str("  xor t0, t1, t2\n  snez t0, t0\n"); "i32.ne" }
+                        0x48 => { asm.push_str("  slt t0, t1, t2\n"); "i32.lt_s" }
+                        0x49 => { asm.push_str("  sltu t0, t1, t2\n"); "i32.lt_u" }
+                        0x4a => { asm.push_str("  slt t0, t2, t1\n"); "i32.gt_s" }
+                        0x4b => { asm.push_str("  sltu t0, t2, t1\n"); "i32.gt_u" }
+                        0x4c => { asm.push_str("  slt t0, t2, t1\n  xori t0, t0, 1\n"); "i32.le_s" }
+                        0x4d => { asm.push_str("  sltu t0, t2, t1\n  xori t0, t0, 1\n"); "i32.le_u" }
+                        0x4e => { asm.push_str("  slt t0, t1, t2\n  xori t0, t0, 1\n"); "i32.ge_s" }
+                        _ => { asm.push_str("  sltu t0, t1, t2\n  xori t0, t0, 1\n"); "i32.ge_u" }
+                    };
+                    store_slot(&mut asm, "t0", slot_off(depth, false));
+                    depth += 1;
+                    ops_used.push(name.into());
                 }
                 0x6a | 0x6b | 0x6c | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 => {
                     // binary: pop b then a

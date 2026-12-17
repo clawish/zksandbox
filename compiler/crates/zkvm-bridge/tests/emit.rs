@@ -96,3 +96,25 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let so = String::from_utf8_lossy(&run.stdout);
     assert!(so.contains(&format!("exit_code: {}", reference)), "om run output: {so}");
 }
+
+#[test]
+fn i32_comparisons_emit_and_match_reference() {
+    use zkvm_wasm::{encode_module, encode_u32_leb};
+    let mut ty = Vec::new();
+    ty.extend_from_slice(&encode_u32_leb(1)); ty.push(0x60); ty.extend_from_slice(&encode_u32_leb(0)); ty.extend_from_slice(&encode_u32_leb(1)); ty.push(0x7f);
+    let mut func = Vec::new(); func.extend_from_slice(&encode_u32_leb(1)); func.extend_from_slice(&encode_u32_leb(0));
+    let mut exp = Vec::new(); exp.extend_from_slice(&encode_u32_leb(1)); exp.extend_from_slice(&encode_u32_leb(4)); exp.extend_from_slice(b"main"); exp.push(0); exp.extend_from_slice(&encode_u32_leb(0));
+    // main: (3 < 5) == 1 ? Build: i32.const 3; i32.const 5; i32.lt_s; i32.const 1; i32.eq
+    let body = vec![0x00, 0x41, 0x03, 0x41, 0x05, 0x48, 0x41, 0x01, 0x46, 0x0b];
+    let mut code = Vec::new(); code.extend_from_slice(&encode_u32_leb(1)); code.extend_from_slice(&encode_u32_leb(body.len() as u32)); code.extend_from_slice(&body);
+    let wasm = encode_module(&[(1, ty), (3, func), (7, exp), (10, code)]).unwrap();
+    let e = emit_i32_module(&wasm).unwrap();
+    assert!(e.ops_used.contains(&"i32.lt_s".to_string()));
+    assert!(e.ops_used.contains(&"i32.eq".to_string()));
+    let p = std::env::temp_dir().join(format!("zkvm-cmp-{}.wasm", std::process::id()));
+    std::fs::write(&p, &wasm).unwrap();
+    let js = format!("const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{console.log(instance.exports.main());}});", p.display());
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+}
