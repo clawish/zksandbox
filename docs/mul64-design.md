@@ -1,0 +1,120 @@
+# `mul64` precompile — design note (F-04p)
+
+Status: **design in progress** (2026-12-17). No circuit code yet. This note fixes the
+interface questions that F-04p's acceptance names: the ABI (where the 128-bit product's
+high half lives), the `Op`/ROM-row extension, and the shape of the in-circuit gadget.
+
+## Constraints this design must satisfy
+
+From `spec/zksandbox.md` §3.6 and the 2026-12-17 budget ruling:
+
+1. One invocation mechanism: `ecall` + selector register, arguments in `a0`/`a1`.
+2. **No per-cycle witness widening.** `used_bits = 8192 = NW`: any new per-cycle bit
+   doubles every run's witness. Decode room exists only in the 16 free bits of the ROM
+   flag word `rf` (bits 48..63).
+3. Each entry ships its own KAT vectors and a measured cycles-per-call figure.
+4. The menu is closed and image-pinned (manifest `precompiles`).
+5. v1 budget: baseline **T = 2^18 (262,144 cycles, ~473 MiB peak prover RSS)**, hard
+   ceiling **<1 GiB at T = 2^19 (524,288 cycles, ~858 MiB)**. `mul64` is mandatory:
+   soft-multiply `numberToString` reaches T = 2^20–2^22, and conversion is 99.5% multiply.
+
+## 1. ABI: two result registers, two write rows
+
+`mul64` takes `a0 · a1 → (lo, hi)` as an unsigned 64×64 → 128-bit product. One CPU row
+writes one register (`rdv`), so a call is a **fixed two-row sequence**:
+
+| row | rs1 | rs2 | rd | meaning |
+|---|---|---|---|---|
+| `pmul 0` | 10 (`a0`) | 11 (`a1`) | 10 (`a0`) | `rdv = lo` |
+| `pmul 1` | 10 (`a0`) | 11 (`a1`) | 11 (`a1`) | `rdv = hi` |
+
+Both rows have `rs1 = 10`, `rs2 = 11`, so the register Twist reads the same operands on
+both rows; each row's `rdv` is committed by the ordinary register-write claim. There is
+no new virtual field: **the high half lives in the second row's `rdv`** (the field that
+already exists for every register write).
+
+`a0 = lo, a1 = hi` replaces §3.6 rule 1's "result in the selector register" for the
+128-bit case (one 64-bit register cannot carry the product; the selector `a7` is left
+unchanged and the return convention is two registers). This is a spec wording edit, not
+a wire change.
+
+## 2. Dispatch and the ROM-row extension
+
+`ECALL` must keep working as HALT for `a7 = 0`, and select `mul64` for `a7 = 1`. Since
+the selector is a register value, the expansion of `ECALL` becomes a **static dispatch
+micro-sequence**, using only ordinary BRANCH/CONST rows:
+
+1. load `1` into the virtual temp (`CONST`);
+2. branch `a7 == 0` → the existing `HALT` row;
+3. branch `a7 == 1` → the two `pmul` rows;
+4. branch `a7 == 2` → ... (future Tier-1/Tier-2 entries);
+5. fallthrough → `TRAP` row (unknown selector is unprovable, like today's `a7 != 0`).
+
+The target rows inside one instruction's expansion need **local labels**; today
+`expand_instr_inner` only resolves targets through `upc_of_pc` (RV64I PCs). The
+extension: let an expansion return symbolic row targets, and resolve them in `expand`
+after the instruction's row count is known (`upc_of_pc` assignment is unchanged).
+`Op::Ecall` stays the decoded opcode — no custom instruction encoding — so RV64I strict
+is preserved.
+
+The gadget rows carry a new **`pmul` flag** in `rf` bits 48..63 (the 16 free bits; no
+new column). Bit 48 = `pmul`, bit 49 = `pmul_hi` phase (or phase inferred from `rd` =
+10 vs 11; keeping an explicit phase bit makes the pairing check local).
+
+## 3. Constraint integration: free `rdv` on gadget rows
+
+Today the K-relation write-back row forces
+`rdv = T2 + Gs + L + rdslt + kc` (10.5 row 7). On a `pmul` row `rdv` must be the product
+witness, not an ALU result. The edit is one gated row:
+
+```
+(1 + pmul) · (P(rdv) + P(T2) + P(Gs) + P(L) + rdslt + kc) = 0
+```
+
+When `pmul = 0` it is the old identity; when `pmul = 1` the row is vacuous and `rdv`
+is free, owned by the new gadget. The expansion sets all ordinary ALU result gates to
+zero on `pmul` rows (so `T2 = Gs = L = rdslt = kc = 0` remain forced by their own
+rows). This is a single R1CS row change, no column change.
+
+## 4. The gadget itself: committed call component, not per-cycle bits
+
+A 64×64→128 integer multiply cannot be expressed as one field product in
+`GF(2^128)` (the field sums bits by XOR, without carries). The gadget therefore lives
+in a **new committed component whose witness is per call, not per cycle** — the §3.6
+"new component in the committed table, paid per use" shape:
+
+- CPU `pmul` rows expose `(a, b, lo, hi) = (v1, v2, rdv row 0, rdv row 1)`;
+- a multiset/lookup argument binds the flagged pairs to the component's call records
+  (soundness from the transcript challenge, as Twist/Shout do for their tables);
+- the component proves each record satisfies `a · b = lo | hi << 64`.
+
+Two candidate encodings for the component arithmetic were evaluated:
+
+| option | per-call witness | per-call constraints | assessment |
+|---|---|---|---|
+| bit-level schoolbook multiplier (AND/adder gates) | ~4,000–8,000 bits | ~4,000–8,000 R1CS rows | simple to state, but per-call constraint count is large; likely too slow for ~1,200 calls per conversion |
+| 8×8 limb lookup table (new Shout instance, table 2^16 × 16-bit values) + byte-carry constraints | 64 lookup rows ≈ ~2,000 bits | ~64 lookups + ~300 carry bits | **recommended**; table commitment is one-time (65,536 entries), lookups are paid per call |
+
+The 8-bit table is feasible because a 16-bit index (`x || y`) has 65,536 rows — a
+Shout-scale table, not an exponential blow-up. The CPU side is unchanged either way.
+
+**What remains before code:** wire the new component through keygen (table id/params),
+prover (witness placement in the Mosaic `G` layout), verifier (claims), proof format,
+and the K relation's gated row; then KATs and a measured call cost. This is the large
+part of F-04p and is scheduled as the next code slice.
+
+## 5. Cost target and measurement plan
+
+- Target: 2 cycles of CPU overhead per call plus component cost (`mul64` returns both
+  halves in one call). Two `pmul` rows replace the ~522–786-cycle soft multiply.
+- After the gadget proves: rebuild the F-00 `fmt2.c` guest with `__muldi3`/`mul128`
+  lowered to `ecall a7=1`, re-run the 31 NAMED + 64 sweep gate, and re-measure the
+  20-case table with padded `T`/RSS columns. Success = typical conversion at
+  **T ≤ 2^18** (baseline) and MAX at **T ≤ 2^19** (<1 GiB ceiling).
+
+## 6. Open items (to close while implementing)
+
+- Exact Shout-table column layout for the 8×8 product table and its component id.
+- How the flagged-row ↔ component-record argument shares random points with the
+  existing Virtual Spartan claims without a new per-cycle segment.
+- Selector-number allocation (`a7 = 1` = `mul64`; `a7 = 2` = `divrem64`; keep 0 = HALT).
