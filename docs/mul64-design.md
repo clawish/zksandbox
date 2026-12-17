@@ -118,3 +118,38 @@ part of F-04p and is scheduled as the next code slice.
 - How the flagged-row ↔ component-record argument shares random points with the
   existing Virtual Spartan claims without a new per-cycle segment.
 - Selector-number allocation (`a7 = 1` = `mul64`; `a7 = 2` = `divrem64`; keep 0 = HALT).
+
+## 7. Rejected alternative: ROM-expanded multiply microcode
+
+Before committing to the component, a multi-cycle RV64I expansion (no new witness
+columns, proved by existing rows) was costed and **rejected**: a bit-serial shift-add
+needs 3 common rows/bit (branch, shift multiplier, shift multiplicand) plus conditional
+adds; a 64-bit × 64-bit → 128-bit loop is ~7.5 rows/bit (~480 cycles) and a 32-bit
+limb split is 4 × 32 × 3.5 ≈ 448 cycles — no better than the 522-cycle soft libcall.
+The standard 64×64→128 algorithm needs a 128-bit accumulator shift (4 rows/iteration),
+so unrolling cannot rescue it. Cycle target requires the committed component, not more
+ROM rows.
+
+## 8. Implementation checklist (source-verified)
+
+Layer files for the component slice:
+
+| area | file | change |
+|---|---|---|
+| ROM flags | `crates/om-isa/src/bytecode.rs` | `pmul`/`pmul_hi` bits 48/49 — **done** (`7f783e7`) |
+| row flags decode | `crates/om-circuit/src/circuit.rs` | `flag_pos("pmul"|"pmul_hi")` — **done** |
+| expansion | `crates/om-isa/src/bytecode.rs` | local-label targets inside one instruction's rows; `ECALL` dispatch sequence (`a7=0` HALT, `1` → pmul 0/1, else TRAP) |
+| reference VM | `crates/om-isa/src/bytecode.rs` `step`/datapath | pmul rows return `v1*v2` low / high by `pmul_hi`; no change to ordinary rows |
+| circuit K relation | `crates/om-circuit/src/circuit.rs` `build` | gate write-back row `(1+pmul)·(rdv+T2+Gs+L+rdslt+kc)=0` |
+| component config | `crates/om-prover/src/keygen.rs` `Derived::instance`, `proof_shape` | register the `mul64` component in `comps` + layout ids |
+| prover | `crates/om-prover/src/prove.rs` | prove the component; place its witness in `G`; bind flagged rows |
+| proof format | `crates/om-format/src/lib.rs` (`Proof`, encode/decode, `ProofShape`) | add the component's proof fields (v1 shape bump) |
+| verifier | `crates/om-verifier/src/lib.rs` | verify the component claims and the flagged-row link |
+| KATs | `vectors/precomp/` + `om-isa` tests | multiply edge cases (0, 1, max, carry shapes) + pair-row equality |
+
+The load-bearing open item remains the **flagged-row ↔ component-record argument**: the
+CPU witnesses `v1`, `v2`, `rdv` are already owned by register Twist, so the new component
+cannot claim them directly. The candidate is a multiset-fingerprint argument over the
+two-row `pmul` pairs (`sum H(a,b,lo,hi)` over flagged rows equals the sum over component
+records), which needs its own challenge in the transcript and a `G`-placed witness.
+No per-cycle segment is added.
