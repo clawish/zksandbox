@@ -110,3 +110,42 @@ function dow(n) {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_logical_conditional_compound_and_update() {
+    let src = r#"
+function choose(a, b, flag) {
+  return flag == 1 ? a + b : a - b;
+}
+function logic(a, b) {
+  let ok = (a < b) && (b < 10);
+  let alt = (a == 99) || (b == 5);
+  return ok == alt ? 1 : 0;
+}
+function acc(n) {
+  let s = 0;
+  for (let i = 1; i <= n; i++) { s += i; }
+  let x = 10;
+  let y = x--;
+  let z = --x;
+  return s + y + z;
+}
+"#;
+    let bytes = lower(src, "exprs");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-exprs-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.choose(3,4,1)!==7)process.exit(3);\
+         if(e.choose(3,4,0)!==-1)process.exit(4);\
+         if(e.logic(2,5)!==1)process.exit(5);\
+         if(e.acc(4)!==10+10+8)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

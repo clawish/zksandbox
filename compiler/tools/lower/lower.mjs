@@ -71,7 +71,7 @@ class FnCtx {
     this.node = node;
     this.isStart = isStart;
     this.locals = new Map(); // name -> index
-    this.localTypes = [];
+    this.localTypes = [];    // index -> 'f64' | 'i32' | null
     if (!isStart) {
       node.params.forEach((p, i) => { this.locals.set(p.name, i); this.localTypes.push('f64'); });
     }
@@ -82,7 +82,15 @@ class FnCtx {
   declare(name) {
     if (this.locals.has(name)) return; // JS redeclaration in same scope unlikely
     this.locals.set(name, this.localCount++);
-    this.localTypes.push('f64');
+    this.localTypes.push(null);
+  }
+  localType(idx) {
+    const t = this.localTypes[idx];
+    return t || 'f64';
+  }
+  setLocalType(idx, ty) {
+    if (this.localTypes[idx] === null) this.localTypes[idx] = ty;
+    else if (this.localTypes[idx] !== ty) fail(`local type conflict at index ${idx}: ${this.localTypes[idx]} vs ${ty}`);
   }
   scanLocals(stmts) {
     for (const st of stmts) this.scanStmt(st);
@@ -120,7 +128,8 @@ function compileExpr(e, ctx) {
       break;
     case 'Identifier': {
       if (!ctx.locals.has(e.name)) fail(`unknown variable ${e.name}`);
-      return { code: [0x20, ...uleb(ctx.locals.get(e.name))], ty: 'f64' };
+      const idx = ctx.locals.get(e.name);
+      return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
     }
     case 'UnaryExpression': {
       if (e.operator === '-') {
@@ -128,12 +137,25 @@ function compileExpr(e, ctx) {
         if (a.ty !== 'f64') fail('unary - needs number');
         return { code: [...a.code, 0x9a], ty: 'f64' }; // f64.neg
       }
+      if (e.operator === '+') {
+        const a = compileExpr(e.argument, ctx);
+        if (a.ty !== 'f64') fail('unary + needs number');
+        return a;
+      }
+      if (e.operator === '!') {
+        const a = compileExpr(e.argument, ctx);
+        if (a.ty !== 'i32') fail('unary ! currently supports comparisons/booleans only');
+        return { code: [...a.code, 0x45], ty: 'i32' }; // i32.eqz
+      }
       fail(`unsupported unary ${e.operator}`);
       break;
     }
     case 'BinaryExpression': {
       const a = compileExpr(e.left, ctx);
       const b = compileExpr(e.right, ctx);
+      if (a.ty === 'i32' && b.ty === 'i32' && (e.operator === '==' || e.operator === '!=')) {
+        return { code: [...a.code, ...b.code, e.operator === '==' ? 0x46 : 0x47], ty: 'i32' };
+      }
       if (a.ty !== 'f64' || b.ty !== 'f64') fail(`operator ${e.operator} needs numbers`);
       const map = {
         '+': [0xa0], '-': [0xa1], '*': [0xa2], '/': [0xa3],
@@ -145,7 +167,38 @@ function compileExpr(e, ctx) {
       const cmp = ['<', '>', '<=', '>=', '==', '!='].includes(e.operator);
       return { code: [...a.code, ...b.code, ...op], ty: cmp ? 'i32' : 'f64' };
     }
-    case 'LogicalExpression': fail(`unsupported logical ${e.operator}`); break;
+    case 'LogicalExpression': {
+      if (e.operator === '??') fail('nullish coalescing requires null/undefined support (later slice)');
+      if (e.operator !== '&&' && e.operator !== '||') fail(`unsupported logical ${e.operator}`);
+      const a = compileExpr(e.left, ctx);
+      if (a.ty !== 'i32') fail('logical &&/|| currently support boolean comparisons only');
+      const b = compileExpr(e.right, ctx);
+      if (b.ty !== 'i32') fail('logical &&/|| currently support boolean comparisons only');
+      if (e.operator === '&&') {
+        return { code: [...a.code, 0x04, 0x7f, ...b.code, 0x05, 0x41, 0x00, 0x0b], ty: 'i32' };
+      }
+      return { code: [...a.code, 0x04, 0x7f, 0x41, 0x01, 0x05, ...b.code, 0x0b], ty: 'i32' };
+    }
+    case 'ConditionalExpression': {
+      const test = compileExpr(e.test, ctx);
+      if (test.ty !== 'i32') fail('conditional test must be a comparison/boolean');
+      const a = compileExpr(e.consequent, ctx);
+      const b = compileExpr(e.alternate, ctx);
+      if (a.ty !== b.ty) fail('conditional branches have different types');
+      const bt = a.ty === 'f64' ? 0x7c : 0x7f;
+      return { code: [...test.code, 0x04, bt, ...a.code, 0x05, ...b.code, 0x0b], ty: a.ty };
+    }
+    case 'UpdateExpression': {
+      if (e.argument.type !== 'Identifier') fail('only local variable ++/-- supported');
+      if (!ctx.locals.has(e.argument.name)) fail(`unknown variable ${e.argument.name}`);
+      const idx = uleb(ctx.locals.get(e.argument.name));
+      const op = e.operator === '++' ? 0xa0 : 0xa1; // f64.add / f64.sub
+      const one = [0x44, ...f64bytes(1)];
+      if (e.prefix) {
+        return { code: [0x20, ...idx, ...one, op, 0x21, ...idx, 0x20, ...idx], ty: 'f64' };
+      }
+      return { code: [0x20, ...idx, 0x20, ...idx, ...one, op, 0x21, ...idx], ty: 'f64' };
+    }
     case 'CallExpression': {
       if (e.callee.type !== 'Identifier') fail('only direct function calls supported');
       const name = e.callee.name;
@@ -164,13 +217,22 @@ function compileExpr(e, ctx) {
       return { code, ty: 'f64' };
     }
     case 'AssignmentExpression': {
-      if (e.operator !== '=') fail(`unsupported assignment ${e.operator}`);
       if (e.left.type !== 'Identifier') fail('only local variable assignment supported');
       if (!ctx.locals.has(e.left.name)) fail(`unknown variable ${e.left.name}`);
+      const lidx = ctx.locals.get(e.left.name);
+      const idx = uleb(lidx);
+      const lty = ctx.localType(lidx);
+      if (e.operator === '=') {
+        const v = compileExpr(e.right, ctx);
+        if (v.ty !== lty) fail(`assignment type mismatch for ${e.left.name}: ${v.ty} vs ${lty}`);
+        return { code: [...v.code, 0x21, ...idx, 0x20, ...idx], ty: lty };
+      }
+      const ops = { '+=': 0xa0, '-=': 0xa1, '*=': 0xa2, '/=': 0xa3 };
+      const op = ops[e.operator];
+      if (op === undefined) fail(`unsupported assignment ${e.operator}`);
       const v = compileExpr(e.right, ctx);
-      if (v.ty !== 'f64') fail('only numeric assignment supported');
-      const idx = uleb(ctx.locals.get(e.left.name));
-      return { code: [...v.code, 0x21, ...idx, 0x20, ...idx], ty: 'f64' }; // local.set; local.get
+      if (v.ty !== 'f64') fail('only numeric compound assignment supported');
+      return { code: [0x20, ...idx, ...v.code, op, 0x21, ...idx, 0x20, ...idx], ty: 'f64' };
     }
     default: fail(`unsupported expression ${e.type}`);
   }
@@ -180,12 +242,16 @@ function compileStmt(st, ctx, out) {
   switch (st.type) {
     case 'VariableDeclaration': {
       for (const d of st.declarations) {
-        const idx = uleb(ctx.locals.get(d.id.name));
+        const lidx = ctx.locals.get(d.id.name);
+        const idx = uleb(lidx);
         if (d.init) {
           const v = compileExpr(d.init, ctx);
-          if (v.ty !== 'f64') fail('only numeric initializers supported');
+          const known = ctx.localTypes[lidx];
+          if (known !== null && known !== undefined && known !== v.ty) fail(`initializer type mismatch for ${d.id.name}: ${v.ty} vs ${known}`);
+          ctx.setLocalType(lidx, v.ty);
           out.push(...v.code, 0x21, ...idx);
         } else {
+          ctx.setLocalType(lidx, 'f64');
           out.push(0x44, ...f64bytes(0), 0x21, ...idx);
         }
       }
@@ -307,6 +373,19 @@ function compileStmt(st, ctx, out) {
   }
 }
 
+function encodeLocalDecls(ctx, nparams) {
+  const groups = [];
+  for (let i = nparams; i < ctx.localTypes.length; i++) {
+    const ty = ctx.localTypes[i] || 'f64';
+    const vt = ty === 'f64' ? 0x7c : 0x7f;
+    if (groups.length && groups[groups.length - 1][1] === vt) groups[groups.length - 1][0]++;
+    else groups.push([1, vt]);
+  }
+  const out = [...uleb(groups.length)];
+  for (const [cnt, vt] of groups) out.push(...uleb(cnt), vt);
+  return out;
+}
+
 function compileFunction(node, isStart) {
   const ctx = new FnCtx(node, isStart);
   const stmts = isStart ? startStmts : node.body.body;
@@ -320,8 +399,7 @@ function compileFunction(node, isStart) {
   }
   body.push(0x0b);
   // locals declaration: all locals are f64
-  const nlocals = ctx.localCount - (isStart ? 0 : node.params.length);
-  const localDecl = nlocals > 0 ? [1, ...uleb(nlocals), 0x7c] : [0];
+  const localDecl = encodeLocalDecls(ctx, isStart ? 0 : node.params.length);
   const fnBody = [...localDecl, ...body];
   return [...uleb(fnBody.length), ...fnBody];
 }
@@ -335,7 +413,7 @@ function compileStart() {
   const body = [];
   for (const st of startStmts) compileStmt(st, ctx, body);
   body.push(0x0b);
-  const localDecl = ctx.localCount > 0 ? [1, ...uleb(ctx.localCount), 0x7c] : [0];
+  const localDecl = encodeLocalDecls(ctx, 0);
   const fnBody = [...localDecl, ...body];
   return [...uleb(fnBody.length), ...fnBody];
 }
