@@ -638,10 +638,11 @@ dependency is part of the compile factory, so it is part of the pin. CI installs
 bundle stage **twice, on two runners**, and compares bundle hashes; a single-runner
 determinism claim is not a claim, it is an assumption.
 
-**Stage 1 normalization.** The bundle MUST contain no comments, no source maps, no
-absolute or host-specific paths, no timestamps, no build IDs, no hash salts, and its
-module order MUST be a deterministic function of the canonical module IDs (sorted, not
-resolution order).
+**Stage 1 normalization.** The bundle MUST contain no comments except canonical
+`// shape:` annotations (language syntax, `language/js.md` §2.10 — they MUST survive
+bundling), no source maps, no absolute or host-specific paths, no timestamps, no build
+IDs, no hash salts, and its module order MUST be a deterministic function of the
+canonical module IDs (sorted, not resolution order).
 
 **Stage 1 fallback (defined alternative, not a casual note).** If the bundler cannot be
 made byte-stable at its pinned version, moving the bundle stage into the Rust binary is a
@@ -822,3 +823,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-17 | **Ruling: v1 prover-memory budget — baseline T = 2^18 (262,144 cycles, ~473 MiB peak RSS), <1 GiB ceiling T = 2^19 (524,288 cycles, ~858 MiB); `mul64` is a mandatory v1 precompile.** Prover memory is set by padded trace length (`T`, the next power of two above the real cycle count), measured ≈1.6–1.85 KiB/cycle (2^17 → 230 MiB, 2^19 → 858 MiB, 2^22 → 6.39 GiB). The F-00 soft-multiply `numberToString` needs T = 2^20–2^22 (typical 649k–748k cycles; MAX 2.51M), over the budget; because conversion is 99.5% multiply, `mul64` (Tier 1, §3.6) moves from planned to required and must bring typical conversions within the ceiling. No wire change — budget is a module/backend target, not a receipt field. |
 
 | 2026-12-17 (b) | **Ruling: backend layout `c=6` (64 cycles/SIMD instance), `NW=131,072`; 7,680 bits/instance (120 bits/cycle) reserved for precompile witness; `mul64` and `divrem64` both mandatory v1; higher tiers compose from Tier-1 leaves.** Per-cycle fields `1,920×64 = 122,880` + 512-bit instance state = `123,392` used; committed bits/cycle stays `2,048` (`131,072/64 = 8,192/4`), so the re-layout is memory-neutral. `S_in`/`S_out` remain 256 bits each (162 used, ~94 spare each). Supersedes the "NW=8192 zero headroom, any per-cycle bit = 2× memory" constraint as a fixed-layout statement: widening is allowed through `c`, with the reserve used only by precompile gadgets. Adds the composition rule (§3.6): 256-bit/field/curve work runs as ordinary code over `mul64`/`divrem64`; SHA-256/Keccak are the non-composable exceptions (block-level Tier-2 gadgets or multi-instance). |
+
+| 2026-12-17 (c) | **Clarification: bundle keeps canonical `// shape:` annotations.** §5 stage-1 normalization said "the bundle MUST contain no comments" while `language/js.md` §2.10 defines `// shape:` annotations as line comments that stage 2 must read. Wording now reads "no comments except canonical `// shape:` annotations"; ADR 0002 records the same reading. |

@@ -19,10 +19,10 @@ The bundle wrapper normalizes output deterministically:
   follows the sorted graph deterministically);
 - trailing whitespace normalized; single final newline;
 - **semantic `// shape:` annotations are preserved** (canonical `// shape:`
-  form) while ordinary comments are stripped. The spec's "no comments" rule is
-  read as "no informational comments"; shape annotations are language syntax
-  (`language/js.md` §2.10) and must survive to stage 2. Flagged for spec wording
-  cleanup in a docs pass.
+  form) while ordinary comments are stripped. The spec's "no comments" wording was
+  clarified 2026-12-17 to mean "no comments except canonical `// shape:`
+  annotations": shape annotations are language syntax (`language/js.md` §2.10)
+  and must survive to stage 2.
 
 ## Why
 
