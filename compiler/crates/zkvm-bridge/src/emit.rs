@@ -159,6 +159,11 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                 0x20 | 0x21 => { let i = uleb(body, &mut p)?; (op, None, Some(i), None) }
                 0x10 => { let i = uleb(body, &mut p)?; (op, None, Some(i), None) }
                 0x41 => { let v = sleb(body, &mut p)?; (op, Some(v), None, None) }
+                0x28 | 0x36 => { // i32.load / i32.store: align, offset
+                    let _align = uleb(body, &mut p)?;
+                    let off = uleb(body, &mut p)?;
+                    (op, None, None, Some(off))
+                }
                 0x6a | 0x6b | 0x6c | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 => (op, None, None, None),
                 other => return Err(format!("opcode 0x{other:02x} not supported by emitter slice")),
             };
@@ -174,6 +179,8 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                 0x41 => depth += 1,                 // i32.const
                 0x10 => { let callee = arg.unwrap() as usize; let (cp, cr) = &m.types[m.funcs[callee].type_idx]; depth -= cp.len() as i64; depth += cr.len() as i64; }
                 0x1a => depth -= 1,
+                0x28 => { /* load: pop addr push val, net 0 */ }
+                0x36 => depth -= 2,
                 0x0f => { if !results.is_empty() { depth -= 1; } }
                 0x0b => {}
                 _ => { depth -= 1; depth += 1; }    // binary ops
@@ -194,7 +201,7 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
             store_slot(&mut asm, &format!("a{}", i), slot_off(i, true));
         }
         let mut depth = 0usize;
-        for (op, imm, arg, _) in &ops {
+        for (op, imm, arg, memarg) in &ops {
             match op {
                 0x0b => break,
                 0x0f => { // return
@@ -241,6 +248,30 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                         depth += 1;
                     }
                     ops_used.push("call".into());
+                }
+                0x28 => {
+                    // i32.load: pop addr, add base, lw
+                    depth -= 1;
+                    load_slot(&mut asm, "t0", slot_off(depth, false));
+                    let off = memarg.unwrap_or(0);
+                    if off != 0 { asm.push_str(&format!("  li t2, {}\n  add t0, t0, t2\n", off)); }
+                    asm.push_str("  li t2, 1\n  slli t2, t2, 31\n  add t0, t0, t2\n");
+                    asm.push_str("  lw t0, 0(t0)\n");
+                    store_slot(&mut asm, "t0", slot_off(depth, false));
+                    depth += 1;
+                    ops_used.push("i32.load".into());
+                }
+                0x36 => {
+                    // i32.store: stack [addr, value]
+                    depth -= 1;
+                    load_slot(&mut asm, "t1", slot_off(depth, false)); // value
+                    depth -= 1;
+                    load_slot(&mut asm, "t0", slot_off(depth, false)); // addr
+                    let off = memarg.unwrap_or(0);
+                    if off != 0 { asm.push_str(&format!("  li t2, {}\n  add t0, t0, t2\n", off)); }
+                    asm.push_str("  li t2, 1\n  slli t2, t2, 31\n  add t0, t0, t2\n");
+                    asm.push_str("  sw t1, 0(t0)\n");
+                    ops_used.push("i32.store".into());
                 }
                 0x6a | 0x6b | 0x6c | 0x71 | 0x72 | 0x73 | 0x74 | 0x75 | 0x76 => {
                     // binary: pop b then a
