@@ -10,3 +10,6 @@ serde_json.workspace = true
 [[bin]]
 name = "zksandbox"
 path = "src/bin/zksandbox.rs"
+
+[dev-dependencies]
+zkvm-wasm = { path = "../zkvm-wasm" }

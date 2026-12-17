@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+// F-03.2: minimal PJS AST -> canonical WASM (MVP) lowering, numeric core.
+// Covers: function declarations (f64 params/result), const/let numeric locals,
+// number literals, + - * / comparisons, if/else, while, return, calls, assignment.
+import fs from 'node:fs';
+import * as acorn from '../parser/node_modules/acorn/dist/acorn.mjs';
+
+const [entry, out] = process.argv.slice(2);
+if (!entry || !out) { console.error('usage: lower.mjs <script.js> <out.wasm>'); process.exit(2); }
+
+function fail(msg) { console.error(`lower error: ${msg}`); process.exit(1); }
+const src = fs.readFileSync(entry, 'utf8');
+let ast;
+try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', locations: true }); }
+catch (e) { fail(`syntax: ${e.message}`); }
+
+// ---- LEB / sections -------------------------------------------------------
+function uleb(v) {
+  v = v >>> 0; const out = [];
+  do { let b = v & 0x7f; v >>>= 7; if (v) b |= 0x80; out.push(b); } while (v);
+  return out;
+}
+function sleb(v) {
+  v = v | 0; const out = [];
+  while (true) {
+    const b = v & 0x7f; v >>= 7;
+    const sign = b & 0x40;
+    const done = (v === 0 && !sign) || (v === -1 && sign);
+    out.push(done ? b : (b | 0x80));
+    if (done) break;
+  }
+  return out;
+}
+function f64bytes(x) { const b = Buffer.alloc(8); b.writeDoubleLE(x); return [...b]; }
+function str(s) { const b = Buffer.from(s, 'utf8'); return [...uleb(b.length), ...b]; }
+function section(id, payload) { return [id, ...uleb(payload.length), ...payload]; }
+
+// ---- compiler state -------------------------------------------------------
+const funcs = []; // {name, node, typeKey}
+const funcIndex = new Map();
+for (const st of ast.body) {
+  if (st.type === 'FunctionDeclaration') {
+    if (!st.id || !st.id.name) fail('anonymous function declaration');
+    const name = st.id.name;
+    if (funcIndex.has(name)) fail(`duplicate function ${name}`);
+    funcIndex.set(name, funcs.length);
+    const nparams = st.params.length;
+    if (st.params.some((p) => p.type !== 'Identifier')) fail('only identifier parameters supported');
+    funcs.push({ name, node: st, typeKey: `(${Array(nparams).fill('f64').join(',')})->f64` });
+  }
+}
+// Type table in first-use order (declared functions, then _start).
+const types = [];
+const typeIndex = new Map();
+function typeIdx(key, params, results) {
+  if (!typeIndex.has(key)) { typeIndex.set(key, types.length); types.push({ params, results }); }
+  return typeIndex.get(key);
+}
+for (const f of funcs) typeIdx(f.typeKey, f.node.params.map(() => 'f64'), ['f64']);
+const startType = typeIdx('()->', [], []);
+
+const exportsList = [];
+for (const f of funcs) exportsList.push({ name: f.name, idx: funcIndex.get(f.name) });
+const startIndex = funcs.length;
+exportsList.push({ name: '_start', idx: startIndex });
+
+const memory = { locals: [] };
+
+class FnCtx {
+  constructor(node, isStart) {
+    this.node = node;
+    this.isStart = isStart;
+    this.locals = new Map(); // name -> index
+    this.localTypes = [];
+    if (!isStart) {
+      node.params.forEach((p, i) => { this.locals.set(p.name, i); this.localTypes.push('f64'); });
+    }
+    this.localCount = isStart ? 0 : node.params.length;
+  }
+  declare(name) {
+    if (this.locals.has(name)) return; // JS redeclaration in same scope unlikely
+    this.locals.set(name, this.localCount++);
+    this.localTypes.push('f64');
+  }
+  scanLocals(stmts) {
+    for (const st of stmts) this.scanStmt(st);
+  }
+  scanStmt(st) {
+    if (!st) return;
+    switch (st.type) {
+      case 'VariableDeclaration':
+        for (const d of st.declarations) {
+          if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
+          this.declare(d.id.name);
+        }
+        break;
+      case 'BlockStatement': this.scanLocals(st.body); break;
+      case 'IfStatement': this.scanStmt(st.consequent); this.scanStmt(st.alternate); break;
+      case 'WhileStatement': this.scanStmt(st.body); break;
+      case 'ReturnStatement': case 'ExpressionStatement': break;
+      default: fail(`unsupported statement in function: ${st.type}`);
+    }
+  }
+}
+
+function compileExpr(e, ctx) {
+  switch (e.type) {
+    case 'Literal':
+      if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
+      if (typeof e.value === 'boolean') return { code: [0x41, e.value ? 1 : 0], ty: 'i32' };
+      fail(`unsupported literal ${JSON.stringify(e.value)}`);
+      break;
+    case 'Identifier': {
+      if (!ctx.locals.has(e.name)) fail(`unknown variable ${e.name}`);
+      return { code: [0x20, ...uleb(ctx.locals.get(e.name))], ty: 'f64' };
+    }
+    case 'UnaryExpression': {
+      if (e.operator === '-') {
+        const a = compileExpr(e.argument, ctx);
+        if (a.ty !== 'f64') fail('unary - needs number');
+        return { code: [...a.code, 0x9a], ty: 'f64' }; // f64.neg
+      }
+      fail(`unsupported unary ${e.operator}`);
+      break;
+    }
+    case 'BinaryExpression': {
+      const a = compileExpr(e.left, ctx);
+      const b = compileExpr(e.right, ctx);
+      if (a.ty !== 'f64' || b.ty !== 'f64') fail(`operator ${e.operator} needs numbers`);
+      const map = {
+        '+': [0xa0], '-': [0xa1], '*': [0xa2], '/': [0xa3],
+        '<': [0x63], '>': [0x64], '<=': [0x65], '>=': [0x66],
+        '==': [0x61], '!=': [0x62],
+      };
+      const op = map[e.operator];
+      if (!op) fail(`unsupported binary operator ${e.operator}`);
+      const cmp = ['<', '>', '<=', '>=', '==', '!='].includes(e.operator);
+      return { code: [...a.code, ...b.code, ...op], ty: cmp ? 'i32' : 'f64' };
+    }
+    case 'LogicalExpression': fail(`unsupported logical ${e.operator}`); break;
+    case 'CallExpression': {
+      if (e.callee.type !== 'Identifier') fail('only direct function calls supported');
+      const name = e.callee.name;
+      if (!funcIndex.has(name)) fail(`unknown function ${name}`);
+      const fn = funcs[funcIndex.get(name)];
+      const nparams = fn.node.params.length;
+      if (e.arguments.length !== nparams) fail(`arity mismatch calling ${name}`);
+      if (e.arguments.some((a) => a.type === 'SpreadElement')) fail('spread unsupported');
+      let code = [];
+      for (const arg of e.arguments) {
+        const a = compileExpr(arg, ctx);
+        if (a.ty !== 'f64') fail('only numeric arguments supported');
+        code.push(...a.code);
+      }
+      code.push(0x10, ...uleb(funcIndex.get(name)));
+      return { code, ty: 'f64' };
+    }
+    case 'AssignmentExpression': {
+      if (e.operator !== '=') fail(`unsupported assignment ${e.operator}`);
+      if (e.left.type !== 'Identifier') fail('only local variable assignment supported');
+      if (!ctx.locals.has(e.left.name)) fail(`unknown variable ${e.left.name}`);
+      const v = compileExpr(e.right, ctx);
+      if (v.ty !== 'f64') fail('only numeric assignment supported');
+      const idx = uleb(ctx.locals.get(e.left.name));
+      return { code: [...v.code, 0x21, ...idx, 0x20, ...idx], ty: 'f64' }; // local.set; local.get
+    }
+    default: fail(`unsupported expression ${e.type}`);
+  }
+}
+
+function compileStmt(st, ctx, out) {
+  switch (st.type) {
+    case 'VariableDeclaration': {
+      for (const d of st.declarations) {
+        const idx = uleb(ctx.locals.get(d.id.name));
+        if (d.init) {
+          const v = compileExpr(d.init, ctx);
+          if (v.ty !== 'f64') fail('only numeric initializers supported');
+          out.push(...v.code, 0x21, ...idx);
+        } else {
+          out.push(0x44, ...f64bytes(0), 0x21, ...idx);
+        }
+      }
+      break;
+    }
+    case 'ExpressionStatement': {
+      const v = compileExpr(st.expression, ctx);
+      out.push(...v.code, 0x1a); // drop
+      break;
+    }
+    case 'ReturnStatement': {
+      if (ctx.isStart) {
+        if (st.argument) fail('return value in top-level script unsupported');
+        out.push(0x0f);
+      } else {
+        if (!st.argument) fail('return needs a value in numeric core');
+        const v = compileExpr(st.argument, ctx);
+        if (v.ty !== 'f64') fail('only numeric return supported');
+        out.push(...v.code, 0x0f);
+      }
+      break;
+    }
+    case 'IfStatement': {
+      const test = compileExpr(st.test, ctx);
+      if (test.ty !== 'i32') fail('if condition must be a comparison/boolean in numeric core');
+      out.push(...test.code, 0x04, 0x40);
+      compileStmt(st.consequent, ctx, out);
+      if (st.alternate) {
+        out.push(0x05);
+        compileStmt(st.alternate, ctx, out);
+      }
+      out.push(0x0b);
+      break;
+    }
+    case 'WhileStatement': {
+      out.push(0x02, 0x40, 0x03, 0x40);
+      const test = compileExpr(st.test, ctx);
+      if (test.ty !== 'i32') fail('while condition must be a comparison');
+      out.push(...test.code, 0x45, 0x0d, 0x01); // i32.eqz; br_if 1
+      compileStmt(st.body, ctx, out);
+      out.push(0x0c, 0x00, 0x0b, 0x0b); // br 0; end loop; end block
+      break;
+    }
+    case 'BlockStatement': {
+      for (const s2 of st.body) compileStmt(s2, ctx, out);
+      break;
+    }
+    case 'EmptyStatement': break;
+    case 'FunctionDeclaration': fail('nested function declarations unsupported'); break;
+    default: fail(`unsupported statement ${st.type}`);
+  }
+}
+
+function compileFunction(node, isStart) {
+  const ctx = new FnCtx(node, isStart);
+  const stmts = isStart ? startStmts : node.body.body;
+  ctx.scanLocals(stmts);
+  const body = [];
+  for (const st of stmts) compileStmt(st, ctx, body);
+  if (!isStart) {
+    // ensure f64 result even if a path falls through
+    const last = stmts[stmts.length - 1];
+    if (!last || last.type !== 'ReturnStatement') body.push(0x44, ...f64bytes(0));
+  }
+  body.push(0x0b);
+  // locals declaration: all locals are f64
+  const nlocals = ctx.localCount - (isStart ? 0 : node.params.length);
+  const localDecl = nlocals > 0 ? [1, ...uleb(nlocals), 0x7c] : [0];
+  const fnBody = [...localDecl, ...body];
+  return [...uleb(fnBody.length), ...fnBody];
+}
+
+// Split top-level statements into declared functions vs _start.
+const startStmts = ast.body.filter((st) => st.type !== 'FunctionDeclaration');
+// Start locals must be declared in FnCtx scan; build later.
+function compileStart() {
+  const ctx = new FnCtx({ params: [] }, true);
+  ctx.scanLocals(startStmts);
+  const body = [];
+  for (const st of startStmts) compileStmt(st, ctx, body);
+  body.push(0x0b);
+  const localDecl = ctx.localCount > 0 ? [1, ...uleb(ctx.localCount), 0x7c] : [0];
+  const fnBody = [...localDecl, ...body];
+  return [...uleb(fnBody.length), ...fnBody];
+}
+
+// ---- assemble sections ----------------------------------------------------
+const typeSec = [];
+typeSec.push(...uleb(types.length));
+for (const t of types) {
+  typeSec.push(0x60, ...uleb(t.params.length));
+  for (const p of t.params) typeSec.push(p === 'f64' ? 0x7c : 0x7f);
+  typeSec.push(...uleb(t.results.length));
+  for (const r of t.results) typeSec.push(r === 'f64' ? 0x7c : 0x7f);
+}
+const funcSec = [...uleb(funcs.length + 1)];
+for (const f of funcs) funcSec.push(...uleb(typeIndex.get(f.typeKey)));
+funcSec.push(...uleb(startType));
+
+const expSec = [...uleb(exportsList.length)];
+for (const e of exportsList) { expSec.push(...str(e.name), 0x00, ...uleb(e.idx)); }
+
+const codeSec = [...uleb(funcs.length + 1)];
+for (const f of funcs) codeSec.push(...compileFunction(f.node, false));
+codeSec.push(...compileStart());
+
+const wasm = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...section(1, typeSec),
+  ...section(3, funcSec),
+  ...section(7, expSec),
+  ...section(10, codeSec),
+];
+fs.writeFileSync(out, Buffer.from(wasm));

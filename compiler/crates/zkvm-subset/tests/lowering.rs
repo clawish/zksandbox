@@ -1,0 +1,68 @@
+use std::path::PathBuf;
+use std::process::Command;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn lower(src: &str, out_name: &str) -> Vec<u8> {
+    let root = root();
+    let script = root.join("tools/lower/lower.mjs");
+    let tmp_src = std::env::temp_dir().join(format!("zkvm-lower-{}-{src_name}.js", std::process::id(), src_name = out_name));
+    let tmp_out = std::env::temp_dir().join(format!("zkvm-lower-{}-{out_name}.wasm", std::process::id()));
+    std::fs::write(&tmp_src, src).unwrap();
+    let st = Command::new("node")
+        .arg(&script)
+        .arg(&tmp_src)
+        .arg(&tmp_out)
+        .status()
+        .expect("spawn node lower");
+    assert!(st.success(), "lowering failed for {out_name}");
+    let bytes = std::fs::read(&tmp_out).unwrap();
+    let _ = std::fs::remove_file(&tmp_src);
+    let _ = std::fs::remove_file(&tmp_out);
+    bytes
+}
+
+#[test]
+fn lowers_fib_fixture_canonically_and_deterministically() {
+    let src = std::fs::read_to_string(root().join("crates/zkvm-subset/tests/fixtures/lower/fib.js")).unwrap();
+    let a = lower(&src, "fib_a");
+    let b = lower(&src, "fib_b");
+    assert_eq!(a, b, "lowering is not byte-identical across runs");
+    zkvm_wasm::validate(&a).expect("canonical wasm validation");
+    // sections present: type(1), function(3), export(7), code(10) in order
+    let secs = zkvm_wasm::parse_sections(&a).unwrap();
+    let ids: Vec<u8> = secs.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, vec![1, 3, 7, 10]);
+    assert!(zkvm_wasm::parse_sections(&a).unwrap().iter().any(|(id, p)| *id == 7 && p.windows(3).any(|w| w == b"fib")));
+}
+
+#[test]
+fn lowered_wasm_executes_in_node_reference_engine() {
+    let src = "function fib(n) {\n  if (n < 2) { return n; }\n  return fib(n - 1) + fib(n - 2);\n}\nfunction add(a, b) { return a + b; }\nlet result = add(fib(10), 1);\n";
+    let bytes = lower(src, "exec");
+    let wasm_path = std::env::temp_dir().join(format!("zkvm-lower-exec-{}.wasm", std::process::id()));
+    std::fs::write(&wasm_path, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;if(e.add(2,3)!==5)process.exit(3);if(e.fib(10)!==55)process.exit(4);e._start();\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        wasm_path.display()
+    );
+    let out = Command::new("node").arg("-e").arg(js).output().expect("node exec");
+    let _ = std::fs::remove_file(&wasm_path);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn lowering_rejects_unsupported_constructs_with_nonzero_exit() {
+    let root = root();
+    let script = root.join("tools/lower/lower.mjs");
+    let src = std::env::temp_dir().join(format!("zkvm-lower-bad-{}.js", std::process::id()));
+    std::fs::write(&src, "const s = 'nope';").unwrap();
+    let out = Command::new("node").arg(&script).arg(&src).arg("/tmp/nope.wasm").output().unwrap();
+    let _ = std::fs::remove_file(&src);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("lower error"));
+}
