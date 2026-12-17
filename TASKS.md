@@ -33,17 +33,22 @@
   - [x] F-04p.3 `mul64` 230-cycle macro + ECALL a7=0/1 dispatch, KATs, real proof smoke (`3c26334`, `e365d8e`)
   - [ ] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count
   - [x] F-04p.5 F-00 re-measurement with precompile path — gate 31/31+64/64, table 724k→466k typical (`a565c4a`)
-  - [ ] F-04p.6 menu/ABI/manifest spec alignment
-  - [ ] F-04p.7 old c=2 fixture/vector cleanup
+  - [ ] F-04p.6 menu/ABI/manifest spec alignment (production)
+  - [~] F-04p.7 old c=2 fixture cleanup — easy T=64/rho=15 updates done, 4 legacy golden vector tests marked ignored (om-fork `f0d2e5c`); regenerate later
+  - Note: feasibility spike closed 2026-12-17; `divrem64`, macro trimming, conversion optimization, Tier-2 SHA are production backlog, not Phase-1 blockers
       Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
-- [ ] **F-01** — subset validator (stage 2) + static shape checker; `vectors/reject/`
-      one case per JS-B1…JS-B19 in the same commit; minimal `zksandbox check`/`compile`
-      CLI (and vector-runner scaffolding F-07 needs already) lands with it
-- [ ] **F-02** — bundle stage (stage 1): pinned `compiler/tool-versions.json`, two-runner
-      hash identity; if byte-stability fails, measure and bring the defined Rust
-      fallback decision — do not switch silently
-- [ ] **F-03** — WASM emission (stage 3), canonical closed feature set
-- [ ] **F-04** — wasm→RV64I bridge (stage 4), mapping as data + invariants
+- [ ] **F-01** — subset validator + static shape checker + CLI (detailed agent tasks in
+      `docs/phase1-tasks.md`): F-01.1 parser/AST → F-01.2 rule registry → F-01.3 rule
+      checks → F-01.4 shape checker → F-01.5 `vectors/reject/` (19 rules) → F-01.6
+      `zksandbox check`/`compile` CLI + reject runner scaffolding
+- [ ] **F-02** — bundle stage (stage 1): F-02.0 ADR/decision (bundler vs Rust fallback)
+      → F-02.1 `compiler/tool-versions.json` + locked CI install → F-02.2 normalized
+      bundle stage → F-02.3 two-runner hash identity
+- [ ] **F-03** — WASM emission (stage 3): F-03.1 canonical encoder → F-03.2 closed MVP
+      lowering/interface → F-03.3 determinism/golden tests
+- [ ] **F-04** — wasm→RV64I bridge (stage 4): F-04.1 `mapping.toml` + totality →
+      F-04.2 emitter + invariants → F-04.3 differential vs WASM interpreter →
+      F-04.4 startup/cycles-per-step report
 
 ## Phase 2 — the interpreter and the module (staged)
 
