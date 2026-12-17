@@ -29,10 +29,10 @@
       Subtasks (each one commit + tests):
   - [x] F-04p.1a layout c=6 + pw fields + min T=64 (`2d65615`, `26ad74e`, `907bdf9`)
   - [x] F-04p.1b `pmul8` 8×8 tile R1CS gadget + witness fill, exhaustive test (`ea06197`)
-  - [ ] F-04p.2 `pmul8` VM/reference semantics + row-level KATs and proof smoke
-  - [ ] F-04p.3 `mul64` ~230-row macro + ECALL a7=0/1 dispatch (local labels), KATs + cycle count
+  - [x] F-04p.2 `pmul8` VM/reference semantics + row-level KATs (`79fed64`; proof smoke landed with F-04p.3)
+  - [x] F-04p.3 `mul64` 230-cycle macro + ECALL a7=0/1 dispatch, KATs, real proof smoke (`3c26334`, `e365d8e`)
   - [ ] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count
-  - [ ] F-04p.5 F-00 re-measurement with precompile path (gate + 20-case table, T/RSS)
+  - [x] F-04p.5 F-00 re-measurement with precompile path — gate 31/31+64/64, table 724k→466k typical (`a565c4a`)
   - [ ] F-04p.6 menu/ABI/manifest spec alignment
   - [ ] F-04p.7 old c=2 fixture/vector cleanup
       Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
