@@ -44,10 +44,14 @@
 - [x] **F-02** — bundler ADR (esbuild 0.28.2) + tool pin + normalized bundle + cross-cwd identity tests (`39d1b8e`); CI two-runner job still pending
 - [x] **F-02.3-ci** — GitHub Actions two-runner hash comparison job (`0d02648`)
 - [x] **F-03.1** canonical WASM encoder + validator (`3ce235d`)
-- [ ] **F-03.2** closed MVP lowering/interface — next
+- [ ] **F-03.2** closed MVP lowering/interface — **split in `docs/F-03.2-split.md`**:
+      F-03.2a numeric core DONE, then b control-flow, c expressions, d bindings,
+      e arrays, f records/shapes/JSON, g strings, h builtins/slots, i metadata/goldens
 - [ ] **F-03.3** determinism/golden tests for lowering
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test
-- [ ] **F-04.2** bridge emitter + invariants — next
+- [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:
+      F-04.2a i32 straight-line DONE, then b control-flow, c memory, d i64/conversions,
+      e softfloat floats, f invariant/trap suite
 - [ ] **F-04.3** differential vs WASM interpreter
 - [ ] **F-04.4** startup/cycles-per-step report
 
