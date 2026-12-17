@@ -66,3 +66,47 @@ fn lowering_rejects_unsupported_constructs_with_nonzero_exit() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("lower error"));
 }
+
+#[test]
+fn lowers_for_while_do_break_continue_and_executes() {
+    let src = r#"
+function sumTo(n) {
+  let s = 0;
+  for (let i = 0; i <= n; i = i + 1) { s = s + i; }
+  return s;
+}
+function skip(n) {
+  let s = 0;
+  let i = 0;
+  while (i < n) {
+    i = i + 1;
+    if (i == 3) { continue; }
+    if (i > 5) { break; }
+    s = s + i;
+  }
+  return s;
+}
+function dow(n) {
+  let i = 0;
+  let s = 0;
+  do { i = i + 1; s = s + i; } while (i < n);
+  return s;
+}
+"#;
+    let bytes = lower(src, "loops");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-loops-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.sumTo(10)!==55)process.exit(3);\
+         if(e.skip(10)!==12)process.exit(4);\
+         if(e.dow(5)!==15)process.exit(5);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

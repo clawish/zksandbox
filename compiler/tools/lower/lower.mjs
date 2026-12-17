@@ -76,6 +76,8 @@ class FnCtx {
       node.params.forEach((p, i) => { this.locals.set(p.name, i); this.localTypes.push('f64'); });
     }
     this.localCount = isStart ? 0 : node.params.length;
+    this.nest = 0;       // WASM label depth inside function body
+    this.loops = [];     // { breakIdx, continueIdx } label indices
   }
   declare(name) {
     if (this.locals.has(name)) return; // JS redeclaration in same scope unlikely
@@ -97,6 +99,12 @@ class FnCtx {
       case 'BlockStatement': this.scanLocals(st.body); break;
       case 'IfStatement': this.scanStmt(st.consequent); this.scanStmt(st.alternate); break;
       case 'WhileStatement': this.scanStmt(st.body); break;
+      case 'DoWhileStatement': this.scanStmt(st.body); break;
+      case 'ForStatement':
+        if (st.init && st.init.type === 'VariableDeclaration') this.scanStmt(st.init);
+        this.scanStmt(st.body);
+        break;
+      case 'BreakStatement': case 'ContinueStatement': break;
       case 'ReturnStatement': case 'ExpressionStatement': break;
       default: fail(`unsupported statement in function: ${st.type}`);
     }
@@ -204,21 +212,89 @@ function compileStmt(st, ctx, out) {
       const test = compileExpr(st.test, ctx);
       if (test.ty !== 'i32') fail('if condition must be a comparison/boolean in numeric core');
       out.push(...test.code, 0x04, 0x40);
+      ctx.nest += 1;
       compileStmt(st.consequent, ctx, out);
       if (st.alternate) {
         out.push(0x05);
         compileStmt(st.alternate, ctx, out);
       }
+      ctx.nest -= 1;
       out.push(0x0b);
       break;
     }
     case 'WhileStatement': {
-      out.push(0x02, 0x40, 0x03, 0x40);
+      // block { loop { test; if !test br exit; body; br loop } }
+      out.push(0x02, 0x40); // block(exit)
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      out.push(0x03, 0x40); // loop(header)
+      const contIdx = ctx.nest; ctx.nest += 1;
       const test = compileExpr(st.test, ctx);
       if (test.ty !== 'i32') fail('while condition must be a comparison');
-      out.push(...test.code, 0x45, 0x0d, 0x01); // i32.eqz; br_if 1
+      out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx)); // i32.eqz; br_if exit
+      ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
       compileStmt(st.body, ctx, out);
-      out.push(0x0c, 0x00, 0x0b, 0x0b); // br 0; end loop; end block
+      ctx.loops.pop();
+      out.push(0x0c, ...uleb(ctx.nest - 1 - contIdx)); // br loop
+      ctx.nest -= 1; out.push(0x0b); // end loop
+      ctx.nest -= 1; out.push(0x0b); // end block
+      break;
+    }
+    case 'DoWhileStatement': {
+      // block(exit) { loop { block(cont) { body } test; br_if loop } }
+      out.push(0x02, 0x40);
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      out.push(0x03, 0x40);
+      const loopIdx = ctx.nest; ctx.nest += 1;
+      out.push(0x02, 0x40); // continue target = end of body (before test)
+      const contIdx = ctx.nest; ctx.nest += 1;
+      ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
+      compileStmt(st.body, ctx, out);
+      ctx.loops.pop();
+      ctx.nest -= 1; out.push(0x0b); // end cont block
+      const test = compileExpr(st.test, ctx);
+      if (test.ty !== 'i32') fail('do..while condition must be a comparison');
+      out.push(...test.code, 0x0d, ...uleb(ctx.nest - 1 - loopIdx)); // br_if loop
+      ctx.nest -= 1; out.push(0x0b); // end loop
+      ctx.nest -= 1; out.push(0x0b); // end block
+      break;
+    }
+    case 'ForStatement': {
+      // init; block(exit) { loop(header) { test; br_if exit; block(cont) { body } update; br loop } }
+      if (st.init) {
+        if (st.init.type === 'VariableDeclaration') compileStmt(st.init, ctx, out);
+        else { const v = compileExpr(st.init, ctx); out.push(...v.code, 0x1a); }
+      }
+      out.push(0x02, 0x40);
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      out.push(0x03, 0x40);
+      const loopIdx = ctx.nest; ctx.nest += 1;
+      if (st.test) {
+        const test = compileExpr(st.test, ctx);
+        if (test.ty !== 'i32') fail('for condition must be a comparison');
+        out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx));
+      }
+      out.push(0x02, 0x40); // continue target (update follows)
+      const contIdx = ctx.nest; ctx.nest += 1;
+      ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
+      compileStmt(st.body, ctx, out);
+      ctx.loops.pop();
+      ctx.nest -= 1; out.push(0x0b); // end cont block
+      if (st.update) { const u = compileExpr(st.update, ctx); out.push(...u.code, 0x1a); }
+      out.push(0x0c, ...uleb(ctx.nest - 1 - loopIdx)); // br loop
+      ctx.nest -= 1; out.push(0x0b); // end loop
+      ctx.nest -= 1; out.push(0x0b); // end block
+      break;
+    }
+    case 'BreakStatement': {
+      if (!ctx.loops.length) fail('break outside loop');
+      const lc = ctx.loops[ctx.loops.length - 1];
+      out.push(0x0c, ...uleb(ctx.nest - 1 - lc.breakIdx));
+      break;
+    }
+    case 'ContinueStatement': {
+      if (!ctx.loops.length) fail('continue outside loop');
+      const lc = ctx.loops[ctx.loops.length - 1];
+      out.push(0x0c, ...uleb(ctx.nest - 1 - lc.continueIdx));
       break;
     }
     case 'BlockStatement': {
