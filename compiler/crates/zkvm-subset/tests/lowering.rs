@@ -149,3 +149,44 @@ function acc(n) {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_i32_bitwise_and_compound() {
+    let src = r#"
+function bitcheck(a, b) {
+  let x = (a < b) & (b < 10);
+  x |= (a == 1);
+  x ^= (b == 99);
+  if (x == (a == 1)) { return 1; }
+  return 0;
+}
+function shiftcheck(a, b) {
+  let one = (a < 10) & (b < 10);
+  let y = one << one;
+  if ((y >> one) == one) { return 1; }
+  return 0;
+}
+function notcheck(a, b) {
+  let x = (a < b) & (b < 10);
+  let y = ~x;
+  if ((y & (a < b)) == (b < 0)) { return 1; }
+  return 0;
+}
+"#;
+    let bytes = lower(src, "bitwise");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-bitwise-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.bitcheck(1,2)!==1)process.exit(3);\
+         if(e.shiftcheck(5,6)!==1)process.exit(4);\
+         if(e.notcheck(1,2)!==1)process.exit(5);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

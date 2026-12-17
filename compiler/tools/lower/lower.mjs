@@ -147,14 +147,22 @@ function compileExpr(e, ctx) {
         if (a.ty !== 'i32') fail('unary ! currently supports comparisons/booleans only');
         return { code: [...a.code, 0x45], ty: 'i32' }; // i32.eqz
       }
+      if (e.operator === '~') {
+        const a = compileExpr(e.argument, ctx);
+        if (a.ty !== 'i32') fail('unary ~ currently supports i32 operands only');
+        return { code: [...a.code, 0x41, 0x7f, 0x73], ty: 'i32' }; // i32.const -1; i32.xor
+      }
       fail(`unsupported unary ${e.operator}`);
       break;
     }
     case 'BinaryExpression': {
       const a = compileExpr(e.left, ctx);
       const b = compileExpr(e.right, ctx);
-      if (a.ty === 'i32' && b.ty === 'i32' && (e.operator === '==' || e.operator === '!=')) {
-        return { code: [...a.code, ...b.code, e.operator === '==' ? 0x46 : 0x47], ty: 'i32' };
+      if (a.ty === 'i32' && b.ty === 'i32') {
+        const imap = { '==': 0x46, '!=': 0x47, '&': 0x71, '|': 0x72, '^': 0x73, '<<': 0x74, '>>': 0x75, '>>>': 0x76 };
+        const op = imap[e.operator];
+        if (op !== undefined) return { code: [...a.code, ...b.code, op], ty: 'i32' };
+        fail(`unsupported i32 operator ${e.operator}`);
       }
       if (a.ty !== 'f64' || b.ty !== 'f64') fail(`operator ${e.operator} needs numbers`);
       const map = {
@@ -227,12 +235,17 @@ function compileExpr(e, ctx) {
         if (v.ty !== lty) fail(`assignment type mismatch for ${e.left.name}: ${v.ty} vs ${lty}`);
         return { code: [...v.code, 0x21, ...idx, 0x20, ...idx], ty: lty };
       }
-      const ops = { '+=': 0xa0, '-=': 0xa1, '*=': 0xa2, '/=': 0xa3 };
-      const op = ops[e.operator];
-      if (op === undefined) fail(`unsupported assignment ${e.operator}`);
+      const fops = { '+=': 0xa0, '-=': 0xa1, '*=': 0xa2, '/=': 0xa3 };
+      const iops = { '&=': 0x71, '|=': 0x72, '^=': 0x73, '<<=': 0x74, '>>=': 0x75, '>>>=': 0x76 };
+      const fop = fops[e.operator], iop = iops[e.operator];
+      if (fop === undefined && iop === undefined) fail(`unsupported assignment ${e.operator}`);
       const v = compileExpr(e.right, ctx);
-      if (v.ty !== 'f64') fail('only numeric compound assignment supported');
-      return { code: [0x20, ...idx, ...v.code, op, 0x21, ...idx, 0x20, ...idx], ty: 'f64' };
+      if (fop !== undefined) {
+        if (lty !== 'f64' || v.ty !== 'f64') fail('numeric compound assignment needs f64');
+        return { code: [0x20, ...idx, ...v.code, fop, 0x21, ...idx, 0x20, ...idx], ty: 'f64' };
+      }
+      if (lty !== 'i32' || v.ty !== 'i32') fail('bitwise compound assignment needs i32');
+      return { code: [0x20, ...idx, ...v.code, iop, 0x21, ...idx, 0x20, ...idx], ty: 'i32' };
     }
     default: fail(`unsupported expression ${e.type}`);
   }
