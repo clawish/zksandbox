@@ -15,6 +15,13 @@ jobs:
         with:
           toolchain: '1.100.1'
           components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install pinned parser/bundler toolchains (npm ci only)
+        run: |
+          npm --prefix compiler/tools/parser ci
+          npm --prefix compiler/tools/bundler ci
       - name: Build & test (compiler workspace)
         working-directory: compiler
         run: cargo build && cargo test
@@ -33,3 +40,48 @@ jobs:
           test -f vectors/README.md
           test -f spec/language/js.md
           echo "vector harness: structure OK"
+
+  # F-02.3 — bundle determinism across two independent runners.
+  bundle-hash:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [a, b]
+    steps:
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install pinned bundler
+        run: npm --prefix compiler/tools/bundler ci
+      - name: Bundle fixture
+        run: |
+          mkdir -p /tmp/bundle-out
+          node compiler/tools/bundler/bundle.mjs compiler/crates/zkvm-subset/tests/fixtures/bundle/entry.js /tmp/bundle-out/bundle.js
+          sha256sum /tmp/bundle-out/bundle.js | awk '{print $1}' > /tmp/bundle-out/hash.txt
+          cat /tmp/bundle-out/hash.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-hash-${{ matrix.shard }}
+          path: /tmp/bundle-out/hash.txt
+
+  bundle-compare:
+    needs: bundle-hash
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-hash-a
+          path: a
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle-hash-b
+          path: b
+      - name: Compare hashes (two-runner byte identity)
+        run: |
+          A=$(cat a/hash.txt); B=$(cat b/hash.txt)
+          echo "runner a: $A"; echo "runner b: $B"
+          test "$A" = "$B"
