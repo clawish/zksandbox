@@ -1,0 +1,7 @@
+{
+  "name": "b2-dynamic-code",
+  "class": "reject",
+  "rule": "JS-B2",
+  "script": "script.js",
+  "expected_status": "reject"
+}

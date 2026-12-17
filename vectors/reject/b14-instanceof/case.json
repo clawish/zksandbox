@@ -1,0 +1,7 @@
+{
+  "name": "b14-instanceof",
+  "class": "reject",
+  "rule": "JS-B14",
+  "script": "script.js",
+  "expected_status": "reject"
+}

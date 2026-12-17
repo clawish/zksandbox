@@ -1,0 +1,7 @@
+{
+  "name": "b9-scope-cut",
+  "class": "reject",
+  "rule": "JS-B9",
+  "script": "script.js",
+  "expected_status": "reject"
+}

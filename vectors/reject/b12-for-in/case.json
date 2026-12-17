@@ -1,0 +1,7 @@
+{
+  "name": "b12-for-in",
+  "class": "reject",
+  "rule": "JS-B12",
+  "script": "script.js",
+  "expected_status": "reject"
+}

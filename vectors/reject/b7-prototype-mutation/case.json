@@ -1,0 +1,7 @@
+{
+  "name": "b7-prototype-mutation",
+  "class": "reject",
+  "rule": "JS-B7",
+  "script": "script.js",
+  "expected_status": "reject"
+}

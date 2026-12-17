@@ -1,0 +1,7 @@
+{
+  "name": "b5-regexp",
+  "class": "reject",
+  "rule": "JS-B5",
+  "script": "script.js",
+  "expected_status": "reject"
+}

@@ -1,0 +1,7 @@
+{
+  "name": "b18-not-whitelisted",
+  "class": "reject",
+  "rule": "JS-B18",
+  "script": "script.js",
+  "expected_status": "reject"
+}

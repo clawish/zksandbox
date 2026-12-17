@@ -1,0 +1,7 @@
+{
+  "name": "b17-approx-numeric",
+  "class": "reject",
+  "rule": "JS-B17",
+  "script": "script.js",
+  "expected_status": "reject"
+}

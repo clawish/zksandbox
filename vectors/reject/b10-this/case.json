@@ -1,0 +1,7 @@
+{
+  "name": "b10-this",
+  "class": "reject",
+  "rule": "JS-B10",
+  "script": "script.js",
+  "expected_status": "reject"
+}

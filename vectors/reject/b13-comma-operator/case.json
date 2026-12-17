@@ -1,0 +1,7 @@
+{
+  "name": "b13-comma-operator",
+  "class": "reject",
+  "rule": "JS-B13",
+  "script": "script.js",
+  "expected_status": "reject"
+}

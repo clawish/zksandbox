@@ -1,0 +1,7 @@
+{
+  "name": "b3-async",
+  "class": "reject",
+  "rule": "JS-B3",
+  "script": "script.js",
+  "expected_status": "reject"
+}

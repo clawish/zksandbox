@@ -1,0 +1,7 @@
+{
+  "name": "b19-call-name",
+  "class": "reject",
+  "rule": "JS-B19",
+  "script": "script.js",
+  "expected_status": "reject"
+}

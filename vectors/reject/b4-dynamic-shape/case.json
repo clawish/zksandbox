@@ -1,0 +1,7 @@
+{
+  "name": "b4-dynamic-shape",
+  "class": "reject",
+  "rule": "JS-B4",
+  "script": "script.js",
+  "expected_status": "reject"
+}

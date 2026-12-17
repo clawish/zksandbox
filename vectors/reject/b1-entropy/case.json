@@ -1,0 +1,7 @@
+{
+  "name": "b1-entropy",
+  "class": "reject",
+  "rule": "JS-B1",
+  "script": "script.js",
+  "expected_status": "reject"
+}

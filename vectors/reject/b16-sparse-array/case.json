@@ -1,0 +1,7 @@
+{
+  "name": "b16-sparse-array",
+  "class": "reject",
+  "rule": "JS-B16",
+  "script": "script.js",
+  "expected_status": "reject"
+}

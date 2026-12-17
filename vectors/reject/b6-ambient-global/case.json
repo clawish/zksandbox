@@ -1,0 +1,7 @@
+{
+  "name": "b6-ambient-global",
+  "class": "reject",
+  "rule": "JS-B6",
+  "script": "script.js",
+  "expected_status": "reject"
+}

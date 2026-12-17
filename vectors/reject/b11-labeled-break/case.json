@@ -1,0 +1,7 @@
+{
+  "name": "b11-labeled-break",
+  "class": "reject",
+  "rule": "JS-B11",
+  "script": "script.js",
+  "expected_status": "reject"
+}

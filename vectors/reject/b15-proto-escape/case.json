@@ -1,0 +1,7 @@
+{
+  "name": "b15-proto-escape",
+  "class": "reject",
+  "rule": "JS-B15",
+  "script": "script.js",
+  "expected_status": "reject"
+}
