@@ -42,7 +42,7 @@
       checks → F-01.4 shape checker → F-01.5 `vectors/reject/` (19 rules) → F-01.6
       `zksandbox check`/`compile` CLI + reject runner scaffolding
 - [x] **F-02** — bundler ADR (esbuild 0.28.2) + tool pin + normalized bundle + cross-cwd identity tests (`39d1b8e`); CI two-runner job still pending
-- [ ] **F-02.3-ci** — GitHub Actions two-runner hash comparison job
+- [x] **F-02.3-ci** — GitHub Actions two-runner hash comparison job (`0d02648`)
 - [x] **F-03.1** canonical WASM encoder + validator (`3ce235d`)
 - [ ] **F-03.2** closed MVP lowering/interface — next
 - [ ] **F-03.3** determinism/golden tests for lowering
