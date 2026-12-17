@@ -7,6 +7,7 @@
 set -euo pipefail
 
 A=${A:-16}; I=${I:-12}; O=${O:-8}; STACK_SIZE=${STACK_SIZE:-65536}
+SOFTINT=${SOFTINT:-softint.S}
 GUEST=/home/ubuntu/om-fork/guest
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT=${1:-/tmp/f00_sf.elf}
@@ -30,7 +31,7 @@ CLANG=${CLANG:-clang-20}
   -Wl,--defsym=__input_base=$(( RAM_BASE + 8 * IN_BASE_WORD )) \
   -Wl,--defsym=__output_base=$(( RAM_BASE + 8 * OUT_BASE_WORD )) \
   -Wl,--defsym=__stack_size=$STACK_SIZE \
-  "$GUEST/rt/start.S" "$HERE/softint.S" "$HERE/sf.c" ${FMT_SRC:+"$FMT_SRC"} \
+  "$GUEST/rt/start.S" "$HERE/$SOFTINT" "$HERE/sf.c" ${FMT_SRC:+"$FMT_SRC"} \
   -o "$OUT"
 
 echo "built $OUT  (A=$A I=$I O=$O  M=$M  in_base_word=$IN_BASE_WORD  out_base_word=$OUT_BASE_WORD)"

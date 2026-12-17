@@ -350,3 +350,32 @@ mul-by-10 dominates the sweep at 99.5% (§5), which is why `mul64` is the Tier-1
 
 **Go/no-go:** outcome (a) stands — **v1 ships `floats: true`** — now with a working
 `numberToString` as evidence rather than a proposal.
+
+## 8. Precompile path measurement (2026-12-17)
+
+`probes/f00-numeric/softint_pre.S` replaces the soft `__muldi3`/`mul128` bodies
+with `ecall a7=1` (the om-fork mul64 macro: 230 cycles/call) and `build.sh`
+accepts `SOFTINT=softint_pre.S`. The gate is unchanged and passes on this path:
+**31/31 NAMED + 64/64 sweep, round-trip clean**. The 20-case table re-measured:
+
+| Case | Cycles | Padded T |
+|---|---:|---:|
+| `0.1 + 0.2` | 465,785 | 2^19 |
+| `5e-324` | 425,140 | 2^19 |
+| `2.225073858507201e-308` | 741,655 | 2^20 |
+| `2.2250738585072014e-308` | 841,069 | 2^20 |
+| `Number.MAX_VALUE` | 1,627,135 | 2^21 |
+| `2^53` / `2^53+1` literal / `(2^53).toString()` | 581,101 | 2^20 |
+| `2^53+2` | 579,727 | 2^20 |
+| `1e21` | 137,728 | 2^18 |
+| `1e-7` | 150,622 | 2^18 |
+| `123456789012345680000` | 587,004 | 2^20 |
+| `0.000001` | 141,711 | 2^18 |
+| `-7 % 2` / `7 % -2` / `-7 % -2` | 65,870 / 65,859 / 65,870 | 2^17 |
+| specials (`-0`, `NaN`, `±Infinity`) | 194–296 | 2^8–2^9 |
+
+Precompile cut the typical conversion from ~724k to ~466k (~1.55×) and the
+worst case from 2.51M to 1.63M. With the measured 230-cycle macro, typical
+cases now sit at T=2^19 (~858 MiB, under the 1 GiB ceiling) but not yet at
+the T=2^18 baseline; reaching 2^18 needs either a cheaper macro/combine step
+or algorithmic reduction in the number of multiply calls.
