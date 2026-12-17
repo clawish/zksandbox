@@ -9,9 +9,10 @@ high half lives), the `Op`/ROM-row extension, and the shape of the in-circuit ga
 From `spec/zksandbox.md` §3.6 and the 2026-12-17 budget ruling:
 
 1. One invocation mechanism: `ecall` + selector register, arguments in `a0`/`a1`.
-2. **No per-cycle witness widening.** `used_bits = 8192 = NW`: any new per-cycle bit
-   doubles every run's witness. Decode room exists only in the 16 free bits of the ROM
-   flag word `rf` (bits 48..63).
+2. **No per-cycle witness widening at fixed `c=2`.** `used_bits = 8192 = NW` when a
+   SIMD instance covers 4 cycles: at fixed `c`, any new per-cycle bit doubles `NW` and
+   every run's witness. Decode room exists in the 16 free bits of the ROM flag word
+   `rf` (bits 48..63); re-layout room is discussed in §9 (not a hard wall).
 3. Each entry ships its own KAT vectors and a measured cycles-per-call figure.
 4. The menu is closed and image-pinned (manifest `precompiles`).
 5. v1 budget: baseline **T = 2^18 (262,144 cycles, ~473 MiB peak prover RSS)**, hard
@@ -153,3 +154,40 @@ cannot claim them directly. The candidate is a multiset-fingerprint argument ove
 two-row `pmul` pairs (`sum H(a,b,lo,hi)` over flagged rows equals the sum over component
 records), which needs its own challenge in the transcript and a `G`-placed witness.
 No per-cycle segment is added.
+
+
+## 9. Re-layout correction: `NW` is not immovable (2026-12-17)
+
+The earlier "one extra bit doubles every run" holds only with cycles-per-instance fixed
+at `c = 2` (4 cycles). The layout scales by-cycle fields by `n = 2^c` and keeps the
+512-bit instance state (`S_in`/`S_out`) fixed per instance, so widening `NW` and raising
+`c` leaves bits committed per cycle — and total `G` bits — unchanged:
+
+| | `c=2`, 4 cycles | `c=3`, 8 cycles |
+|---|---:|---:|
+| per-cycle fields | 1,920 × 4 | 1,920 × 8 |
+| instance state | 512 | 512 |
+| used_bits | 8,192 | 15,872 |
+| NW | 8,192 | **16,384** |
+| bits committed per cycle | 2,048 | 2,048 |
+| spare | 0 | **512 / instance (64 / cycle)** |
+
+So widening `NW` to 16,384 with 8 cycles is **not** a memory step: instances halve
+(`T/8` vs `T/4`) and total `G` bits are identical. The state amortization frees 64
+bits/cycle of genuinely new witness capacity at zero memory cost (useful for precompile
+flags, a 64-bit intermediate, or routing the product high half).
+
+For a **single-row** 64×64 multiplier gadget, a Karatsuba-class witness is ~1k–2k bits;
+that needs 2,048 new bits/cycle, achieved at `c=2` with `NW=16384` (used_bits =
+8,192 + 2,048×4 = 16,384 exactly). This doubles `G`'s witness bytes/cycle (256→512
+B/cycle); because PCS opening scales with `G`, estimated peak RSS rises from ~473 MiB to
+**~0.9 GiB at T=2^18** (still < 1 GiB) and ~1.8 GiB at T=2^19 (over the ceiling).
+Bigger `c` (e.g. 64 cycles/instance) amortizes state further but does not raise the
+bits/cycle above 2,048 without another `NW` step.
+
+**Implication:** the committed call component (§4) is the memory-optimal route (keeps
+`NW=8192`), while a same-R1CS gadget using a widened per-cycle witness field is the
+simpler-to-wire route if we accept the ~2× witness-memory step that still lands under
+1 GiB at the T=2^18 baseline. Both need the same KATs and the same re-measured table;
+the choice is an implementation-cost/memory trade, to be settled before the circuit
+slice.
