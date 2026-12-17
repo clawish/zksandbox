@@ -37,18 +37,19 @@
   - [~] F-04p.7 old c=2 fixture cleanup — easy T=64/rho=15 updates done, 4 legacy golden vector tests marked ignored (om-fork `f0d2e5c`); regenerate later
   - Note: feasibility spike closed 2026-12-17; `divrem64`, macro trimming, conversion optimization, Tier-2 SHA are production backlog, not Phase-1 blockers
       Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
-- [ ] **F-01** — subset validator + static shape checker + CLI (detailed agent tasks in
+- [x] **F-01** — subset validator + static shape checker + CLI — **done** (`91dfe9a`..`8a8055f`, 19 reject vectors, 25 tests green). Detailed tasks:
       `docs/phase1-tasks.md`): F-01.1 parser/AST → F-01.2 rule registry → F-01.3 rule
       checks → F-01.4 shape checker → F-01.5 `vectors/reject/` (19 rules) → F-01.6
       `zksandbox check`/`compile` CLI + reject runner scaffolding
-- [ ] **F-02** — bundle stage (stage 1): F-02.0 ADR/decision (bundler vs Rust fallback)
-      → F-02.1 `compiler/tool-versions.json` + locked CI install → F-02.2 normalized
-      bundle stage → F-02.3 two-runner hash identity
-- [ ] **F-03** — WASM emission (stage 3): F-03.1 canonical encoder → F-03.2 closed MVP
-      lowering/interface → F-03.3 determinism/golden tests
-- [ ] **F-04** — wasm→RV64I bridge (stage 4): F-04.1 `mapping.toml` + totality →
-      F-04.2 emitter + invariants → F-04.3 differential vs WASM interpreter →
-      F-04.4 startup/cycles-per-step report
+- [x] **F-02** — bundler ADR (esbuild 0.28.2) + tool pin + normalized bundle + cross-cwd identity tests (`39d1b8e`); CI two-runner job still pending
+- [ ] **F-02.3-ci** — GitHub Actions two-runner hash comparison job
+- [x] **F-03.1** canonical WASM encoder + validator (`3ce235d`)
+- [ ] **F-03.2** closed MVP lowering/interface — next
+- [ ] **F-03.3** determinism/golden tests for lowering
+- [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test
+- [ ] **F-04.2** bridge emitter + invariants — next
+- [ ] **F-04.3** differential vs WASM interpreter
+- [ ] **F-04.4** startup/cycles-per-step report
 
 ## Phase 2 — the interpreter and the module (staged)
 
