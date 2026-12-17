@@ -1,0 +1,9 @@
+{
+  "name": "zkvm-bundle-stage",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Pinned esbuild front-end for stage-1 bundling",
+  "dependencies": {
+    "esbuild": "0.28.2"
+  }
+}

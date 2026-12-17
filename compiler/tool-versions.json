@@ -1,0 +1,13 @@
+{
+  "node": "26.12.1",
+  "bundler": {
+    "name": "esbuild",
+    "version": "0.28.2",
+    "lockfile": "tools/bundler/package-lock.json"
+  },
+  "parser": {
+    "name": "acorn",
+    "version": "8.19.0",
+    "lockfile": "tools/parser/package-lock.json"
+  }
+}
