@@ -41,7 +41,7 @@
       milestone**
 - [ ] **F-05c** — narrow backend boundary (pinned `pcs`/`pcs_profile`/`hash_profile`;
       `SdkError` → out-of-model errors, no receipt)
-- [ ] **F-04p** — precompiles (`mul64`, `divrem64`, `sha256_compress`, `sha256_extend`);
+- [ ] **F-04p** — precompiles (`mul64` **mandatory v1** — <1 GiB budget, T target 2^18/2^19; `divrem64`, `sha256_compress`, `sha256_extend`);
       may not widen the per-cycle witness
 - [ ] **F-06** — receipt assembly (matches §3.3 exactly; exit-code map over all ten
       statuses; `VR-B7`)

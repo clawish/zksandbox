@@ -302,26 +302,26 @@ which the `fmt2.c` guest completes the print path with `exit_code: 0`, measured 
 two normal extremes, the 2^53 family, both scientific-cutover examples, NaN, −Infinity,
 and negative `%`.
 
-| Case | Cycles |
-|---|---:|
-| `-0` → `"0"` | 192 |
-| `1 / -0` → `"-Infinity"` | 294 |
-| `NaN` → `"NaN"` | 208 |
-| `-Infinity` → `"-Infinity"` | 294 |
-| `-7 % 2` → `"-1"` | 92,360 |
-| `7 % -2` → `"1"` | 92,349 |
-| `-7 % -2` → `"-1"` | 92,360 |
-| `1e21` | 184,234 |
-| `0.000001` | 207,717 |
-| `1e-7` | 220,128 |
-| `123456789012345680000` | 649,720 |
-| `0.1 + 0.2` | 724,180 |
-| `2^53+2` (`9007199254740994`) | 746,875 |
-| `2^53` / `2^53+1` literal / `(2^53).toString()` | 748,507 |
-| `5e-324` (smallest denormal) | 834,460 |
-| `2.225073858507201e-308` (largest denormal) | 1,335,476 |
-| `2.2250738585072014e-308` (smallest normal) | 1,517,895 |
-| `Number.MAX_VALUE` | 2,513,624 |
+| Case | Cycles | Padded T |
+|---|---:|---:|
+| `-0` → `"0"` | 192 | 2^8 |
+| `1 / -0` → `"-Infinity"` | 294 | 2^9 |
+| `NaN` → `"NaN"` | 208 | 2^8 |
+| `-Infinity` → `"-Infinity"` | 294 | 2^9 |
+| `-7 % 2` → `"-1"` | 92,360 | 2^17 |
+| `7 % -2` → `"1"` | 92,349 | 2^17 |
+| `-7 % -2` → `"-1"` | 92,360 | 2^17 |
+| `1e21` | 184,234 | 2^18 |
+| `0.000001` | 207,717 | 2^18 |
+| `1e-7` | 220,128 | 2^18 |
+| `123456789012345680000` | 649,720 | 2^20 |
+| `0.1 + 0.2` | 724,180 | 2^20 |
+| `2^53+2` (`9007199254740994`) | 746,875 | 2^20 |
+| `2^53` / `2^53+1` literal / `(2^53).toString()` | 748,507 | 2^20 |
+| `5e-324` (smallest denormal) | 834,460 | 2^20 |
+| `2.225073858507201e-308` (largest denormal) | 1,335,476 | 2^21 |
+| `2.2250738585072014e-308` (smallest normal) | 1,517,895 | 2^21 |
+| `Number.MAX_VALUE` | 2,513,624 | 2^22 |
 
 (The 2^53 family entries share one value after literal rounding: `9007199254740993`
 rounds to 2^53; `9007199254740994` is the distinct 2^53+2 case. `5e-324` is
@@ -331,8 +331,18 @@ rounds to 2^53; `9007199254740994` is the distinct 2^53+2 case. `5e-324` is
 the guest harness floor). One 1/3-style conversion with 16 digits is ~724k cycles;
 17-digit extreme-mantissa cases are 0.84–1.52M; MAX is 2.51M. The analytic §5 estimate
 (~0.60M) was a typical-case figure; the earlier 108k–228k draft figures were for short
-cases before the fixes. The relevant ceiling check is unchanged: even MAX is well inside
-the 2^22 = 4.19M budget, and a typical case is ~0.17–0.36× of it (MAX 0.60×).
+cases before the fixes. `T` is the next power of two above the real cycle count; the
+2^22 = 4.19M figure is the full-machine maximum, not a v1 target.
+
+**Budget ruling (2026-12-17).** A run's prover memory is set by its padded trace length
+`T`, not by its cycle count. Measured peak RSS: 47 MiB at 2^14, 230 MiB at 2^17, 473 MiB
+at 2^18, 858 MiB at 2^19, 3.26 GiB at 2^21, 6.39 GiB at 2^22 (≈1.6–1.85 KiB per cycle).
+The v1 budget is a **baseline T = 2^18 (262,144 cycles, ~473 MiB)** with a **<1 GiB
+ceiling at T = 2^19 (524,288 cycles, ~858 MiB)**. Against that the soft-multiply printer
+does not fit: typical conversions (649k–748k cycles) need T = 2^20 (~1.8 GiB), denormals
+need 2^21, MAX needs 2^22. Therefore **`mul64` is a mandatory v1 requirement** — the
+conversion is 99.5% multiply (§5), and the precompile must bring typical conversions
+within the T = 2^19 ceiling (targeting the 2^18 baseline).
 
 **Multiply-cycle share.** Not measured on an interpreter workload yet (there is no F-RT
 runtime to profile); what is measured is the primitive: soft `mul64` ≈522 cycles and
