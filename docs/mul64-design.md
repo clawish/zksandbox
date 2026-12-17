@@ -210,6 +210,9 @@ rows are simple and self-contained at slot level:
   `a0 = a·b` (16 bits), checked with a 64×64-bit-AND + carry tree over the row's own
   120-bit reserve. 64 partial-product bits + ~48 full-adder carry bits = ~112 ≤ 120.
   The result bits are the linear combination of the partials/carries written to `rdv`.
+  Exact Dadda count for 8×8: **64 partial-product bits + 48 full-adder + 8 half-adder
+  carry bits = 120 bits** — exactly the per-row reserve (`pw64+pw32+pw16+pw8`). Sum bits
+  are XOR-linear forms (no witness); only carries need witness bits.
 - A 64×64→128 multiply is 64 `8×8` limb pairs (`a_i · b_j`, i,j = 0..7). Accumulate each
   product into one of 15 column accumulators held in virtual registers (each column sum
   ≤ 8·255² < 2¹⁹, fits a 64-bit register). One gadget row + one ordinary `add` row per
