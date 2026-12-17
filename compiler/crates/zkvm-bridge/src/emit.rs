@@ -159,6 +159,7 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
                 0x20 | 0x21 => { let i = uleb(body, &mut p)?; (op, None, Some(i), None) }
                 0x10 => { let i = uleb(body, &mut p)?; (op, None, Some(i), None) }
                 0x41 => { let v = sleb(body, &mut p)?; (op, Some(v), None, None) }
+                0x01 => (op, None, None, None), // nop
                 0x45 => (op, None, None, None), // i32.eqz
                 0x28 | 0x36 => { // i32.load / i32.store: align, offset
                     let _align = uleb(body, &mut p)?;
@@ -205,6 +206,7 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
         for (op, imm, arg, memarg) in &ops {
             match op {
                 0x0b => break,
+                0x01 => { ops_used.push("nop".into()); } // nop: no instructions
                 0x0f => { // return
                     if !results.is_empty() && depth > 0 {
                         load_slot(&mut asm, "t0", slot_off(depth - 1, false));
