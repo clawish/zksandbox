@@ -456,3 +456,24 @@ pub fn validate_source(name: &str, source: &str) -> Result<Vec<Diagnostic>, crat
     let ps = crate::parse::parse_str(name, source)?;
     Ok(validate_ast(&ps))
 }
+
+/// Full validator: rule checks plus the static shape checker, deduplicated
+/// and deterministically sorted.
+pub fn validate_script(ps: &ParsedScript) -> Vec<Diagnostic> {
+    let mut ds = validate_ast(ps);
+    ds.extend(crate::shape::check_shapes(ps));
+    sort_diagnostics(&mut ds);
+    ds.dedup_by(|a, b| {
+        a.rule == b.rule && a.location == b.location && a.message == b.message
+    });
+    ds
+}
+
+/// Parse + full validation for a source string.
+pub fn validate_full_source(
+    name: &str,
+    source: &str,
+) -> Result<Vec<Diagnostic>, crate::SyntaxDiagnostic> {
+    let ps = crate::parse::parse_str(name, source)?;
+    Ok(validate_script(&ps))
+}

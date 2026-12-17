@@ -1,0 +1,77 @@
+use zkvm_subset::{parse_shape_text, validate_shapes_source, RuleId, ShapeType};
+
+#[test]
+fn annotation_grammar_parses_full_example() {
+    let ty = parse_shape_text(
+        "{ id: number, name: string, tags: array-of<string>, meta?: record{ ok: boolean } }",
+    )
+    .expect("parse");
+    let ShapeType::Record(rec) = ty else { panic!("expected record") };
+    assert_eq!(rec.fields.len(), 4);
+    assert_eq!(rec.fields["id"].0, ShapeType::Number);
+    assert_eq!(rec.fields["name"].0, ShapeType::String);
+    assert!(matches!(rec.fields["tags"].0, ShapeType::Array(_)));
+    assert!(rec.fields["meta"].1, "meta is optional");
+    let ShapeType::Record(meta) = &rec.fields["meta"].0 else { panic!("nested record") };
+    assert_eq!(meta.fields["ok"].0, ShapeType::Boolean);
+}
+
+#[test]
+fn annotation_grammar_rejects_bad_types_and_trailing() {
+    assert!(parse_shape_text("{ id: numbr }").is_err());
+    assert!(parse_shape_text("array-of<>").is_err());
+    assert!(parse_shape_text("number trailing").is_err());
+}
+
+#[test]
+fn json_parse_requires_declared_shape() {
+    let bad = "const r = JSON.parse(readInput());\n";
+    let ds = validate_shapes_source("bad.js", bad).unwrap();
+    assert!(ds.iter().any(|d| d.rule == RuleId::B4), "{ds:?}");
+
+    let good = "// shape: { id: number, name: string }\nconst r = JSON.parse(readInput());\n";
+    let ds = validate_shapes_source("good.js", good).unwrap();
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn object_literal_keys_are_checked() {
+    let bad = "const o = { a: 1 };\nconst x = o.b;\n";
+    let ds = validate_shapes_source("bad.js", bad).unwrap();
+    assert_eq!(ds.len(), 1);
+    assert_eq!(ds[0].rule, RuleId::B4);
+    assert_eq!(ds[0].location.line, 2);
+
+    let good = "const o = { a: 1, b: 'x' };\nconst x = o.b;\no.a = 2;\n";
+    let ds = validate_shapes_source("good.js", good).unwrap();
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn direct_literal_and_computed_access() {
+    let bad = "const x = ({ a: 1 }).b;\n";
+    assert!(validate_shapes_source("bad.js", bad).unwrap().iter().any(|d| d.rule == RuleId::B4));
+    let bad2 = "const o = { a: 1 };\nconst k = 'a';\nconst x = o[k];\n";
+    assert!(validate_shapes_source("bad2.js", bad2).unwrap().iter().any(|d| d.rule == RuleId::B4));
+}
+
+#[test]
+fn object_assign_requires_known_shapes() {
+    let bad = "const t = Object.assign({}, unknownSource);\n";
+    assert!(validate_shapes_source("bad.js", bad).unwrap().iter().any(|d| d.rule == RuleId::B4));
+    let good = "const a = { x: 1 };\nconst b = { y: 2 };\nconst t = Object.assign({}, a, b);\nconst z = t.y;\n";
+    let ds = validate_shapes_source("good.js", good).unwrap();
+    assert!(ds.is_empty(), "{ds:?}");
+}
+
+#[test]
+fn clean_corpus_still_passes_shape_check() {
+    let src = r#"
+// shape: { id: number }
+const data = JSON.parse(readInput());
+const out = { id: data.id, list: [1, 2, 3] };
+const s = JSON.stringify(out);
+"#;
+    let ds = validate_shapes_source("clean.js", src).unwrap();
+    assert!(ds.is_empty(), "{ds:?}");
+}
