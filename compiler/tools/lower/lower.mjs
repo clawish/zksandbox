@@ -92,6 +92,11 @@ class FnCtx {
     if (this.localTypes[idx] === null) this.localTypes[idx] = ty;
     else if (this.localTypes[idx] !== ty) fail(`local type conflict at index ${idx}: ${this.localTypes[idx]} vs ${ty}`);
   }
+  temp(ty) {
+    const idx = this.localCount++;
+    this.localTypes.push(ty);
+    return idx;
+  }
   scanLocals(stmts) {
     for (const st of stmts) this.scanStmt(st);
   }
@@ -165,6 +170,21 @@ function compileExpr(e, ctx) {
         fail(`unsupported i32 operator ${e.operator}`);
       }
       if (a.ty !== 'f64' || b.ty !== 'f64') fail(`operator ${e.operator} needs numbers`);
+      if (e.operator === '%') {
+        const ta = uleb(ctx.temp('f64'));
+        const tb = uleb(ctx.temp('f64'));
+        // a - trunc(a / b) * b  (JS truncating remainder)
+        return {
+          code: [
+            ...a.code, 0x21, ...ta,
+            ...b.code, 0x21, ...tb,
+            0x20, ...ta,
+            0x20, ...ta, 0x20, ...tb, 0xa3, 0x9d, 0x20, ...tb, 0xa2,
+            0xa1,
+          ],
+          ty: 'f64',
+        };
+      }
       const map = {
         '+': [0xa0], '-': [0xa1], '*': [0xa2], '/': [0xa3],
         '<': [0x63], '>': [0x64], '<=': [0x65], '>=': [0x66],
@@ -238,6 +258,24 @@ function compileExpr(e, ctx) {
       const fops = { '+=': 0xa0, '-=': 0xa1, '*=': 0xa2, '/=': 0xa3 };
       const iops = { '&=': 0x71, '|=': 0x72, '^=': 0x73, '<<=': 0x74, '>>=': 0x75, '>>>=': 0x76 };
       const fop = fops[e.operator], iop = iops[e.operator];
+      if (e.operator === '%=') {
+        if (lty !== 'f64') fail('%= needs number');
+        const v = compileExpr(e.right, ctx);
+        if (v.ty !== 'f64') fail('%= needs number');
+        const ta = uleb(ctx.temp('f64'));
+        const tb = uleb(ctx.temp('f64'));
+        return {
+          code: [
+            0x20, ...idx, 0x21, ...ta,
+            ...v.code, 0x21, ...tb,
+            0x20, ...ta,
+            0x20, ...ta, 0x20, ...tb, 0xa3, 0x9d, 0x20, ...tb, 0xa2,
+            0xa1,
+            0x21, ...idx, 0x20, ...idx,
+          ],
+          ty: 'f64',
+        };
+      }
       if (fop === undefined && iop === undefined) fail(`unsupported assignment ${e.operator}`);
       const v = compileExpr(e.right, ctx);
       if (fop !== undefined) {
