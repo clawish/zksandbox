@@ -4,6 +4,8 @@
 
 pub mod diagnostic;
 pub mod parse;
+pub mod rules;
 
-pub use diagnostic::{SourceLocation, SyntaxDiagnostic};
+pub use diagnostic::{RuleId, SourceLocation, SyntaxDiagnostic};
+pub use rules::{rule_summary, sort_diagnostics, Diagnostic};
 pub use parse::{parse_file, parse_str, Comment, ParsedScript};
