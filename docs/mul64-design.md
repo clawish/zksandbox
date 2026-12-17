@@ -197,3 +197,33 @@ cycles/instance — 7,680 free bits/instance (120 bits/cycle), used_bits 123,392
 bits/cycle 2,048 (unchanged).** `S_in`/`S_out` stay 256 bits. Higher tiers compose from
 `mul64`/`divrem64`; only non-composable block primitives (SHA-256/Keccak) get later
 gadgets. Both routes need the same KATs and the same re-measured table.
+
+## 10. Working design for the gadget witness: per-row 8×8 tiles (2026-12-17)
+
+The reserve is 7,680 bits **per 64-slot instance** (120 bits/cycle), while R1CS
+constraints are per slot and a call can start at any cycle. Rather than depend on
+cross-slot pool allocation, make the precompile a **fixed multi-row macro** whose
+rows are simple and self-contained at slot level:
+
+- Each macro row carries at most **120 bits of new witness** (the `pw` fields at that
+  row). It is a small gadget row (`pmul8`): operands in `a0`/`a1` (low 8 bits), result
+  `a0 = a·b` (16 bits), checked with a 64×64-bit-AND + carry tree over the row's own
+  120-bit reserve. 64 partial-product bits + ~48 full-adder carry bits = ~112 ≤ 120.
+  The result bits are the linear combination of the partials/carries written to `rdv`.
+- A 64×64→128 multiply is 64 `8×8` limb pairs (`a_i · b_j`, i,j = 0..7). Accumulate each
+  product into one of 15 column accumulators held in virtual registers (each column sum
+  ≤ 8·255² < 2¹⁹, fits a 64-bit register). One gadget row + one ordinary `add` row per
+  pair: **~128 rows** plus ~30 setup/shift/extract/combine rows ≈ **~160 cycles** per
+  64×64→128 multiply.
+- Cost estimate against F-00: soft multiply ≈700 cycles/call, ~1,030 calls dominate the
+  724k-cycle conversion; 160-cycle calls → **724k × 160/700 ≈ 165k cycles**, inside
+  **T = 2^18 (262,144)** with margin. `divrem64` composes from it (q·b + r check).
+- Properties: no cross-slot pool dependence — multiple calls in one instance are fine;
+  no new columns beyond the 120 bits/cycle already reserved; every row's gadget
+  constraint is local; ordinary ALU rows do the accumulation. `rdv` is freed on `pmul8`
+  rows by the gated write-back K row.
+
+Next implementation slices: (1) `pmul8` flag bit + local constraint rows for the 8×8
+product check; (2) fixed macro expansion (extract limb, gadget row, add to column
+accumulator, final combine) with local labels; (3) VM reference semantics + KATs;
+(4) rebuild F-00 guest calling the macro and re-measure the 20-case table.
