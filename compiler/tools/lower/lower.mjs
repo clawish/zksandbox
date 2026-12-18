@@ -406,14 +406,25 @@ function compileExpr(e, ctx) {
           return { code: [...base, 0x2b, 0x03, ...uleb(fi * 8)], ty: 'f64' }; // f64.load
         }
       }
-      if (lty !== 'array') fail(`member access needs array local: ${e.object.name}`);
-      if (!e.computed) fail('only array indexing and .length supported');
+      if (lty !== 'array' && lty !== 'str') fail(`member access needs array or string local: ${e.object.name}`);
+      if (!e.computed) fail('only indexing and .length supported');
       const idx = compileExpr(e.property, ctx);
       let idxCode = idx.code;
       if (idx.ty === 'f64') idxCode = [...idxCode, 0xaa]; // i32.trunc_f64_s
-      else if (idx.ty !== 'i32') fail('array index must be numeric');
+      else if (idx.ty !== 'i32') fail('index must be numeric');
       const ti = ctx.temp('i32');
       const tiU = uleb(ti);
+      if (lty === 'str') {
+        // F-03.2g2 partial: byte indexing returns the byte value as a number.
+        return {
+          code: [
+            ...idxCode, 0x21, ...tiU,
+            ...boundsCheck(base, ti),
+            ...base, 0x41, 0x04, 0x6a, 0x20, ...tiU, 0x6a, 0x2d, 0x00, 0x00, 0xb7,
+          ],
+          ty: 'f64',
+        };
+      }
       return {
         code: [
           ...idxCode, 0x21, ...tiU,
