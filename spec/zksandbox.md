@@ -171,7 +171,11 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   the prover's dense witness domain: measured A=28 hello proof reached ~10.2 GiB RSS;
   hosts MUST gate `(A, T)` against `prover.max_memory_bytes` before proving. The v1
   reference image uses **A=24** so its hello seal can be produced/tested on ordinary
-  hosts; larger A is a profile for hosts with the measured budget.
+  hosts; larger A is a profile for hosts with the measured budget. **Integration-test
+  exception:** the F-05a seal/verification check exists to prove the recipe, not to find
+  max A — it MAY use a lower-A manifest (down to A=16/20, with its own `image_id`) when a
+  constrained host cannot prove A=24; A=24 remains the production default candidate until
+  the A/T sweep measures otherwise.
 - **v1 linear memory is always WASM memory64** (i64 addresses, 64 KiB pages, 64-bit
   size/grow operands) — there is no width field and no memory32 image in v1. The
   theoretical address space is 64-bit; the local Node/V8 reference harness caps memory64
@@ -818,6 +822,8 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 
 ---
 
+**Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked V-1…V-6).
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -906,3 +912,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 (f) | **F-RT task split + cycle-counter mechanism.** Added `docs/F-RT-tasks.md` (RT-1…RT-6 slices). §4.3 point 4 corrected: no hardware CSR, but the runtime maintains a software cycle counter charged from the bridge's conservative per-op cycle table against `max_cycles`; overflow halts `STEP_LIMIT`/`cycle budget exhausted`; actual padded T stays prover-side. |
 
 | 2026-12-18 (g) | **Prover memory budget added (`prover.max_memory_bytes`, host-only).** §1.1 gains host proving config outside receipt; `max_cycles` derivation now accounts for T-linear trace footprint **and** A-dependent dense 2^A witness footprint. Host MUST refuse pre-proof (out-of-model failure log) when no admissible (A,T) fits budget. A=28 hello `om prove` measured ~10.2 GiB RSS → OOM on 12 GiB WSL; reference v1 A default to be chosen by A/T sweep, not assumed 28. |
+
+| 2026-12-18 (h) | **Low-A integration-test exception + release-acceptance test list.** F-05a seal/verify test may use a lower-A manifest (down to A=16/20, its own image_id) when a host cannot prove A=24; A=24 remains production default candidate pending A/T sweep. §7 now requires end-to-end artifact tests, full F-07 vector execution, independent runtime oracle/differential, negative/edge fuzzing, verifier/receipt tests, and zero adapter gaps (V-1…V-6). |
