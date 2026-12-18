@@ -1,0 +1,18 @@
+{
+  "case_mapping_details": {
+    "case_ignorable_ranges": 437,
+    "cased_ranges": 157,
+    "path": "compiler/crates/zkvm-runtime/tables/case_mappings.bin",
+    "sha384": "b8ab3710737f1d489cea2a5416a4014b9aa178a29be8a599253749bce516d35ff6a09f8107bbf9061f02bb16ec463a97",
+    "source": "UnicodeData.txt unconditional + SpecialCasing.txt unconditional/conditional Final_Sigma semantics generated via Python unicodedata",
+    "unicode_version": "15.0.0"
+  },
+  "language": {
+    "floats": true,
+    "id": "js",
+    "unicode_version": "15.0.0"
+  },
+  "tables": {
+    "case_mapping": "b8ab3710737f1d489cea2a5416a4014b9aa178a29be8a599253749bce516d35ff6a09f8107bbf9061f02bb16ec463a97"
+  }
+}

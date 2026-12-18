@@ -26,30 +26,37 @@ host supplied builtin/slot/float.
   literal-only closed slot dispatch; R-17 non-JSON arg message byte-exact.
 - **Acceptance:** `tests/rt2.rs`; `slot/` outputs match.
 
-## RT-3a — UTF-8 string core
+## RT-3a — UTF-8 string core (DONE — `src/strings.rs`, `tests/rt3.rs`)
 - Byte length, byte indexing, codepoint boundary scanning; `slice`/`substring` dynamic
   misalignment → `STRING_BOUNDARY` with exact R-03 message; concat/toString/valueOf.
 - **Acceptance:** byte-length/indexing/boundary tests incl. 1/2/3/4-byte codepoints.
 
-## RT-3b — string search/split/replace
+## RT-3b — string search/split/replace (DONE — `src/strings.rs`, `tests/rt3.rs`)
 - `includes`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`; `split` with
   non-empty separator; `replace`/`replaceAll` with ECMAScript `$` replacement patterns
   (`$&`, `$$`, `$``, `$'`); `repeat` with overflow guard.
 - **Acceptance:** string vectors for search/split/replace/repeat.
 
-## RT-3c — whitespace, padding, offsets, code points
+## RT-3c — whitespace, padding, offsets, code points (DONE — `src/strings.rs`, `tests/rt3.rs`)
 - `trim`/`trimStart`/`trimEnd` exact ECMAScript whitespace codepoint set; `padStart`/
   `padEnd`; `at`; `codePointAt`; `String.fromCodePoint`; UTF-8 encode/decode helpers.
 - **Acceptance:** Unicode trim/padding/codePoint tests; all string vector cases that do not
   need JSON/arrays pass.
 
-## RT-3d — case mapping + number→string
+## RT-3d — case mapping + number→string (case mapping DONE; exact `numberToString` deferred to RT-5a — see status note)
 - Embed pinned Unicode case tables (annex B.4) with locale-independent
   `toUpperCase`/`toLowerCase`: `ß→SS`, `İ` lowercase 4 bytes, Final_Sigma `ΑΣ→ας`,
   `ﬁ→FI`; table hash wired for image manifest.
 - Exact shortest-roundtrip `numberToString(x,10)` (annex A.3) shared with RT-5.
 - **Acceptance:** case known-answers byte-exact; float-edge formatting subset exact;
   document any still-deferred float edge cases.
+
+> RT-3 status: `src/strings.rs` + `tests/rt3.rs` implement full UTF-8 strings, all
+> `String`/`String.prototype` methods, alignment/R-03, and pinned Unicode 15.0.0
+> case tables (hash/version manifest at `tables/manifest.unicode.json`) covering
+> `ß→SS`, 4-byte `İ` lowercase, Final_Sigma and `ﬁ→FI`. Exact shortest-roundtrip
+> `numberToString` (annex A.3) is deferred to RT-5a as permitted by the work order;
+> current lowering and RT-4 JSON/sort handle integers/decimals only.
 
 ## RT-4a — arrays + array methods
 - Dynamic arrays, bounds (`ARRAY_BOUNDS`), push/pop/growth, `for..of`,

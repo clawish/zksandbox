@@ -33,3 +33,36 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   halt `UNCAUGHT` with the byte-exact R-17 message `slot argument is not JSON-shaped`.
 - Tests in `tests/rt2.rs` cover the `vectors/slot` outputs (`first second`,
   seed idempotence, SHA-256("abc")), outbound ordering, R-17, and closed-table names.
+
+## RT-3 additions
+
+- `src/strings.rs`: UTF-8 byte primitives (`byte_len`, `byte_at`, `is_char_boundary`,
+  `decode_char_at`, `encode_code_point`, `from_code_points`) and all
+  `String`/`String.prototype` methods from `language/js.md` §2.1/§2.4:
+  `slice`, `substring`, `split` (non-empty separator), `replace`, `replaceAll`
+  (ECMAScript `$$`, `$&`, ``$` ``, `$'` patterns; no capture groups),
+  `trim`/`trimStart`/`trimEnd` over the exact ECMAScript WhiteSpace +
+  LineTerminator set, `repeat`, `padStart`/`padEnd`, `at`, `codePointAt`,
+  `includes`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`, `concat`,
+  `toString`, `valueOf`, `String.fromCodePoint`, plus `Runtime::str_*` wrappers
+  operating on memory64 `StringRef`s.
+- Dynamic codepoint misalignment on `slice`/`substring`/`split`/`at`/`codePointAt`
+  returns the R-03 fault and halts `STRING_BOUNDARY` with the byte-exact message
+  `string offset is not on a codepoint boundary`.
+- Pinned Unicode 15.0.0 full case tables are embedded from
+  `tables/case_mappings.bin`; `tables/generate_case_tables.py` regenerates the
+  blob, `src/case_tables.rs` ranges, and `tables/manifest.unicode.json` carrying
+  `language.unicode_version` + `tables.case_mapping` (SHA-384) for the runtime
+  image manifest. Locale-independent `toUpperCase`/`toLowerCase` include
+  `ß → SS`, `ﬁ → FI`, the pinned 4-byte `İ` lowercase, and Final_Sigma
+  (`ΑΣ → ας`). The runtime never consults host Unicode/ICU.
+- **Number → string deferral:** exact shortest-roundtrip `numberToString`
+  (annex A.3) belongs to **RT-5** and is not implemented here. Current lowering
+  handles integer/decimal conversions only; RT-5 must replace it with the
+  pinned shortest-roundtrip algorithm and keep `number` as the only numeric type.
+- Tests in `tests/rt3.rs` cover every runtime-level `vectors/string/*` family
+  byte-exactly (concat, trim, repeat, starts/ends, includes/indexOf, byte
+  lengths/indexing, case mapping, split, replace `$` patterns), multibyte
+  boundary cases, the byte-exact R-03 outcome matching
+  `vectors/limits/limits-string-boundary`, `String.fromCodePoint`, and the
+  manifest/table hash pin.

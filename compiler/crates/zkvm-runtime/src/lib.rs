@@ -7,8 +7,10 @@ use alloc::vec::Vec;
 use alloc::format;
 use core::cmp::Ordering;
 
+pub mod case_tables;
 pub mod cycle;
 pub mod sha256;
+pub mod strings;
 pub use cycle::{cycle_cost, CYCLE_COST_TABLE, DEFAULT_CYCLE_COST};
 
 // ---------------------------------------------------------------------------
