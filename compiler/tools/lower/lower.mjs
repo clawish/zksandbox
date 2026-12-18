@@ -459,12 +459,30 @@ function compileExpr(e, ctx) {
     }
     case 'CallExpression': {
       if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
-          !e.callee.computed && e.callee.property.type === 'Identifier' &&
-          (e.callee.property.name === 'push' || e.callee.property.name === 'pop')) {
+          !e.callee.computed && e.callee.property.type === 'Identifier') {
         const lidx = ctx.lookup(e.callee.object.name);
         if (lidx === undefined) fail(`unknown variable ${e.callee.object.name}`);
-        if (ctx.localType(lidx) !== 'array') fail(`array method needs array local: ${e.callee.object.name}`);
         const method = e.callee.property.name;
+        const lty = ctx.localType(lidx);
+        if (lty === 'str') {
+          // F-03.2g3 partial: concat / toString / valueOf (string methods).
+          if (method === 'concat') {
+            let cur = { code: [0x20, ...uleb(lidx)], ty: 'str' };
+            for (const arg of e.arguments) {
+              const a = compileExpr(arg, ctx);
+              if (a.ty !== 'str') fail('String.concat arguments must be strings');
+              cur = compileStringConcat(cur.code, a.code, ctx);
+            }
+            return cur;
+          }
+          if (method === 'toString' || method === 'valueOf') {
+            if (e.arguments.length !== 0) fail(`${method} expects no arguments`);
+            return { code: [0x20, ...uleb(lidx)], ty: 'str' };
+          }
+          fail(`unsupported string method ${method}`);
+        }
+        if (lty !== 'array') fail(`method call needs array or string local: ${e.callee.object.name}`);
+        if (method !== 'push' && method !== 'pop') fail(`unsupported array method ${method}`);
         const lg = (i) => [0x20, ...uleb(i)];
         const ls = (i) => [0x21, ...uleb(i)];
         if (method === 'push') {

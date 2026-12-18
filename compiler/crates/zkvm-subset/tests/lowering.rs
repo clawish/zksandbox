@@ -534,3 +534,29 @@ function bytes() { let x = "árche"; return x.length; }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_string_concat_tostring_valueof_methods() {
+    let src = r#"
+function f() {
+  let a = "ab"; let b = "cd";
+  let c = a.concat(b, "ef");
+  let d = c.toString();
+  let e = c.valueOf();
+  return c.length + d.length * 10 + e.length * 100;
+}
+"#;
+    let bytes = lower(src, "strmethods");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-strmethods-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==666)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
