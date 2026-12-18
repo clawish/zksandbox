@@ -1,7 +1,9 @@
 # F-04p — `mul64` / `divrem64` precompiles: task breakdown
 
 Status snapshot: 2026-12-17. This is the agent-facing work breakdown for the
-remaining F-04p implementation. Each numbered task is independently reviewable
+remaining F-04p implementation.
+
+**Status update 2026-12-18:** `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.4` (`divrem64`) and `F-04p.7` fixture regeneration remain blocked on the absent `om-fork` checkout in this workspace. Each numbered task is independently reviewable
 and should be one commit (plus tests) unless noted.
 
 ## Current state (do not redo)

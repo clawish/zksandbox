@@ -1,6 +1,10 @@
 # `mul64` precompile — design note (F-04p)
 
-Status: **design in progress** (2026-12-17). No circuit code yet.
+Status: **implemented in om-fork (mul64 / pmul8); `divrem64` + production manifest alignment pending (2026-12-18)**.
+
+Production ABI summary: `a7=0` HALT, `a7=1` mul64 (`a0*a1 -> a0=lo, a1=hi`), `a7=2` divrem64 (`a0/a1 -> a0=q, a1=r`), unknown selector traps. The manifest `precompiles` list is closed and image-pinned.
+
+> **Workspace note (2026-12-18):** the `om-fork` checkout is not present in this WSL workspace, so `F-04p.4` (`divrem64`) and `F-04p.7` fixture regeneration cannot be executed here; `F-04p.6` ABI/menu documentation alignment is recorded in this note and `docs/F-04p-tasks.md`.
 **Decision 2026-12-17: go `c=6`, `NW=131,072` — 64 cycles/instance, 7,680 free bits/instance
 (120 bits/cycle) for precompile witness, committed bits/cycle unchanged at 2,048 (memory
 neutral). `mul64` and `divrem64` are mandatory v1; higher tiers compose from them as

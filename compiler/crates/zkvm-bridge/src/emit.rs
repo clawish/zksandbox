@@ -130,7 +130,7 @@ fn store_slot(out: &mut String, t: &str, off: i64) {
     out.push_str(&format!("  sd {}, {}(sp)\n", t, off));
 }
 
-pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
+fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
     let m = parse(bytes)?;
     // Reject any non-i32 function type for this slice.
     for (params, results) in &m.types {
@@ -344,4 +344,39 @@ pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
     }
     ops_used.sort(); ops_used.dedup();
     Ok(Emitted { asm, ops_used })
+}
+
+/// Public entry point: use the fast straight-line i32 emitter when the module
+/// fits its old slice, otherwise fall back to the generic MVP+memory64 emitter.
+pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
+    match emit_i32_module_fast(bytes) {
+        Ok(e) => Ok(e),
+        Err(_) => {
+            let (asm, ops_used, _entry) = crate::generic::emit_generic(bytes)?;
+            Ok(Emitted { asm, ops_used })
+        }
+    }
+}
+
+/// F-04.2f — trap ABI v1 reason codes (passed in a0 to `wasm_trap`).
+pub const TRAP_V1_REASONS: &[&str] = &[
+    "unreachable",              // 0
+    "integer divide by zero",   // 1
+    "integer overflow",         // 2
+    "out of bounds memory access", // 3
+    "invalid conversion",       // 4
+    "memory limit exceeded",    // 5
+    "call depth limit exceeded",// 6
+    "indirect call unsupported",// 7
+];
+
+/// Emit the single versioned trap sequence (v1): reason code in a0, then call.
+pub fn emit_trap_v1(reason_code: i32) -> String {
+    format!("  li a0, {}\n  call wasm_trap\n", reason_code)
+}
+
+/// Emit the single versioned slot-call sequence (v1): arguments are already in
+/// a0/a1, the runtime symbol is `wasm_slot_v1_<name>`, result returns in a0.
+pub fn emit_slot_call_v1(slot_symbol: &str) -> String {
+    format!("  call wasm_slot_v1_{}\n", slot_symbol)
 }
