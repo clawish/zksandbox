@@ -310,10 +310,6 @@ for (const f of funcs) {
   if (f.synthetic) continue;
   exportsList.push({ name: f.name, idx: funcIndex.get(f.name), kind: 0x00 });
 }
-const startIndex = funcs.length;
-exportsList.push({ name: '_start', idx: startIndex, kind: 0x00 });
-exportsList.push({ name: 'memory', idx: 0, kind: 0x02 });
-
 const memory = { locals: [] };
 const ARRAY_CAP = 64; // F-03.2e1 fixed capacity constant (no growth yet)
 const ARRAY_HEADER = 8; // i32 length at +0, padding to 8-byte elements
@@ -333,6 +329,9 @@ class FnCtx {
         this.scopes[0].set(id.name, i);
         this.localTypes.push(ptypes[i] || 'f64');
       });
+      if (meta && meta.closureCaptures) {
+        for (const c of meta.closureCaptures) this.scopes[0].set(c.name, c.paramIndex);
+      }
     }
     this.localCount = isStart ? 0 : node.params.length;
     this.nest = 0;       // WASM label depth inside function body
@@ -935,6 +934,229 @@ function compileMathCall(method, args, ctx) {
   fail(`unsupported Math.${method}`);
 }
 
+// ---- closure / function-value lowering (F-03.2 control) --------------------
+const GLOBAL_VALUE_NAMES = new Set([
+  'Math','Number','String','Boolean','Array','Object','JSON','Error',
+  'parseInt','parseFloat','readInput','__seed','__call','undefined','NaN','Infinity',
+]);
+const closureByNode = new Map();
+const closureDescriptors = [];
+let closureCounter = 0;
+
+function freeIdentifiersForClosure(params, body) {
+  const free = new Set();
+  const scopes = [new Set()];
+  const declarePattern = (pat) => {
+    if (!pat) return;
+    if (pat.type === 'Identifier') scopes[scopes.length - 1].add(pat.name);
+    else if (pat.type === 'ArrayPattern') (pat.elements || []).forEach(declarePattern);
+    else if (pat.type === 'ObjectPattern') (pat.properties || []).forEach(pr => declarePattern(pr.value || pr.argument));
+    else if (pat.type === 'RestElement') declarePattern(pat.argument);
+    else if (pat.type === 'AssignmentPattern') declarePattern(pat.left);
+  };
+  for (const p of params || []) declarePattern(p.type === 'AssignmentPattern' ? p.left : p.type === 'RestElement' ? p.argument : p);
+  const isDeclared = (name) => scopes.some(sc => sc.has(name));
+  const walk = (n, parent, key) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { for (const x of n) walk(x, parent, key); return; }
+    switch (n.type) {
+      case 'Identifier':
+        if (!isDeclared(n.name) && !GLOBAL_VALUE_NAMES.has(n.name)) free.add(n.name);
+        return;
+      case 'VariableDeclarator':
+        if (n.init) walk(n.init);
+        declarePattern(n.id);
+        return;
+      case 'VariableDeclaration':
+        for (const d of n.declarations || []) walk(d);
+        return;
+      case 'FunctionDeclaration':
+        if (n.id && n.id.name) scopes[scopes.length - 1].add(n.id.name);
+        scopes.push(new Set());
+        for (const p of n.params || []) declarePattern(p.type === 'AssignmentPattern' ? p.left : p.type === 'RestElement' ? p.argument : p);
+        walk(n.body);
+        scopes.pop();
+        return;
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        scopes.push(new Set());
+        for (const p of n.params || []) declarePattern(p.type === 'AssignmentPattern' ? p.left : p.type === 'RestElement' ? p.argument : p);
+        walk(n.body);
+        scopes.pop();
+        return;
+      case 'BlockStatement':
+        scopes.push(new Set());
+        for (const st of n.body || []) walk(st);
+        scopes.pop();
+        return;
+      case 'ForStatement':
+        scopes.push(new Set());
+        if (n.init) walk(n.init);
+        if (n.test) walk(n.test);
+        if (n.update) walk(n.update);
+        walk(n.body);
+        scopes.pop();
+        return;
+      case 'ForOfStatement':
+        scopes.push(new Set());
+        if (n.left) walk(n.left);
+        walk(n.right);
+        walk(n.body);
+        scopes.pop();
+        return;
+      case 'CatchClause':
+        scopes.push(new Set());
+        if (n.param) declarePattern(n.param);
+        walk(n.body);
+        scopes.pop();
+        return;
+      case 'MemberExpression':
+        walk(n.object);
+        if (n.computed) walk(n.property);
+        return;
+      case 'Property':
+        if (n.computed) walk(n.key);
+        walk(n.value);
+        return;
+      case 'LabeledStatement':
+        walk(n.body); return;
+      case 'BreakStatement': case 'ContinueStatement': case 'Literal': case 'ThisExpression':
+        return;
+      default:
+        for (const k of Object.keys(n)) {
+          if (k === 'loc' || k === 'start' || k === 'end' || k === 'range' || k === 'type') continue;
+          walk(n[k], n, k);
+        }
+    }
+  };
+  walk(body);
+  return [...free];
+}
+
+function makeClosureDescriptor(node, ctx) {
+  if (closureByNode.has(node)) return closureByNode.get(node);
+  if (node.async || node.generator) fail('async/generator functions are not supported');
+  const params = [];
+  const paramTypes = [];
+  for (const p of node.params || []) {
+    if (p.type === 'Identifier') { params.push({ type: 'Identifier', name: p.name }); paramTypes.push('f64'); }
+    else if (p.type === 'RestElement' && p.argument.type === 'Identifier') {
+      params.push({ type: 'Identifier', name: p.argument.name }); paramTypes.push('array');
+    } else if (p.type === 'AssignmentPattern' && p.left.type === 'Identifier' &&
+               p.right.type === 'Literal' && typeof p.right.value === 'number') {
+      params.push({ type: 'Identifier', name: p.left.name }); paramTypes.push('f64');
+    } else fail('unsupported closure parameter form');
+  }
+  let body;
+  if (node.type === 'ArrowFunctionExpression') {
+    body = node.body.type === 'BlockStatement'
+      ? node.body
+      : { type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: node.body }] };
+  } else {
+    body = node.body;
+  }
+  const freeNames = freeIdentifiersForClosure(node.params || [], body);
+  const captures = [];
+  for (const name of freeNames) {
+    const oidx = ctx.lookup(name);
+    if (oidx === undefined) continue;
+    captures.push({ name, outerLidx: oidx, type: ctx.localType(oidx), paramIndex: params.length + captures.length });
+  }
+  const id = closureCounter++;
+  const fname = `__closure_${id}`;
+  const synthParams = [...params];
+  captures.forEach((c, i) => synthParams.push({ type: 'Identifier', name: `__capture_${id}_${i}` }));
+  const paramTypesAll = [...paramTypes, ...captures.map(c => c.type)];
+  const funcEntry = {
+    name: fname,
+    node: { type: 'FunctionDeclaration', params: synthParams, body, _paramTypes: paramTypesAll, _closureCaptures: captures },
+    paramTypes: paramTypesAll, hasRest: false, fixedCount: params.length,
+    typeKey: `(${paramTypesAll.join(',')})->f64`,
+    synthetic: true, closureCaptures: captures,
+  };
+  funcIndex.set(fname, funcs.length);
+  funcs.push(funcEntry);
+  typeIdx(funcEntry.typeKey, paramTypesAll, ['f64']);
+  const desc = { id, name: fname, funcEntry, params: params.length, paramTypes, captures, originalNode: node };
+  closureDescriptors.push(desc);
+  closureByNode.set(node, desc);
+  return desc;
+}
+
+function compileClosureValue(node, ctx) {
+  const desc = makeClosureDescriptor(node, ctx);
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tP = ctx.temp('i64');
+  const code = [];
+  code.push(0x23, 0x00, ...ls(tP));
+  code.push(...lg(tP), ...I64(8 + desc.captures.length * 8), I64_ADD, 0x24, 0x00);
+  // function id at offset 0 (i32)
+  code.push(...lg(tP), 0x41, ...sleb(desc.id), 0x36, 0x02, 0x00);
+  desc.captures.forEach((c, i) => {
+    code.push(...lg(tP), ...I64(8 + i * 8), I64_ADD);
+    code.push(0x20, ...uleb(c.outerLidx));
+    if (c.type === 'f64') code.push(0x39, 0x03, 0x00);
+    else if (c.type === 'i32') code.push(0x36, 0x02, 0x00);
+    else code.push(0x37, 0x03, 0x00);
+  });
+  code.push(...lg(tP));
+  return { code, ty: 'fn' };
+}
+
+function compileClosureCall(ptrCode, args, ctx) {
+  const code = [];
+  const argTemps = [];
+  for (const arg of args) {
+    if (arg.type === 'SpreadElement') fail('spread in closure call arguments not supported');
+    const v = compileExpr(arg, ctx);
+    let vc = v.code;
+    if (v.ty === 'i32') vc = [...vc, 0xb7];
+    else if (v.ty !== 'f64') fail(`closure call arguments must be numeric, got ${v.ty}`);
+    const t = ctx.temp('f64');
+    code.push(...vc, 0x21, ...uleb(t));
+    argTemps.push(t);
+  }
+  const inner = compileClosureCallTemps(ptrCode, argTemps, ctx);
+  code.push(...inner.code);
+  return { code, ty: inner.ty };
+}
+
+function compileClosureCallTemps(ptrCode, argTemps, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const code = [];
+  const tObj = ctx.temp('i64');
+  code.push(...ptrCode, ...ls(tObj));
+  const tRes = ctx.temp('f64'), tMatched = ctx.temp('i32');
+  code.push(0x44, ...f64bytes(0), ...ls(tRes));
+  code.push(0x41, 0x00, ...ls(tMatched));
+  for (const d of closureDescriptors) {
+    code.push(...lg(tObj), 0x28, 0x02, 0x00, 0x41, ...sleb(d.id), 0x46);
+    code.push(0x04, 0x40); // if
+    // original params
+    for (let pi = 0; pi < d.params; pi++) {
+      if (pi < argTemps.length) code.push(...lg(argTemps[pi]));
+      else code.push(0x44, ...f64bytes(0));
+    }
+    // captures
+    for (let ci = 0; ci < d.captures.length; ci++) {
+      const c = d.captures[ci];
+      code.push(...lg(tObj), ...I64(8 + ci * 8), I64_ADD);
+      if (c.type === 'f64') code.push(0x2b, 0x03, 0x00);
+      else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
+      else code.push(0x29, 0x03, 0x00);
+    }
+    code.push(0x10, ...uleb(funcIndex.get(d.name)));
+    code.push(...ls(tRes));
+    code.push(0x41, 0x01, ...ls(tMatched));
+    code.push(0x0b);
+  }
+  code.push(...lg(tMatched), 0x45, 0x04, 0x40, 0x00, 0x0b);
+  code.push(...lg(tRes));
+  return { code, ty: 'f64' };
+}
+
 // F-03.2e5: array higher-order methods. Inline arrow/function callbacks are
 // lowered in the caller frame (so captured outer locals work); identifier
 // callbacks call the declared wasm function.
@@ -1160,6 +1382,255 @@ function compileArrayCallbackMethod(method, lidx, args, ctx) {
   }
   if (inline) ctx.exitScope();
   return { code, ty: resultTy };
+}
+
+// Spread call arguments: flatten args (literal spread arrays) into a runtime array.
+function compileFlattenArgsArray(argNodes, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const code = [];
+  const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tCap = ctx.temp('i32');
+  const tVal = ctx.temp('f64');
+  // initial cap 4
+  code.push(0x41, ...sleb(4), ...ls(tCap));
+  code.push(0x23, 0x00, ...ls(tP));
+  code.push(...lg(tP), 0x41, 0x00, 0x36, 0x02, 0x00);
+  code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
+  code.push(...lg(tP), ...I64(8 + 4 * 8), I64_ADD, 0x24, 0x00);
+  code.push(0x41, 0x00, ...ls(tLen));
+  const emitAppendFromVal = () => {
+    // value is in tVal
+    const tNP = ctx.temp('i64'), tNewCap = ctx.temp('i32'), tI = ctx.temp('i32');
+    // if len == cap grow
+    code.push(...lg(tLen), ...lg(tCap), 0x46, 0x04, 0x40);
+    code.push(0x23, 0x00, ...ls(tNP));
+    code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00);
+    code.push(...lg(tCap), 0x41, 0x01, 0x74, ...ls(tNewCap));
+    code.push(...lg(tNP), ...I64(4), I64_ADD, ...lg(tNewCap), 0x36, 0x02, 0x00);
+    code.push(0x41, 0x00, ...ls(tI));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tLen), 0x4e, 0x0d, 0x01);
+    code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+    code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
+    code.push(0x39, 0x03, 0x00);
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+    code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    code.push(...lg(tNP), ...ls(tP));
+    code.push(...lg(tNewCap), ...ls(tCap));
+    code.push(0x0b);
+    // store value at P[8+len*8]
+    code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tLen), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tVal), 0x39, 0x03, 0x00);
+    code.push(...lg(tLen), 0x41, 0x01, 0x6a, ...ls(tLen));
+  };
+  for (const arg of argNodes) {
+    if (arg.type === 'SpreadElement') {
+      const arr = compileExpr(arg.argument, ctx);
+      if (arr.ty !== 'array') fail('spread operand must be an array');
+      const tSrc = ctx.temp('i64'), tSrcLen = ctx.temp('i32'), tJ = ctx.temp('i32');
+      code.push(...arr.code, ...ls(tSrc));
+      code.push(...lg(tSrc), 0x28, 0x02, 0x00, ...ls(tSrcLen));
+      code.push(0x41, 0x00, ...ls(tJ));
+      code.push(0x02, 0x40, 0x03, 0x40);
+      code.push(...lg(tJ), ...lg(tSrcLen), 0x48, 0x45, 0x0d, 0x01);
+      code.push(...lg(tSrc), ...I64(8), I64_ADD, ...lg(tJ), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, ...ls(tVal));
+      emitAppendFromVal();
+      code.push(...lg(tJ), 0x41, 0x01, 0x6a, ...ls(tJ), 0x0c, 0x00, 0x0b, 0x0b);
+    } else {
+      const v = compileExpr(arg, ctx);
+      let vc = v.code;
+      if (v.ty === 'i32') vc = [...vc, 0xb7];
+      else if (v.ty !== 'f64') fail('spread call arguments must be numeric');
+      code.push(...vc, ...ls(tVal));
+      emitAppendFromVal();
+    }
+  }
+  code.push(...lg(tP), ...lg(tLen), 0x36, 0x02, 0x00);
+  return { code, tP, tLen };
+}
+
+function compileDirectCallWithSpread(fn, name, argNodes, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const flat = compileFlattenArgsArray(argNodes, ctx);
+  const code = [...flat.code];
+  const fixedCount = fn.fixedCount;
+  for (let i = 0; i < fixedCount; i++) {
+    // require at least i+1 args; defaults handled for trailing missing if literal
+    code.push(...lg(flat.tLen), 0x41, ...sleb(i), 0x4c, 0x04, 0x40, 0x00, 0x0b);
+    code.push(...lg(flat.tP), ...I64(8 + i * 8), I64_ADD, 0x2b, 0x03, 0x00);
+  }
+  if (fn.hasRest) {
+    const tRest = ctx.temp('i64'), tRestLen = ctx.temp('i32'), tCap = ctx.temp('i32');
+    const tI = ctx.temp('i32'), tJ = ctx.temp('i32');
+    code.push(...lg(flat.tLen), 0x41, ...sleb(fixedCount), 0x6b, ...ls(tRestLen));
+    code.push(...lg(tRestLen), 0x41, 0x01, 0x4a, 0x04, 0x40, ...lg(tRestLen), ...ls(tCap), 0x05, 0x41, 0x01, ...ls(tCap), 0x0b);
+    code.push(0x23, 0x00, ...ls(tRest));
+    code.push(...lg(tRest), ...lg(tRestLen), 0x36, 0x02, 0x00);
+    code.push(...lg(tRest), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
+    code.push(...lg(tRest), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    code.push(0x41, 0x00, ...ls(tI));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tRestLen), 0x48, 0x45, 0x0d, 0x01);
+    code.push(...lg(tRest), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+    code.push(...lg(flat.tP), ...I64(8 + fixedCount * 8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
+    code.push(0x39, 0x03, 0x00);
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+    code.push(...lg(tRest));
+  }
+  code.push(0x10, ...uleb(funcIndex.get(name)));
+  return { code, ty: 'f64' };
+}
+
+// Array.prototype.sort — stable merge sort; default ToString lexical compare.
+function compileArraySort(lidx, args, ctx) {
+  if (args.length > 1) fail('Array.sort expects at most one comparator argument');
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const code = [];
+  const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tBuf = ctx.temp('i64');
+  const tWidth = ctx.temp('i32'), tLo = ctx.temp('i32'), tMid = ctx.temp('i32'), tHi = ctx.temp('i32');
+  const tI = ctx.temp('i32'), tJ = ctx.temp('i32'), tK = ctx.temp('i32');
+  const tA = ctx.temp('f64'), tB = ctx.temp('f64');
+  code.push(...lg(lidx), ...ls(tP));
+  code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
+  // allocate scratch buffer len*8
+  code.push(0x23, 0x00, ...ls(tBuf));
+  code.push(...lg(tBuf), ...lg(tLen), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+  let tCmp = null;
+  if (args.length === 1) {
+    const cmp = compileExpr(args[0], ctx);
+    if (cmp.ty !== 'fn') fail('Array.sort comparator must be a function');
+    tCmp = ctx.temp('i64');
+    code.push(...cmp.code, ...ls(tCmp));
+  }
+  const emitCompareLe = () => {
+    // loads tA, tB -> leaves i32 1 if A <= B
+    if (tCmp) {
+      const call = compileClosureCallTemps([...lg(tCmp)], [ctx.temp('f64'), ctx.temp('f64')], ctx);
+      // simpler: manually build closure call with tA/tB temps by using a wrapper below
+    }
+    if (!tCmp) {
+      const tSA = ctx.temp('i64'), tSB = ctx.temp('i64');
+      code.push(...compileNumberToString([...lg(tA)], ctx).code, ...ls(tSA));
+      code.push(...compileNumberToString([...lg(tB)], ctx).code, ...ls(tSB));
+      // lex compare strings: result 1 if SA <= SB
+      const tLA = ctx.temp('i32'), tLB = ctx.temp('i32'), tMin = ctx.temp('i32');
+      const tX = ctx.temp('i32'), tY = ctx.temp('i32'), tRes = ctx.temp('i32'), tDone = ctx.temp('i32');
+      const tCI = ctx.temp('i32');
+      code.push(...lg(tSA), 0x28, 0x02, 0x00, ...ls(tLA));
+      code.push(...lg(tSB), 0x28, 0x02, 0x00, ...ls(tLB));
+      code.push(...lg(tLA), ...lg(tLB), 0x48, 0x04, 0x7f, ...lg(tLA), 0x05, ...lg(tLB), 0x0b, ...ls(tMin));
+      code.push(0x41, 0x00, ...ls(tCI));
+      code.push(0x41, 0x00, ...ls(tDone));
+      code.push(0x02, 0x40, 0x03, 0x40);
+      code.push(...lg(tCI), ...lg(tMin), 0x48, 0x45, 0x0d, 0x01);
+      code.push(...lg(tSA), ...I64(4), I64_ADD, ...lg(tCI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, ...ls(tX));
+      code.push(...lg(tSB), ...I64(4), I64_ADD, ...lg(tCI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, ...ls(tY));
+      code.push(...lg(tX), ...lg(tY), 0x47, 0x04, 0x40);
+      code.push(...lg(tX), ...lg(tY), 0x48, ...ls(tRes)); // X < Y
+      code.push(0x41, 0x01, ...ls(tDone));
+      code.push(0x0c, 0x02);
+      code.push(0x0b);
+      code.push(...lg(tCI), 0x41, 0x01, 0x6a, ...ls(tCI), 0x0c, 0x00, 0x0b, 0x0b);
+      // if not done => lengths decide
+      code.push(...lg(tDone), 0x45, 0x04, 0x40, ...lg(tLA), ...lg(tLB), 0x4c, ...ls(tRes), 0x0b);
+      code.push(...lg(tRes));
+    }
+  };
+  // Implement comparator path separately in a cleaner way: generate compare block each time
+  const emitCompareLeReal = () => {
+    if (!tCmp) { emitCompareLe(); return; }
+    // Build a closure call using tA/tB directly
+    const tObj = ctx.temp('i64'); const tRes = ctx.temp('f64'), tMatched = ctx.temp('i32');
+    code.push(...lg(tCmp), ...ls(tObj));
+    code.push(0x44, ...f64bytes(0), ...ls(tRes));
+    code.push(0x41, 0x00, ...ls(tMatched));
+    for (const d of closureDescriptors) {
+      code.push(...lg(tObj), 0x28, 0x02, 0x00, 0x41, ...sleb(d.id), 0x46, 0x04, 0x40);
+      for (let pi = 0; pi < d.params; pi++) code.push(...lg(pi === 0 ? tA : tB));
+      for (let ci = 0; ci < d.captures.length; ci++) {
+        const c = d.captures[ci];
+        code.push(...lg(tObj), ...I64(8 + ci * 8), I64_ADD);
+        if (c.type === 'f64') code.push(0x2b, 0x03, 0x00);
+        else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
+        else code.push(0x29, 0x03, 0x00);
+      }
+      code.push(0x10, ...uleb(funcIndex.get(d.name)), ...ls(tRes));
+      code.push(0x41, 0x01, ...ls(tMatched));
+      code.push(0x0b);
+    }
+    code.push(...lg(tMatched), 0x45, 0x04, 0x40, 0x00, 0x0b);
+    // NaN -> 0
+    code.push(...lg(tRes), ...lg(tRes), 0x62, 0x04, 0x40, 0x44, ...f64bytes(0), ...ls(tRes), 0x0b);
+    code.push(...lg(tRes), 0x44, ...f64bytes(0), 0x65); // <= 0
+  };
+  // if len > 1 run merge sort passes
+  code.push(...lg(tLen), 0x41, ...sleb(1), 0x4a, 0x04, 0x40);
+  // width = 1
+  code.push(0x41, 0x01, ...ls(tWidth));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tWidth), ...lg(tLen), 0x4e, 0x0d, 0x01); // width >= len exit
+  code.push(0x41, 0x00, ...ls(tLo));
+  code.push(0x02, 0x40, 0x03, 0x40); // lo loop block/loop
+  code.push(...lg(tLo), ...lg(tLen), 0x4e, 0x0d, 0x01);
+  // mid = min(lo+width, len); hi = min(lo+2*width, len)
+  code.push(...lg(tLo), ...lg(tWidth), 0x6a, ...ls(tMid));
+  code.push(...lg(tMid), ...lg(tLen), 0x4a, 0x04, 0x40, ...lg(tLen), ...ls(tMid), 0x0b);
+  code.push(...lg(tLo), ...lg(tWidth), 0x41, 0x01, 0x74, 0x6a, ...ls(tHi));
+  code.push(...lg(tHi), ...lg(tLen), 0x4a, 0x04, 0x40, ...lg(tLen), ...ls(tHi), 0x0b);
+  // i=lo, j=mid, k=lo
+  code.push(...lg(tLo), ...ls(tI));
+  code.push(...lg(tMid), ...ls(tJ));
+  code.push(...lg(tLo), ...ls(tK));
+  const mergeExit = ctx.temp('i32');
+  // while i<mid && j<hi
+  code.push(0x02, 0x40, 0x03, 0x40); // merge block0 loop1
+  // if i>=mid || j>=hi br exit depth1
+  code.push(...lg(tI), ...lg(tMid), 0x4e, ...lg(tJ), ...lg(tHi), 0x4e, 0x72, 0x0d, 0x01);
+  // load A=arr[i], B=arr[j]
+  code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, ...ls(tA));
+  code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tJ), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, ...ls(tB));
+  emitCompareLeReal();
+  // if cmp<=0 take A else B
+  code.push(0x04, 0x40); // if take A
+  // buf[k]=A
+  code.push(...lg(tBuf), ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tA), 0x39, 0x03, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+  code.push(0x05);
+  code.push(...lg(tBuf), ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tB), 0x39, 0x03, 0x00);
+  code.push(...lg(tJ), 0x41, 0x01, 0x6a, ...ls(tJ));
+  code.push(0x0b);
+  code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00);
+  code.push(0x0b, 0x0b); // end merge loop/block
+  // leftovers left
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tMid), 0x4e, 0x0d, 0x01);
+  code.push(...lg(tBuf), ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+  code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, 0x39, 0x03, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), ...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00, 0x0b, 0x0b);
+  // leftovers right
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tJ), ...lg(tHi), 0x4e, 0x0d, 0x01);
+  code.push(...lg(tBuf), ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+  code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tJ), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, 0x39, 0x03, 0x00);
+  code.push(...lg(tJ), 0x41, 0x01, 0x6a, ...ls(tJ), ...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00, 0x0b, 0x0b);
+  // lo += 2*width
+  code.push(...lg(tLo), ...lg(tWidth), 0x41, 0x01, 0x74, 0x6a, ...ls(tLo));
+  code.push(0x0c, 0x00); // continue lo loop
+  code.push(0x0b, 0x0b); // end lo loop/block
+  // copy buf[0..len) -> arr
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLen), 0x4e, 0x0d, 0x01);
+  code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+  code.push(...lg(tBuf), ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, 0x39, 0x03, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  // width *= 2
+  code.push(...lg(tWidth), 0x41, 0x01, 0x74, ...ls(tWidth));
+  code.push(0x0c, 0x00, 0x0b, 0x0b); // width loop
+  code.push(0x0b); // end len>1 if
+  code.push(...lg(tP));
+  return { code, ty: 'array' };
 }
 
 function compileStrCase(mode, baseLidx, ctx) {
@@ -3058,18 +3529,21 @@ function compileExpr(e, ctx) {
         if (Object.prototype.hasOwnProperty.call(ARRAY_CB_ARITY, method)) {
           return compileArrayCallbackMethod(method, lidx, e.arguments, ctx);
         }
+        if (method === 'sort') return compileArraySort(lidx, e.arguments, ctx);
         if (method !== 'push' && method !== 'pop') fail(`unsupported array method ${method}`);
         const lg = (i) => [0x20, ...uleb(i)];
         const ls = (i) => [0x21, ...uleb(i)];
         if (method === 'push') {
           if (e.arguments.length !== 1) fail('push expects exactly one argument');
           const v = compileExpr(e.arguments[0], ctx);
-          if (v.ty !== 'f64') fail('push value must be a number');
+          let vcode = v.code;
+          if (v.ty === 'fn') vcode = [...v.code, 0xbf];
+          else if (v.ty !== 'f64') fail('push value must be a number or function');
           const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tV = ctx.temp('f64');
           const tCap = ctx.temp('i32'), tNP = ctx.temp('i64'), tI = ctx.temp('i32');
           const ldo = uleb(lidx);
           const code = [];
-          code.push(...v.code, ...ls(tV));
+          code.push(...vcode, ...ls(tV));
           code.push(...lg(lidx), ...ls(tP));
           code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
           // if (len == cap) grow: copy to new bp, double cap, update heap and local
@@ -3109,14 +3583,27 @@ function compileExpr(e, ctx) {
         code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tLen), 0x41, 0x01, 0x6b, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
         return { code, ty: 'f64' };
       }
+      if (e.callee.type === 'MemberExpression' && e.callee.computed && e.callee.object.type === 'Identifier') {
+        const objLidx = ctx.lookup(e.callee.object.name);
+        if (objLidx !== undefined && ctx.localType(objLidx) === 'array') {
+          const obj = compileExpr(e.callee, ctx);
+          return compileClosureCall([...obj.code, 0xbd], e.arguments, ctx);
+        }
+      }
       if (e.callee.type !== 'Identifier') fail('only direct function calls supported');
       const name = e.callee.name;
+      const closureVar = ctx.lookup(name);
+      if (closureVar !== undefined && ctx.localType(closureVar) === 'fn') {
+        return compileClosureCall([0x20, ...uleb(closureVar)], e.arguments, ctx);
+      }
       if (!funcIndex.has(name)) fail(`unknown function ${name}`);
       const fn = funcs[funcIndex.get(name)];
       const nparams = fn.node.params.length;
       const fixedCount = fn.fixedCount;
+      if (e.arguments.some((a) => a.type === 'SpreadElement')) {
+        return compileDirectCallWithSpread(fn, name, e.arguments, ctx);
+      }
       if (e.arguments.length > fixedCount && !fn.hasRest) fail(`arity mismatch calling ${name}`);
-      if (e.arguments.some((a) => a.type === 'SpreadElement')) fail('spread unsupported');
       // F-03.2d1: omitted trailing fixed params must have numeric-literal defaults;
       // desugar them at the call site into f64.const arguments.
       const args = [...e.arguments].slice(0, Math.min(e.arguments.length, fixedCount));
@@ -3139,6 +3626,9 @@ function compileExpr(e, ctx) {
       code.push(0x10, ...uleb(funcIndex.get(name)));
       return { code, ty: 'f64' };
     }
+    case 'FunctionExpression':
+    case 'ArrowFunctionExpression':
+      return compileClosureValue(e, ctx);
     case 'NewExpression': {
       if (e.callee.type === 'Identifier' && e.callee.name === 'Error') {
         if (e.arguments.length > 1) fail('new Error expects at most one message argument');
@@ -3194,7 +3684,9 @@ function compileExpr(e, ctx) {
         if (idx.ty === 'f64') idxCode = [...idxCode, 0xaa];
         else if (idx.ty !== 'i32') fail('array index must be numeric');
         const v = compileExpr(e.right, ctx);
-        if (v.ty !== 'f64') fail('array element assignment currently needs number');
+        let avcode = v.code;
+        if (v.ty === 'fn') avcode = [...v.code, 0xbf];
+        else if (v.ty !== 'f64') fail('array element assignment currently needs number');
         const tp = ctx.temp('f64');
         const tv = uleb(tp);
         const tii = ctx.temp('i32');
@@ -3203,7 +3695,7 @@ function compileExpr(e, ctx) {
         return {
           code: [
             ...idxCode, 0x21, ...ti,
-            ...v.code, 0x21, ...tv,
+            ...avcode, 0x21, ...tv,
             ...boundsCheck(base, tii),
             ...base, ...I64(ARRAY_HEADER), I64_ADD,
             0x20, ...ti, I64_EXT, ...I64(3), I64_SHL, I64_ADD,
@@ -3547,15 +4039,75 @@ function compileStmt(st, ctx, out) {
       break;
     }
     case 'BreakStatement': {
-      if (!ctx.loops.length) fail('break outside loop');
+      if (!ctx.loops.length) fail('break outside loop/switch');
       const lc = ctx.loops[ctx.loops.length - 1];
       out.push(0x0c, ...uleb(ctx.nest - 1 - lc.breakIdx));
       break;
     }
     case 'ContinueStatement': {
-      if (!ctx.loops.length) fail('continue outside loop');
-      const lc = ctx.loops[ctx.loops.length - 1];
+      let lc = null;
+      for (let i = ctx.loops.length - 1; i >= 0; i--) {
+        if (ctx.loops[i].continueIdx !== null && ctx.loops[i].continueIdx !== undefined) { lc = ctx.loops[i]; break; }
+      }
+      if (!lc) fail('continue outside loop');
       out.push(0x0c, ...uleb(ctx.nest - 1 - lc.continueIdx));
+      break;
+    }
+    case 'SwitchStatement': {
+      const disc = compileExpr(st.discriminant, ctx);
+      let discTy = disc.ty;
+      let discCode = disc.code;
+      if (discTy === 'i32') { /* keep */ }
+      else if (discTy !== 'f64' && discTy !== 'str') fail(`switch discriminant type ${discTy} unsupported`);
+      const tDisc = ctx.temp(discTy);
+      const lg = (i) => [0x20, ...uleb(i)];
+      out.push(...discCode, 0x21, ...uleb(tDisc));
+      const cases = st.cases || [];
+      const N = cases.length;
+      out.push(0x02, 0x40);
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      const labels = new Array(N);
+      for (let i = N - 1; i >= 0; i--) {
+        out.push(0x02, 0x40);
+        labels[i] = ctx.nest; ctx.nest += 1;
+      }
+      // dispatch inside innermost block
+      for (let i = 0; i < N; i++) {
+        const c = cases[i];
+        if (!c.test) continue;
+        const tv = compileExpr(c.test, ctx);
+        let testOkCode;
+        if (discTy === 'str') {
+          if (tv.ty !== 'str') fail('switch string discriminant requires string case labels');
+          const eq = compileStringEq({ code: [0x20, ...uleb(tDisc)], ty: 'str' }, tv, false, ctx);
+          testOkCode = eq.code;
+        } else {
+          let a = { code: [0x20, ...uleb(tDisc)], ty: discTy };
+          let b = tv;
+          if (a.ty === 'i32' && b.ty === 'f64') { a = { code: [...a.code, 0xb7], ty: 'f64' }; }
+          else if (a.ty === 'f64' && b.ty === 'i32') { b = { code: [...b.code, 0xb7], ty: 'f64' }; }
+          if (a.ty !== b.ty) fail(`switch case type mismatch (${a.ty} vs ${b.ty})`);
+          testOkCode = [...a.code, ...b.code, a.ty === 'f64' ? 0x61 : 0x46];
+        }
+        out.push(...testOkCode, 0x04, 0x40);
+        // inside if adds one block nesting
+        const depth = ctx.nest - labels[i]; // ctx.nest+1 if opened -1 - label
+        out.push(0x0c, ...uleb(depth));
+        out.push(0x0b);
+      }
+      const defIdx = cases.findIndex(c => !c.test);
+      if (defIdx >= 0) out.push(0x0c, ...uleb(ctx.nest - 1 - labels[defIdx]));
+      else out.push(0x0c, ...uleb(ctx.nest - 1 - exitIdx));
+      // close clause blocks in source order and emit bodies (fallthrough)
+      for (let i = 0; i < N; i++) {
+        ctx.nest -= 1;
+        out.push(0x0b);
+        ctx.loops.push({ breakIdx: exitIdx, continueIdx: null });
+        for (const s2 of cases[i].consequent || []) compileStmt(s2, ctx, out);
+        ctx.loops.pop();
+      }
+      ctx.nest -= 1;
+      out.push(0x0b); // end exit block
       break;
     }
     case 'BlockStatement': {
@@ -3620,6 +4172,16 @@ function compileStart() {
   return [...uleb(fnBody.length), ...fnBody];
 }
 
+// ---- compile bodies (closures may append synthetic functions) -------------
+const originalFuncCount = funcs.length;
+const codeBodies = [];
+for (let i = 0; i < originalFuncCount; i++) codeBodies[i] = compileFunction(funcs[i].node, false, funcs[i]);
+const startBody = compileStart();
+for (let i = originalFuncCount; i < funcs.length; i++) codeBodies[i] = compileFunction(funcs[i].node, false, funcs[i]);
+const startIndex = funcs.length;
+exportsList.push({ name: '_start', idx: startIndex, kind: 0x00 });
+exportsList.push({ name: 'memory', idx: 0, kind: 0x02 });
+
 // ---- assemble sections ----------------------------------------------------
 const typeSec = [];
 typeSec.push(...uleb(types.length));
@@ -3637,8 +4199,8 @@ const expSec = [...uleb(exportsList.length)];
 for (const e of exportsList) { expSec.push(...str(e.name), e.kind, ...uleb(e.idx)); }
 
 const codeSec = [...uleb(funcs.length + 1)];
-for (const f of funcs) codeSec.push(...compileFunction(f.node, false, f));
-codeSec.push(...compileStart());
+for (let i = 0; i < funcs.length; i++) codeSec.push(...codeBodies[i]);
+codeSec.push(...startBody);
 
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
 const memSec = [...uleb(1), 0x04, ...uleb64(16)];

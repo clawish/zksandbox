@@ -63,7 +63,7 @@ fn lowering_rejects_unsupported_constructs_with_nonzero_exit() {
     let root = root();
     let script = root.join("tools/lower/lower.mjs");
     let src = std::env::temp_dir().join(format!("zkvm-lower-bad-{}.js", std::process::id()));
-    std::fs::write(&src, "const s = () => 1;").unwrap();
+    std::fs::write(&src, "const s = class {};").unwrap();
     let out = Command::new("node").arg(&script).arg(&src).arg("/tmp/nope.wasm").output().unwrap();
     let _ = std::fs::remove_file(&src);
     assert!(!out.status.success());
@@ -975,4 +975,77 @@ fn golden_hash_corpus_and_deterministic_metadata() {
         let got = String::from_utf8_lossy(&out.stdout);
         assert_eq!(got.trim(), *expected, "golden hash mismatch case {idx}");
     }
+}
+
+
+#[test]
+fn lowers_function_values_closures_spread_sort_and_switch() {
+    let src = r#"
+function closures() {
+  let fs = [];
+  for (let i = 0; i < 3; i++) { fs.push(function () { return i; }); }
+  let r = "";
+  for (let j = 0; j < 3; j++) { r = r + String(fs[j]()); }
+  let k = 5;
+  let arrow = (x) => x + k;
+  let fx = function (y) { return y * 2; };
+  return r.length * 1000 + r[0] * 100 + r[1] * 10 + r[2] + arrow(3) * 10000 + fx(4) * 100000;
+}
+function sf(a, ...rest) { return rest.length * 100 + rest[0] * 10 + rest[1] + a; }
+function spread() {
+  let xs = [1, 2, 3];
+  return sf(0, ...xs);
+}
+function sorts() {
+  let a = [10, 2, 1]; a.sort();
+  let b = [5, 1, 4, 2, 3]; b.sort((x, y) => x - y);
+  let c = [1, 3, 2]; c.sort((x, y) => y - x);
+  return (a[0] * 100 + a[1] * 10 + a[2]) * 100000
+    + (b[0] * 10000 + b[1] * 1000 + b[2] * 100 + b[3] * 10 + b[4]) * 10
+    + (c[0] * 100 + c[1] * 10 + c[2]);
+}
+function sw(x) {
+  let r = 0;
+  switch (x) {
+    case 1: r = r + 1;
+    case 2: r = r + 10;
+    case 3: r = r + 100; break;
+    default: r = r + 1000;
+  }
+  return r;
+}
+"#;
+    let bytes = lower(src, "control_new");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-control-new-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.closures()!==888340)process.exit(3);\
+         if(e.spread()!==312)process.exit(4);\
+         if(e.sorts()!==20323771)process.exit(5);\
+         if(e.sw(1)!==111||e.sw(2)!==110||e.sw(3)!==100||e.sw(9)!==1000)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn control_vector_scripts_lower_to_valid_wasm() {
+    let dir = root().join("../vectors/control");
+    let mut checked = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let entry = entry.unwrap();
+        let script = entry.path().join("script.js");
+        if !script.exists() { continue; }
+        let src = std::fs::read_to_string(&script).unwrap();
+        let bytes = lower(&src, &format!("ctrl_{}", entry.file_name().to_string_lossy()));
+        zkvm_wasm::validate(&bytes).unwrap_or_else(|e| panic!("{}: {e:?}", script.display()));
+        checked += 1;
+    }
+    assert!(checked >= 7, "expected at least 7 control vectors, checked {checked}");
 }
