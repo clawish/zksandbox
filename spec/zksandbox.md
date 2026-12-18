@@ -68,7 +68,6 @@ A boundary reject produces no receipt and no seal.
 | `IO-B6` | `input_bytes` size exceeds the manifest's `max_input_bytes` |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
 | `IO-B8` | artifact or image names a backend profile outside the pinned set (`ligerito` / `provable-120` / `sha384`), or the named profile disagrees with the verifying key (§3.1) |
-| `IO-B9` | image manifest `wasm.address_width` is not `64` (v1 requires WASM memory64) |
 | `IO-B10` | stage-3 validator rejects a module whose memory section limits flag lacks memory64 bit `0x04` (i.e. a memory32 module) |
 
 Compile-stage rejects cite language rule IDs (`JS-Bn`, `language/js.md` §3) for anything
@@ -131,7 +130,6 @@ manifest = {
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
-  "wasm":      { "address_width": 64 },   // memory64 linear memory (v1 profile); pinned in image_id
   "limits":    { "max_image_memory_bytes": n, "max_call_depth": 1024, "max_output_bytes": n,
                  "max_script_bytes": n, "max_artifact_bytes": n, "max_input_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
@@ -159,16 +157,15 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   check is 32-bit (`RAM_BASE = 2^31`; valid byte addresses `[2^31, 2^31 + 8·2^A)`), so
   **A=28 gives 2 GiB total guest RAM** — the hard v1 circuit cap. Changing A is a
   backend-fork circuit change, new keygen/verifying key and new `image_id`.
-- **`wasm.address_width`** pins the linear-memory address width. v1 images use **64**
-  (WASM memory64: i64 addresses, 64 KiB pages, 64-bit size/grow operands), and the
-  boundary MUST reject any other value (`IO-B9`). The theoretical address space is
-  64-bit; the local Node/V8 reference harness caps memory64 at 262,144 pages = 16 GiB
-  (2026-12-18), but the **product backend cap is the smaller of that and `2^(A+3)`
-  bytes** — with the current A ≤ 28 circuit, 2 GiB. `limits.max_image_memory_bytes` is the
-  image policy ceiling for the runtime's linear memory and MUST fit inside backend RAM
-  after runtime code/stack/IO overhead; the reference v1 image sets
+- **v1 linear memory is always WASM memory64** (i64 addresses, 64 KiB pages, 64-bit
+  size/grow operands) — there is no width field and no memory32 image in v1. The
+  theoretical address space is 64-bit; the local Node/V8 reference harness caps memory64
+  at 262,144 pages = 16 GiB (2026-12-18), but the **product backend cap is `2^(A+3)`
+  bytes** — with the current A ≤ 28 circuit, 2 GiB. `limits.max_image_memory_bytes` is
+  the image policy ceiling for the runtime's linear memory and MUST fit inside backend
+  RAM after runtime code/stack/IO overhead; the reference v1 image sets
   `max_image_memory_bytes = 1073741824` (1 GiB) and default `run_memory_limit = 67108864`
-  (64 MiB). This field changes `image_id`.
+  (64 MiB).
 - **`limits.max_image_memory_bytes`** is the image ceiling for **runtime linear memory** (the
   PJS heap plus runtime state) for any run of this image — not artifact bytes and not
   backend/prover RAM. `run_memory_limit ≤ max_image_memory_bytes ≤ 2^(A+3)` (minus runtime
@@ -585,8 +582,7 @@ the receipt (§3.3) and why `allocator` is identified but not hash-pinned in the
 doubling) is an implementation freedom because it is not observable in output.
 Guest address 0 is **reserved** and is never valid scratch; an access to it is an
 runtime-internal invariant fault (`INTERNAL_FAULT`, `language/js.md` §4.2), not a
-limit status and not a backend trap. Linear memory is **memory64** (`wasm.address_width:
-64`): pointers and memory operands are i64, pages remain 64 KiB, and the 4 GiB memory32
+limit status and not a backend trap. Linear memory is **memory64**: pointers and memory operands are i64, pages remain 64 KiB, and the 4 GiB memory32
 wall is gone at the wasm layer. The product backend's current circuit caps guest RAM at
 `2^A` words (A=28 → 2 GiB; the Node/V8 16 GiB hook is only the local reference-harness
 cap). `limits.max_image_memory_bytes` MUST fit inside backend RAM minus runtime overhead, and
@@ -690,7 +686,7 @@ made byte-stable at its pinned version, moving the bundle stage into the Rust bi
 detail.
 
 **Stage 3 closed WASM feature set.** Core WebAssembly 1.0 (MVP) **plus memory64**
-(64-bit linear memory addressing; `wasm.address_width: 64` in the image manifest). No
+(64-bit linear memory addressing; v1 is memory64-only). No
 other post-MVP feature: no GC, no SIMD, no threads, no tail calls, no reference types,
 no multi-memory, no exception handling, no bulk memory.
 - **Widths (memory64):** addresses and memory operands (`load`/`store` address,
@@ -884,3 +880,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 (c) | **Terminology + memory64 review rulings.** Added `spec/TERMS.md` (normative glossary); renamed product term **interpreter → runtime** (runtime image/runtime library/runtime memory) and run input/receipt `memory_limit` → `run_memory_limit`; manifest `limits.max_memory_bytes` → `limits.max_image_memory_bytes`, added `backend.ram_log_words` (A=28 → 2 GiB circuit RAM cap), reference v1 image `max_image_memory_bytes` = 1 GiB and default run limit 64 MiB. Encoded agent review: lengths/capacities/indices stay i32 while addresses/memory operands are i64; memory64 only; `IO-B9` rejects non-64 address_width; `IO-B10` rejects memory32 memory-section flag; `memarg` offset u64 minimal LEB and data-segment offsets i64 with validator checks; i32 branch conditions retained. |
 
 | 2026-12-18 (d) | **Naming cleanup:** manifest `max_image_memory` → `max_image_memory_bytes` (bytes unit explicit; `run_memory_limit` remains documented in bytes), `max_frames` → `max_call_depth` and status `FRAME_LIMIT` → `CALL_DEPTH_LIMIT` (exit code 7 unchanged; language-agnostic, all images), reference `backend.id = rv64i` with upstream lineage in NOTICE/provenance; added reference SDK defaults table (`step_limit` 10,000,000, `run_memory_limit` 64 MiB, empty input, host seed, host-derived `max_cycles`). |
+
+| 2026-12-18 (e) | **Dropped the memory width manifest field.** v1 is memory64-only, so `wasm.address_width` and reject `IO-B9` are removed (no memory32 images in v1, no backward-compat field). `IO-B10` remains: stage-3 validator/encoder accept memory64 modules only. |
