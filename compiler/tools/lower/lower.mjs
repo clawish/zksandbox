@@ -200,8 +200,9 @@ function compileArrayElements(elements, ctx) {
   const ptr = ctx.temp('i32');
   const pidx = uleb(ptr);
   let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
-  // length at +0
+  // length at +0, capacity at +4 (F-03.2e3)
   code.push(0x20, ...pidx, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
+  code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_CAP), 0x36, 0x02, 0x04);
   for (let i = 0; i < elements.length; i++) {
     const v = compileExpr(elements[i], ctx);
     if (v.ty !== 'f64') fail('array elements currently must be numbers');
@@ -385,6 +386,63 @@ function compileExpr(e, ctx) {
       return { code: [0x20, ...idx, 0x20, ...idx, ...one, op, 0x21, ...idx], ty: 'f64' };
     }
     case 'CallExpression': {
+      if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
+          !e.callee.computed && e.callee.property.type === 'Identifier' &&
+          (e.callee.property.name === 'push' || e.callee.property.name === 'pop')) {
+        const lidx = ctx.lookup(e.callee.object.name);
+        if (lidx === undefined) fail(`unknown variable ${e.callee.object.name}`);
+        if (ctx.localType(lidx) !== 'array') fail(`array method needs array local: ${e.callee.object.name}`);
+        const method = e.callee.property.name;
+        const lg = (i) => [0x20, ...uleb(i)];
+        const ls = (i) => [0x21, ...uleb(i)];
+        if (method === 'push') {
+          if (e.arguments.length !== 1) fail('push expects exactly one argument');
+          const v = compileExpr(e.arguments[0], ctx);
+          if (v.ty !== 'f64') fail('push value must be a number');
+          const tP = ctx.temp('i32'), tLen = ctx.temp('i32'), tV = ctx.temp('f64');
+          const tCap = ctx.temp('i32'), tNP = ctx.temp('i32'), tI = ctx.temp('i32');
+          const ldo = uleb(lidx);
+          const code = [];
+          code.push(...v.code, ...ls(tV));
+          code.push(...lg(lidx), ...ls(tP));
+          code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
+          // if (len == cap) grow: copy to new bp, double cap, update heap and local
+          code.push(...lg(tLen), ...lg(tP), 0x28, 0x02, 0x04, 0x46, 0x04, 0x40);
+          code.push(0x23, 0x00, ...ls(tNP));
+          code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00); // new.len
+          code.push(...lg(tP), 0x28, 0x02, 0x04, 0x41, 0x01, 0x74, ...ls(tCap)); // cap = oldcap*2
+          code.push(...lg(tNP), ...lg(tCap), 0x36, 0x02, 0x04); // new.cap
+          code.push(0x41, 0x00, ...ls(tI));
+          code.push(0x02, 0x40, 0x03, 0x40); // block exit; loop
+          code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01); // if !(i < len) br exit
+          code.push(...lg(tNP), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a);
+          code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00);
+          code.push(0x39, 0x03, 0x00);
+          code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+          code.push(0x0c, 0x00, 0x0b, 0x0b); // br loop; end loop; end block
+          // heap = np + 8 + cap*8
+          code.push(...lg(tNP), 0x41, 0x08, 0x6a, ...lg(tCap), 0x41, 0x03, 0x74, 0x6a, 0x24, 0x00);
+          code.push(...lg(tNP), 0x21, ...ldo); // array local = np
+          code.push(...lg(tNP), ...ls(tP));
+          code.push(0x0b); // end if
+          // p[8 + len*8] = v
+          code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tLen), 0x41, 0x03, 0x74, 0x6a, ...lg(tV), 0x39, 0x03, 0x00);
+          code.push(...lg(tP), ...lg(tLen), 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00);
+          code.push(...lg(tLen), 0x41, 0x01, 0x6a, 0xb7); // result = f64(len+1)
+          return { code, ty: 'f64' };
+        }
+        // pop
+        if (e.arguments.length !== 0) fail('pop expects no arguments');
+        const tP = ctx.temp('i32'), tLen = ctx.temp('i32');
+        const ldo = uleb(lidx);
+        const code = [];
+        code.push(...lg(lidx), ...ls(tP));
+        code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
+        code.push(...lg(tLen), 0x45, 0x04, 0x40, 0x00, 0x0b); // len==0 -> unreachable trap
+        code.push(...lg(tP), ...lg(tLen), 0x41, 0x01, 0x6b, 0x36, 0x02, 0x00); // len-1
+        code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tLen), 0x41, 0x01, 0x6b, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00);
+        return { code, ty: 'f64' };
+      }
       if (e.callee.type !== 'Identifier') fail('only direct function calls supported');
       const name = e.callee.name;
       if (!funcIndex.has(name)) fail(`unknown function ${name}`);

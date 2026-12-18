@@ -443,3 +443,38 @@ function f() { let p = {x: 3, y: 4}; const {x, y} = p; let {x: a} = {x: 9}; retu
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_array_push_pop_with_doubling_growth() {
+    let src = r#"
+function basic() {
+  let a = [1, 2];
+  let n = a.push(3);
+  let p = a.pop();
+  a.push(10);
+  return n * 1000 + p * 10 + a[2];
+}
+function grow() {
+  let a = [];
+  for (let i = 0; i < 100; i++) { a.push(i); }
+  let s = 0;
+  for (let i = 0; i < a.length; i++) { s += a[i]; }
+  return a.length * 10000 + s;
+}
+"#;
+    let bytes = lower(src, "pushpop");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-pushpop-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.basic()!==3040)process.exit(3);\
+         if(e.grow()!==1004950)process.exit(4);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
