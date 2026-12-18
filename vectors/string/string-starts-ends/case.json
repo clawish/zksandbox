@@ -1,0 +1,11 @@
+{
+  "name": "string-starts-ends",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "14a0a4e4be5adea2a797ad449c0c8e84b5a4da79156feb8d516dc0027c97ba87bb5b71d9936ad0dc92b4bc73eb935b7d",
+  "oracle": false,
+  "oracle_output": "SE"
+}

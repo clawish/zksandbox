@@ -1,0 +1,11 @@
+{
+  "name": "string-index-includes",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "4ef173618371ffecc564f990ba0db8a8366f4d69c02da06cc165b0cb55eabe69e72d6ea6180fc329c039818f8ebbe3af",
+  "oracle": false,
+  "oracle_output": "IX"
+}
