@@ -84,7 +84,7 @@ pub const INSTANCE_VERSION: u8 = 1;
 pub const PROOF_VERSION: u8 = 1;
 /// Absolute cap on any encoded object; decoders reject longer inputs
 /// before allocating (§13.8). Defined but unused in Python.
-pub const MAX_BYTES: usize = 1 << 40;
+pub const MAX_BYTES: usize = if usize::BITS > 40 { 1 << 40 } else { usize::MAX };
 /// Register-file address bits (`keygen.REG_A`): `2^6` registers.
 pub const REG_A: usize = 6;
 /// Register Twist address components (`keygen.REG_D`).

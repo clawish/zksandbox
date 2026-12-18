@@ -1,23 +1,32 @@
 # F-08 — verifier wasm task split / F-05c boundary notes
 
-Date: 2026-12-19.
+Date: 2026-12-19. **STATUS: F-05c, F-08a, F-08b, F-08c, F-08d DONE.**
 
-## F-08 verifier wasm (split)
+## F-08 verifier wasm (split) — DONE
+
+> **STATUS 2026-12-19:** `verifier/verifier.wasm` (+ `src/lib.rs`, `build.sh`,
+> `verifier.mjs`) verifies real OK + synthetic `INTERNAL_FAULT` seals from
+> checked-in fixtures; shared `test-cases.mjs` covers all `VR-B1…VR-B8`
+> negatives + unknown `v`/status; `node-test.mjs` and `browser-test.mjs` both
+> report **17/17 PASS** on the same wasm; `bundle-scan.mjs` confirms imports=0,
+> only the minimal memory/ABI exports, and no prover-only markers; CI `verifier`
+> job runs deterministic rebuild comparison + scan + node + browser harnesses.
+> See `verifier/README.md` for exact commands and fixture details.
 
 Goal: a `verifier/` wasm build that verifies a seal in browser + node **without prover
 code**, rejects every `VR-B1…VR-B8`, and accepts a synthetic `INTERNAL_FAULT` receipt.
 
-- **F-08a — verifier core + node harness.** Implement/compile the verifier core to wasm;
+- **F-08a (DONE) — verifier core + node harness.** Implement/compile the verifier core to wasm;
   verify a real receipt/seal from an image fixture using only receipt + artifact bytes +
   output bytes (no prover code in bundle). Node test harness + deterministic build.
-- **F-08b — VR-B1…B8 reject matrix.** Explicit negative fixtures for each reject rule:
+- **F-08b (DONE) — VR-B1…B8 reject matrix.** Explicit negative fixtures for each reject rule:
   seal/image-key mismatch, artifact mismatch, image_id mismatch, receipt field outside
   claim, seal malformed, output hash mismatch, bad status/exit-code, bound-region limit
   disagreement. Each must be rejected with the exact VR code.
-- **F-08c — synthetic `INTERNAL_FAULT` receipt.** Build a verifier-side synthetic receipt
+- **F-08c (DONE) — synthetic `INTERNAL_FAULT` receipt.** Build a verifier-side synthetic receipt
   under the ten-status image; must verify when seal/tuple/outcome agree and be rejected
   when status/outcome disagree (`VR-B7`). Also test unknown `v`/unknown status.
-- **F-08d — browser + node packaging/CI.** Same wasm in browser and node; no prover-only
+- **F-08d (DONE) — browser + node packaging/CI.** Same wasm in browser and node; no prover-only
   imports/symbols; bundle scan test; CI job runs both; document exact commands.
 - **Acceptance:** all four slices green; browser+node verify real + synthetic receipts and
   reject all `VR-B1…VR-B8`; no prover code in verifier bundle.

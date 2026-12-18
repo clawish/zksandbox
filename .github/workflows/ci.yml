@@ -29,6 +29,38 @@ jobs:
         working-directory: compiler
         run: cargo clippy -- -D warnings
 
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Build verifier wasm and verify deterministic checked-in bytes
+        run: |
+          cp verifier/verifier.wasm /tmp/verifier.checked.wasm
+          (cd verifier && ./build.sh)
+          cmp /tmp/verifier.checked.wasm verifier/verifier.wasm
+          (cd verifier && CARGO_TARGET_DIR=/tmp/verifier-target ./build.sh)
+          cmp /tmp/verifier.checked.wasm verifier/verifier.wasm
+      - name: Bundle scan (no prover-only imports/symbols)
+        run: node verifier/bundle-scan.mjs verifier/verifier.wasm
+      - name: Node verifier harness (real + synthetic + VR-B1..B8)
+        run: node verifier/node-test.mjs
+      - name: Browser verifier harness (same wasm in headless Chrome)
+        run: |
+          if ! command -v google-chrome >/dev/null && ! command -v google-chrome-stable >/dev/null && ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
+            echo "Chrome/Chromium is required for the F-08 browser harness (set CHROME=...)" >&2
+            exit 1
+          fi
+          node verifier/browser-test.mjs
+
   vectors:
     runs-on: ubuntu-latest
     steps:

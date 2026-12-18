@@ -28,3 +28,9 @@ Build/test instructions remain in `README.md` and `docs/`.
   `crates/om-prover/examples/regen_fib_vector.rs` (the Python reference in
   `reference/` remains the historical c=2 model). Unignored all four legacy
   vector tests and updated stale c=2 constants in backend tests.
+
+- wasm32 verifier build compatibility (F-08): `om-format::MAX_BYTES` uses
+  `usize::MAX` when pointers are 32-bit (instead of overflowing `1 << 40`), and
+  `om-verifier`'s transparent-opening `max_bits` uses saturating multiplication.
+  These preserve 64-bit native behavior and tests while allowing the verifier
+  core to build for `wasm32-unknown-unknown`.

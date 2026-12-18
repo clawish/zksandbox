@@ -227,7 +227,7 @@ pub fn verify_detailed_with_derived(
     }
     match (vk.pcs, &proof.pcs_proof) {
         (PcsMode::Transparent, PcsProof::Transparent(g)) => {
-            let max_bits = om_format::MAX_BYTES * 8;
+            let max_bits = om_format::MAX_BYTES.saturating_mul(8);
             let Some(expected_len) = 1usize.checked_shl(di.ell as u32) else {
                 return Err(VerificationError::new("ell too large"));
             };

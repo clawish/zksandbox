@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>zksandbox F-08 verifier browser harness</title>
+<pre id="result">PENDING</pre>
+<script type="module">
+import { instantiateVerifier } from '/verifier.mjs';
+import { buildCases, REQUIRED_VR } from '/test-cases.mjs';
+
+function b64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+async function loadFixture(name) {
+  const names = [
+    ['manifest', '/fixtures/' + name + '/manifest.json'],
+    ['receipt', '/fixtures/' + name + '/receipt.json'],
+    ['artifact', '/fixtures/' + name + '/artifact.bin'],
+    ['output', '/fixtures/' + name + '/output.bin'],
+    ['region', '/fixtures/' + name + '/region.bin'],
+  ];
+  const out = {};
+  for (const [key, url] of names) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('fetch ' + url + ': ' + r.status);
+    out[key] = new Uint8Array(await r.arrayBuffer());
+  }
+  return out;
+}
+async function main() {
+  const wasmResp = await fetch('/verifier.wasm');
+  if (!wasmResp.ok) throw new Error('fetch verifier.wasm: ' + wasmResp.status);
+  const verifier = await instantiateVerifier(wasmResp);
+  const ok = await loadFixture('ok');
+  const fault = await loadFixture('internal_fault');
+  const cases = buildCases(ok, fault);
+  let failed = 0;
+  const seen = new Set();
+  const lines = [];
+  for (const c of cases) {
+    let r;
+    try {
+      r = verifier.verify(c.inputs);
+    } catch (e) {
+      r = { code: 'THREW', message: String(e) };
+    }
+    if (c.expected !== 'OK') seen.add(c.expected);
+    if (r.code !== c.expected) {
+      failed++;
+      lines.push(`FAIL [browser] ${c.name}: expected=${c.expected} got=${r.code} message=${r.message}`);
+    } else {
+      lines.push(`ok   [browser] ${c.name} -> ${r.code}`);
+    }
+  }
+  for (const code of REQUIRED_VR) {
+    if (!seen.has(code)) { failed++; lines.push(`FAIL [browser] VR matrix missing ${code}`); }
+  }
+  if (failed) lines.push(`RESULT [browser]: FAIL (${cases.length - failed}/${cases.length})`);
+  else lines.push(`RESULT [browser]: PASS (${cases.length}/${cases.length}, all VR-B1..B8 covered)`);
+  const result = { label: 'browser', total: cases.length, failed, lines };
+  const json = JSON.stringify(result);
+  const bytes = new TextEncoder().encode(json);
+  document.getElementById('result').textContent = 'BASE64:' + b64(bytes);
+  window.__F08_DONE = result;
+}
+main().catch((e) => {
+  const json = JSON.stringify({ label: 'browser', total: 0, failed: 1, lines: [`FAIL [browser] harness error: ${e && e.stack || e}`] });
+  document.getElementById('result').textContent = 'BASE64:' + b64(new TextEncoder().encode(json));
+});
+</script>

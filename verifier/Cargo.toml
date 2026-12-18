@@ -1,0 +1,21 @@
+[package]
+name = "zksandbox-verifier"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+om-format = { path = "../backend/crates/om-format" }
+om-transcript = { path = "../backend/crates/om-transcript" }
+om-verifier = { path = "../backend/crates/om-verifier" }
+zkvm-receipt = { path = "../compiler/crates/zkvm-receipt" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
