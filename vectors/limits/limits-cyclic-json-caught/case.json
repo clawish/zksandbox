@@ -1,0 +1,11 @@
+{
+  "name": "limits-cyclic-json-caught",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "d3eaf5e6aac3119727a2b00db59c8088511317de1e2a3e5749b12925d8912c5b66487cbfdf9534b70e165632cc47307a",
+  "oracle": false,
+  "oracle_output": "cyclic structure in JSON.stringify"
+}

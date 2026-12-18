@@ -1,0 +1,11 @@
+{
+  "name": "limits-json-depth-caught",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "aad812dd5a24824073f42c7d9e310ad3d6e11c89111d31b247ec3195b00b035f729ee7ed3e00d839ac8a59f0db572736",
+  "oracle": false,
+  "oracle_output": "JSON nesting depth exceeded"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "limits-cyclic-json",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "UNCAUGHT",
+  "expected_output_hash": "9ff7d033b87d22f6e5cc7764fa84d55e99ed8a38841bad89d9efe86a3ab199bfff08f3afa360ffccb5bdb508e07a859d",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"UNCAUGHT\",\"error\":{\"name\":\"Error\",\"message\":\"cyclic structure in JSON.stringify\"}}"
+}
