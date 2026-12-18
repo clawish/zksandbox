@@ -729,6 +729,8 @@ function f() {
   let a = s.trim(); let b = s.trimStart(); let c = s.trimEnd();
   return a.length * 10000 + a[0] * 100 + b.length * 10 + c.length;
 }
+function u() { let s = "\u00a0x\ufeff"; let a = s.trim(); return a.length * 100 + a[0]; }
+function k() { let s = "\u0001x\u001f"; let a = s.trim(); return a.length * 100 + a[0]; }
 "#;
     let bytes = lower(src, "strtrim");
     zkvm_wasm::validate(&bytes).expect("canonical wasm");
@@ -736,8 +738,7 @@ function f() {
     std::fs::write(&p, &bytes).unwrap();
     let js = format!(
         "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
-         if(instance.exports.f()!==30444)process.exit(3);\
-         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+         const e=instance.exports;         if(e.f()!==30444)process.exit(3);         if(e.u()!==220)process.exit(4);         if(e.k()!==301)process.exit(5);         }}).catch(e=>{{console.error(e);process.exit(2)}});",
         p.display()
     );
     let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();

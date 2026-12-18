@@ -1,0 +1,11 @@
+{
+  "name": "string-ascii-hello",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "f7b380da03a6bcf88bdd66d442589bc535224dd61004f8c598e48ab3722beb9d065063a533301ad8b46345c28970282b",
+  "oracle": true,
+  "oracle_output": "hello"
+}

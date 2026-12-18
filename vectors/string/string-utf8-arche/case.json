@@ -1,0 +1,11 @@
+{
+  "name": "string-utf8-arche",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "de1eea71c4718ccb13f80fa111af9c0ad35d5e7dbb12f652cdf800bcf273b27ac260029f7620637f112f19ab036b6bc6",
+  "oracle": true,
+  "oracle_output": "árche"
+}

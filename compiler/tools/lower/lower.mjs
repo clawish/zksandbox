@@ -377,49 +377,78 @@ function compileStrRepeat(baseLidx, arg, ctx) {
 }
 
 
-// F-03.2g3 partial: trim/trimStart/trimEnd over ASCII whitespace bytes (<= 0x20).
+// F-03.2g3: trim/trimStart/trimEnd over the exact ECMAScript whitespace codepoints.
 function compileStrTrim(baseLidx, mode, ctx) {
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tS = ctx.temp('i32'), tE = ctx.temp('i32');
-  const tNL = ctx.temp('i32'), tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tPos = ctx.temp('i32');
+  const tStart = ctx.temp('i32'), tLast = ctx.temp('i32'), tCP = ctx.temp('i32'), tWS = ctx.temp('i32');
+  const tB0 = ctx.temp('i32'), tB1 = ctx.temp('i32'), tB2 = ctx.temp('i32');
+  const tNS = ctx.temp('i32'), tNE = ctx.temp('i32'), tNL = ctx.temp('i32');
+  const tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
   const code = [];
+  const byteAt = (off) => [
+    ...lg(tA), 0x41, 0x04, 0x6a, ...lg(tPos), 0x6a, 0x2d, 0x00, ...uleb(off),
+  ];
   code.push(0x20, ...uleb(baseLidx), ...ls(tA));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
-  code.push(0x41, 0x00, ...ls(tS));
-  code.push(...lg(tLen), ...ls(tE));
-  if (mode !== 'trimEnd') {
-    // while (s < len && byte[s] <= 0x20) s++
-    code.push(0x02, 0x40, 0x03, 0x40);
-    code.push(...lg(tS), ...lg(tLen), 0x4e, 0x0d, 0x01); // s >= len -> exit
-    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tS), 0x6a, 0x2d, 0x00, 0x00, 0x41, 0x20, 0x4c, 0x45, 0x0d, 0x01); // byte<=32 else exit
-    code.push(...lg(tS), 0x41, 0x01, 0x6a, ...ls(tS), 0x0c, 0x00);
-    code.push(0x0b, 0x0b);
+  code.push(0x41, 0x00, ...ls(tPos));
+  code.push(...lg(tLen), ...ls(tStart));
+  code.push(0x41, 0x00, ...ls(tLast));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x0d, 0x01); // pos >= len -> exit
+  code.push(...byteAt(0), ...ls(tB0));
+  code.push(...byteAt(1), ...ls(tB1));
+  code.push(...byteAt(2), ...ls(tB2));
+  // cpLen from lead byte
+  code.push(0x41, 0x01, ...ls(tCP));
+  code.push(...lg(tB0), 0x41, ...sleb(0xc0), 0x4e, 0x04, 0x40, 0x41, 0x02, ...ls(tCP), 0x0b);
+  code.push(...lg(tB0), 0x41, ...sleb(0xe0), 0x4e, 0x04, 0x40, 0x41, 0x03, ...ls(tCP), 0x0b);
+  code.push(...lg(tB0), 0x41, ...sleb(0xf0), 0x4e, 0x04, 0x40, 0x41, 0x04, ...ls(tCP), 0x0b);
+  // ws = ASCII set OR multibyte exact codepoints
+  code.push(0x41, 0x00, ...ls(tWS));
+  const setWsIf = (cond) => { code.push(...cond, 0x04, 0x40, 0x41, 0x01, ...ls(tWS), 0x0b); };
+  for (const b of [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20]) {
+    setWsIf([...lg(tB0), 0x41, ...sleb(b), 0x46]);
   }
-  if (mode !== 'trimStart') {
-    // while (e > s && byte[e-1] <= 0x20) e--
-    code.push(0x02, 0x40, 0x03, 0x40);
-    code.push(...lg(tE), ...lg(tS), 0x4c, 0x0d, 0x01); // e <= s -> exit
-    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tE), 0x6a, 0x41, 0x01, 0x6b, 0x2d, 0x00, 0x00, 0x41, 0x20, 0x4c, 0x45, 0x0d, 0x01);
-    code.push(...lg(tE), 0x41, 0x01, 0x6b, ...ls(tE), 0x0c, 0x00);
-    code.push(0x0b, 0x0b);
-  }
-  code.push(...lg(tE), ...lg(tS), 0x6b, ...ls(tNL));
+  setWsIf([...lg(tB0), 0x41, ...sleb(0xc2), 0x46, ...lg(tB1), 0x41, ...sleb(0xa0), 0x46, 0x71]);
+  const tri = (b0, b1, b2) => [...lg(tB0), 0x41, ...sleb(b0), 0x46,
+    ...lg(tB1), 0x41, ...sleb(b1), 0x46, 0x71, ...lg(tB2), 0x41, ...sleb(b2), 0x46, 0x71];
+  setWsIf(tri(0xe1, 0x9a, 0x80));
+  for (let b2 = 0x80; b2 <= 0x8a; b2++) setWsIf(tri(0xe2, 0x80, b2));
+  for (const b2 of [0xa8, 0xa9, 0xaf]) setWsIf(tri(0xe2, 0x80, b2));
+  setWsIf(tri(0xe2, 0x81, 0x9f));
+  setWsIf(tri(0xe3, 0x80, 0x80));
+  setWsIf(tri(0xef, 0xbb, 0xbf));
+  // if (!ws) { if (start == len) start = pos; last = pos + cpLen; }
+  code.push(...lg(tWS), 0x45, 0x04, 0x40);
+  code.push(...lg(tStart), ...lg(tLen), 0x46, 0x04, 0x40, ...lg(tPos), ...ls(tStart), 0x0b);
+  code.push(...lg(tPos), ...lg(tCP), 0x6a, ...ls(tLast));
+  code.push(0x0b);
+  code.push(...lg(tPos), ...lg(tCP), 0x6a, ...ls(tPos), 0x0c, 0x00);
+  code.push(0x0b, 0x0b);
+  // new start / end
+  code.push(0x41, 0x00, ...ls(tNS));
+  if (mode !== 'trimEnd') code.push(...lg(tStart), ...ls(tNS));
+  code.push(...lg(tLen), ...ls(tNE));
+  if (mode !== 'trimStart') code.push(...lg(tLast), ...ls(tNE));
+  code.push(...lg(tNE), ...lg(tNS), 0x48, 0x04, 0x40, ...lg(tNS), ...ls(tNE), 0x0b);
+  code.push(...lg(tNE), ...lg(tNS), 0x6b, ...ls(tNL));
+  // allocate new string [len][bytes]
+  code.push(0x41, 0x04, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
   code.push(0x23, 0x00, ...ls(tP));
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
+  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tNL), 0x48, 0x45, 0x0d, 0x01);
   code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a);
-  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tS), 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tNS), 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
   code.push(0x0b, 0x0b);
-  code.push(0x41, 0x04, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
   code.push(...lg(tP));
   return { code, ty: 'str' };
 }
-
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
