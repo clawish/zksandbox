@@ -153,8 +153,8 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
 - **RT-6b:** `compiler/tools/vector-adapter.mjs` + `tests/rt6b.rs` provide the
   F-07 execution adapter: stage-3 lowers vector scripts to WASM, Node executes the
   compiled WASM, `output.write` bytes are captured from the reserved memory64
-  output region (0x80000 len / +8 bytes), and `expected_status` +
-  SHA-384 `zksandbox/output/v1\0` hash are asserted. Reject vectors delegate to
-  `zksandbox check-vectors --class reject`. Current snapshot: **102/102 full
+  output region (0x180000 len / +8 bytes), and `expected_status` +
+  SHA-384 `zksandbox/output/v1\0` hash are asserted. Reject vectors use
+  `zksandbox check-vectors --class reject --json` for per-case exact rule/location checks. Current snapshot: **102/102 full
   pass** (float 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19,
   determinism 2/2, limits 17/17), zero gaps/fails; strict invocation exits 0.

@@ -89,7 +89,7 @@
       (incl. synthetic `INTERNAL_FAULT`), total/injective 0..9 exit-code map,
       outcome-document status consistency, and verifier rejects `VR-B1…B8`
       (`tests/receipt.rs`, 7 tests green)
-- [ ] **F-07** — vector runner: all seven classes, one command, CI + standalone — **split in `docs/F-07-tasks.md`** (F-07a CLI/acceptance, F-07b CI+standalone docs, F-07c negative tests+docs). Formal contract now in spec §7; strict mode 102/102, no `--allow-gaps`.
+- [x] **F-07** — vector runner: all seven classes, one command, CI + standalone — **DONE** (`compiler/tools/vector-runner.mjs`, `docs/F-07-tasks.md`). **F-07a:** strict wrapper over verified adapter, no gap allowance, deterministic per-class summaries + per-case expected/got status/hash/rule/location failure reports, `--class` filter, `--compile-only` labelled non-acceptance and non-zero; current corpus **102/102 pass, exit 0**. **F-07b:** `.github/workflows/ci.yml` `vectors` job pins Node 26.12.1 per `compiler/tool-versions.json`, installs pinned parser via `npm ci`, builds `zksandbox`, and runs the same runner command; standalone instructions in `vectors/README.md`. **F-07c:** 9 temp-fixture negative tests in `compiler/crates/zkvm-subset/tests/vector_runner.rs` (wrong hash/status, missing/malformed case.json, reject wrong rule/location, missing/empty class, adapter gap non-zero, compile-only non-acceptance, `--allow-gaps` refusal); RT-6b marked consumed in `docs/F-RT-tasks.md`.
 - [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`, accepts synthetic `INTERNAL_FAULT` — **split in `docs/F-08-tasks.md`** (F-08a core+node, F-08b VR matrix, F-08c synthetic internal fault, F-08d browser/node/CI)
 
 ### Later verification hardening (after RT/runner)
@@ -98,7 +98,7 @@
 - [ ] **V-3** independent oracle/differential for runtime semantics; extend Node/WASM differential beyond bridge ops.
 - [ ] **V-4** negative/edge fuzzing: malformed input region, truncated artifacts, huge lengths, boundary offsets, NaN/softfloat edges, deep recursion/JSON, fault messages.
 - [ ] **V-5** verifier/receipt layer tests: `VR-B1…B8`, synthetic `INTERNAL_FAULT`, image reproducibility (F-05) and release process.
-- [x] **V-6** close RT-6b adapter gaps before F-07 claim: **FULL 102/102 adapter pass** (`node compiler/tools/vector-adapter.mjs --allow-gaps` → float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19, determinism 2/2, limits 17/17; no gaps/fails, strict invocation exits 0). Closed float exact-printer folding, string 4-byte İ/catchable faults, limits outcome emission, nested-array cyclic/depth JSON checks, and terminal step/cycle/memory/call-depth self-limit instrumentation under adapter limit config. F-07 runner/CI packaging remains a separate task.
+- [x] **V-6** close RT-6b adapter gaps before F-07 claim: **FULL 102/102 adapter pass** (`node compiler/tools/vector-adapter.mjs --allow-gaps` → float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19, determinism 2/2, limits 17/17; no gaps/fails, strict invocation exits 0). Closed float exact-printer folding, string 4-byte İ/catchable faults, limits outcome emission, nested-array cyclic/depth JSON checks, and terminal step/cycle/memory/call-depth self-limit instrumentation under adapter limit config. F-07 runner/CI packaging landed separately (`compiler/tools/vector-runner.mjs`).
 
 ## Out of Phase 1 / later
 

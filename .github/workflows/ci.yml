@@ -35,11 +35,19 @@ jobs:
       - name: Checkout (SHA-256 repository)
         run: |
           git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
-      - name: vector harness (structure check)
-        run: |
-          test -f vectors/README.md
-          test -f spec/language/js.md
-          echo "vector harness: structure OK"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install pinned parser toolchain (npm ci only)
+        run: npm --prefix compiler/tools/parser ci
+      - name: Build zksandbox reject-vector CLI
+        working-directory: compiler
+        run: cargo build --locked -p zkvm-subset --bin zksandbox
+      - name: Vector runner (strict, all seven classes, 102/102)
+        run: node compiler/tools/vector-runner.mjs
 
   # F-02.3 — bundle determinism across two independent runners.
   bundle-hash:

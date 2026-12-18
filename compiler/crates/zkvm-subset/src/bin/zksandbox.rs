@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use zkvm_subset::{parse_file, validate_script, validate_full_source, Diagnostic};
 
 fn usage() -> ! {
-    eprintln!("usage:\n  zksandbox check <script.js>\n  zksandbox compile <script.js> --out <path>\n  zksandbox check-vectors --class reject");
+    eprintln!("usage:\n  zksandbox check <script.js>\n  zksandbox compile <script.js> --out <path>\n  zksandbox check-vectors --class reject [--json]");
     std::process::exit(2);
 }
 
@@ -78,6 +78,7 @@ fn cmd_check_vectors(args: &[String]) {
     let want_reject = args.iter().any(|a| a == "--class") &&
         args.iter().any(|a| a == "reject");
     if !want_reject { usage(); }
+    let json_mode = args.iter().any(|a| a == "--json");
     let root = find_vectors_root().expect("vectors/reject not found (set ZKVM_VECTORS)");
     let reject = root.join("reject");
     let mut dirs: Vec<_> = std::fs::read_dir(&reject)
@@ -88,36 +89,162 @@ fn cmd_check_vectors(args: &[String]) {
     dirs.sort();
     let mut failed = 0usize;
     let mut checked = 0usize;
+    let mut records: Vec<serde_json::Value> = Vec::new();
     for dir in dirs {
         let case_path = dir.join("case.json");
-        if !case_path.exists() { continue; }
-        checked += 1;
-        let case: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&case_path).unwrap()).unwrap();
-        let rule = case["rule"].as_str().unwrap_or("").to_string();
-        let script = dir.join(case["script"].as_str().unwrap_or("script.js"));
-        let src = std::fs::read_to_string(&script).unwrap();
-        let name = script.display().to_string();
-        let ds = match validate_full_source(&name, &src) {
-            Ok(ds) => ds,
-            Err(e) => {
-                eprintln!("FAIL {}: syntax error: {}", dir.display(), e);
+        if !case_path.exists() {
+            if json_mode {
                 failed += 1;
+                records.push(serde_json::json!({
+                    "name": dir.file_name().unwrap().to_string_lossy(),
+                    "dir": dir.display().to_string(),
+                    "expected_rule": "",
+                    "pass": false,
+                    "diagnostics": [],
+                    "error": "missing case.json",
+                }));
+            }
+            continue;
+        }
+        checked += 1;
+        let case_text = match std::fs::read_to_string(&case_path) {
+            Ok(t) => t,
+            Err(e) => {
+                if json_mode {
+                    failed += 1;
+                    records.push(serde_json::json!({
+                        "name": dir.file_name().unwrap().to_string_lossy(),
+                        "dir": dir.display().to_string(),
+                        "expected_rule": "",
+                        "pass": false,
+                        "diagnostics": [],
+                        "error": format!("cannot read case.json: {e}"),
+                    }));
+                } else {
+                    eprintln!("FAIL {}: cannot read case.json: {}", dir.display(), e);
+                    failed += 1;
+                }
                 continue;
             }
         };
-        let ok = ds.iter().any(|d| d.rule.as_str() == rule && d.location.line >= 1);
-        if !ok {
-            eprintln!("FAIL {}: expected {}, got {:?}", dir.display(), rule, ds.iter().map(|d| d.rule.as_str()).collect::<Vec<_>>());
-            failed += 1;
-        } else {
+        let case: serde_json::Value = match serde_json::from_str(&case_text) {
+            Ok(v) => v,
+            Err(e) => {
+                if json_mode {
+                    failed += 1;
+                    records.push(serde_json::json!({
+                        "name": dir.file_name().unwrap().to_string_lossy(),
+                        "dir": dir.display().to_string(),
+                        "expected_rule": "",
+                        "pass": false,
+                        "diagnostics": [],
+                        "error": format!("malformed case.json: {e}"),
+                    }));
+                } else {
+                    eprintln!("FAIL {}: malformed case.json: {}", dir.display(), e);
+                    failed += 1;
+                }
+                continue;
+            }
+        };
+        let name = case["name"].as_str().unwrap_or("").to_string();
+        let rule = case["rule"].as_str().unwrap_or("").to_string();
+        let script_name = case["script"].as_str().unwrap_or("script.js");
+        let script = dir.join(script_name);
+        let src = match std::fs::read_to_string(&script) {
+            Ok(s) => s,
+            Err(e) => {
+                let msg = format!("cannot read script {}: {e}", script.display());
+                if json_mode {
+                    failed += 1;
+                    records.push(serde_json::json!({
+                        "name": if name.is_empty() { dir.file_name().unwrap().to_string_lossy().into_owned() } else { name },
+                        "dir": dir.display().to_string(),
+                        "script": script.display().to_string(),
+                        "expected_rule": rule,
+                        "pass": false,
+                        "diagnostics": [],
+                        "error": msg,
+                    }));
+                } else {
+                    eprintln!("FAIL {}: {}", dir.display(), msg);
+                    failed += 1;
+                }
+                continue;
+            }
+        };
+        let script_name_display = script.display().to_string();
+        let ds = match validate_full_source(&script_name_display, &src) {
+            Ok(ds) => ds,
+            Err(e) => {
+                let msg = format!("syntax error: {e}");
+                if json_mode {
+                    failed += 1;
+                    records.push(serde_json::json!({
+                        "name": if name.is_empty() { dir.file_name().unwrap().to_string_lossy().into_owned() } else { name },
+                        "dir": dir.display().to_string(),
+                        "script": script_name_display,
+                        "expected_rule": rule,
+                        "pass": false,
+                        "diagnostics": [],
+                        "error": msg,
+                    }));
+                } else {
+                    eprintln!("FAIL {}: {}", dir.display(), msg);
+                    failed += 1;
+                }
+                continue;
+            }
+        };
+        let hit = ds.iter().find(|d| {
+            d.rule.as_str() == rule
+                && d.location.file == script_name_display
+                && d.location.line >= 1
+        });
+        let pass = hit.is_some();
+        let got_rules: Vec<&str> = ds.iter().map(|d| d.rule.as_str()).collect();
+        if json_mode {
+            if !pass { failed += 1; }
+            let location = hit.map(|d| serde_json::json!({
+                "file": d.location.file,
+                "line": d.location.line,
+                "column": d.location.column,
+            }));
+            let error = if pass { None } else {
+                Some(format!("expected {}, got {:?} with a valid location", rule, got_rules))
+            };
+            let diags: Vec<serde_json::Value> = ds.iter().map(Diagnostic::to_json).collect();
+            records.push(serde_json::json!({
+                "name": if name.is_empty() { dir.file_name().unwrap().to_string_lossy().into_owned() } else { name },
+                "dir": dir.display().to_string(),
+                "script": script_name_display,
+                "expected_rule": rule,
+                "got_rules": got_rules,
+                "location": location,
+                "pass": pass,
+                "diagnostics": diags,
+                "error": error,
+            }));
+        } else if pass {
             println!("ok   {} -> {}", dir.file_name().unwrap().to_string_lossy(), rule);
+        } else {
+            eprintln!("FAIL {}: expected {}, got {:?}", dir.display(), rule, got_rules);
+            failed += 1;
         }
     }
-    println!("{checked} reject vectors checked, {failed} failed");
-    if checked < 19 || failed > 0 { std::process::exit(1); }
+    if json_mode {
+        let out = serde_json::json!({
+            "checked": checked,
+            "failed": failed,
+            "cases": records,
+        });
+        println!("{}", serde_json::to_string(&out).unwrap());
+        if checked == 0 || failed > 0 { std::process::exit(1); }
+    } else {
+        println!("{checked} reject vectors checked, {failed} failed");
+        if checked < 19 || failed > 0 { std::process::exit(1); }
+    }
 }
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() { usage(); }

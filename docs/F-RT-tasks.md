@@ -137,9 +137,12 @@ host supplied builtin/slot/float.
 > RT-6b status: `compiler/tools/vector-adapter.mjs` lowers scripts to compiled
 > WASM, executes them in Node WebAssembly with output.write capture in the
 > reserved memory64 output region, and asserts `expected_status` +
-> SHA-384 domain-separated `expected_output_hash`; reject class delegates to
-> `zksandbox check-vectors`. Adapter run snapshot (**full pass, no gaps**):
+> SHA-384 domain-separated `expected_output_hash`; reject vectors use
+> `zksandbox check-vectors --class reject --json` per-case exact rule ID +
+> source-location checks. Adapter run snapshot (**full pass, no gaps**):
 > float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19,
-> determinism 2/2, limits 17/17; total **102/102**. `--allow-gaps` has no
-> remaining gaps/fails and strict invocation exits 0. Remaining V-6 work is the
-> F-07 one-command/CI packaging around this adapter.
+> determinism 2/2, limits 17/17; total **102/102**. **Consumed by F-07:**
+> `compiler/tools/vector-runner.mjs` is the strict one-command/CI entrypoint
+> (102/102, no gap allowance, per-case failure detail), with negative tests in
+> `compiler/crates/zkvm-subset/tests/vector_runner.rs` and the CI `vectors` job.
+> The adapter remains the execution engine underneath.

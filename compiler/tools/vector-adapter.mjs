@@ -19,8 +19,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const LOWER = path.join(__dirname, 'lower/lower.mjs');
+export const REPO_ROOT = path.resolve(__dirname, '../..');
+export const LOWER = path.join(__dirname, 'lower/lower.mjs');
 const OUTPUT_OFFSET = 0x180000;
 const CFG = { stepLimit: 0x17F000, maxCycles: 0x17F008, memLimit: 0x17F010, maxDepth: 0x17F018,
   stepCount: 0x17F020, cycleCount: 0x17F028, callDepth: 0x17F030, halted: 0x17F038 };
@@ -45,7 +45,7 @@ function writeConfig(dv, cfg) {
   dv.setBigUint64(CFG.halted, 0n, true);
 }
 
-const CLASS_DIRS = [
+export const CLASS_DIRS = [
   { dir: 'float', name: 'float-edge' },
   { dir: 'string', name: 'string' },
   { dir: 'control', name: 'control' },
@@ -66,7 +66,7 @@ export function outputHash(bytes) {
     .digest('hex');
 }
 
-function rewriteRuntimeBindings(src, caseObj, dir) {
+export function rewriteRuntimeBindings(src, caseObj, dir) {
   let out = src;
   if (/\breadInput\s*\(\s*\)/.test(out)) {
     let input = '';
@@ -83,7 +83,7 @@ function rewriteRuntimeBindings(src, caseObj, dir) {
   return out;
 }
 
-function lowerScript(src, tag) {
+export function lowerScript(src, tag) {
   const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'zkvm-adapter-'));
   const jsPath = path.join(tmpDir, 'script.js');
   const wasmPath = path.join(tmpDir, 'script.wasm');
@@ -154,32 +154,40 @@ export async function runOneVector(cls, dir) {
   const raw = fs.readFileSync(path.join(dir, scriptName), 'utf8');
   const src = rewriteRuntimeBindings(raw, caseObj, dir);
   const lowered = lowerScript(src, caseObj.name);
+  const baseDetail = {
+    name: caseObj.name,
+    class: cls,
+    expectedStatus: caseObj.expected_status,
+    expectedHash: caseObj.expected_output_hash,
+  };
   if (lowered.error) {
-    return { name: caseObj.name, status: 'gap', reason: classifyGap(cls, caseObj, lowered.error, false) };
+    return { ...baseDetail, status: 'gap', reason: classifyGap(cls, caseObj, lowered.error, false) };
   }
   const runs = cls === 'determinism' ? 2 : 1;
   let firstHash = null;
   for (let r = 0; r < runs; r++) {
     const ex = await executeWasm(lowered.wasm, cls === 'limits', limitsConfig(caseObj));
     if (ex.timeout) {
-      return { name: caseObj.name, status: 'gap', reason: classifyGap(cls, caseObj, 'isolated execution timed out (unbounded loop / missing runtime self-limit)', true) };
+      return { ...baseDetail, status: 'gap', reason: classifyGap(cls, caseObj, 'isolated execution timed out (unbounded loop / missing runtime self-limit)', true) };
     }
     if (ex.trap) {
       if (caseObj.expected_status !== 'OK' || cls === 'limits') {
         return {
-          name: caseObj.name,
+          ...baseDetail,
+          gotStatus: `trap:${ex.trap}`,
           status: 'gap',
           reason: classifyGap(cls, caseObj, `lowered WASM trapped (${ex.trap}); status mapping absent`, true),
         };
       }
       if (cls === 'float-edge' || cls === 'string') {
         return {
-          name: caseObj.name,
+          ...baseDetail,
+          gotStatus: `trap:${ex.trap}`,
           status: 'gap',
           reason: classifyGap(cls, caseObj, `stage-3 lowering trapped (${ex.trap}); runtime image semantics not wired`, true),
         };
       }
-      return { name: caseObj.name, status: 'fail', reason: `unexpected trap: ${ex.trap}` };
+      return { ...baseDetail, gotStatus: `trap:${ex.trap}`, status: 'fail', reason: `unexpected trap: ${ex.trap}` };
     }
     let outBytes = ex.output;
     // Adapter-level manifest output ceiling: replace output with the canonical
@@ -194,32 +202,36 @@ export async function runOneVector(cls, dir) {
         if (obj && typeof obj.status === 'string' && obj.error && obj.error.name === 'Error') inferredStatus = obj.status;
       } catch (_) { inferredStatus = 'OK'; }
     }
+    const got = outputHash(outBytes);
+    const detail = {
+      ...baseDetail,
+      gotStatus: inferredStatus,
+      gotHash: got,
+    };
     if (inferredStatus !== caseObj.expected_status) {
       return {
-        name: caseObj.name,
-        status: 'gap',
-        reason: classifyGap(cls, caseObj, `got status ${inferredStatus}; expected ${caseObj.expected_status}`, false),
+        ...detail,
+        status: 'fail',
+        reason: `status mismatch: got ${inferredStatus}; expected ${caseObj.expected_status}`,
       };
     }
-    const got = outputHash(outBytes);
     if (firstHash === null) firstHash = got;
     if (got !== firstHash) {
-      return { name: caseObj.name, status: 'fail', reason: 'non-deterministic repeated run hash' };
+      return { ...detail, status: 'fail', reason: 'non-deterministic repeated run hash' };
     }
     if (caseObj.expected_output_hash && got !== caseObj.expected_output_hash) {
       return {
-        name: caseObj.name,
-        status: 'gap',
-        reason: classifyGap(cls, caseObj, `output hash mismatch got ${got.slice(0, 16)}…`, false),
+        ...detail,
+        status: 'fail',
+        reason: `output hash mismatch: got ${got.slice(0, 16)}…; expected ${caseObj.expected_output_hash.slice(0, 16)}…`,
       };
     }
     if (!caseObj.expected_output_hash) {
-      return { name: caseObj.name, status: 'fail', reason: 'case has no expected_output_hash' };
+      return { ...detail, status: 'fail', reason: 'case has no expected_output_hash' };
     }
   }
-  return { name: caseObj.name, status: 'pass', reason: '' };
+  return { ...baseDetail, gotStatus: caseObj.expected_status, gotHash: firstHash, status: 'pass', reason: '' };
 }
-
 function runRejectClass(vectorsRoot) {
   const compilerRoot = path.join(REPO_ROOT, 'compiler');
   const binDebug = path.join(compilerRoot, 'target/debug/zksandbox');
@@ -227,30 +239,91 @@ function runRejectClass(vectorsRoot) {
   let bin = fs.existsSync(binDebug) ? binDebug : (fs.existsSync(binRelease) ? binRelease : null);
   let res;
   if (bin) {
-    res = spawnSync(bin, ['check-vectors', '--class', 'reject'], {
+    res = spawnSync(bin, ['check-vectors', '--class', 'reject', '--json'], {
       encoding: 'utf8',
       env: { ...process.env, ZKVM_VECTORS: vectorsRoot },
     });
   } else {
-    res = spawnSync('cargo', ['run', '-q', '-p', 'zkvm-subset', '--bin', 'zksandbox', '--', 'check-vectors', '--class', 'reject'], {
+    res = spawnSync('cargo', ['run', '-q', '-p', 'zkvm-subset', '--bin', 'zksandbox', '--', 'check-vectors', '--class', 'reject', '--json'], {
       cwd: compilerRoot,
       encoding: 'utf8',
       env: { ...process.env, ZKVM_VECTORS: vectorsRoot },
     });
   }
-  const ok = res.status === 0;
-  const lines = (res.stdout || '').trim().split('\n').filter(Boolean);
-  const stdoutSummary = lines[lines.length - 1] || '';
+  const stdoutLines = (res.stdout || '').trim().split('\n').filter(Boolean);
+  let parsed = null;
+  try {
+    parsed = JSON.parse(stdoutLines[stdoutLines.length - 1] || '');
+  } catch (_) {
+    parsed = null;
+  }
+  if (!parsed || !Array.isArray(parsed.cases)) {
+    const reason = `reject checker failed: ${(res.stderr || res.stdout || (res.error && res.error.message) || 'no JSON report').trim()}`;
+    return {
+      class: 'reject',
+      total: 1,
+      passed: 0,
+      failed: 1,
+      gaps: 0,
+      cases: [{ name: 'reject-class', class: 'reject', status: 'fail', reason, expectedStatus: 'reject' }],
+    };
+  }
+  const cases = parsed.cases.map((rec) => {
+    let caseObj = {};
+    const casePath = rec.dir ? path.join(rec.dir, 'case.json') : '';
+    try { caseObj = JSON.parse(fs.readFileSync(casePath, 'utf8')); } catch (_) {}
+    const loc = rec.location || null;
+    const scriptPath = rec.script || path.join(rec.dir || '', caseObj.script || 'script.js');
+    let locationOk = !!loc
+      && typeof loc.file === 'string' && loc.file.length > 0
+      && path.resolve(loc.file) === path.resolve(scriptPath)
+      && Number.isInteger(loc.line) && loc.line >= 1
+      && Number.isInteger(loc.column) && loc.column >= 0;
+    if (locationOk && caseObj.expected_line != null && loc.line !== caseObj.expected_line) locationOk = false;
+    if (locationOk && caseObj.expected_column != null && loc.column !== caseObj.expected_column) locationOk = false;
+    const expectedRule = rec.expected_rule || caseObj.rule || '';
+    const gotRules = Array.isArray(rec.got_rules) ? rec.got_rules : [];
+    const pass = rec.pass === true && locationOk && !rec.error;
+    let reason = '';
+    if (!pass) {
+      if (rec.error) reason = rec.error;
+      else if (!locationOk) {
+        const want = caseObj.expected_line != null || caseObj.expected_column != null
+          ? `expected location line=${caseObj.expected_line ?? '*'} column=${caseObj.expected_column ?? '*'}`
+          : 'expected a diagnostic with an exact valid source location';
+        reason = `location check failed (${want}; got ${loc ? `${loc.file}:${loc.line}:${loc.column}` : 'no location'})`;
+      } else {
+        reason = `expected rule ${expectedRule}, got ${gotRules.length ? gotRules.join(',') : 'none'}`;
+      }
+    }
+    const detail = {
+      name: rec.name || caseObj.name || path.basename(rec.dir || 'reject-case'),
+      class: 'reject',
+      status: pass ? 'pass' : 'fail',
+      reason,
+      expectedStatus: 'reject',
+      gotStatus: pass ? 'reject' : (gotRules.length ? gotRules.join(',') : 'no-diagnostic'),
+      expectedRule,
+      gotRules,
+      expectedLine: caseObj.expected_line,
+      expectedColumn: caseObj.expected_column,
+      location: loc,
+      locationOk,
+    };
+    return detail;
+  });
+  const passed = cases.filter((c) => c.status === 'pass').length;
+  const failed = cases.filter((c) => c.status === 'fail').length;
   return {
     class: 'reject',
-    total: (stdoutSummary.match(/(\d+) reject vectors checked/) || [])[1] ? Number(RegExp.$1) : null,
-    passed: ok ? ((stdoutSummary.match(/(\d+) reject vectors checked/) || [])[1] || 19) : 0,
-    failed: ok ? 0 : 1,
+    total: cases.length,
+    passed,
+    failed,
     gaps: 0,
-    cases: [{ name: 'reject-class', status: ok ? 'pass' : 'fail', reason: ok ? '' : (res.stderr || stdoutSummary || 'reject check failed').trim() }],
+    cases,
+    checked: typeof parsed.checked === 'number' ? parsed.checked : cases.length,
   };
 }
-
 export async function runClass(vectorsRoot, clsDir, clsName) {
   if (clsName === 'reject') return runRejectClass(vectorsRoot);
   const root = path.join(vectorsRoot, clsDir);
@@ -301,7 +374,7 @@ async function main() {
     else if (a === '--allow-gaps') allowGaps = true;
     else if (a === '--json') json = true;
     else if (a === '--help' || a === '-h') {
-      console.log('usage: vector-adapter.mjs [--class <float|string|control|slot|determinism|limits|reject>] [--vectors <dir>] [--allow-gaps] [--json]');
+      console.log('usage: vector-adapter.mjs [--class <float-edge|string|control|slot|determinism|limits|reject|dir>] [--vectors <dir>] [--allow-gaps] [--json]');
       return;
     }
   }

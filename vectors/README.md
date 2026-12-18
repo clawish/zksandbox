@@ -92,3 +92,40 @@ the boundary honestly.
 The oracle never applies to: shape-freeze behaviour, byte indexing and string
 boundaries, banned constructs, runtime fault messages, limits, status values,
 `__seed()`, or `outbound.request`.
+
+
+## 4. Running the vectors (F-07)
+
+F-07 ships one deterministic command over all seven classes:
+
+```bash
+# prerequisites (same pinned versions as CI; see compiler/tool-versions.json)
+npm --prefix compiler/tools/parser ci
+(cd compiler && cargo build --locked -p zkvm-subset --bin zksandbox)
+node compiler/tools/vector-runner.mjs
+```
+
+Strict/default mode runs the verified stage-3 execution adapter
+(`compiler/tools/vector-adapter.mjs`) without gap allowance. It asserts both
+`expected_status` and `expected_output_hash` for every non-reject case (including
+caught-fault output), and exact rule ID + source location for every reject case.
+It requires all seven classes to exist and total > 0, sorts cases
+deterministically, performs no network access, prints per-class summaries plus
+explicit per-case failure detail (`name`, `class`, expected/got status, hash, or
+rule/location), and exits 0 only when every selected case passes.
+
+Local-development options:
+
+```bash
+node compiler/tools/vector-runner.mjs --class limits     # one class; still strict, no gaps
+node compiler/tools/vector-runner.mjs --compile-only      # NON-ACCEPTANCE ONLY (exits non-zero)
+```
+
+`--allow-gaps` is refused by the runner. `--compile-only` only lowers
+non-reject scripts / runs reject diagnostics; it is labelled
+`NON-ACCEPTANCE MODE`, does not assert hashes or statuses, and exits non-zero so
+it can never count as an F-07 or CI pass. Runner negative tests live in
+`compiler/crates/zkvm-subset/tests/vector_runner.rs`. The `vectors` job in
+`.github/workflows/ci.yml` runs the same strict command on push/PR with Node
+pinned to `compiler/tool-versions.json` (26.12.1) and the pinned parser
+installed via `npm ci`.
