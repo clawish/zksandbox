@@ -22,7 +22,9 @@ code**, rejects every `VR-B1…VR-B8`, and accepts a synthetic `INTERNAL_FAULT` 
 - **Acceptance:** all four slices green; browser+node verify real + synthetic receipts and
   reject all `VR-B1…VR-B8`; no prover code in verifier bundle.
 
-## F-05c narrow backend boundary (split)
+## F-05c narrow backend boundary (split) — DONE
+
+> **STATUS 2026-12-19:** F-05c-1 and F-05c-2 DONE in `compiler/crates/zkvm-backend/` (`src/lib.rs`, `tests/boundary.rs`, README). Boundary surface = four operations (`keygen`/`execute`/`prove`/`verify`); `ImageAbi` carries no profile/hash params; `IO-B8` rejects unsound manifest names/keys; `OutOfModelError` carries explicit failure log and no receipt/status; `UnsupportedReceiptBackend` is distinct. 4 tests green (small A=4/T=64 fixture only).
 
 Goal: a wrapper over the vendored fork SDK exposing keygen/execute/prove/verify only,
 with security profile pinned at the boundary.
