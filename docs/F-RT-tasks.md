@@ -5,6 +5,10 @@ commit with tests; do not tick a slice before its test is green and `TASKS.md` u
 Runtime crate: `compiler/crates/zkvm-runtime/` (WORK-ORDER file tree). Every value the
 output depends on is computed in-runtime; no host-supplied builtins/slots/floats.
 
+## Status
+- **RT-1 DONE** (`compiler/crates/zkvm-runtime/`): see `tests/rt1.rs` (parsing/malformed sizes, heap bounds + reserved 0 + pinned MEMORY_LIMIT reasons, step/cycle halt outcomes, ten-status map + exact outcome bytes, step-0 copy invariant).
+- **RT-2 next.** RT-3..6 open.
+
 ## RT-1 — entry, memory64 ABI, meters, status skeleton
 - Runtime entry called by the artifact with the input region: parse
   `len(artifact)|artifact|len(input)|input|seed(32)|step_limit|run_memory_limit|max_cycles`

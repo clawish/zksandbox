@@ -103,6 +103,10 @@ name = "zkvm-receipt"
 version = "0.1.0"
 
 [[package]]
+name = "zkvm-runtime"
+version = "0.1.0"
+
+[[package]]
 name = "zkvm-subset"
 version = "0.1.0"
 dependencies = [
