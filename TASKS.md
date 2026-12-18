@@ -91,6 +91,14 @@
 - [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`,
       accepts synthetic `INTERNAL_FAULT` receipt
 
+### Later verification hardening (after RT/runner)
+- [ ] **V-1** end-to-end artifact pipeline tests: script → artifact → RV64I ELF → prove/verify → receipt/output_hash (not just runtime library unit calls).
+- [ ] **V-2** vector-driven conformance gate: F-07 runner reads every `vectors/*/case.json`, asserts expected input/output/status hashes; remove/derive hand-copied runtime test expectations once wired.
+- [ ] **V-3** independent oracle/differential for runtime semantics; extend Node/WASM differential beyond bridge ops.
+- [ ] **V-4** negative/edge fuzzing: malformed input region, truncated artifacts, huge lengths, boundary offsets, NaN/softfloat edges, deep recursion/JSON, fault messages.
+- [ ] **V-5** verifier/receipt layer tests: `VR-B1…B8`, synthetic `INTERNAL_FAULT`, image reproducibility (F-05) and release process.
+- [ ] **V-6** close RT-6b adapter gaps before F-07 claim: exact numberToString wired into AOT lowering (15 float), string case/caught-fault wiring (3), limits runtime status/outcome/limit emission (17).
+
 ## Out of Phase 1 / later
 
 - [ ] **F-06b** — chained receipts / recursive backend — v2, not scheduled
