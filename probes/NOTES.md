@@ -680,6 +680,8 @@ as in Python."
 
 # 9. Prover residency: the measured per-cycle constant
 
+> **SUPERSEDED (2026-12-17(b)):** the `NW = 8192` / c=2 circuit-shape numbers in §9 are historical. Current layout is c=6 / `NW = 131,072` with the precompile witness reserve; per-cycle prover memory (~1.6–1.85 KiB) remains the measured constant used for the `max_cycles` → T derivation.
+
 Measured 2026-12-13 on `nebularen/open-magnetar` @ `harden` (`febfc0e` + `ed123f2`). Nothing
 in the prover, verifier or circuit was modified; every number comes from the tree's own
 instrumentation (`OM_TRACE=1`, `cpu_circuit.stats()`) or from bisecting an existing CLI

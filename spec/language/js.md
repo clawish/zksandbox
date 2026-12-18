@@ -34,7 +34,7 @@ image.
 
 - **Name:** provable JS, artifact language field value `js`
 - **Contract:** for any program in this language, `output_bytes` is a pure function of
-  `(artifact_hash, input_hash, step_limit, memory_limit)` — byte-identical on every node,
+  `(artifact_hash, input_hash, step_limit, memory_limit, max_cycles)` — byte-identical on every node,
   every platform, every year (framework §4). Limits are *inputs* to the function, not
   environment.
 - **Target:** RV64I strict (no M) via the AOT pipeline (framework §5), per the 2026-12-13
@@ -353,6 +353,7 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
 | steps | run | `step_limit` from the I/O boundary; counted as **interpreter steps** — the interpreter counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
+| cycles (prover capacity) | run | `max_cycles` from the I/O boundary, derived by the host from its prover memory budget; the interpreter self-counts backend cycles and halts cleanly **before** exceeding it, emitting `STEP_LIMIT` with the `cycle budget exhausted` reason | `STEP_LIMIT` |
 | memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -399,13 +400,25 @@ On any non-`OK` status, `output_bytes` is replaced by this canonical JSON docume
 the partial writes are discarded:
 
 ```json
-{ "status": "STEP_LIMIT" }
+{ "status": "STEP_LIMIT", "error": { "name": "Error", "message": "step limit exceeded" } }
+{ "status": "STEP_LIMIT", "error": { "name": "Error", "message": "cycle budget exhausted" } }
 { "status": "ARRAY_BOUNDS", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "SHAPE_MISMATCH", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "STRING_BOUNDARY", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "UNCAUGHT", "error": { "name": "Error", "message": "<program's or pinned>" } }
-{ "status": "INTERNAL_FAULT" }
+{ "status": "MEMORY_LIMIT", "error": { "name": "Error", "message": "memory limit exceeded" } }
+{ "status": "MEMORY_LIMIT", "error": { "name": "Error", "message": "allocation size overflow" } }
+{ "status": "FRAME_LIMIT", "error": { "name": "Error", "message": "frame limit exceeded" } }
+{ "status": "OUTPUT_LIMIT", "error": { "name": "Error", "message": "output limit exceeded" } }
+{ "status": "INTERNAL_FAULT", "error": { "name": "Error", "message": "interpreter internal fault" } }
 ```
+
+**No silent failure.** Every non-`OK` outcome carries an `error` object with a pinned
+`message`; limit trips are terminal (never catchable) and use the messages shown above.
+The outcome document is committed in `output_hash`. Failures that occur **before** the
+interpreter can reach a defined outcome (boundary rejects, backend/prover refusal) produce
+no receipt and MUST be reported by the host through an out-of-band failure log naming the
+stage and reason.
 
 `INTERNAL_FAULT` carries **no invariant sub-code in v1**: the document is exactly the one
 key above. Diagnostics are out-of-band — the image build plus a reproducing case identifies
@@ -434,7 +447,7 @@ Invariants:
 | slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
-| limits | `limits/` | step trip, memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
+| limits | `limits/` | step trip, cycle-budget trip (`max_cycles`), memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
 
 ### 5.1 Case format
 
@@ -462,7 +475,7 @@ or `outbound.request`.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 number-to-string conversion cost under RV64I soft-float | **CLOSED 2026-12-14 (ruling): v1 ships `floats: true`; outcome (a).** (b1) and (b2) **not adopted** — §2.1 keeps `number` as the one and only numeric type, no integer type is added. Cost measured, not gating (arithmetic 107–1,688 cycles/op; anchored conversion ~0.14× ceiling — `docs/spike-numeric.md` §5). (b2) measured at ~10k cycles for a scaled conversion (~60× cheaper, §5b) and **declined on language grounds**: natural JS beats the saving. A working f64 `numberToString` is still owed to F-00's acceptance |
+| 1 | f64 number-to-string conversion cost under RV64I soft-float | **CLOSED 2026-12-14 (ruling): v1 ships `floats: true`; outcome (a).** (b1) and (b2) **not adopted** — §2.1 keeps `number` as the one and only numeric type, no integer type is added. Cost measured, not gating. The anchored `numberToString` implementation is **done** (F-00 printer, 31/31 NAMED + 64/64 sweep + 95/95 round-trip; `docs/spike-numeric.md` §7 cycle table). |
 | 2 | RegExp: RE2-safe class vs total ban | **closed: total ban in v1** (JS-B5). Reopen trigger: app corpus demand + an RE2-class vector set |
 | 3 | `Map`/`Set` in v1 | deferred to v2 (JS-B9) — JSON-shaped data covers the app corpus |
 | 4 | BigInt in v1 | deferred to v2 (JS-B9) |
@@ -663,6 +676,11 @@ is **catchable**; it reaches `status` only when uncaught (§4.2).
 | R-17 | `Error` | `slot argument is not JSON-shaped` | `__call` argument is not JSON-shaped | `UNCAUGHT` |
 | R-21 | `Error` | `JSON nesting depth exceeded` | canonical JSON nesting exceeds 64 | `UNCAUGHT` |
 
+The four limit messages in §4.3 (`step limit exceeded`, `cycle budget exhausted`,
+`memory limit exceeded`, `allocation size overflow`, plus frame/output limit reasons) are
+**outcome reasons, not Error values**: they are terminal, never catchable, and are not in
+this fault table.
+
 `R-04`…`R-07`, `R-10`…`R-12`, `R-14`…`R-16`, `R-18`, `R-20` are **reserved**; `R-13` is
 retired (2026-12-13 — there are no host-supplied slots) and is not reused; `R-19` is
 reserved for the `toFixed` range fault in annex A.4, which is unreachable in v1 because
@@ -685,3 +703,5 @@ ship with a `limits` vector in the same commit.
 | 2026-12-16 | **Tenth status `INTERNAL_FAULT` added** (framework ruling, 2026-12-16). The interpreter's own-invariant status: set when the interpreter detects a violation of its own memory or execution rules (e.g. an access to reserved guest address 0) and halts cleanly. Terminal, never catchable; no program compiled under this spec is supposed to reach it. §4.2 enum + catchability split and §4.3 outcome document updated; the `limits` vector class notes the verifier-side synthetic receipt that covers it instead of a script vector. |
 | 2026-12-16 (b) | **`exit_code` values pinned** (framework §3.3): `OK=0 … INTERNAL_FAULT=9`, in enum order; verifier `VR-B7` checks against this one map. `INTERNAL_FAULT` outcome document explicitly carries no sub-code in v1 — diagnostics out-of-band (the image build + a reproducing case identify the invariant). | 
 | 2026-12-16 | **Input size limit:** `input_bytes` ≤ manifest `max_input_bytes`, enforced at the boundary (`IO-B6`); listed in the §4.1 limits table (framework §1.1, §1.2). |
+
+| 2026-12-18 | **No silent limit failures; guest-checked cycle budget.** §4.1 adds the `cycles (prover capacity)` row (`max_cycles`, guest self-counted). §4.3 outcome documents now carry a pinned `error.message` for every non-OK status, including `cycle budget exhausted` under `STEP_LIMIT` and `allocation size overflow` under `MEMORY_LIMIT`; pre-receipt failures use a host failure log. `limits` vectors add the cycle-budget trip. |

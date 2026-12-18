@@ -1,3 +1,5 @@
+> **SUPERSEDED (2026-12-17(b)):** this analysis uses the old c=2 / `NW = 8192` fixed layout. The current ruling is c=6 / `NW = 131,072`, with 7,680 bits/instance reserved for precompile witness; keep this document as historical rationale only.
+
 # OQ 13 — can a precompile decode with NO new per-cycle column?
 
 **Question (zksandbox.md §3.6 design rule 2, F-04p "blocking answer first"):** the circuit
