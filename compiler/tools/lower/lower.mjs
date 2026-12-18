@@ -10,6 +10,8 @@ const [entry, out] = process.argv.slice(2);
 if (!entry || !out) { console.error('usage: lower.mjs <script.js> <out.wasm>'); process.exit(2); }
 
 let currentLine = 1;
+let usesOutputSlot = false;
+const OUTPUT_REGION_OFFSET = 0x80000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
 let ast;
@@ -3042,8 +3044,31 @@ function compileCallSlot(nameNode, args, ctx) {
     if (elems.length !== 1) fail('output.write takes one string argument');
     const v = compileExpr(elems[0], ctx);
     if (v.ty !== 'str') fail('output.write argument must be a string');
-    // Commit slot has no return value; encode undefined as 0.0 in the numeric core.
-    return { code: [...v.code, 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+    // F-RT RT-6b adapter capture: append the UTF-8 string bytes to the
+    // reserved output region in memory64. Layout: u64le length at
+    // OUTPUT_REGION_OFFSET, bytes at +8. Global 1 holds the running length.
+    usesOutputSlot = true;
+    const lg = (i) => [0x20, ...uleb(i)];
+    const ls = (i) => [0x21, ...uleb(i)];
+    const tPtr = ctx.temp('i64'), tCur = ctx.temp('i64');
+    const tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+    const code = [];
+    code.push(...v.code, ...ls(tPtr));
+    code.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
+    code.push(0x23, 0x01, ...ls(tCur));
+    code.push(0x41, 0x00, ...ls(tI));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
+    code.push(...I64(OUTPUT_REGION_OFFSET + 8), ...lg(tCur), I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
+    code.push(...lg(tPtr), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+    code.push(0x3a, 0x00, 0x00);
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
+    code.push(0x0b, 0x0b);
+    code.push(...lg(tCur), ...lg(tLen), I64_EXT, I64_ADD, ...ls(tCur));
+    code.push(...I64(OUTPUT_REGION_OFFSET), ...lg(tCur), 0x37, 0x03, 0x00);
+    code.push(...lg(tCur), 0x24, 0x01);
+    code.push(0x44, ...f64bytes(0));
+    return { code, ty: 'f64' };
   }
   if (slot === 'outbound.request') {
     if (elems.length !== 1) fail('outbound.request takes one object argument');
@@ -4205,7 +4230,8 @@ codeSec.push(...startBody);
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
 const memSec = [...uleb(1), 0x04, ...uleb64(16)];
 // global section: one mutable i64 heap pointer, initialised to byte 1024
-const globalSec = [...uleb(1), 0x7e, 0x01, ...I64(1024), 0x0b];
+const globalSec = [...uleb(usesOutputSlot ? 2 : 1), 0x7e, 0x01, ...I64(1024), 0x0b];
+if (usesOutputSlot) globalSec.push(0x7e, 0x01, ...I64(0), 0x0b);
 
 const zksandboxMeta = [...str('.zksandbox'), ...Buffer.from('{"v":1}', 'utf8')];
 const wasm = [

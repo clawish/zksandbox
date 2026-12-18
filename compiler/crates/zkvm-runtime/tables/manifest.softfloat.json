@@ -1,0 +1,18 @@
+{
+  "details": {
+    "algorithm": "SHA-384 over concatenated pinned source files in listed order",
+    "files": [
+      "compiler/crates/zkvm-runtime/src/softfloat.rs",
+      "compiler/crates/zkvm-bridge/runtime/softfloat.c",
+      "compiler/crates/zkvm-bridge/runtime/softint.S",
+      "compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c",
+      "compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S"
+    ],
+    "nan_bits_hex": "7ff8000000000000",
+    "rounding": "round-to-nearest-ties-to-even; canonical NaN; no host FPU"
+  },
+  "softfloat": {
+    "hash": "5d53f5cedc759dc9a233c91027f3a15ff214124de0c92da7725185c1844d171e37249db85317b195d0a025a5f2d06a0e",
+    "id": "zkvm-runtime/softfloat-v1"
+  }
+}

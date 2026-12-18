@@ -127,6 +127,9 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
     provide the dotted `wasm_softfloat_f64.*` / `wasm_fcmp_f64.*` symbols; the
     `f64add` ELF differential leg in `zkvm-bridge/tests/differential.rs` is now
     enabled and runs through `om run` (no longer skipped).
+  - Pinned library manifest: `tables/manifest.softfloat.json` records
+    `softfloat.id = "zkvm-runtime/softfloat-v1"` and SHA-384
+    `5d53f5c…d06a0e` over the canonical Rust softfloat + bridge runtime sources.
 - **RT-5c (`src/faults.rs`, `tests/rt5c.rs`)**:
   - `Error` construction/throw, try/catch/finally helpers with catchable-fault
     restoration and finally ordering; terminal limits are never caught.
@@ -136,3 +139,23 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
     depth tracking; reachable `limits/` vectors reproduced runtime-level
     (step, cycle budget, memory/allocation, call depth, output cap, catchable
     caught variants, uncaught throw, slot-arg shape).
+
+
+## RT-6 additions
+
+- **RT-6a:** `hello/build_hello.sh <N> <prefix>` builds a minimal hello-world
+  AOT artifact (stage-3 lowering -> `zkvm-bridge` RV64I asm -> clang/lld ELF with
+  `backend/guest/rt/start.S`, `runtime_shim.c`, and the pinned softfloat runtime).
+  `hello/measure_cycles.py` bisects `om run --max-cycles` to obtain exact cycle
+  thresholds. Reproducible measurements in `docs/runtime-costs.md`: startup
+  (N=0) = 104 cycles, N=100 = 27663, N=1000 = 277008, steady-state ≈276.9
+  cycles/iteration.
+- **RT-6b:** `compiler/tools/vector-adapter.mjs` + `tests/rt6b.rs` provide the
+  F-07 execution adapter: stage-3 lowers vector scripts to WASM, Node executes the
+  compiled WASM, `output.write` bytes are captured from the reserved memory64
+  output region (0x80000 len / +8 bytes), and `expected_status` +
+  SHA-384 `zksandbox/output/v1\0` hash are asserted. Reject vectors delegate to
+  `zksandbox check-vectors --class reject`. Current pass/gap snapshot:
+  control 7/7, slot 3/3, reject 19/19, determinism 2/2, string 14/17,
+  float-edge 22/37; limits 0/17 are explicitly classified gaps because lowered
+  WASM does not emit runtime status/outcome/limit paths yet.

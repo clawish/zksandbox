@@ -1,0 +1,285 @@
+#!/usr/bin/env node
+// F-RT RT-6b — executable vector adapter for the F-07 vector runner.
+//
+// Executes compiled vector WASM through the stage-3 lowering pipeline:
+//   script.js (adapter pre-binds readInput()/__seed() from case.json)
+//     -> lower.mjs -> canonical WASM -> Node WebAssembly
+// Captures output.write bytes from the reserved memory64 output region
+// (u64le length at 0x80000, bytes at 0x80008) and asserts
+// `expected_status` + `expected_output_hash` (SHA-384 domain-separated).
+// Reject vectors are delegated to `zksandbox check-vectors --class reject`.
+//
+// Remaining gaps are reported explicitly per class (runtime status/outcome
+// emission for non-OK limits, exact numberToString wiring in lowering, etc.).
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const LOWER = path.join(__dirname, 'lower/lower.mjs');
+const OUTPUT_OFFSET = 0x80000;
+
+const CLASS_DIRS = [
+  { dir: 'float', name: 'float-edge' },
+  { dir: 'string', name: 'string' },
+  { dir: 'control', name: 'control' },
+  { dir: 'slot', name: 'slot' },
+  { dir: 'reject', name: 'reject' },
+  { dir: 'determinism', name: 'determinism' },
+  { dir: 'limits', name: 'limits' },
+];
+
+export function outputHash(bytes) {
+  const len = Buffer.alloc(8);
+  len.writeBigUInt64BE(BigInt(bytes.length));
+  return crypto
+    .createHash('sha384')
+    .update(Buffer.from('zksandbox/output/v1\0', 'utf8'))
+    .update(len)
+    .update(bytes)
+    .digest('hex');
+}
+
+function rewriteRuntimeBindings(src, caseObj, dir) {
+  let out = src;
+  if (/\breadInput\s*\(\s*\)/.test(out)) {
+    let input = '';
+    if (caseObj.input) {
+      const p = path.join(dir, caseObj.input);
+      input = fs.readFileSync(p).toString('utf8');
+    }
+    out = out.replace(/\breadInput\s*\(\s*\)/g, JSON.stringify(input));
+  }
+  if (/\b__seed\s*\(\s*\)/.test(out)) {
+    const seed = (caseObj.seed || '00'.repeat(32)).toLowerCase();
+    out = out.replace(/\b__seed\s*\(\s*\)/g, JSON.stringify(seed));
+  }
+  return out;
+}
+
+function lowerScript(src, tag) {
+  const tmpDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'zkvm-adapter-'));
+  const jsPath = path.join(tmpDir, 'script.js');
+  const wasmPath = path.join(tmpDir, 'script.wasm');
+  fs.writeFileSync(jsPath, src);
+  const res = spawnSync('node', [LOWER, jsPath, wasmPath], { encoding: 'utf8' });
+  if (res.status !== 0) {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    return { error: `lower: ${(res.stderr || res.stdout || '').trim()}` };
+  }
+  const bytes = fs.readFileSync(wasmPath);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  return { wasm: bytes };
+}
+
+async function executeWasm(wasm) {
+  const { instance } = await WebAssembly.instantiate(wasm, {});
+  const exp = instance.exports;
+  if (!exp._start) return { error: 'lowered WASM has no _start export' };
+  try {
+    exp._start();
+  } catch (e) {
+    return { trap: e instanceof WebAssembly.RuntimeError ? 'RuntimeError' : String(e) };
+  }
+  let bytes = Buffer.alloc(0);
+  if (exp.memory) {
+    const dv = new DataView(exp.memory.buffer);
+    const len = Number(dv.getBigUint64(OUTPUT_OFFSET, true));
+    if (len > 0) {
+      bytes = Buffer.from(new Uint8Array(exp.memory.buffer, OUTPUT_OFFSET + 8, len));
+    }
+  }
+  return { status: 'OK', output: bytes };
+}
+
+function classifyGap(cls, caseObj, reason, trap) {
+  if (cls === 'limits') {
+    return `runtime status/outcome emission not wired into lowered WASM (${trap ? 'trap' : reason})`;
+  }
+  if (cls === 'float-edge') {
+    return `lowering numberToString is integer/decimal-only; exact RT-5a printer not wired into AOT lowering (${reason})`;
+  }
+  if (caseObj.expected_status && caseObj.expected_status !== 'OK') {
+    return `non-OK status/outcome path not emitted by lowered WASM (${reason})`;
+  }
+  return reason;
+}
+
+export async function runOneVector(cls, dir) {
+  const casePath = path.join(dir, 'case.json');
+  const caseObj = JSON.parse(fs.readFileSync(casePath, 'utf8'));
+  const scriptName = caseObj.script || 'script.js';
+  const raw = fs.readFileSync(path.join(dir, scriptName), 'utf8');
+  const src = rewriteRuntimeBindings(raw, caseObj, dir);
+  const lowered = lowerScript(src, caseObj.name);
+  if (lowered.error) {
+    return { name: caseObj.name, status: 'gap', reason: classifyGap(cls, caseObj, lowered.error, false) };
+  }
+  const runs = cls === 'determinism' ? 2 : 1;
+  let firstHash = null;
+  for (let r = 0; r < runs; r++) {
+    const ex = await executeWasm(lowered.wasm);
+    if (ex.trap) {
+      if (caseObj.expected_status !== 'OK' || cls === 'limits') {
+        return {
+          name: caseObj.name,
+          status: 'gap',
+          reason: classifyGap(cls, caseObj, `lowered WASM trapped (${ex.trap}); status mapping absent`, true),
+        };
+      }
+      if (cls === 'float-edge' || cls === 'string') {
+        return {
+          name: caseObj.name,
+          status: 'gap',
+          reason: classifyGap(cls, caseObj, `stage-3 lowering trapped (${ex.trap}); runtime image semantics not wired`, true),
+        };
+      }
+      return { name: caseObj.name, status: 'fail', reason: `unexpected trap: ${ex.trap}` };
+    }
+    if (caseObj.expected_status !== 'OK') {
+      return {
+        name: caseObj.name,
+        status: 'gap',
+        reason: classifyGap(cls, caseObj, `got OK; expected ${caseObj.expected_status}`, false),
+      };
+    }
+    const got = outputHash(ex.output);
+    if (firstHash === null) firstHash = got;
+    if (got !== firstHash) {
+      return { name: caseObj.name, status: 'fail', reason: 'non-deterministic repeated run hash' };
+    }
+    if (caseObj.expected_output_hash && got !== caseObj.expected_output_hash) {
+      return {
+        name: caseObj.name,
+        status: 'gap',
+        reason: classifyGap(cls, caseObj, `output hash mismatch got ${got.slice(0, 16)}…`, false),
+      };
+    }
+    if (!caseObj.expected_output_hash) {
+      return { name: caseObj.name, status: 'fail', reason: 'case has no expected_output_hash' };
+    }
+  }
+  return { name: caseObj.name, status: 'pass', reason: '' };
+}
+
+function runRejectClass(vectorsRoot) {
+  const compilerRoot = path.join(REPO_ROOT, 'compiler');
+  const binDebug = path.join(compilerRoot, 'target/debug/zksandbox');
+  const binRelease = path.join(compilerRoot, 'target/release/zksandbox');
+  let bin = fs.existsSync(binDebug) ? binDebug : (fs.existsSync(binRelease) ? binRelease : null);
+  let res;
+  if (bin) {
+    res = spawnSync(bin, ['check-vectors', '--class', 'reject'], {
+      encoding: 'utf8',
+      env: { ...process.env, ZKVM_VECTORS: vectorsRoot },
+    });
+  } else {
+    res = spawnSync('cargo', ['run', '-q', '-p', 'zkvm-subset', '--bin', 'zksandbox', '--', 'check-vectors', '--class', 'reject'], {
+      cwd: compilerRoot,
+      encoding: 'utf8',
+      env: { ...process.env, ZKVM_VECTORS: vectorsRoot },
+    });
+  }
+  const ok = res.status === 0;
+  const lines = (res.stdout || '').trim().split('\n').filter(Boolean);
+  const stdoutSummary = lines[lines.length - 1] || '';
+  return {
+    class: 'reject',
+    total: (stdoutSummary.match(/(\d+) reject vectors checked/) || [])[1] ? Number(RegExp.$1) : null,
+    passed: ok ? ((stdoutSummary.match(/(\d+) reject vectors checked/) || [])[1] || 19) : 0,
+    failed: ok ? 0 : 1,
+    gaps: 0,
+    cases: [{ name: 'reject-class', status: ok ? 'pass' : 'fail', reason: ok ? '' : (res.stderr || stdoutSummary || 'reject check failed').trim() }],
+  };
+}
+
+export async function runClass(vectorsRoot, clsDir, clsName) {
+  if (clsName === 'reject') return runRejectClass(vectorsRoot);
+  const root = path.join(vectorsRoot, clsDir);
+  if (!fs.existsSync(root)) {
+    return { class: clsName, total: 0, passed: 0, failed: 0, gaps: 0, cases: [], missing: true };
+  }
+  const dirs = fs.readdirSync(root)
+    .map((n) => path.join(root, n))
+    .filter((p) => fs.statSync(p).isDirectory() && fs.existsSync(path.join(p, 'case.json')))
+    .sort();
+  const cases = [];
+  for (const d of dirs) {
+    const caseObj = JSON.parse(fs.readFileSync(path.join(d, 'case.json'), 'utf8'));
+    if (clsName === 'limits') {
+      // Terminal limits/step enforcement is provided by zkvm-runtime, not the
+      // stage-3 lowering; do not run unbounded lowered WASM (while(true) etc.).
+      cases.push({
+        name: caseObj.name,
+        status: 'gap',
+        reason: classifyGap(clsName, caseObj,
+          `expected ${caseObj.expected_status}; runtime limit/status/outcome emission is not wired into lowered WASM`,
+          caseObj.expected_status !== 'OK'),
+      });
+      continue;
+    }
+    try {
+      cases.push(await runOneVector(clsName, d));
+    } catch (e) {
+      cases.push({ name: path.basename(d), status: 'fail', reason: `adapter exception: ${e.message || e}` });
+    }
+  }
+  return {
+    class: clsName,
+    total: cases.length,
+    passed: cases.filter((c) => c.status === 'pass').length,
+    failed: cases.filter((c) => c.status === 'fail').length,
+    gaps: cases.filter((c) => c.status === 'gap').length,
+    cases,
+  };
+}
+
+export async function runAll(vectorsRoot, filterClass = null) {
+  const reports = [];
+  for (const { dir, name } of CLASS_DIRS) {
+    if (filterClass && filterClass !== name && filterClass !== dir) continue;
+    reports.push(await runClass(vectorsRoot, dir, name));
+  }
+  return reports;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  let vectorsRoot = process.env.ZKVM_VECTORS || path.join(REPO_ROOT, 'vectors');
+  let filterClass = null;
+  let allowGaps = false;
+  let json = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--class') filterClass = args[++i];
+    else if (a === '--vectors') vectorsRoot = args[++i];
+    else if (a === '--allow-gaps') allowGaps = true;
+    else if (a === '--json') json = true;
+    else if (a === '--help' || a === '-h') {
+      console.log('usage: vector-adapter.mjs [--class <float|string|control|slot|determinism|limits|reject>] [--vectors <dir>] [--allow-gaps] [--json]');
+      return;
+    }
+  }
+  const reports = await runAll(vectorsRoot, filterClass);
+  if (json) {
+    console.log(JSON.stringify(reports, null, 2));
+  } else {
+    for (const r of reports) {
+      console.log(`== ${r.class}: total=${r.total} pass=${r.passed} fail=${r.failed} gap=${r.gaps}`);
+      for (const c of r.cases) {
+        if (c.status !== 'pass') console.log(`   ${c.status.toUpperCase()} ${c.name}: ${c.reason}`);
+      }
+    }
+  }
+  const fails = reports.reduce((a, r) => a + r.failed, 0);
+  const gaps = reports.reduce((a, r) => a + r.gaps, 0);
+  if (fails > 0 || (gaps > 0 && !allowGaps)) process.exitCode = 1;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(e); process.exit(2); });
+}

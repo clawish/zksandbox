@@ -116,13 +116,32 @@ host supplied builtin/slot/float.
 > coverage of every reachable `limits/` vector (caught and uncaught forms plus
 > uncaught throw). **Next: RT-6a/RT-6b.**
 
-## RT-6a — hello artifact + F-04.4 measurements
+## RT-6a — hello artifact + F-04.4 measurements (DONE — `hello/`, `docs/runtime-costs.md`)
 - Build minimal hello-world runtime artifact/image through AOT pipeline; measure with
   `om run`: (a) startup cycles before first script step, (b) cycles per runtime step;
   write numbers/commands into `docs/runtime-costs.md`; update TASKS F-04.4.
 - **Acceptance:** reproducible numbers; no placeholders.
 
-## RT-6b — executable adapter for F-07 vector runner
+> RT-6a status: `hello/build_hello.sh` builds the minimal hello artifact through
+> lower.mjs → zkvm-bridge asm → clang/lld/om-fork; `hello/measure_cycles.py`
+> bisects `om run --max-cycles`. Real raw thresholds (A=16,I=12,O=8):
+> N=0 **104**, N=100 **27663**, N=1000 **277008**; startup 104 cycles,
+> steady-state ≈**276.9 cycles/iteration** (N=1000 delta/1000 = 276.904).
+> Details and commands are in `docs/runtime-costs.md`.
+
+## RT-6b — executable adapter for F-07 vector runner (DONE — `compiler/tools/vector-adapter.mjs`, `tests/rt6b.rs`)
 - Provide runtime execution adapter/harness used by F-07 to execute compiled vector WASM
   and compare `expected_output_hash` + `expected_status` across all seven classes.
 - **Acceptance:** runner can execute vectors; remaining class gaps explicitly listed.
+
+> RT-6b status: `compiler/tools/vector-adapter.mjs` lowers scripts to compiled
+> WASM, executes them in Node WebAssembly with output.write capture in the
+> reserved memory64 output region, and asserts `expected_status` +
+> SHA-384 domain-separated `expected_output_hash`; reject class delegates to
+> `zksandbox check-vectors`. Adapter run snapshot (`--allow-gaps`):
+> pass = float 22/37, string 14/17, control 7/7, slot 3/3, reject 19/19,
+> determinism 2/2, limits 0/17 (17 classified gaps). Explicit gaps: float-edge
+> cases needing exact RT-5a `numberToString` wired into lowering (15); string
+> caught-fault/case-table runtime wiring (3); all `limits/` runtime
+> status/outcome/limit emission (17). See `tests/rt6b.rs` for pass assertions on
+> control/determinism.
