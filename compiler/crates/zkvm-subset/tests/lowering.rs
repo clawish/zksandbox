@@ -842,3 +842,56 @@ function conv() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_shape_annotations_json_and_object_assign() {
+    let src = r#"
+function literal() {
+// shape: { id: number, name: string, opt?: number }
+  let p = {id: 7, name: "abc"};
+  p.id = p.id + 1;
+  let s = JSON.stringify(p);
+  return p.id * 100 + p.name.length * 10 + p.name[0] + s.length;
+}
+// shape: { id: number, name: string, opt?: number }
+function parseAndStringify() {
+  let r = JSON.parse("{\"opt\": 2.5, \"name\": \"a\\nb\", \"id\": 7}");
+  let s = JSON.stringify(r);
+  return r.id * 100 + r.name.length * 10 + r.opt + s.length * 1000;
+}
+function parseBad() { let r = JSON.parse("{\"id\": 7}"); return r.id; }
+function assignSame() {
+// shape: { x: number }
+  let t = {x: 1};
+// shape: { x: number }
+  let s = {x: 4};
+  Object.assign(t, s); return t.x;
+}
+function assignUnion() {
+// shape: { x: number }
+  let t = {x: 1};
+// shape: { y: number }
+  let s = {y: 2};
+  let m = Object.assign(t, s);
+  return m.x * 10 + m.y;
+}
+"#;
+    let bytes = lower(src, "shapes");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-shapes-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.literal()!==959)process.exit(3);\
+         if(e.parseAndStringify()!==32732.5)process.exit(4);\
+         let trapped=false; try{{e.parseBad();}}catch(x){{trapped=true;}} if(!trapped)process.exit(5);\
+         if(e.assignSame()!==4)process.exit(6);\
+         if(e.assignUnion()!==12)process.exit(7);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

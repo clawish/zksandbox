@@ -14,6 +14,153 @@ let ast;
 try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', locations: true }); }
 catch (e) { fail(`syntax: ${e.message}`); }
 
+// ---- shape annotations / record layout (F-03.2f2) -------------------------
+function parseShapeTypeText(text) {
+  let i = 0;
+  const ws = () => { while (i < text.length && /\s/.test(text[i])) i++; };
+  const ident = () => {
+    ws(); const start = i;
+    while (i < text.length && /[A-Za-z0-9_$-]/.test(text[i])) i++;
+    if (i === start) throw new Error('expected identifier');
+    return text.slice(start, i);
+  };
+  const parseType = () => {
+    ws();
+    if (text[i] === '{') { i++; return parseRecordBody(); }
+    const id = ident();
+    if (id === 'number') return { kind: 'number' };
+    if (id === 'string') return { kind: 'string' };
+    if (id === 'boolean') return { kind: 'boolean' };
+    if (id === 'null') return { kind: 'null' };
+    if (id === 'array-of') {
+      ws(); if (text[i] !== '<') throw new Error('expected <');
+      i++; const inner = parseType(); ws();
+      if (text[i] !== '>') throw new Error('expected >');
+      i++; return { kind: 'array', elem: inner };
+    }
+    if (id === 'record') {
+      ws(); if (text[i] !== '{') throw new Error('expected {');
+      i++; return parseRecordBody();
+    }
+    throw new Error(`unknown shape type ${id}`);
+  };
+  const parseRecordBody = () => {
+    const fields = [];
+    while (true) {
+      ws();
+      if (text[i] === '}') { i++; break; }
+      let key;
+      if (text[i] === '"' || text[i] === "'") {
+        const q = text[i++]; const start = i;
+        while (i < text.length && text[i] !== q) i++;
+        key = text.slice(start, i); if (i >= text.length) throw new Error('unterminated key');
+        i++;
+      } else key = ident();
+      ws(); let optional = false;
+      if (text[i] === '?') { optional = true; i++; }
+      ws(); if (text[i] !== ':') throw new Error('expected :'); i++;
+      const ty = parseType();
+      fields.push({ name: key, type: ty, optional });
+      ws();
+      if (text[i] === ',') { i++; continue; }
+      if (text[i] === '}') { i++; break; }
+      throw new Error('expected , or }');
+    }
+    return { kind: 'record', fields };
+  };
+  const t = parseType(); ws();
+  if (i !== text.length) throw new Error('trailing shape text');
+  return t;
+}
+const shapeAnnotations = [];
+src.split('\n').forEach((line, idx) => {
+  const m = line.match(/^\s*\/\/\s*shape:\s*(.*)$/);
+  if (m) {
+    try { shapeAnnotations.push({ line: idx + 1, shape: parseShapeTypeText(m[1].trim()) }); }
+    catch (e) { fail(`bad shape annotation on line ${idx + 1}: ${e.message}`); }
+  }
+});
+function activeShapeFor(node) {
+  const line = node && node.loc && node.loc.start ? node.loc.start.line : 0;
+  let found = null;
+  for (const a of shapeAnnotations) if (a.line < line) found = a.shape;
+  return found;
+}
+const recordIds = new Map();
+const recordById = [];
+function typeKeyOfShape(t) {
+  if (!t) return '?';
+  if (t.kind === 'record') return `rec{${t.fields.map(f => `${f.name}${f.optional ? '?' : ''}:${typeKeyOfShape(f.type)}`).join(',')}}`;
+  if (t.kind === 'array') return `arr<${typeKeyOfShape(t.elem)}>`;
+  return t.kind;
+}
+function registerRecordShape(shape) {
+  const key = typeKeyOfShape(shape);
+  if (recordIds.has(key)) return `rec:${recordIds.get(key)}`;
+  const id = recordById.length;
+  recordIds.set(key, id);
+  recordById.push(shape);
+  return `rec:${id}`;
+}
+function recordShapeOf(lty) {
+  if (!lty || !String(lty).startsWith('rec:')) return null;
+  const id = Number(String(lty).slice(4));
+  return recordById[id] || null;
+}
+function shapeForTypeTag(ty) {
+  if (ty === 'f64') return { kind: 'number' };
+  if (ty === 'i32') return { kind: 'boolean' };
+  if (ty === 'str') return { kind: 'string' };
+  if (ty === 'array' || ty === 'sarr') return { kind: 'array', elem: { kind: 'number' } };
+  if (String(ty).startsWith('rec:')) {
+    const sh = recordShapeOf(ty);
+    return sh || { kind: 'record', fields: [] };
+  }
+  if (ty === 'null') return { kind: 'null' };
+  return { kind: 'number' };
+}
+function fieldLoadCode(base, field) {
+  const off = field._off;
+  let code = [...base, 0x2b, 0x03, ...uleb(off)];
+  const k = field.type.kind;
+  if (k === 'string') return { code: [...code, 0xbd], ty: 'str' };
+  if (k === 'record') return { code: [...code, 0xbd], ty: registerRecordShape(field.type) };
+  if (k === 'array') return { code: [...code, 0x9a, 0x9a], ty: 'f64' }; // placeholder
+  if (k === 'boolean') return { code: [...code, 0xaa], ty: 'i32' };
+  if (k === 'null') return { code, ty: 'f64' };
+  return { code, ty: 'f64' };
+}
+function fieldValueToF64(v, fieldType) {
+  const k = fieldType.kind;
+  if (k === 'number' || k === 'null') {
+    if (v.ty === 'f64') return v.code;
+    if (v.ty === 'i32') return [...v.code, 0xb7];
+    fail(`shape field expects number, got ${v.ty}`);
+  }
+  if (k === 'string') {
+    if (v.ty !== 'str') fail(`shape field expects string, got ${v.ty}`);
+    return [...v.code, 0xbf];
+  }
+  if (k === 'boolean') {
+    if (v.ty !== 'i32' && v.ty !== 'f64') fail(`shape field expects boolean, got ${v.ty}`);
+    return v.ty === 'i32' ? [...v.code, 0xb7] : v.code;
+  }
+  if (k === 'record' || k === 'array') {
+    if (!(String(v.ty).startsWith('rec:') || v.ty === 'array' || v.ty === 'sarr')) fail(`shape field expects ${k}, got ${v.ty}`);
+    return [...v.code, 0xbf];
+  }
+  fail(`unsupported shape field type ${k}`);
+}
+function fieldTypeResultTy(t) {
+  if (t.kind === 'string') return 'str';
+  if (t.kind === 'boolean') return 'i32';
+  if (t.kind === 'record') return registerRecordShape(t);
+  if (t.kind === 'array') return 'array';
+  return 'f64';
+}
+function nullSentinelCode() { return [0x44, ...f64bytes(NaN)]; }
+
+
 // ---- LEB / sections -------------------------------------------------------
 function uleb(v) {
   v = v >>> 0; const out = [];
@@ -1745,6 +1892,567 @@ function compileStringToNumber(strExpr, ctx, opts = {}) {
   return { code, ty: 'f64' };
 }
 
+function canonicalFieldOrder(shape) {
+  const intKeys = [], other = [];
+  shape.fields.forEach((f, idx) => {
+    if (/^(0|[1-9][0-9]*)$/.test(f.name)) {
+      const n = Number(f.name);
+      if (Number.isSafeInteger(n) && n >= 0 && n <= 0xFFFFFFFE) intKeys.push({ n, idx });
+      else other.push(idx);
+    } else other.push(idx);
+  });
+  intKeys.sort((a, b) => a.n - b.n);
+  return [...intKeys.map(x => x.idx), ...other];
+}
+
+// F-03.2f5: Object.assign between statically-known records.
+function compileObjectAssign(args, ctx) {
+  if (args.length < 2) fail('Object.assign requires a target and at least one source');
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const code = [];
+  const targetExpr = compileExpr(args[0], ctx);
+  if (!targetExpr.ty.startsWith('rec:')) fail('Object.assign target must be a record');
+  const tTarget = ctx.temp('i64');
+  code.push(...targetExpr.code, ...ls(tTarget));
+  const tTargetShape = recordShapeOf(targetExpr.ty);
+  const sources = [];
+  let resultFields = tTargetShape.fields.map(f => ({ name: f.name, type: f.type, optional: f.optional }));
+  for (let si = 1; si < args.length; si++) {
+    const sx = compileExpr(args[si], ctx);
+    if (!sx.ty.startsWith('rec:')) fail('Object.assign source must be a record');
+    const sh = recordShapeOf(sx.ty);
+    const tS = ctx.temp('i64');
+    code.push(...sx.code, ...ls(tS));
+    for (const f of sh.fields) {
+      const existing = resultFields.find(rf => rf.name === f.name);
+      if (existing) {
+        if (typeKeyOfShape(existing.type) !== typeKeyOfShape(f.type)) {
+          fail(`Object.assign shape conflict for field ${f.name}`);
+        }
+      } else {
+        resultFields.push({ name: f.name, type: f.type, optional: f.optional });
+      }
+    }
+    sources.push({ ptr: tS, shape: sh });
+  }
+  const sameLayout = resultFields.length === tTargetShape.fields.length
+    && resultFields.every((f, i) => f.name === tTargetShape.fields[i].name
+      && typeKeyOfShape(f.type) === typeKeyOfShape(tTargetShape.fields[i].type));
+  if (sameLayout) {
+    for (const src of sources) {
+      for (const sf of src.shape.fields) {
+        const ti = resultFields.findIndex(f => f.name === sf.name);
+        const si = src.shape.fields.indexOf(sf);
+        code.push(...lg(tTarget), ...I64(ti * 8), I64_ADD);
+        code.push(...lg(src.ptr), 0x2b, 0x03, ...uleb(si * 8), 0x39, 0x03, 0x00);
+      }
+    }
+    code.push(...lg(tTarget));
+    return { code, ty: targetExpr.ty };
+  }
+  const resShape = { kind: 'record', fields: resultFields };
+  const resLty = registerRecordShape(resShape);
+  const tNew = ctx.temp('i64');
+  code.push(0x23, 0x00, ...ls(tNew));
+  // initialize all slots null sentinel
+  for (let i = 0; i < resultFields.length; i++) {
+    code.push(...lg(tNew), ...nullSentinelCode(), 0x39, 0x03, ...uleb(i * 8));
+  }
+  // copy target fields
+  tTargetShape.fields.forEach((f, i) => {
+    const ri = resultFields.findIndex(rf => rf.name === f.name);
+    code.push(...lg(tNew), ...I64(ri * 8), I64_ADD);
+    code.push(...lg(tTarget), 0x2b, 0x03, ...uleb(i * 8), 0x39, 0x03, 0x00);
+  });
+  // copy source fields
+  for (const src of sources) {
+    src.shape.fields.forEach((f, i) => {
+      const ri = resultFields.findIndex(rf => rf.name === f.name);
+      code.push(...lg(tNew), ...I64(ri * 8), I64_ADD);
+      code.push(...lg(src.ptr), 0x2b, 0x03, ...uleb(i * 8), 0x39, 0x03, 0x00);
+    });
+  }
+  code.push(...lg(tNew), ...I64(resultFields.length * 8), I64_ADD, 0x24, 0x00);
+  if (args[0].type === 'Identifier') {
+    const lidx = ctx.lookup(args[0].name);
+    if (lidx !== undefined) {
+      code.push(...lg(tNew), 0x21, ...uleb(lidx));
+      ctx.localTypes[lidx] = resLty;
+    }
+  }
+  code.push(...lg(tNew));
+  return { code, ty: resLty };
+}
+
+// F-03.2f3: JSON.parse specialised to a statically declared shape.
+function compileJsonParse(inputExpr, shape, ctx) {
+  if (inputExpr.ty !== 'str') fail('JSON.parse input must be a string');
+  if (!['record', 'string', 'number', 'boolean', 'null'].includes(shape.kind)) {
+    fail(`JSON.parse shape kind ${shape.kind} unsupported`);
+  }
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const code = [];
+  const tA = ctx.temp('i64'), tLen = ctx.temp('i32'), tPos = ctx.temp('i32');
+  code.push(...inputExpr.code, ...ls(tA));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
+  code.push(0x41, 0x00, ...ls(tPos));
+  let n = 0;
+  const openBlock = () => { code.push(0x02, 0x40); const idx = n; n++; return idx; };
+  const openLoop = () => { code.push(0x03, 0x40); const idx = n; n++; return idx; };
+  const closeCtrl = () => { n--; code.push(0x0b); };
+  const openIf = () => { code.push(0x04, 0x40); n++; };
+  const openElse = () => { code.push(0x05); };
+  const closeIf = () => { n--; code.push(0x0b); };
+  const brTo = (idx) => { code.push(0x0c, ...uleb(n - 1 - idx)); };
+  const trap = () => code.push(0x00);
+  const trapIfZero = () => { openIf(); trap(); closeIf(); };
+  const loadAtPos = (dest, off = 0) => {
+    code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, 0x2d, 0x00, ...uleb(off), ...ls(dest));
+  };
+  const skipWs = () => {
+    const exit = openBlock();
+    const loop = openLoop();
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x0d, ...uleb(n - 1 - exit));
+    const tC = ctx.temp('i32');
+    loadAtPos(tC);
+    code.push(...lg(tC), 0x41, ...sleb(0x20), 0x46,
+              ...lg(tC), 0x41, ...sleb(0x09), 0x46, 0x72,
+              ...lg(tC), 0x41, ...sleb(0x0a), 0x46, 0x72,
+              ...lg(tC), 0x41, ...sleb(0x0d), 0x46, 0x72);
+    code.push(0x45, 0x0d, ...uleb(n - 1 - exit));
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    brTo(loop);
+    closeCtrl(); closeCtrl();
+  };
+  const expectChar = (ch) => {
+    skipWs();
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+    const tC = ctx.temp('i32');
+    loadAtPos(tC);
+    code.push(...lg(tC), 0x41, ...sleb(ch), 0x47, 0x04, 0x40); n++; trap(); closeIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+  };
+  const emitParseString = () => {
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+    const tCh = ctx.temp('i32');
+    loadAtPos(tCh);
+    code.push(...lg(tCh), 0x41, ...sleb(0x22), 0x47, 0x04, 0x40); n++; trap(); closeIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    const tP = ctx.temp('i64'), tOut = ctx.temp('i32'), tCap = ctx.temp('i32'), tSz = ctx.temp('i32');
+    code.push(...lg(tLen), ...lg(tPos), 0x6b, 0x41, 0x04, 0x6a, ...ls(tCap));
+    code.push(0x41, 0x04, ...lg(tCap), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+    code.push(0x41, 0x00, ...ls(tOut));
+    const emitAppend = (byteCode) => {
+      code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tOut), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
+      code.push(...lg(tOut), 0x41, 0x01, 0x6a, ...ls(tOut));
+    };
+    const emitAppendCp = (cpLocal) => {
+      code.push(...lg(cpLocal), 0x41, ...sleb(0x80), 0x48);
+      openIf();
+      emitAppend([...lg(cpLocal)]);
+      openElse();
+      code.push(...lg(cpLocal), 0x41, ...sleb(0x800), 0x48); openIf();
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(6), 0x76, 0x41, ...sleb(0xc0), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      openElse();
+      code.push(...lg(cpLocal), 0x41, ...sleb(0x10000), 0x48); openIf();
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(12), 0x76, 0x41, ...sleb(0xe0), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(6), 0x76, 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      openElse();
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(18), 0x76, 0x41, ...sleb(0xf0), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(12), 0x76, 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(6), 0x76, 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      emitAppend([...lg(cpLocal), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x72]);
+      closeIf(); closeIf(); closeIf();
+    };
+    const exit = openBlock();
+    const loop = openLoop();
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+    loadAtPos(tCh);
+    // closing quote
+    code.push(...lg(tCh), 0x41, ...sleb(0x22), 0x46);
+    openIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    brTo(exit);
+    closeIf();
+    // backslash escape vs plain byte
+    code.push(...lg(tCh), 0x41, ...sleb(0x5c), 0x46);
+    openIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+    loadAtPos(tCh);
+    const tHandled = ctx.temp('i32');
+    code.push(0x41, 0x00, ...ls(tHandled));
+    const escMap = [[0x22, 0x22], [0x5c, 0x5c], [0x2f, 0x2f], [0x62, 0x08], [0x66, 0x0c], [0x6e, 0x0a], [0x72, 0x0d], [0x74, 0x09]];
+    for (const [esc, val] of escMap) {
+      code.push(...lg(tCh), 0x41, ...sleb(esc), 0x46, 0x04, 0x40); n++;
+      emitAppend([0x41, ...sleb(val)]);
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      code.push(0x41, 0x01, ...ls(tHandled));
+      closeIf();
+    }
+    // \uXXXX
+    code.push(...lg(tHandled), 0x45, ...lg(tCh), 0x41, ...sleb(0x75), 0x46, 0x71);
+    openIf();
+    const tCP = ctx.temp('i32'), tHex = ctx.temp('i32'), tK = ctx.temp('i32');
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(0x41, 0x00, ...ls(tCP));
+    code.push(0x41, 0x00, ...ls(tK));
+    const hexExit = openBlock(); const hexLoop = openLoop();
+    code.push(...lg(tK), 0x41, ...sleb(4), 0x4e, 0x0d, ...uleb(n - 1 - hexExit));
+    code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+    loadAtPos(tCh);
+    code.push(0x41, ...sleb(99), ...ls(tHex));
+    code.push(...lg(tCh), 0x41, ...sleb(0x30), 0x4e, ...lg(tCh), 0x41, ...sleb(0x39), 0x4c, 0x71, 0x04, 0x40,
+              ...lg(tCh), 0x41, ...sleb(0x30), 0x6b, ...ls(tHex), 0x0b);
+    code.push(...lg(tCh), 0x41, ...sleb(0x61), 0x4e, ...lg(tCh), 0x41, ...sleb(0x66), 0x4c, 0x71, 0x04, 0x40,
+              ...lg(tCh), 0x41, ...sleb(0x57), 0x6b, ...ls(tHex), 0x0b);
+    code.push(...lg(tCh), 0x41, ...sleb(0x41), 0x4e, ...lg(tCh), 0x41, ...sleb(0x46), 0x4c, 0x71, 0x04, 0x40,
+              ...lg(tCh), 0x41, ...sleb(0x37), 0x6b, ...ls(tHex), 0x0b);
+    code.push(...lg(tHex), 0x41, ...sleb(99), 0x46, 0x04, 0x40); n++; trap(); closeIf();
+    code.push(...lg(tCP), 0x41, ...sleb(4), 0x74, ...lg(tHex), 0x72, ...ls(tCP));
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK));
+    brTo(hexLoop);
+    closeCtrl(); closeCtrl();
+    emitAppendCp(tCP);
+    code.push(0x41, 0x01, ...ls(tHandled));
+    closeIf();
+    // invalid escape -> trap
+    code.push(...lg(tHandled), 0x45, 0x04, 0x40); n++; trap(); closeIf();
+    openElse();
+    emitAppend([...lg(tCh)]);
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    closeIf();
+    brTo(loop);
+    closeCtrl(); closeCtrl();
+    code.push(...lg(tP), ...lg(tOut), 0x36, 0x02, 0x00);
+    code.push(...lg(tP));
+  };
+  const emitParseNumber = () => {
+    skipWs();
+    const tStart = ctx.temp('i32');
+    code.push(...lg(tPos), ...ls(tStart));
+    const tCh = ctx.temp('i32');
+    const advanceIf = (ch) => {
+      code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+      loadAtPos(tCh);
+      code.push(...lg(tCh), 0x41, ...sleb(ch), 0x46, 0x04, 0x40); n++;
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      closeIf(); closeIf();
+    };
+    advanceIf(0x2d);
+    const digitLoop = (required) => {
+      const tCount = ctx.temp('i32');
+      code.push(0x41, 0x00, ...ls(tCount));
+      const exit = openBlock(); const loop = openLoop();
+      code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x0d, ...uleb(n - 1 - exit));
+      loadAtPos(tCh);
+      code.push(...lg(tCh), 0x41, ...sleb(0x30), 0x4e, ...lg(tCh), 0x41, ...sleb(0x39), 0x4c, 0x71);
+      code.push(0x45, 0x0d, ...uleb(n - 1 - exit));
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      code.push(...lg(tCount), 0x41, 0x01, 0x6a, ...ls(tCount));
+      brTo(loop);
+      closeCtrl(); closeCtrl();
+      if (required) { code.push(...lg(tCount), 0x45, 0x04, 0x40); n++; trap(); closeIf(); }
+    };
+    digitLoop(true);
+    // fraction
+    code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+    loadAtPos(tCh);
+    code.push(...lg(tCh), 0x41, ...sleb(0x2e), 0x46);
+    openIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    digitLoop(true);
+    closeIf(); closeIf();
+    // exponent
+    code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+    loadAtPos(tCh);
+    code.push(...lg(tCh), 0x41, ...sleb(0x65), 0x46, ...lg(tCh), 0x41, ...sleb(0x45), 0x46, 0x72);
+    openIf();
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    advanceIf(0x2b); advanceIf(0x2d);
+    digitLoop(true);
+    closeIf(); closeIf();
+    const tSub = ctx.temp('i64');
+    emitStringCopyRange(code, tA, tStart, tPos, ctx);
+    code.push(...ls(tSub));
+    const num = compileStringToNumber({ code: [...lg(tSub)], ty: 'str' }, ctx, { kind: 'number' });
+    code.push(...num.code);
+  };
+  const emitLiteralMatch = (lit, ty) => {
+    skipWs();
+    for (const b of Buffer.from(lit)) {
+      code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+      const tC = ctx.temp('i32'); loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(b), 0x47, 0x04, 0x40); n++; trap(); closeIf();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    }
+    if (ty === 'null') code.push(0x44, ...f64bytes(NaN));
+    else if (ty === 'true') code.push(0x41, 0x01);
+    else code.push(0x41, 0x00);
+  };
+  const emitParseValue = (sh) => {
+    skipWs();
+    if (sh.kind === 'string') {
+      emitParseString();
+    } else if (sh.kind === 'number') {
+      emitParseNumber();
+    } else if (sh.kind === 'boolean') {
+      const tC = ctx.temp('i32');
+      code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x74), 0x46);
+      openIf(); emitLiteralMatch('true', 'true'); openElse(); emitLiteralMatch('false', 'false'); closeIf();
+    } else if (sh.kind === 'null') {
+      emitLiteralMatch('null', 'null');
+    } else if (sh.kind === 'record') {
+      const tFieldTemps = sh.fields.map(() => ctx.temp('f64'));
+      for (const t of tFieldTemps) code.push(0x44, ...f64bytes(NaN), ...ls(t));
+      const tSeen = ctx.temp('i32');
+      code.push(0x41, 0x00, ...ls(tSeen));
+      expectChar(0x7b);
+      skipWs();
+      const tC = ctx.temp('i32');
+      // if next is '}' skip loop
+      code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x7d), 0x47); // condition next != '}'
+      openIf();
+      const exit = openBlock(); const loop = openLoop();
+      // key
+      emitParseString();
+      const tKey = ctx.temp('i64');
+      code.push(...ls(tKey));
+      expectChar(0x3a);
+      skipWs();
+      // field index
+      const tIdx = ctx.temp('i32');
+      code.push(0x41, ...sleb(0x7f), ...ls(tIdx));
+      for (let fi = 0; fi < sh.fields.length; fi++) {
+        const nameBytes = Buffer.from(sh.fields[fi].name, 'utf8');
+        const tMatch = ctx.temp('i32');
+        code.push(0x41, 0x01, ...ls(tMatch));
+        code.push(...lg(tKey), 0x28, 0x02, 0x00, 0x41, ...sleb(nameBytes.length), 0x47, 0x04, 0x40); n++;
+        code.push(0x41, 0x00, ...ls(tMatch));
+        closeIf();
+        for (let bi = 0; bi < nameBytes.length; bi++) {
+          code.push(...lg(tMatch), 0x04, 0x40); n++;
+          code.push(...lg(tKey), ...I64(4 + bi), I64_ADD, 0x2d, 0x00, 0x00, 0x41, ...sleb(nameBytes[bi]), 0x47, 0x04, 0x40); n++;
+          code.push(0x41, 0x00, ...ls(tMatch));
+          closeIf();
+          closeIf();
+        }
+        code.push(...lg(tMatch), 0x04, 0x40); n++;
+        code.push(0x41, ...sleb(fi), ...ls(tIdx));
+        closeIf();
+      }
+      code.push(...lg(tIdx), 0x41, ...sleb(0x7f), 0x46, 0x04, 0x40); n++; trap(); closeIf();
+      for (let fi = 0; fi < sh.fields.length; fi++) {
+        code.push(...lg(tIdx), 0x41, ...sleb(fi), 0x46);
+        openIf();
+        emitParseValue(sh.fields[fi].type);
+        // convert native value to f64 slot representation
+        const k = sh.fields[fi].type.kind;
+        if (k === 'string' || k === 'record') code.push(0xbf);
+        else if (k === 'boolean') code.push(0xb7);
+        code.push(...ls(tFieldTemps[fi]));
+        code.push(...lg(tSeen), 0x41, ...sleb(1 << fi), 0x72, ...ls(tSeen));
+        closeIf();
+      }
+      // delimiter
+      skipWs();
+      code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x2c), 0x46);
+      openIf();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      skipWs();
+      // no trailing comma: next must not be '}'
+      code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x7d), 0x46, 0x04, 0x40); n++; trap(); closeIf();
+      closeIf();
+      brTo(loop);
+      closeIf();
+      code.push(...lg(tC), 0x41, ...sleb(0x7d), 0x46);
+      openIf();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      brTo(exit);
+      closeIf();
+      trap();
+      closeCtrl(); closeCtrl();
+      closeIf(); // end next != '}'
+      closeIf(); // end pos < len
+      // required fields check
+      let reqMask = 0;
+      sh.fields.forEach((f, i) => { if (!f.optional) reqMask |= (1 << i); });
+      code.push(...lg(tSeen), 0x41, ...sleb(reqMask), 0x71, 0x41, ...sleb(reqMask), 0x46, 0x45);
+      openIf(); trap(); closeIf();
+      // allocate record after parsing (strings allocated meanwhile)
+      const tP = ctx.temp('i64');
+      code.push(0x23, 0x00, ...ls(tP));
+      for (let fi = 0; fi < sh.fields.length; fi++) {
+        code.push(...lg(tP), ...lg(tFieldTemps[fi]), 0x39, 0x03, ...uleb(fi * 8));
+      }
+      code.push(...lg(tP), ...I64(sh.fields.length * 8), I64_ADD, 0x24, 0x00);
+      code.push(...lg(tP));
+    } else {
+      fail(`unsupported JSON shape kind ${sh.kind}`);
+    }
+  };
+  skipWs();
+  emitParseValue(shape);
+  skipWs();
+  code.push(...lg(tPos), ...lg(tLen), 0x47, 0x04, 0x40); n++; trap(); closeIf();
+  const ty = shape.kind === 'record' ? registerRecordShape(shape)
+    : shape.kind === 'string' ? 'str' : shape.kind === 'boolean' ? 'i32' : 'f64';
+  return { code, ty };
+}
+
+// F-03.2f4: canonical JSON.stringify for statically known shapes/values.
+function compileJsonStringify(arg, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tP = ctx.temp('i64'), tOut = ctx.temp('i32');
+  const code = [];
+  code.push(0x23, 0x00, ...ls(tP));
+  code.push(...lg(tP), ...I64(4 + 4096), I64_ADD, 0x24, 0x00);
+  code.push(0x41, 0x00, ...ls(tOut));
+  const appendExpr = (byteCode) => {
+    code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tOut), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
+    code.push(...lg(tOut), 0x41, 0x01, 0x6a, ...ls(tOut));
+  };
+  const appendConst = (b) => appendExpr([0x41, ...sleb(b)]);
+  const appendLiteral = (str) => { for (const b of Buffer.from(str, 'utf8')) appendConst(b); };
+  const emitHexNibble = (nibbleCode) => {
+    const tH = ctx.temp('i32');
+    code.push(...nibbleCode, ...ls(tH));
+    const digit = ctx.temp('i32');
+    code.push(...lg(tH), 0x41, ...sleb(9), 0x4c, 0x04, 0x40, ...lg(tH), 0x41, ...sleb(0x30), 0x6a, ...ls(digit), 0x05,
+              ...lg(tH), 0x41, ...sleb(0x57), 0x6a, ...ls(digit), 0x0b);
+    appendExpr([...lg(digit)]);
+  };
+  const appendString = (ptrLocal, escaped) => {
+    const tLen = ctx.temp('i32'), tI = ctx.temp('i32'), tCh = ctx.temp('i32'), tHandled = ctx.temp('i32');
+    code.push(...lg(ptrLocal), 0x28, 0x02, 0x00, ...ls(tLen));
+    code.push(0x41, 0x00, ...ls(tI));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
+    code.push(...lg(ptrLocal), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, ...ls(tCh));
+    if (escaped) {
+      code.push(0x41, 0x00, ...ls(tHandled));
+      const escs = [[0x22, '\\"'], [0x5c, '\\\\'], [0x08, '\\b'], [0x0c, '\\f'], [0x0a, '\\n'], [0x0d, '\\r'], [0x09, '\\t']];
+      for (const [ch, esc] of escs) {
+        code.push(...lg(tCh), 0x41, ...sleb(ch), 0x46, 0x04, 0x40);
+        appendLiteral(esc);
+        code.push(0x41, 0x01, ...ls(tHandled), 0x0b);
+      }
+      // control characters < 0x20 not already handled
+      code.push(...lg(tHandled), 0x45, ...lg(tCh), 0x41, ...sleb(0x20), 0x48, 0x71, 0x04, 0x40);
+      appendLiteral('\\u00');
+      emitHexNibble([...lg(tCh), 0x41, ...sleb(4), 0x76, 0x41, ...sleb(0x0f), 0x71]);
+      emitHexNibble([...lg(tCh), 0x41, ...sleb(0x0f), 0x71]);
+      code.push(0x41, 0x01, ...ls(tHandled), 0x0b);
+      code.push(...lg(tHandled), 0x45, 0x04, 0x40);
+      appendExpr([...lg(tCh)]);
+      code.push(0x0b);
+    } else {
+      appendExpr([...lg(tCh)]);
+    }
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  };
+  const emitNumberLike = (tVal) => {
+    // NaN / +Inf / -Inf -> null
+    code.push(...lg(tVal), ...lg(tVal), 0x62,
+              ...lg(tVal), 0x44, ...f64bytes(Infinity), 0x61, 0x72,
+              ...lg(tVal), 0x44, ...f64bytes(-Infinity), 0x61, 0x72,
+              0x04, 0x40);
+    appendLiteral('null');
+    code.push(0x05);
+    const tStr = ctx.temp('i64');
+    code.push(...compileNumberToString([...lg(tVal)], ctx).code, ...ls(tStr));
+    appendString(tStr, false);
+    code.push(0x0b);
+  };
+  const emitRecord = (ptrLocal, shape, depth) => {
+    if (depth > 64) fail('JSON.stringify nesting exceeds static depth 64');
+    appendLiteral('{');
+    const order = canonicalFieldOrder(shape);
+    order.forEach((fi, oi) => {
+      const f = shape.fields[fi];
+      if (oi > 0) appendLiteral(',');
+      // key
+      appendLiteral('"');
+      for (const b of Buffer.from(f.name, 'utf8')) {
+        if (b === 0x22) appendLiteral('\\"');
+        else if (b === 0x5c) appendLiteral('\\\\');
+        else appendConst(b);
+      }
+      appendLiteral('":');
+      // load raw slot f64
+      const tVal = ctx.temp('f64');
+      code.push(...lg(ptrLocal), 0x2b, 0x03, ...uleb(fi * 8), ...ls(tVal));
+      if (f.type.kind === 'number') {
+        emitNumberLike(tVal);
+      } else if (f.type.kind === 'boolean') {
+        code.push(...lg(tVal), 0x44, ...f64bytes(0), 0x62, 0x04, 0x40);
+        appendLiteral('true');
+        code.push(0x05); appendLiteral('false'); code.push(0x0b);
+      } else if (f.type.kind === 'string') {
+        code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+        appendLiteral('null');
+        code.push(0x05);
+        const tS = ctx.temp('i64');
+        code.push(...lg(tVal), 0xbd, ...ls(tS));
+        appendLiteral('"'); appendString(tS, true); appendLiteral('"');
+        code.push(0x0b);
+      } else if (f.type.kind === 'record') {
+        code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+        appendLiteral('null');
+        code.push(0x05);
+        const tR = ctx.temp('i64');
+        code.push(...lg(tVal), 0xbd, ...ls(tR));
+        emitRecord(tR, f.type, depth + 1);
+        code.push(0x0b);
+      } else {
+        // null / unsupported arrays -> null for now
+        appendLiteral('null');
+      }
+    });
+    appendLiteral('}');
+  };
+  if (arg.ty.startsWith('rec:')) {
+    const sh = recordShapeOf(arg.ty);
+    const tR = ctx.temp('i64');
+    code.push(...arg.code, ...ls(tR));
+    emitRecord(tR, sh, 0);
+  } else if (arg.ty === 'str') {
+    const tS = ctx.temp('i64');
+    code.push(...arg.code, ...ls(tS));
+    appendLiteral('"'); appendString(tS, true); appendLiteral('"');
+  } else if (arg.ty === 'f64') {
+    const tV = ctx.temp('f64');
+    code.push(...arg.code, ...ls(tV));
+    emitNumberLike(tV);
+  } else if (arg.ty === 'i32') {
+    const tV = ctx.temp('f64');
+    code.push(...arg.code, 0xb7, ...ls(tV));
+    code.push(...lg(tV), 0x44, ...f64bytes(0), 0x61, 0x04, 0x40);
+    appendLiteral('false'); code.push(0x05); appendLiteral('true'); code.push(0x0b);
+  } else {
+    fail(`JSON.stringify unsupported value type ${arg.ty}`);
+  }
+  code.push(...lg(tP), ...lg(tOut), 0x36, 0x02, 0x00);
+  code.push(...lg(tP));
+  return { code, ty: 'str' };
+}
+
 function compileStringMethod(method, lidx, args, ctx) {
   const e = { arguments: args };
   // F-03.2g3 partial: concat / toString / valueOf (string methods).
@@ -1816,6 +2524,7 @@ function compileExpr(e, ctx) {
       if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
       if (typeof e.value === 'boolean') return { code: [0x41, e.value ? 1 : 0], ty: 'i32' };
       if (typeof e.value === 'string') return compileStringLiteral(e.value, ctx);
+      if (e.value === null) return { code: [0x44, ...f64bytes(NaN)], ty: 'f64' };
       fail(`unsupported literal ${JSON.stringify(e.value)}`);
       break;
     case 'TemplateLiteral': {
@@ -1851,18 +2560,73 @@ function compileExpr(e, ctx) {
         if (keys.includes(key)) fail(`duplicate object property ${key}`);
         keys.push(key);
       }
+      const declared = activeShapeFor(e);
+      let shape;
+      if (declared && declared.kind === 'record') {
+        shape = { kind: 'record', fields: declared.fields.map(f => ({ ...f })) };
+        for (const key of keys) {
+          if (!shape.fields.some(f => f.name === key)) fail(`object literal key ${key} is not in declared shape`);
+        }
+        for (const f of shape.fields) {
+          if (!f.optional && !keys.includes(f.name)) fail(`object literal missing required shape field ${f.name}`);
+        }
+      } else {
+        // Infer field types from literal value expressions (numbers/strings/booleans).
+        const fields = [];
+        const seen = new Map();
+        for (let i = 0; i < e.properties.length; i++) {
+          const prop = e.properties[i];
+          const key = keys[i];
+          // Infer without emitting code: recursively inspect simple literal AST.
+          const probe = (n) => {
+            if (!n) return { kind: 'number' };
+            if (n.type === 'Literal') {
+              if (typeof n.value === 'number') return { kind: 'number' };
+              if (typeof n.value === 'string') return { kind: 'string' };
+              if (typeof n.value === 'boolean') return { kind: 'boolean' };
+              if (n.value === null) return { kind: 'null' };
+            }
+            if (n.type === 'ArrayExpression') return { kind: 'array', elem: { kind: 'number' } };
+            return { kind: 'number' }; // default, checked at compile of value
+          };
+          seen.set(key, probe(prop.value));
+          fields.push({ name: key, type: probe(prop.value), optional: false });
+        }
+        shape = { kind: 'record', fields };
+      }
+      shape.fields.forEach((f, i) => { f._off = i * 8; });
+      const lty = registerRecordShape(shape);
+      const propByKey = new Map();
+      e.properties.forEach((prop, i) => propByKey.set(keys[i], prop));
+      // Evaluate field values first (they may allocate strings), then allocate the record.
+      const code = [];
+      const fieldTemps = [];
+      for (let fi = 0; fi < shape.fields.length; fi++) {
+        const f = shape.fields[fi];
+        const prop = propByKey.get(f.name);
+        if (prop) {
+          const v = compileExpr(prop.value, ctx);
+          const vf = fieldValueToF64(v, f.type);
+          const t = ctx.temp('f64');
+          code.push(...vf, 0x21, ...uleb(t));
+          fieldTemps.push({ fi, temp: t });
+        }
+      }
       const ptr = ctx.temp('i64');
       const pidx = uleb(ptr);
       const lgP = [0x20, ...pidx];
-      let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
-      for (let i = 0; i < e.properties.length; i++) {
-        const v = compileExpr(e.properties[i].value, ctx);
-        if (v.ty !== 'f64') fail('object property values currently must be numbers');
-        code.push(...lgP, ...(i === 0 ? [] : [...I64(i * 8), I64_ADD]), ...v.code, 0x39, 0x03, 0x00);
+      code.push(0x23, 0x00, 0x21, ...pidx);
+      const filled = new Map(fieldTemps.map(ft => [ft.fi, ft.temp]));
+      for (let fi = 0; fi < shape.fields.length; fi++) {
+        if (filled.has(fi)) {
+          code.push(...lgP, 0x20, ...uleb(filled.get(fi)), 0x39, 0x03, ...uleb(fi * 8));
+        } else {
+          code.push(...lgP, ...nullSentinelCode(), 0x39, 0x03, ...uleb(fi * 8));
+        }
       }
-      code.push(...lgP, ...(e.properties.length === 0 ? [] : [...I64(e.properties.length * 8), I64_ADD]), 0x24, 0x00);
+      code.push(...lgP, ...I64(shape.fields.length * 8), I64_ADD, 0x24, 0x00);
       code.push(...lgP);
-      return { code, ty: `rec:${keys.join(',')}` };
+      return { code, ty: lty };
     }
     case 'ArrayExpression': {
       if (e.elements.some((el) => !el || el.type === 'SpreadElement')) fail('array holes/spread unsupported');
@@ -1906,10 +2670,13 @@ function compileExpr(e, ctx) {
           return { code: [...memberPrefix(), ...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
         }
         if (lty.startsWith('rec:')) {
-          const fields = lty.slice(4).split(',');
-          const fi = fields.indexOf(name);
+          const sh = recordShapeOf(lty);
+          const fi = sh ? sh.fields.findIndex(f => f.name === name) : -1;
           if (fi < 0) fail(`unknown record property ${name} on ${e.object.name}`);
-          return { code: [...memberPrefix(), ...base, 0x2b, 0x03, ...uleb(fi * 8)], ty: 'f64' }; // f64.load
+          const f = sh.fields[fi];
+          f._off = fi * 8;
+          const loaded = fieldLoadCode(base, f);
+          return { code: [...memberPrefix(), ...loaded.code], ty: loaded.ty };
         }
       }
       if (lty !== 'array' && lty !== 'str' && lty !== 'sarr') fail(`member access needs array or string local: ${e.object.name}`);
@@ -1924,7 +2691,7 @@ function compileExpr(e, ctx) {
         // F-03.2g2 partial: byte indexing returns the byte value as a number.
         return {
           code: [
-            ...idxCode, 0x21, ...tiU,
+            ...memberPrefix(), ...idxCode, 0x21, ...tiU,
             ...boundsCheck(base, ti),
             ...base, ...I64(4), I64_ADD, 0x20, ...tiU, I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0xb7,
           ],
@@ -1934,7 +2701,7 @@ function compileExpr(e, ctx) {
       if (lty === 'sarr') {
         return {
           code: [
-            ...idxCode, 0x21, ...tiU,
+            ...memberPrefix(), ...idxCode, 0x21, ...tiU,
             ...boundsCheck(base, ti),
             ...base, ...I64(ARRAY_HEADER), I64_ADD,
             0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00,
@@ -1944,7 +2711,7 @@ function compileExpr(e, ctx) {
       }
       return {
         code: [
-          ...idxCode, 0x21, ...tiU,
+          ...memberPrefix(), ...idxCode, 0x21, ...tiU,
           ...boundsCheck(base, ti),
           ...base, ...I64(ARRAY_HEADER), I64_ADD,
           0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00,
@@ -2154,6 +2921,26 @@ function compileExpr(e, ctx) {
         fail(`method receiver expression unsupported for ${method}`);
       }
       if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
+          e.callee.object.name === 'Object' && !e.callee.computed && e.callee.property.type === 'Identifier' &&
+          e.callee.property.name === 'assign') {
+        return compileObjectAssign(e.arguments, ctx);
+      }
+      if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
+          e.callee.object.name === 'JSON' && !e.callee.computed && e.callee.property.type === 'Identifier') {
+        const m = e.callee.property.name;
+        if (m === 'stringify') {
+          if (e.arguments.length !== 1) fail('JSON.stringify takes one argument');
+          return compileJsonStringify(compileExpr(e.arguments[0], ctx), ctx);
+        }
+        if (m === 'parse') {
+          if (e.arguments.length !== 1) fail('JSON.parse takes one argument');
+          let sh = activeShapeFor(e);
+          if (!sh) fail('JSON.parse requires a declared shape annotation');
+          return compileJsonParse(compileExpr(e.arguments[0], ctx), sh, ctx);
+        }
+        fail(`unsupported JSON.${m}`);
+      }
+      if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
         const lidx = ctx.lookup(e.callee.object.name);
         if (lidx === undefined) fail(`unknown variable ${e.callee.object.name}`);
@@ -2267,16 +3054,32 @@ function compileExpr(e, ctx) {
           if (ridx === undefined) fail(`unknown variable ${e.left.object.name}`);
           const rty = ctx.localType(ridx);
           if (rty.startsWith('rec:')) {
-            const fields = rty.slice(4).split(',');
-            const fi = fields.indexOf(e.left.property.name);
+            const sh = recordShapeOf(rty);
+            const fi = sh ? sh.fields.findIndex(f => f.name === e.left.property.name) : -1;
             if (fi < 0) fail(`unknown record property ${e.left.property.name} on ${e.left.object.name}`);
+            const f = sh.fields[fi];
             const v = compileExpr(e.right, ctx);
-            if (v.ty !== 'f64') fail('record property assignment currently needs number');
-            const tv = uleb(ctx.temp('f64'));
-            return {
-              code: [...v.code, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv],
-              ty: 'f64',
-            };
+            const vf = fieldValueToF64(v, f.type);
+            // result value is the assigned value (number/boolean/pointer as its static type)
+            const resTy = fieldTypeResultTy(f.type);
+            if (resTy === 'f64' && v.ty === 'i32') {
+              const tv = uleb(ctx.temp('f64'));
+              return { code: [...v.code, 0xb7, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv], ty: 'f64' };
+            }
+            if (v.ty === 'f64') {
+              const tv = uleb(ctx.temp('f64'));
+              return { code: [...v.code, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv], ty: 'f64' };
+            }
+            if (v.ty === 'str' || v.ty.startsWith('rec:') || v.ty === 'array' || v.ty === 'sarr') {
+              const tv = uleb(ctx.temp('f64'));
+              return { code: [...v.code, 0xbf, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv, 0xbd], ty: v.ty };
+            }
+            if (v.ty === 'i32') {
+              // boolean field: store as f64 and return i32
+              const ti = uleb(ctx.temp('i32'));
+              return { code: [...v.code, 0x21, ...ti, 0x20, ...uleb(ridx), 0x20, ...ti, 0xb7, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...ti], ty: 'i32' };
+            }
+            fail(`unsupported record assignment value type ${v.ty}`);
           }
         }
         if (!e.left.computed) fail('only local array index or record property assignment supported');
@@ -2358,7 +3161,8 @@ function compileStmt(st, ctx, out) {
           if (!d.init) fail('record destructuring needs an initializer');
           const v = compileExpr(d.init, ctx);
           if (!v.ty.startsWith('rec:')) fail('record destructuring needs a known record');
-          const fields = v.ty.slice(4).split(',');
+          const sh = recordShapeOf(v.ty);
+          const fields = sh.fields;
           const tp = ctx.temp('i64');
           out.push(...v.code, 0x21, ...uleb(tp));
           for (const prop of d.id.properties) {
@@ -2367,12 +3171,14 @@ function compileStmt(st, ctx, out) {
             if (prop.key.type === 'Identifier') key = prop.key.name;
             else if (prop.key.type === 'Literal') key = String(prop.key.value);
             else fail('unsupported destructuring key');
-            const fi = fields.indexOf(key);
+            const fi = fields.findIndex(f => f.name === key);
             if (fi < 0) fail(`unknown record property ${key} in destructuring`);
             const lidx = ctx.lookup(prop.value.name);
             if (lidx === undefined) fail(`unknown variable ${prop.value.name}`);
-            ctx.setLocalType(lidx, 'f64');
-            out.push(0x20, ...uleb(tp), 0x2b, 0x03, ...uleb(fi * 8), 0x21, ...uleb(lidx));
+            const f = fields[fi]; f._off = fi * 8;
+            const loaded = fieldLoadCode([0x20, ...uleb(tp)], f);
+            ctx.setLocalType(lidx, loaded.ty);
+            out.push(...loaded.code, 0x21, ...uleb(lidx));
           }
           continue;
         }
