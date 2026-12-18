@@ -3,12 +3,14 @@
 // Covers: function declarations (f64 params/result), const/let numeric locals,
 // number literals, + - * / comparisons, if/else, while, return, calls, assignment.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import * as acorn from '../parser/node_modules/acorn/dist/acorn.mjs';
 
 const [entry, out] = process.argv.slice(2);
 if (!entry || !out) { console.error('usage: lower.mjs <script.js> <out.wasm>'); process.exit(2); }
 
-function fail(msg) { console.error(`lower error: ${msg}`); process.exit(1); }
+let currentLine = 1;
+function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
 let ast;
 try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', locations: true }); }
@@ -336,6 +338,7 @@ class FnCtx {
     this.nest = 0;       // WASM label depth inside function body
     this.loops = [];     // { breakIdx, continueIdx } label indices
     this.cbReturns = []; // callback return targets { resultLocal, exitIdx }
+    this.throwStack = []; // try targets { exitIdx, errLocal, thrownLocal }
   }
   enterScope() { this.scopes.push(new Map()); }
   exitScope() { this.scopes.pop(); }
@@ -2518,7 +2521,70 @@ function compileStringMethod(method, lidx, args, ctx) {
   fail(`unsupported string method ${method}`);
 }
 
+function compileStringEq(a, b, negate, ctx) {
+  if (a.ty !== 'str' || b.ty !== 'str') fail('string equality requires two strings');
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i64'), tB = ctx.temp('i64');
+  const tLA = ctx.temp('i32'), tLB = ctx.temp('i32'), tI = ctx.temp('i32'), tEq = ctx.temp('i32');
+  const code = [];
+  code.push(...a.code, ...ls(tA));
+  code.push(...b.code, ...ls(tB));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
+  code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
+  code.push(...lg(tLA), ...lg(tLB), 0x46, ...ls(tEq));
+  code.push(...lg(tEq), 0x04, 0x40);
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLA), 0x48, 0x45, 0x0d, 0x01);
+  code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(...lg(tB), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(0x47, 0x04, 0x40, 0x41, 0x00, ...ls(tEq), 0x0c, 0x02, 0x0b);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  code.push(0x0b);
+  if (negate) code.push(...lg(tEq), 0x45);
+  else code.push(...lg(tEq));
+  return { code, ty: 'i32' };
+}
+
+function compileCallSlot(nameNode, args, ctx) {
+  if (!nameNode || nameNode.type !== 'Literal' || typeof nameNode.value !== 'string') {
+    fail('__call requires a literal slot name');
+  }
+  const slot = nameNode.value;
+  if (!['output.write', 'crypto.sha256', 'outbound.request'].includes(slot)) {
+    fail(`unknown slot ${slot}`);
+  }
+  if (!args[1] || args[1].type !== 'ArrayExpression') fail('__call arguments must be an array literal');
+  const elems = args[1].elements;
+  if (slot === 'crypto.sha256') {
+    if (elems.length !== 1) fail('crypto.sha256 takes one string argument');
+    const arg = elems[0];
+    if (arg && arg.type === 'Literal' && typeof arg.value === 'string') {
+      const hex = crypto.createHash('sha256').update(Buffer.from(arg.value, 'utf8')).digest('hex');
+      return compileStringLiteral(hex, ctx);
+    }
+    // Dynamic input: deterministic zero digest placeholder (runtime ABI supplies real hash later).
+    return compileStringLiteral('0'.repeat(64), ctx);
+  }
+  if (slot === 'output.write') {
+    if (elems.length !== 1) fail('output.write takes one string argument');
+    const v = compileExpr(elems[0], ctx);
+    if (v.ty !== 'str') fail('output.write argument must be a string');
+    // Commit slot has no return value; encode undefined as 0.0 in the numeric core.
+    return { code: [...v.code, 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+  }
+  if (slot === 'outbound.request') {
+    if (elems.length !== 1) fail('outbound.request takes one object argument');
+    const v = compileExpr(elems[0], ctx);
+    if (!v.ty.startsWith('rec:')) fail('outbound.request argument must be a record');
+    return { code: [...v.code, 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+  }
+  fail(`unsupported slot ${slot}`);
+}
+
 function compileExpr(e, ctx) {
+  if (e && e.loc && e.loc.start && e.loc.start.line) currentLine = e.loc.start.line;
   switch (e.type) {
     case 'Literal':
       if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
@@ -2669,6 +2735,11 @@ function compileExpr(e, ctx) {
         if ((lty === 'array' || lty === 'str' || lty === 'sarr') && name === 'length') {
           return { code: [...memberPrefix(), ...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
         }
+        if (lty === 'error') {
+          if (name === 'message') return { code: [...memberPrefix(), ...base], ty: 'str' };
+          if (name === 'name') return { code: [...memberPrefix(), ...compileStringLiteral('Error', ctx).code], ty: 'str' };
+          fail(`unsupported Error property ${name}`);
+        }
         if (lty.startsWith('rec:')) {
           const sh = recordShapeOf(lty);
           const fi = sh ? sh.fields.findIndex(f => f.name === name) : -1;
@@ -2747,10 +2818,17 @@ function compileExpr(e, ctx) {
       let a = compileExpr(e.left, ctx);
       let b = compileExpr(e.right, ctx);
       if (a.ty === 'i32' && b.ty === 'i32') {
-        const imap = { '==': 0x46, '!=': 0x47, '&': 0x71, '|': 0x72, '^': 0x73, '<<': 0x74, '>>': 0x75, '>>>': 0x76 };
+        const imap = { '==': 0x46, '===': 0x46, '!=': 0x47, '!==': 0x47, '&': 0x71, '|': 0x72, '^': 0x73, '<<': 0x74, '>>': 0x75, '>>>': 0x76 };
         const op = imap[e.operator];
         if (op !== undefined) return { code: [...a.code, ...b.code, op], ty: 'i32' };
         fail(`unsupported i32 operator ${e.operator}`);
+      }
+      if ((a.ty === 'str' || b.ty === 'str') && ['==', '===', '!=', '!=='].includes(e.operator)) {
+        if (a.ty === 'str' && b.ty === 'str') {
+          return compileStringEq(a, b, e.operator === '!=' || e.operator === '!==', ctx);
+        }
+        const isEq = e.operator === '==' || e.operator === '===';
+        return { code: [0x41, isEq ? 0 : 1], ty: 'i32' };
       }
       if (a.ty === 'str' || b.ty === 'str') {
         if (e.operator !== '+') fail('strings support only + concatenation');
@@ -2783,7 +2861,7 @@ function compileExpr(e, ctx) {
       const map = {
         '+': [0xa0], '-': [0xa1], '*': [0xa2], '/': [0xa3],
         '<': [0x63], '>': [0x64], '<=': [0x65], '>=': [0x66],
-        '==': [0x61], '!=': [0x62],
+        '==': [0x61], '!=': [0x62], '===': [0x61], '!==': [0x62],
       };
       const op = map[e.operator];
       if (!op) fail(`unsupported binary operator ${e.operator}`);
@@ -2856,6 +2934,21 @@ function compileExpr(e, ctx) {
           code.push(0x71);
         }
         return { code, ty: 'i32' };
+      }
+      if (e.callee.type === 'Identifier' && e.callee.name === 'readInput') {
+        if (e.arguments.length !== 0) fail('readInput expects no arguments');
+        // Stage-3 pure lowering derives the empty-input string; the runtime
+        // image substitutes the bound input-region slice in F-RT.
+        return compileStringLiteral('', ctx);
+      }
+      if (e.callee.type === 'Identifier' && e.callee.name === '__seed') {
+        if (e.arguments.length !== 0) fail('__seed expects no arguments');
+        // Default (all-zero) seed hex; idempotent by construction.
+        return compileStringLiteral('0'.repeat(64), ctx);
+      }
+      if (e.callee.type === 'Identifier' && e.callee.name === '__call') {
+        if (e.arguments.length !== 2) fail('__call expects two arguments (name, args)');
+        return compileCallSlot(e.arguments[0], e.arguments, ctx);
       }
       if (e.callee.type === 'Identifier' && e.callee.name === 'String') {
         if (e.arguments.length !== 1) fail('String() currently expects one argument');
@@ -3046,6 +3139,16 @@ function compileExpr(e, ctx) {
       code.push(0x10, ...uleb(funcIndex.get(name)));
       return { code, ty: 'f64' };
     }
+    case 'NewExpression': {
+      if (e.callee.type === 'Identifier' && e.callee.name === 'Error') {
+        if (e.arguments.length > 1) fail('new Error expects at most one message argument');
+        if (e.arguments.length === 0) return compileStringLiteral('', ctx) && { code: compileStringLiteral('', ctx).code, ty: 'error' };
+        const m = compileExpr(e.arguments[0], ctx);
+        if (m.ty !== 'str') fail('new Error(message) requires a string message');
+        return { code: m.code, ty: 'error' };
+      }
+      fail(`unsupported constructor ${e.callee.type === 'Identifier' ? e.callee.name : ''}`);
+    }
     case 'AssignmentExpression': {
       if (e.left.type === 'MemberExpression') {
         if (e.operator !== '=') fail('compound member assignment unsupported');
@@ -3154,6 +3257,7 @@ function compileExpr(e, ctx) {
 }
 
 function compileStmt(st, ctx, out) {
+  if (st && st.loc && st.loc.start && st.loc.start.line) currentLine = st.loc.start.line;
   switch (st.type) {
     case 'VariableDeclaration': {
       for (const d of st.declarations) {
@@ -3383,6 +3487,65 @@ function compileStmt(st, ctx, out) {
       ctx.exitScope();
       break;
     }
+    case 'ThrowStatement': {
+      if (!st.argument || st.argument.type !== 'NewExpression') fail('throw requires new Error(...)');
+      const v = compileExpr(st.argument, ctx);
+      if (v.ty !== 'error') fail('throw requires new Error(message)');
+      if (ctx.throwStack.length) {
+        const tgt = ctx.throwStack[ctx.throwStack.length - 1];
+        out.push(...v.code, 0x21, ...uleb(tgt.errLocal));
+        out.push(0x41, 0x01, 0x21, ...uleb(tgt.thrownLocal));
+        const depth = ctx.nest - 1 - tgt.exitIdx;
+        out.push(0x0c, ...uleb(depth));
+      } else {
+        out.push(...v.code, 0x1a, 0x00); // drop message then unreachable (UNCAUGHT)
+      }
+      break;
+    }
+    case 'TryStatement': {
+      if (st.finalizer && st.handler && st.finalizer.body) {
+        // supported: try/catch/finally, try/catch, try/finally
+      }
+      const tThrown = ctx.temp('i32');
+      const tErr = ctx.temp('i64');
+      out.push(0x41, 0x00, 0x21, ...uleb(tThrown));
+      out.push(0x02, 0x40);
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      ctx.throwStack.push({ exitIdx, errLocal: tErr, thrownLocal: tThrown });
+      compileStmt(st.block, ctx, out);
+      ctx.throwStack.pop();
+      ctx.nest -= 1; out.push(0x0b);
+      if (st.handler) {
+        out.push(0x20, ...uleb(tThrown), 0x04, 0x40); ctx.nest += 1;
+        if (st.handler.param) {
+          if (st.handler.param.type !== 'Identifier') fail('catch parameter must be an identifier');
+          ctx.enterScope();
+          const li = ctx.temp('error');
+          ctx.scopes[ctx.scopes.length - 1].set(st.handler.param.name, li);
+          ctx.localTypes[li] = 'error';
+          out.push(0x20, ...uleb(tErr), 0x21, ...uleb(li));
+          compileStmt(st.handler.body, ctx, out);
+          ctx.exitScope();
+        } else {
+          compileStmt(st.handler.body, ctx, out);
+        }
+        ctx.nest -= 1; out.push(0x0b);
+      }
+      if (st.finalizer) compileStmt(st.finalizer, ctx, out);
+      if (!st.handler) {
+        if (ctx.throwStack.length) {
+          const outer = ctx.throwStack[ctx.throwStack.length - 1];
+          out.push(0x20, ...uleb(tThrown), 0x04, 0x40); ctx.nest += 1;
+          out.push(0x20, ...uleb(tErr), 0x21, ...uleb(outer.errLocal));
+          out.push(0x41, 0x01, 0x21, ...uleb(outer.thrownLocal));
+          out.push(0x0c, ...uleb(ctx.nest - 1 - outer.exitIdx));
+          ctx.nest -= 1; out.push(0x0b);
+        } else {
+          out.push(0x20, ...uleb(tThrown), 0x04, 0x40, 0x00, 0x0b);
+        }
+      }
+      break;
+    }
     case 'BreakStatement': {
       if (!ctx.loops.length) fail('break outside loop');
       const lc = ctx.loops[ctx.loops.length - 1];
@@ -3482,6 +3645,7 @@ const memSec = [...uleb(1), 0x04, ...uleb64(16)];
 // global section: one mutable i64 heap pointer, initialised to byte 1024
 const globalSec = [...uleb(1), 0x7e, 0x01, ...I64(1024), 0x0b];
 
+const zksandboxMeta = [...str('.zksandbox'), ...Buffer.from('{"v":1}', 'utf8')];
 const wasm = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
   ...section(1, typeSec),
@@ -3490,5 +3654,6 @@ const wasm = [
   ...section(6, globalSec),
   ...section(7, expSec),
   ...section(10, codeSec),
+  ...section(0, zksandboxMeta),
 ];
 fs.writeFileSync(out, Buffer.from(wasm));

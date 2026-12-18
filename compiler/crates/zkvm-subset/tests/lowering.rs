@@ -34,7 +34,10 @@ fn lowers_fib_fixture_canonically_and_deterministically() {
     // sections present: type(1), function(3), memory(5), global(6), export(7), code(10) in order
     let secs = zkvm_wasm::parse_sections(&a).unwrap();
     let ids: Vec<u8> = secs.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, vec![1, 3, 5, 6, 7, 10]);
+    assert_eq!(ids, vec![1, 3, 5, 6, 7, 10, 0]);
+    let custom = secs.last().unwrap();
+    assert_eq!(custom.0, 0);
+    assert!(custom.1.windows(10).any(|w| w == b".zksandbox"));
     assert!(zkvm_wasm::parse_sections(&a).unwrap().iter().any(|(id, p)| *id == 7 && p.windows(3).any(|w| w == b"fib")));
 }
 
@@ -64,7 +67,9 @@ fn lowering_rejects_unsupported_constructs_with_nonzero_exit() {
     let out = Command::new("node").arg(&script).arg(&src).arg("/tmp/nope.wasm").output().unwrap();
     let _ = std::fs::remove_file(&src);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("lower error"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("lower error"));
+    assert!(err.contains("line "), "diagnostic should carry a line: {err}");
 }
 
 #[test]
@@ -894,4 +899,80 @@ function assignUnion() {
     let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn lowers_try_catch_finally_and_slots() {
+    let src = r#"
+function control(n) {
+  let r = 0;
+  try {
+    if (n < 0) { throw new Error("neg"); }
+    r += 1;
+  } catch (e) {
+    if (e.message == "neg") { r += e.message.length * 10; }
+  } finally {
+    r += 100;
+  }
+  return r;
+}
+function nested() {
+  let x = 0;
+  try { try { throw new Error("deep"); } finally { x += 5; } }
+  catch (e) { x += e.message.length * 10; }
+  return x;
+}
+function slots() {
+  let a = readInput();
+  let s1 = __seed(); let s2 = __seed();
+  let h = __call("crypto.sha256", ["abc"]);
+  __call("output.write", ["hi"]);
+  let rec = {id: 1};
+  __call("outbound.request", [rec]);
+  return a.length * 100000 + s1.length * 1000 + (s1 == s2 ? 100 : 0) + h.length + h[0];
+}
+"#;
+    let bytes = lower(src, "h3h4");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-h3h4-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.control(1)!==101)process.exit(3);\
+         if(e.control(-1)!==130)process.exit(4);\
+         if(e.nested()!==45)process.exit(5);\
+         if(e.slots()!==64262)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn golden_hash_corpus_and_deterministic_metadata() {
+    let cases = [
+        ("function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }\n",
+         "7f29fefc8c0957394f83f282d08d12b2bd835f24c5eed96801bef9c587d8c2097de6567feb67077bfd3986ed0612779c"),
+        ("function h() { let a = [1, 2, 3]; let b = a.map((x) => x * 2); let s = 0; for (const x of b) { s += x; } return s; }\n",
+         "fd7710167070debaea6544bed764fe49ae586ad585868d8082b154ce9391aa903372cd6265a6c6327a09fa57adeb701b"),
+        ("// shape: { id: number, name: string, opt?: number }\nfunction f() { let r = {id: 7, name: \"abc\"}; let s = JSON.stringify(r); return r.id + s.length; }\n",
+         "38b4663b01891f6aab10531047cc59bf871000d339711fee48f1ad929ba9ee72c13b7ddc8e7efca68dd97b6504e4422d"),
+    ];
+    for (idx, (src, expected)) in cases.iter().enumerate() {
+        let a = lower(src, &format!("gold_a{idx}"));
+        let b = lower(src, &format!("gold_b{idx}"));
+        assert_eq!(a, b, "lowering not byte-identical");
+        let p = std::env::temp_dir().join(format!("zkvm-gold-{}-{idx}.wasm", std::process::id()));
+        std::fs::write(&p, &a).unwrap();
+        let out = std::process::Command::new("node").arg("-e")
+            .arg("const c=require('crypto'),fs=require('fs');process.stdout.write(c.createHash('sha384').update(fs.readFileSync(process.argv[1])).digest('hex'));")
+            .arg(&p).output().unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert!(out.status.success());
+        let got = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(got.trim(), *expected, "golden hash mismatch case {idx}");
+    }
 }
