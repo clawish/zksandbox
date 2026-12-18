@@ -1,0 +1,11 @@
+{
+  "name": "limits-invalid-json",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "UNCAUGHT",
+  "expected_output_hash": "94e634079ddfa40d4f46336087ca3c01718377c2bed303290df1e4343708c494d0a3aaf37e396acec3732cd2f906655d",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"UNCAUGHT\",\"error\":{\"name\":\"Error\",\"message\":\"invalid JSON at offset 1\"}}"
+}

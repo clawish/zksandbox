@@ -1,0 +1,12 @@
+{
+  "name": "limits-output-cap",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "max_output_bytes": 50,
+  "run_memory_limit": null,
+  "expected_status": "OUTPUT_LIMIT",
+  "expected_output_hash": "058266b3ad0044c678c7d0f39dde6105541fe9990929868280aeb891ba34e8caa733216993fc08360591dfab7208467c",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"OUTPUT_LIMIT\",\"error\":{\"name\":\"Error\",\"message\":\"output limit exceeded\"}}"
+}

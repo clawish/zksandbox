@@ -1,0 +1,11 @@
+{
+  "name": "limits-slot-arg-shape",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "UNCAUGHT",
+  "expected_output_hash": "898de726f1431ea0caf1f6d2b2dea8f83f503ba32f301063c510e12bae404da52df731224f1eab14afe7d785630ad447",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"UNCAUGHT\",\"error\":{\"name\":\"Error\",\"message\":\"slot argument is not JSON-shaped\"}}"
+}

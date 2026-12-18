@@ -48,6 +48,7 @@ it and do not restate it.
   "step_limit": 100000000,           // optional; harness default otherwise
   "run_memory_limit": null,          // optional; null = image manifest ceiling
   "max_cycles": 262144,              // optional; harness override for cycle-budget vectors
+  "max_output_bytes": 50,            // optional; harness override for output-cap vectors
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
                                     // | UNCAUGHT | STEP_LIMIT | MEMORY_LIMIT
                                     // | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | reject

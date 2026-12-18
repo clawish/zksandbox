@@ -1,0 +1,11 @@
+{
+  "name": "limits-invalid-json-caught",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "2ff3dd9316a18230f2148ac8219b5240c6a63da945cb7fb2c5bfc1ab8c9ceafba0885123d2b0047f9b44194d1ddf5cb0",
+  "oracle": false,
+  "oracle_output": "invalid JSON at offset 1"
+}
