@@ -47,6 +47,7 @@
 - [x] **NEXT-1 (agent) — F-04.1-fix: `mapping.toml` i32 truncation + totality check.** — DONE (`89dde17`). `mapping.toml` currently maps i32.add/sub/shl/shr to 64-bit RV64 ops; fix to RV64I W-width ops (`addw/subw/sllw/sraw/srlw`) and mask `and/or/xor` to 32 bits. Strengthen `check_totality()` beyond name-set/length equality (compare each mapping entry against emitter's canonical sequence; i32 truncation/width aware).
 - [x] **NEXT-2 (agent) — F-03.2-mem64: migrate stage-3 encoder/validator + lower.mjs to memory64-only.** — DONE (`537dfc1`). Per spec commits `bbcb69f`,`e3f633e`,`2814c17`: `zkvm-wasm` encoder emits memory64 memory section (limits flag `0x04`, u64 LEB min/max/memarg offsets), validator checks memory section and data segments (reject non-memory64 with `IO-B10`; data-segment offset expr must be i64); `lower.mjs` migrates pointers/memory operands to i64 and removes memory32 legacy. Keep lengths/capacities/indices and branch conditions i32 (agent Q1/Q6). Tests must validate in Node/v26 memory64 per spec `bbcb69f` etc.
 - [x] **NEXT-3 — resume remaining F-03.2 slices** after NEXT-1/NEXT-2 (e5, f2–f5, rest g3/g4–g6, rest h2/h3–h5, i1–i3); F-03.2 details below. — DONE (`c76cd0c`, `577b8e2`, `49b890f`, `2dcce6d`).
+- [ ] **NEXT-4 (agent) — F-04.2b bridge control flow (START NEXT).** In `zkvm-bridge`, implement RV64I emission for block/loop labels, `br`/`br_if`, `if`/`else`, `br_table` if needed, `return`/`unreachable`/`nop`; tests compare ELF behavior against Node/V8 WASM for control-flow fixtures. Then continue F-04.2c (memory64 load/store widths, bounds/alignment, memory.size, memory.grow -> arena ceiling/MEMORY_LIMIT, artifact-read-once). F-07 waits; F-03.3 can run in parallel.
 - [ ] **F-03.2** closed MVP+memory64 lowering/interface — **split in `docs/F-03.2-split.md`**:
       F-03.2a numeric core DONE; b control-flow and c expressions mostly DONE.
       **Bindings d1–d5 DONE** (`0d0bca7`, `dff4f4c`, `484ed6f`, `fb5851f`, `71efc3c`).
@@ -67,10 +68,10 @@
       runtime rename, memory64-only, max_image_memory_bytes, max_call_depth, backend rv64i).
       Remaining runtime-dependent work is F-RT (real input-region read, output/outbound buffers, full
       exact numberToString, status mapping).
-- [ ] **F-03.3** determinism/golden tests for lowering
+- [ ] **F-03.3** determinism/golden tests for lowering — **NEXT-PARALLEL (small)**: two-run byte identity, source-order determinism, stable `.zksandbox`, golden fixtures.
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test — **reopened by reviewer finding, fixed i32 width law + structural validation (`89dde17`)**
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:
-      F-04.2a i32 straight-line DONE, then b control-flow, c memory, d i64/conversions,
+      F-04.2a i32 straight-line DONE; **NEXT-4 starts b control-flow**, then c memory, d i64/conversions,
       e softfloat floats, f invariant/trap suite
 - [ ] **F-04.3** differential vs WASM runtime
 - [ ] **F-04.4** startup/cycles-per-step report
