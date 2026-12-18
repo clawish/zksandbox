@@ -1,0 +1,11 @@
+{
+  "name": "string-json-int-keys",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "1c07f54f04ce6435e4e3ad320ffc568d640f1c2f677b8bf2cf3ae2c397d24e7d6f68dc5da0f1a163fd4c22d11cb71be7",
+  "oracle": false,
+  "oracle_output": "{\"2\":3,\"10\":2,\"b\":1,\"a\":4}"
+}

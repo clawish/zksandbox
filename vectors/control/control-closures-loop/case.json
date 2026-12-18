@@ -1,0 +1,11 @@
+{
+  "name": "control-closures-loop",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "78c72e1c55ac8756567e3ab3d2f9d188c7de1e39d95228c60ff52ad3d253a3a358fbaa40dbd51e91b6fff7e0ca732dca",
+  "oracle": false,
+  "oracle_output": "012"
+}

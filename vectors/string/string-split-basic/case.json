@@ -1,0 +1,11 @@
+{
+  "name": "string-split-basic",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "8ca4b4ce3f4dcb67b7d65d27624d3844d45818836772a370d35b3a5674c7e84a724e6ea72ef4802b7444fc80a086e6db",
+  "oracle": false,
+  "oracle_output": "ac"
+}

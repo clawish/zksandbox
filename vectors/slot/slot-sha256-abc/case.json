@@ -1,0 +1,11 @@
+{
+  "name": "slot-sha256-abc",
+  "class": "slot",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "90811d051fecd1ace6488180696384a88aa16b6b8031f01118796d9b0870422d89085b56f7e0d97c922f1ffc66ca2bb1",
+  "oracle": false,
+  "oracle_output": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}

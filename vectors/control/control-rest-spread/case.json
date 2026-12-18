@@ -1,0 +1,11 @@
+{
+  "name": "control-rest-spread",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "908c1abec89c5533ce6f673ab7bbcf6f19f79d99e2a5ddd04833f0987fdbb204e6d9ce9bdb807004b5f88a5b489d54c8",
+  "oracle": false,
+  "oracle_output": "3"
+}

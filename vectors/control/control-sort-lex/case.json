@@ -1,0 +1,11 @@
+{
+  "name": "control-sort-lex",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "3e9ed4d27785e464d2bd6718ee9336f133b02a95327079363b24de36ecc667b0567a7864efff84f1f71fcbf70557a1a5",
+  "oracle": false,
+  "oracle_output": "1,10,2"
+}

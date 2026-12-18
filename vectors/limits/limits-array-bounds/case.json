@@ -1,0 +1,11 @@
+{
+  "name": "limits-array-bounds",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "ARRAY_BOUNDS",
+  "expected_output_hash": "af7b59496d4604485276532f889721835282300c42e4820993a3adc6123a0c1fbfa0a34836b2c1132730d4483e2ec1aa",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"ARRAY_BOUNDS\",\"error\":{\"name\":\"Error\",\"message\":\"array index out of bounds\"}}"
+}

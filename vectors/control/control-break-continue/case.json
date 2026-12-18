@@ -1,0 +1,11 @@
+{
+  "name": "control-break-continue",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "899559dbf366727cde363b89112a4cb8eb03ec7a755d7fef5d8931840f2b85bbff8584f5cbd85bbdc3e159f334292465",
+  "oracle": false,
+  "oracle_output": "12"
+}

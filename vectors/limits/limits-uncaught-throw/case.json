@@ -1,0 +1,11 @@
+{
+  "name": "limits-uncaught-throw",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "UNCAUGHT",
+  "expected_output_hash": "9f13c1c5d7f287a05d3e8c0f7a753cb0c7297c26143245c95a9c1579a36323555c26d152f5457e7ddd3afcd1f119c7b4",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"UNCAUGHT\",\"error\":{\"name\":\"Error\",\"message\":\"boom\"}}"
+}

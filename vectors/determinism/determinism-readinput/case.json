@@ -1,0 +1,12 @@
+{
+  "name": "determinism-readinput",
+  "class": "determinism",
+  "rule": null,
+  "script": "script.js",
+  "input": "input.bin",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "057be18e87f5cf347cd03497aadf9a7a9b4f498720d1960663a012cda098f9402725ab1af010688b028533aab070b196",
+  "oracle": false,
+  "oracle_output": "deterministic input\n"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "string-case-mapping",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "4b532dc0a57036ac5ef08bfb9832c8872d622a807d8c0e6f14febc489755c25e7dd8ae392c88ead7db9a8b99e0cf954f",
+  "oracle": false,
+  "oracle_output": "SS|ας|4|FI"
+}

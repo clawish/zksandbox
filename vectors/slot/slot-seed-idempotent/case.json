@@ -1,0 +1,12 @@
+{
+  "name": "slot-seed-idempotent",
+  "class": "slot",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "aac31377b96ab9ff67ed1196ce0fbb8c5ad1cacd572383364dda5600d84f8a197bdcc43d1810f6589817ec52114f5520",
+  "oracle": false,
+  "oracle_output": "abababababababababababababababababababababababababababababababab|abababababababababababababababababababababababababababababababab",
+  "seed": "abababababababababababababababababababababababababababababababab"
+}

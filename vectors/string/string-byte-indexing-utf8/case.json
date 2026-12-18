@@ -1,0 +1,11 @@
+{
+  "name": "string-byte-indexing-utf8",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "123e860a6df778c652b4ff72e5dc6d64d3d8ee03ff525b5757595e158f006912a689e4138d10de4e248a2223ee55e5f9",
+  "oracle": false,
+  "oracle_output": "23"
+}

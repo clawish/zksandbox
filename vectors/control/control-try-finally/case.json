@@ -1,0 +1,11 @@
+{
+  "name": "control-try-finally",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "480a1cb4374f1e061e5ebbccd5bcdca64aa7c54b4060c70b00fdce42dc16fb3e4f12d1035fab05d08ed90934ca5e10e0",
+  "oracle": false,
+  "oracle_output": "tcxf"
+}

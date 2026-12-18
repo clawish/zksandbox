@@ -1,0 +1,11 @@
+{
+  "name": "string-byte-length-widths",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "62221411c0bf09ffe22ffe0cbad967fee28bfabcf683d3b92047e207b9570bf43196d1ec2b058a3013e91d5c6efce7e7",
+  "oracle": false,
+  "oracle_output": "234"
+}

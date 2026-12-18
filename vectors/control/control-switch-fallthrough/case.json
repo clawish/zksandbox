@@ -1,0 +1,11 @@
+{
+  "name": "control-switch-fallthrough",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "474bd430958b940dccdaef0890ac568635f50a59c1b6466456a45dceaf3097cd8117c55806f0ab99a51fb3072663fbea",
+  "oracle": false,
+  "oracle_output": "bc"
+}

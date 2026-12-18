@@ -1,0 +1,11 @@
+{
+  "name": "string-replace-dollar",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "9fd216b73a40e73bfe07c7a06e7b80997d8d143186c2d143450986e245fc3993c896234572d34f9e5f9c27f45382fd77",
+  "oracle": false,
+  "oracle_output": "[a]ba|a--b"
+}
