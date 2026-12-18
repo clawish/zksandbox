@@ -76,22 +76,43 @@ class FnCtx {
   constructor(node, isStart) {
     this.node = node;
     this.isStart = isStart;
-    this.locals = new Map(); // name -> index
+    this.scopes = [new Map()]; // block scope stack: name -> index (F-03.2d5)
     this.localTypes = [];    // index -> 'f64' | 'i32' | null
     if (!isStart) {
       node.params.forEach((p, i) => {
         const id = p.type === 'AssignmentPattern' ? p.left : p;
-        this.locals.set(id.name, i); this.localTypes.push('f64');
+        this.scopes[0].set(id.name, i); this.localTypes.push('f64');
       });
     }
     this.localCount = isStart ? 0 : node.params.length;
     this.nest = 0;       // WASM label depth inside function body
     this.loops = [];     // { breakIdx, continueIdx } label indices
   }
+  enterScope() { this.scopes.push(new Map()); }
+  exitScope() { this.scopes.pop(); }
   declare(name) {
-    if (this.locals.has(name)) return; // JS redeclaration in same scope unlikely
-    this.locals.set(name, this.localCount++);
+    const top = this.scopes[this.scopes.length - 1];
+    if (top.has(name)) fail(`duplicate binding ${name} in same block`);
+    top.set(name, this.localCount++);
     this.localTypes.push(null);
+  }
+  lookup(name) {
+    for (let i = this.scopes.length - 1; i >= 0; i--) {
+      const m = this.scopes[i];
+      if (m.has(name)) return m.get(name);
+    }
+    return undefined;
+  }
+  predeclareBlock(stmts) {
+    // direct let/const declarations of one block (not nested blocks)
+    for (const st of stmts) {
+      if (st && st.type === 'VariableDeclaration') {
+        for (const d of st.declarations) {
+          if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
+          this.declare(d.id.name);
+        }
+      }
+    }
   }
   localType(idx) {
     const t = this.localTypes[idx];
@@ -141,8 +162,8 @@ function compileExpr(e, ctx) {
       fail(`unsupported literal ${JSON.stringify(e.value)}`);
       break;
     case 'Identifier': {
-      if (!ctx.locals.has(e.name)) fail(`unknown variable ${e.name}`);
-      const idx = ctx.locals.get(e.name);
+      const idx = ctx.lookup(e.name);
+      if (idx === undefined) fail(`unknown variable ${e.name}`);
       return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
     }
     case 'UnaryExpression': {
@@ -227,8 +248,9 @@ function compileExpr(e, ctx) {
     }
     case 'UpdateExpression': {
       if (e.argument.type !== 'Identifier') fail('only local variable ++/-- supported');
-      if (!ctx.locals.has(e.argument.name)) fail(`unknown variable ${e.argument.name}`);
-      const idx = uleb(ctx.locals.get(e.argument.name));
+      const lidx = ctx.lookup(e.argument.name);
+      if (lidx === undefined) fail(`unknown variable ${e.argument.name}`);
+      const idx = uleb(lidx);
       const op = e.operator === '++' ? 0xa0 : 0xa1; // f64.add / f64.sub
       const one = [0x44, ...f64bytes(1)];
       if (e.prefix) {
@@ -263,8 +285,8 @@ function compileExpr(e, ctx) {
     }
     case 'AssignmentExpression': {
       if (e.left.type !== 'Identifier') fail('only local variable assignment supported');
-      if (!ctx.locals.has(e.left.name)) fail(`unknown variable ${e.left.name}`);
-      const lidx = ctx.locals.get(e.left.name);
+      const lidx = ctx.lookup(e.left.name);
+      if (lidx === undefined) fail(`unknown variable ${e.left.name}`);
       const idx = uleb(lidx);
       const lty = ctx.localType(lidx);
       if (e.operator === '=') {
@@ -310,7 +332,8 @@ function compileStmt(st, ctx, out) {
   switch (st.type) {
     case 'VariableDeclaration': {
       for (const d of st.declarations) {
-        const lidx = ctx.locals.get(d.id.name);
+        const lidx = ctx.lookup(d.id.name);
+        if (lidx === undefined) fail(`unknown variable ${d.id.name}`);
         const idx = uleb(lidx);
         if (d.init) {
           const v = compileExpr(d.init, ctx);
@@ -394,6 +417,13 @@ function compileStmt(st, ctx, out) {
     }
     case 'ForStatement': {
       // init; block(exit) { loop(header) { test; br_if exit; block(cont) { body } update; br loop } }
+      ctx.enterScope();
+      if (st.init && st.init.type === 'VariableDeclaration') {
+        for (const d of st.init.declarations) {
+          if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
+          ctx.declare(d.id.name);
+        }
+      }
       if (st.init) {
         if (st.init.type === 'VariableDeclaration') compileStmt(st.init, ctx, out);
         else { const v = compileExpr(st.init, ctx); out.push(...v.code, 0x1a); }
@@ -417,6 +447,7 @@ function compileStmt(st, ctx, out) {
       out.push(0x0c, ...uleb(ctx.nest - 1 - loopIdx)); // br loop
       ctx.nest -= 1; out.push(0x0b); // end loop
       ctx.nest -= 1; out.push(0x0b); // end block
+      ctx.exitScope();
       break;
     }
     case 'BreakStatement': {
@@ -432,7 +463,10 @@ function compileStmt(st, ctx, out) {
       break;
     }
     case 'BlockStatement': {
+      ctx.enterScope();
+      ctx.predeclareBlock(st.body);
       for (const s2 of st.body) compileStmt(s2, ctx, out);
+      ctx.exitScope();
       break;
     }
     case 'EmptyStatement': break;
@@ -457,7 +491,7 @@ function encodeLocalDecls(ctx, nparams) {
 function compileFunction(node, isStart) {
   const ctx = new FnCtx(node, isStart);
   const stmts = isStart ? startStmts : node.body.body;
-  ctx.scanLocals(stmts);
+  ctx.predeclareBlock(stmts);
   const body = [];
   for (const st of stmts) compileStmt(st, ctx, body);
   if (!isStart) {
@@ -477,7 +511,7 @@ const startStmts = ast.body.filter((st) => st.type !== 'FunctionDeclaration');
 // Start locals must be declared in FnCtx scan; build later.
 function compileStart() {
   const ctx = new FnCtx({ params: [] }, true);
-  ctx.scanLocals(startStmts);
+  ctx.predeclareBlock(startStmts);
   const body = [];
   for (const st of startStmts) compileStmt(st, ctx, body);
   body.push(0x0b);

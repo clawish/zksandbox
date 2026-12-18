@@ -244,3 +244,30 @@ function total() { return one() + two() + three(); }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_block_scoped_shadowing_with_distinct_locals() {
+    let src = r#"
+function shadow(x) {
+  let y = x;
+  { let y = 10; x = x + y; }
+  for (let i = 1; i <= 3; i++) { let y = i; x = x + y; }
+  { let i = 100; x = x + i; }
+  return x + y;
+}
+"#;
+    let bytes = lower(src, "shadow");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-shadow-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.shadow(5)!==126)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
