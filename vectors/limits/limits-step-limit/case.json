@@ -1,0 +1,12 @@
+{
+  "name": "limits-step-limit",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "step_limit": 1000,
+  "run_memory_limit": null,
+  "expected_status": "STEP_LIMIT",
+  "expected_output_hash": "ef1e99b26f03ca90658e38dba8e2ae1f5ce37152908588000b33373a18167727edcf1333f42c8b74bc6d08bbbde728dc",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"STEP_LIMIT\",\"error\":{\"name\":\"Error\",\"message\":\"step limit exceeded\"}}"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "limits-memory-limit",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "step_limit": 100000000,
+  "run_memory_limit": 1048576,
+  "expected_status": "MEMORY_LIMIT",
+  "expected_output_hash": "2c6b9a80e5c017a51187be931f951cbb1ea365f75e53f1d03fa4a4e68ecf31533ad716c8944b97663fcf1c3312ea0deb",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"MEMORY_LIMIT\",\"error\":{\"name\":\"Error\",\"message\":\"memory limit exceeded\"}}"
+}

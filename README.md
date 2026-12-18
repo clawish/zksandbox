@@ -15,7 +15,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 3. **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
 4. **Low resource requirements.** Runs on ordinary computer CPU with modest memory, no GPU required.
 5. **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
-6. **Multi-language support.** Provable JavaScript interpreter ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
+6. **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 7. **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
 8. **Provable metering.** Each run is metered in cycles; trace bound in proof gives one attested measure for resource cost.
 
@@ -35,7 +35,7 @@ Spec-first: the contract is written and reviewed; the builder implementation sta
 | `spec/` | normative specs (PRD-form for the builder; law for the verifier) |
 | `spec/language/` | language definitions — a language enters only via a spec here |
 | `compiler/` | Rust workspace: subset validator, wasm→RV64I bridge, receipt assembly |
-| `images/` | pinned interpreter images (image IDs, build recipes) — product |
+| `images/` | pinned runtime images (image IDs, build recipes) — product |
 | `probes/` | non-product instruments: F-VS micro-guest, differential-test guests, NOTES.md |
 | `vectors/` | conformance vectors — the determinism gate |
 | `verifier/` | seal-verification wasm for node/browser embedding |
