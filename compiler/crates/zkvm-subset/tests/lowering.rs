@@ -786,3 +786,59 @@ function blockCb() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_string_g3_g4_g5_g6_and_numeric_conversions() {
+    let src = r#"
+function slices() {
+  let s = "abcdef";
+  let a = s.slice(1, 4); let b = s.substring(4, 1); let c = s.slice(-2);
+  let p = "a,b,c,,d".split(",");
+  return a.length * 1000 + a[0] * 100 + b[0] * 10 + c.length * 10 + p.length + (s.lastIndexOf("an") == -1 ? 1 : 0);
+}
+function replaceOps() {
+  let s = "a-b-c";
+  let a = s.replace("-", "$&$&");
+  let b = s.replaceAll("-", "+");
+  let c = "hello".replace("l", "[$`|$'|$$]");
+  return a.length * 10000 + a[1] * 100 + b.length * 10 + c.length;
+}
+function casePad() {
+  let u = "abcß".toUpperCase();
+  let g = "ΑΣ".toLowerCase();
+  let l = "ﬁ".toUpperCase();
+  let p = "x".padStart(5, "ab");
+  let q = "x".padEnd(4, "0");
+  return u.length * 100000 + u[3] * 10000 + g.length * 1000 + g[2] * 10 + l.length
+    + p.length * 100000000 + p[0] * 1000000 + q.length * 1000 + q[3];
+}
+function conv() {
+  let a = String(123);
+  let b = String(1.5);
+  let t = `v=${7}!`;
+  let f = String.fromCodePoint(0x1F600);
+  let n = Number("42") * 100 + Number(" 3.5 ") * 10 + Number("");
+  let pi = parseInt("123") * 100 + parseInt("ff", 16) * 10 + parseInt("-7");
+  let pf = parseFloat("3.25xyz") * 100 + Number.isNaN(Number("abc"));
+  return a.length * 10000 + a[0] * 100 + b[1] * 10 + t.length * 100 + t[2]
+    + f.length * 1000000 + n + pi + pf;
+}
+"#;
+    let bytes = lower(src, "strings2");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-strings2-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.slices()!==13806)process.exit(3);\
+         if(e.replaceOps()!==64563)process.exit(4);\
+         if(e.casePad()!==598340120)process.exit(5);\
+         if(e.conv()!==4055219)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
