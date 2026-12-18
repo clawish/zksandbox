@@ -128,7 +128,14 @@ class FnCtx {
       }
       return;
     }
-    fail('only identifier or flat array bindings supported');
+    if (id.type === 'ObjectPattern') {
+      for (const prop of id.properties) {
+        if (prop.type !== 'Property' || prop.computed || prop.value.type !== 'Identifier') fail('only flat record destructuring supported');
+        this.declare(prop.value.name);
+      }
+      return;
+    }
+    fail('only identifier, flat array, or flat record bindings supported');
   }
   predeclareBlock(stmts) {
     // direct let/const declarations of one block (not nested blocks)
@@ -503,6 +510,28 @@ function compileStmt(st, ctx, out) {
   switch (st.type) {
     case 'VariableDeclaration': {
       for (const d of st.declarations) {
+        if (d.id.type === 'ObjectPattern') {
+          if (!d.init) fail('record destructuring needs an initializer');
+          const v = compileExpr(d.init, ctx);
+          if (!v.ty.startsWith('rec:')) fail('record destructuring needs a known record');
+          const fields = v.ty.slice(4).split(',');
+          const tp = ctx.temp('i32');
+          out.push(...v.code, 0x21, ...uleb(tp));
+          for (const prop of d.id.properties) {
+            if (prop.type !== 'Property' || prop.computed || prop.value.type !== 'Identifier') fail('only flat record destructuring supported');
+            let key;
+            if (prop.key.type === 'Identifier') key = prop.key.name;
+            else if (prop.key.type === 'Literal') key = String(prop.key.value);
+            else fail('unsupported destructuring key');
+            const fi = fields.indexOf(key);
+            if (fi < 0) fail(`unknown record property ${key} in destructuring`);
+            const lidx = ctx.lookup(prop.value.name);
+            if (lidx === undefined) fail(`unknown variable ${prop.value.name}`);
+            ctx.setLocalType(lidx, 'f64');
+            out.push(0x20, ...uleb(tp), 0x2b, 0x03, ...uleb(fi * 8), 0x21, ...uleb(lidx));
+          }
+          continue;
+        }
         if (d.id.type === 'ArrayPattern') {
           if (!d.init) fail('array destructuring needs an initializer');
           const v = compileExpr(d.init, ctx);

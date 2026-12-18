@@ -423,3 +423,23 @@ function shorthand(v) { let p = {v}; return p.v + 1; }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_flat_record_destructuring_for_fixed_shapes() {
+    let src = r#"
+function f() { let p = {x: 3, y: 4}; const {x, y} = p; let {x: a} = {x: 9}; return x * 100 + y * 10 + a; }
+"#;
+    let bytes = lower(src, "recdestr");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-recdestr-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==349)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
