@@ -46,10 +46,11 @@ it and do not restate it.
   "input": "input.bin",             // relative path to raw input_bytes; omit for empty input
   "seed": "0000…00",                // 64 lowercase hex chars = 32 bytes; omit for all-zero
   "step_limit": 100000000,           // optional; harness default otherwise
-  "run_memory_limit": null,             // optional; null = image manifest ceiling
+  "run_memory_limit": null,          // optional; null = image manifest ceiling
+  "max_cycles": 262144,              // optional; harness override for cycle-budget vectors
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
                                     // | UNCAUGHT | STEP_LIMIT | MEMORY_LIMIT
-                                    // | FRAME_LIMIT | OUTPUT_LIMIT | reject
+                                    // | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | reject
   "expected_output_hash": "9f86…",  // 96 lowercase hex; omitted for reject cases
   "oracle": true,                   // is this vector inside the oracle's scope? (§3)
   "oracle_output": "0.30000000000000004"  // documentation only, never asserted
