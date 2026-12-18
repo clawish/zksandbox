@@ -822,6 +822,18 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 
 ---
 
+**Vector runner contract (F-07).** A conforming release ships one command that runs
+every class under `vectors/` (float-edge, string, control, slot, reject, determinism,
+limits) deterministically and without network access. Strict/default mode MUST NOT allow
+unchecked gaps: it asserts both `expected_output_hash` and `expected_status` per non-reject
+case, output hashes/status for caught-fault cases, and exact rule ID + location for rejects;
+it exits 0 only when every case passes and prints per-class summaries plus deterministic
+per-case failure detail. Reject and non-reject cases must both be exercised (no skipped
+class). The same command runs standalone and in CI, pinned to the tool versions in
+`compiler/tool-versions.json`; a compile-only mode may exist for development but MUST be
+labelled non-acceptance and must never make CI or F-07 count as passed. Runner negative
+tests (wrong hash/status, malformed case, rule/location mismatch, missing/empty class,
+gap refusal) are required. Detailed slices: `docs/F-07-tasks.md`.
 **Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked V-1…V-6).
 
 ## 8. Versioning & Rotation
@@ -914,3 +926,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 (g) | **Prover memory budget added (`prover.max_memory_bytes`, host-only).** §1.1 gains host proving config outside receipt; `max_cycles` derivation now accounts for T-linear trace footprint **and** A-dependent dense 2^A witness footprint. Host MUST refuse pre-proof (out-of-model failure log) when no admissible (A,T) fits budget. A=28 hello `om prove` measured ~10.2 GiB RSS → OOM on 12 GiB WSL; reference v1 A default to be chosen by A/T sweep, not assumed 28. |
 
 | 2026-12-18 (h) | **Low-A integration-test exception + release-acceptance test list.** F-05a seal/verify test may use a lower-A manifest (down to A=16/20, its own image_id) when a host cannot prove A=24; A=24 remains production default candidate pending A/T sweep. §7 now requires end-to-end artifact tests, full F-07 vector execution, independent runtime oracle/differential, negative/edge fuzzing, verifier/receipt tests, and zero adapter gaps (V-1…V-6). |
+
+| 2026-12-19 | **F-07 vector runner contract added to §7** (one strict deterministic command over all seven classes, expected hash+status assertions, reject rule/location, no silent gaps, standalone+CI, negative tests; slices in `docs/F-07-tasks.md`). |

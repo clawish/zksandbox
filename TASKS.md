@@ -90,7 +90,7 @@
       (incl. synthetic `INTERNAL_FAULT`), total/injective 0..9 exit-code map,
       outcome-document status consistency, and verifier rejects `VR-B1…B8`
       (`tests/receipt.rs`, 7 tests green)
-- [ ] **F-07** — vector runner: all seven classes, one command, CI + standalone
+- [ ] **F-07** — vector runner: all seven classes, one command, CI + standalone — **split in `docs/F-07-tasks.md`** (F-07a CLI/acceptance, F-07b CI+standalone docs, F-07c negative tests+docs). Formal contract now in spec §7; strict mode 102/102, no `--allow-gaps`.
 - [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`,
       accepts synthetic `INTERNAL_FAULT` receipt
 
