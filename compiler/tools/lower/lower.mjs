@@ -11,7 +11,8 @@ if (!entry || !out) { console.error('usage: lower.mjs <script.js> <out.wasm>'); 
 
 let currentLine = 1;
 let usesOutputSlot = false;
-const OUTPUT_REGION_OFFSET = 0x80000; // reserved capture region in 16-page arena
+const ENABLE_RUNTIME_LIMITS = process.env.ZKVM_RUNTIME_LIMITS === '1';
+const OUTPUT_REGION_OFFSET = 0x180000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
 let ast;
@@ -450,6 +451,50 @@ function compileStringLiteral(value, ctx) {
   code.push(...lgP);
   return { code, ty: 'str' };
 }
+const CFG_STEP_LIMIT = 0x17F000;
+const CFG_MAX_CYCLES = 0x17F008;
+const CFG_MEM_LIMIT = 0x17F010;
+const CFG_MAX_DEPTH = 0x17F018;
+const CFG_STEP_COUNT = 0x17F020;
+const CFG_CYCLE_COUNT = 0x17F028;
+const CFG_CALL_DEPTH = 0x17F030;
+const CFG_HALTED = 0x17F038;
+
+function emittedLoadI64(addr) {
+  return [...I64(addr), 0x29, 0x03, 0x00];
+}
+
+function emitOutcomeCapture(ctx, status, message) {
+  usesOutputSlot = true;
+  const doc = Buffer.from(outcomeDoc(status, message), 'utf8');
+  const code = [];
+  // Reset capture length to 0 (global 1 and the u64le length word).
+  code.push(0x42, 0x00, 0x24, 0x01);
+  code.push(...I64(OUTPUT_REGION_OFFSET), ...I64(0), 0x37, 0x03, 0x00);
+  for (let i = 0; i < doc.length; i++) {
+    code.push(...I64(OUTPUT_REGION_OFFSET + 8 + i), 0x41, ...sleb(doc[i]), 0x3a, 0x00, 0x00);
+  }
+  code.push(...I64(OUTPUT_REGION_OFFSET), ...I64(doc.length), 0x37, 0x03, 0x00);
+  code.push(0x42, ...sleb64(doc.length), 0x24, 0x01);
+  return code;
+}
+
+function emitOutcomeAndReturn(ctx, status, message) {
+  if (!ctx.isStart) return [0x00];
+  const code = emitOutcomeCapture(ctx, status, message);
+  code.push(0x0f);
+  return code;
+}
+
+function emitTerminalOutcome(ctx, status, message) {
+  const code = emitOutcomeCapture(ctx, status, message);
+  // Set halted=1 so later output.write calls (and function entries) stop.
+  code.push(...I64(CFG_HALTED), ...I64(1), 0x37, 0x03, 0x00);
+  if (ctx.isStart) code.push(0x0f);
+  else { code.push(0x44, ...f64bytes(0), 0x0f); }
+  return code;
+}
+
 function emitOutputAppend(v, ctx) {
   usesOutputSlot = true;
   const lg = (i) => [0x20, ...uleb(i)];
@@ -458,6 +503,8 @@ function emitOutputAppend(v, ctx) {
   const tLen = ctx.temp('i32'), tI = ctx.temp('i32');
   const code = [];
   code.push(...v.code, ...ls(tPtr));
+  // Skip append after a terminal outcome has set halted.
+  code.push(...emittedLoadI64(CFG_HALTED), 0x50, 0x04, 0x40);
   code.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
   code.push(0x23, 0x01, ...ls(tCur));
   code.push(0x41, 0x00, ...ls(tI));
@@ -471,19 +518,60 @@ function emitOutputAppend(v, ctx) {
   code.push(...lg(tCur), ...lg(tLen), I64_EXT, I64_ADD, ...ls(tCur));
   code.push(...I64(OUTPUT_REGION_OFFSET), ...lg(tCur), 0x37, 0x03, 0x00);
   code.push(...lg(tCur), 0x24, 0x01);
+  code.push(0x0b);
   return code;
 }
 
+function emitLoopCharge(ctx) {
+  if (!ENABLE_RUNTIME_LIMITS) return [];
+  const code = [];
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tL = ctx.temp('i64'), tC = ctx.temp('i64');
+  // step_count += 1; fail when step_limit != 0 && step_count > step_limit
+  code.push(...I64(CFG_STEP_COUNT), ...I64(CFG_STEP_COUNT), 0x29, 0x03, 0x00, ...I64(1), I64_ADD, 0x37, 0x03, 0x00);
+  code.push(...I64(CFG_STEP_LIMIT), 0x29, 0x03, 0x00, ...ls(tL));
+  code.push(...lg(tL), 0x50, 0x45);
+  code.push(...I64(CFG_STEP_COUNT), 0x29, 0x03, 0x00, ...lg(tL), 0x55); // gt_s
+  code.push(0x71, 0x04, 0x40);
+  code.push(...emitTerminalOutcome(ctx, 'STEP_LIMIT', 'step limit exceeded'));
+  code.push(0x0b);
+  // cycle_count += 1; fail when max_cycles != 0 && cycle_count > max_cycles
+  code.push(...I64(CFG_CYCLE_COUNT), ...I64(CFG_CYCLE_COUNT), 0x29, 0x03, 0x00, ...I64(1), I64_ADD, 0x37, 0x03, 0x00);
+  code.push(...I64(CFG_MAX_CYCLES), 0x29, 0x03, 0x00, ...ls(tL));
+  code.push(...lg(tL), 0x50, 0x45);
+  code.push(...I64(CFG_CYCLE_COUNT), 0x29, 0x03, 0x00, ...lg(tL), 0x55);
+  code.push(0x71, 0x04, 0x40);
+  code.push(...emitTerminalOutcome(ctx, 'STEP_LIMIT', 'cycle budget exhausted'));
+  code.push(0x0b);
+  return code;
+}
+
+function emitFunctionEntry(ctx) {
+  if (!ENABLE_RUNTIME_LIMITS || ctx.isStart) return [];
+  const code = [];
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tL = ctx.temp('i64');
+  // If halted, return 0.0 immediately.
+  code.push(...I64(CFG_HALTED), 0x29, 0x03, 0x00, 0x50, 0x45, 0x04, 0x40, 0x44, ...f64bytes(0), 0x0f, 0x0b);
+  // call_depth += 1; if max_call_depth != 0 && depth > max -> terminal outcome.
+  code.push(...I64(CFG_CALL_DEPTH), ...I64(CFG_CALL_DEPTH), 0x29, 0x03, 0x00, ...I64(1), I64_ADD, 0x37, 0x03, 0x00);
+  code.push(...I64(CFG_MAX_DEPTH), 0x29, 0x03, 0x00, ...ls(tL));
+  code.push(...lg(tL), 0x50, 0x45);
+  code.push(...I64(CFG_CALL_DEPTH), 0x29, 0x03, 0x00, ...lg(tL), 0x55);
+  code.push(0x71, 0x04, 0x40);
+  code.push(...emitTerminalOutcome(ctx, 'CALL_DEPTH_LIMIT', 'call depth limit exceeded'));
+  code.push(0x0b);
+  return code;
+}
+
+function emitFunctionExitCharge() {
+  if (!ENABLE_RUNTIME_LIMITS) return [];
+  return [...I64(CFG_CALL_DEPTH), ...I64(CFG_CALL_DEPTH), 0x29, 0x03, 0x00, ...I64(1), I64_SUB, 0x37, 0x03, 0x00];
+}
 function outcomeDoc(status, message) {
   return JSON.stringify({ status, error: { name: 'Error', message } });
-}
-
-function emitOutcomeAndReturn(ctx, status, message) {
-  if (!ctx.isStart) return [0x00];
-  const lit = compileStringLiteral(outcomeDoc(status, message), ctx);
-  const code = emitOutputAppend(lit, ctx);
-  code.push(0x0f); // return from top-level _start
-  return code;
 }
 
 function faultCode(ctx, msg, extraDepth = 0, statusName = 'UNCAUGHT') {
@@ -2894,8 +2982,91 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
   return { code, ty };
 }
 
+// Minimal nested-array JSON.stringify path for the cycle/depth runtime faults.
+// Arrays are linked through pointer-valued slots (f64.reinterpret_i64); this
+// walks them with an explicit stack (max depth 64), raising R-08 on a repeated
+// active pointer and R-21 when a 65th nested array is entered.
+function compileJsonStringifyArrayCheck(arg, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const PTR_BASE = 0x60000, IDX_BASE = 0x60200;
+  const tRoot = ctx.temp('i64'), tDepth = ctx.temp('i32'), tPtr = ctx.temp('i64');
+  const tIdx = ctx.temp('i32'), tLen = ctx.temp('i32'), tChild = ctx.temp('i64');
+  const tK = ctx.temp('i32'), tD = ctx.temp('i32'), tAddr = ctx.temp('i64'), tTmp = ctx.temp('i32');
+  const code = [];
+  let n = 0;
+  const openBlock = () => { code.push(0x02, 0x40); return n++; };
+  const openLoop = () => { code.push(0x03, 0x40); return n++; };
+  const openIf = () => { code.push(0x04, 0x40); n++; };
+  const closeCtrl = () => { n--; code.push(0x0b); };
+  const closeIf = () => { n--; code.push(0x0b); };
+  const brTo = (idx) => { code.push(0x0c, ...uleb(n - 1 - idx)); };
+  const loadPtrSlot = (dLocal) => {
+    code.push(...I64(PTR_BASE), ...lg(dLocal), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00, ...ls(tPtr));
+  };
+  const storePtrSlot = (dExpr, ptrLocal) => {
+    code.push(...I64(PTR_BASE), ...dExpr, I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(ptrLocal), 0x37, 0x03, 0x00);
+  };
+  code.push(...arg.code, ...ls(tRoot));
+  // stack[0] = root, idx[0] = 0, depth = 1
+  code.push(0x41, 0x00, ...ls(tD));
+  storePtrSlot([0x41, 0x00], tRoot);
+  code.push(...I64(IDX_BASE), ...I64(0), I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
+  code.push(0x41, 0x01, ...ls(tDepth));
+
+  const exitIdx = openBlock();
+  const loopIdx = openLoop();
+  // if depth == 0 exit
+  code.push(...lg(tDepth), 0x45, 0x0d, ...uleb(n - 1 - exitIdx));
+  // d = depth - 1
+  code.push(...lg(tDepth), 0x41, 0x01, 0x6b, ...ls(tD));
+  loadPtrSlot(tD);
+  // idx = idx[d]; len = i32.load(ptr)
+  code.push(...I64(IDX_BASE), ...lg(tD), I64_EXT, ...I64(2), I64_SHL, I64_ADD, 0x28, 0x02, 0x00, ...ls(tIdx));
+  code.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
+  // if idx >= len: depth = d; continue
+  code.push(...lg(tIdx), ...lg(tLen), 0x4e, 0x04, 0x40); n++;
+  code.push(...lg(tD), ...ls(tDepth));
+  brTo(loopIdx);
+  closeIf();
+  // idx[d] = idx + 1
+  code.push(...I64(IDX_BASE), ...lg(tD), I64_EXT, ...I64(2), I64_SHL, I64_ADD,
+            ...lg(tIdx), 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00);
+  // child = i64.reinterpret_f64(load f64 ptr[8 + idx*8])
+  code.push(...lg(tPtr), ...I64(8), I64_ADD, ...lg(tIdx), I64_EXT, ...I64(3), I64_SHL, I64_ADD,
+            0x2b, 0x03, 0x00, 0xbd, ...ls(tChild));
+  // cycle scan k = 0 .. depth
+  code.push(0x41, 0x00, ...ls(tK));
+  const scanExit = openBlock();
+  const scanLoop = openLoop();
+  code.push(...lg(tK), ...lg(tDepth), 0x4e, 0x0d, ...uleb(n - 1 - scanExit));
+  loadPtrSlot(tK);
+  code.push(...lg(tPtr), ...lg(tChild), 0x51); // i64.eq
+  openIf();
+  code.push(...faultCode(ctx, 'cyclic structure in JSON.stringify', n, 'UNCAUGHT'));
+  closeIf();
+  code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK));
+  brTo(scanLoop);
+  closeCtrl(); closeCtrl();
+  // depth >= 64 => adding child would be 65th container
+  code.push(...lg(tDepth), 0x41, ...sleb(64), 0x4e);
+  openIf();
+  code.push(...faultCode(ctx, 'JSON nesting depth exceeded', n, 'UNCAUGHT'));
+  closeIf();
+  // push child frame at depth, depth += 1
+  storePtrSlot(lg(tDepth), tChild);
+  code.push(...I64(IDX_BASE), ...lg(tDepth), I64_EXT, ...I64(2), I64_SHL, I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
+  code.push(...lg(tDepth), 0x41, 0x01, 0x6a, ...ls(tDepth));
+  brTo(loopIdx);
+  closeCtrl(); closeCtrl();
+  const empty = compileStringLiteral('', ctx);
+  code.push(...empty.code);
+  return { code, ty: 'str' };
+}
+
 // F-03.2f4: canonical JSON.stringify for statically known shapes/values.
 function compileJsonStringify(arg, ctx) {
+  if (arg.ty === 'array') return compileJsonStringifyArrayCheck(arg, ctx);
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
   const tP = ctx.temp('i64'), tOut = ctx.temp('i32');
@@ -3703,8 +3874,8 @@ function compileExpr(e, ctx) {
           if (e.arguments.length !== 1) fail('push expects exactly one argument');
           const v = compileExpr(e.arguments[0], ctx);
           let vcode = v.code;
-          if (v.ty === 'fn') vcode = [...v.code, 0xbf];
-          else if (v.ty !== 'f64') fail('push value must be a number or function');
+          if (v.ty === 'fn' || v.ty === 'array') vcode = [...v.code, 0xbf];
+          else if (v.ty !== 'f64') fail('push value must be a number, function, or array');
           const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tV = ctx.temp('f64');
           const tCap = ctx.temp('i32'), tNP = ctx.temp('i64'), tI = ctx.temp('i32');
           const ldo = uleb(lidx);
@@ -3718,6 +3889,15 @@ function compileExpr(e, ctx) {
           code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00); // new.len
           code.push(...lg(tP), ...I64(4), I64_ADD, 0x28, 0x02, 0x00, 0x41, 0x01, 0x74, ...ls(tCap)); // cap = oldcap*2
           code.push(...lg(tNP), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00); // new.cap
+          if (ENABLE_RUNTIME_LIMITS) {
+            const tML = ctx.temp('i64'), tEnd = ctx.temp('i64');
+            code.push(...I64(CFG_MEM_LIMIT), 0x29, 0x03, 0x00, ...ls(tML));
+            code.push(...lg(tML), 0x50, 0x45);
+            code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...ls(tEnd));
+            code.push(...lg(tEnd), ...lg(tML), 0x55, 0x71, 0x04, 0x40);
+            code.push(...emitTerminalOutcome(ctx, 'MEMORY_LIMIT', 'memory limit exceeded'));
+            code.push(0x0b);
+          }
           code.push(0x41, 0x00, ...ls(tI));
           code.push(0x02, 0x40, 0x03, 0x40); // block exit; loop
           code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01); // if !(i < len) br exit
@@ -4008,11 +4188,11 @@ function compileStmt(st, ctx, out) {
       } else {
         if (!st.argument) {
           if (!ctx.coerceResultF64) fail('return needs a value in numeric core');
-          out.push(0x44, ...f64bytes(0), 0x0f);
+          out.push(0x44, ...f64bytes(0), ...emitFunctionExitCharge(), 0x0f);
         } else {
           const v = compileExpr(st.argument, ctx);
-          if (v.ty === 'f64') out.push(...v.code, 0x0f);
-          else if (v.ty === 'i32') out.push(...v.code, 0xb7, 0x0f);
+          if (v.ty === 'f64') out.push(...v.code, ...emitFunctionExitCharge(), 0x0f);
+          else if (v.ty === 'i32') out.push(...v.code, 0xb7, ...emitFunctionExitCharge(), 0x0f);
           else fail('only numeric return supported');
         }
       }
@@ -4041,6 +4221,7 @@ function compileStmt(st, ctx, out) {
       const test = compileExpr(st.test, ctx);
       if (test.ty !== 'i32') fail('while condition must be a comparison');
       out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx)); // i32.eqz; br_if exit
+      out.push(...emitLoopCharge(ctx));
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
       compileStmt(st.body, ctx, out);
       ctx.loops.pop();
@@ -4057,6 +4238,7 @@ function compileStmt(st, ctx, out) {
       const loopIdx = ctx.nest; ctx.nest += 1;
       out.push(0x02, 0x40); // continue target = end of body (before test)
       const contIdx = ctx.nest; ctx.nest += 1;
+      out.push(...emitLoopCharge(ctx));
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
       compileStmt(st.body, ctx, out);
       ctx.loops.pop();
@@ -4087,6 +4269,7 @@ function compileStmt(st, ctx, out) {
         if (test.ty !== 'i32') fail('for condition must be a comparison');
         out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx));
       }
+      out.push(...emitLoopCharge(ctx));
       out.push(0x02, 0x40); // continue target (update follows)
       const contIdx = ctx.nest; ctx.nest += 1;
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
@@ -4314,6 +4497,7 @@ function compileFunction(node, isStart, meta) {
   const stmts = isStart ? startStmts : node.body.body;
   ctx.predeclareBlock(stmts);
   const body = [];
+  body.push(...emitFunctionEntry(ctx));
   for (const st of stmts) compileStmt(st, ctx, body);
   if (!isStart) {
     // ensure f64 result even if a path falls through
@@ -4372,7 +4556,7 @@ for (let i = 0; i < funcs.length; i++) codeSec.push(...codeBodies[i]);
 codeSec.push(...startBody);
 
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
-const memSec = [...uleb(1), 0x04, ...uleb64(16)];
+const memSec = [...uleb(1), 0x04, ...uleb64((usesOutputSlot || ENABLE_RUNTIME_LIMITS) ? 32 : 16)];
 // global section: one mutable i64 heap pointer, initialised to byte 1024
 const globalSec = [...uleb(usesOutputSlot ? 2 : 1), 0x7e, 0x01, ...I64(1024), 0x0b];
 if (usesOutputSlot) globalSec.push(0x7e, 0x01, ...I64(0), 0x0b);

@@ -15,6 +15,7 @@
 
 pub mod canonical;
 pub mod hash;
+pub mod prover_budget;
 pub mod region;
 
 use std::fmt;
@@ -23,6 +24,7 @@ use zkvm_runtime::{Outcome, Runtime, Status};
 
 pub use hash::{Digest, is_digest_hex};
 pub use region::{InputRegion, RegionError};
+pub use prover_budget::{gate_prover, FootprintModel, HostProverConfig, ProverAdmission, ProverGateError};
 
 // ---------------------------------------------------------------------------
 // Errors

@@ -1,10 +1,16 @@
-# Runtime image `js-v1` (F-05a recipe + local reproduction)
+# Runtime image `js-v1` (A=28 high-memory recipe; low-A seal in `../js-v1-a20/`)
+
+> **A=28 profile note (2026-12-19):** this directory is the high-A recipe; its
+> A=28 dense prover does not fit this 12 GiB WSL host (OOM evidence below).
+> The real F-05a integration seal is produced by the distinct low-A image
+> [`../js-v1-a20/`](../js-v1-a20/) (A=20, own `image_id`). Production A=24/
+> A/T profile sweep remains a later task.
 
 Source-of-truth manifest: [`manifest.json`](manifest.json). It is canonical JSON and
 `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
 
 ```
-85476d4eed96046087b1380693019164d83cfffc73f707ad45dfb26d4ec090947269d3908470177f31bc92a1d264eac1
+744ef4a0303ba01e95e6a4658e3e7a89b6751f557eeca48770d9476ef4a837d2d7be24b9c4750d4db9bea030f8e671f8
 ```
 
 The manifest pins `backend.pcs = ligerito`, `backend.pcs_profile = provable-120`,
@@ -88,10 +94,10 @@ Deterministic rebuild: two clean `build.sh` runs produced byte-identical
 `region.bin`, and `hashes.json`. The pinned `hashes.json` values:
 
 ```
-image_id       85476d4eed96046087b1380693019164d83cfffc73f707ad45dfb26d4ec090947269d3908470177f31bc92a1d264eac1
-artifact_hash  9eff4728a88000370b86793cf637ed86d6de41996f0dcb5c6e4c272066f00cebbba39198a225eadb523d3e520206b046
+image_id       744ef4a0303ba01e95e6a4658e3e7a89b6751f557eeca48770d9476ef4a837d2d7be24b9c4750d4db9bea030f8e671f8
+artifact_hash  786b0018b92f444540d64ba3e40a61d29be424262a8743028b17bcc1c3b48e051c16412b4dce76ef6f7660b62c80ea37
 input_hash     8f9da60273095a113e5e15d60787680952f1014b98813b088064bde766817fd677219cb60d06554d9cd9d5435f3b1c17
-artifact_bytes 9216   region_bytes 9288   payload_len 8808
+artifact_bytes 9336   region_bytes 9408   payload_len 8928
 step_limit 10000000   run_memory_limit 67108864   max_cycles 262144
 ```
 

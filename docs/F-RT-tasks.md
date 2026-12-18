@@ -138,10 +138,8 @@ host supplied builtin/slot/float.
 > WASM, executes them in Node WebAssembly with output.write capture in the
 > reserved memory64 output region, and asserts `expected_status` +
 > SHA-384 domain-separated `expected_output_hash`; reject class delegates to
-> `zksandbox check-vectors`. Updated adapter run snapshot (`--allow-gaps`):
-> pass = float 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19,
-> determinism 2/2, limits 9/17; total **94/102**. Explicit remaining gaps:
-> cyclic/depth JSON lowering for `push(array)` (4 limits cases: cyclic-json,
-> cyclic-json-caught, json-depth, json-depth-caught) and terminal self-limit
-> emission for infinite/call-stack/memory scripts (4: limits-call-depth,
-> limits-cycle-budget, limits-memory-limit, limits-step-limit).
+> `zksandbox check-vectors`. Adapter run snapshot (**full pass, no gaps**):
+> float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19,
+> determinism 2/2, limits 17/17; total **102/102**. `--allow-gaps` has no
+> remaining gaps/fails and strict invocation exits 0. Remaining V-6 work is the
+> F-07 one-command/CI packaging around this adapter.

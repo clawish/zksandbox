@@ -13,7 +13,7 @@
 extern unsigned long ZKVM_ENTRY(void) __asm__(ZKVM_STR(ZKVM_ENTRY));
 
 #define LINEAR_MEM_BASE 0x80000000ULL
-#define OUTPUT_CAPTURE_OFFSET 0x80000ULL
+#define OUTPUT_CAPTURE_OFFSET 0x180000ULL
 
 int main(void) {
     volatile unsigned long input_len = om_input_len();

@@ -5,7 +5,7 @@
 //   script.js (adapter pre-binds readInput()/__seed() from case.json)
 //     -> lower.mjs -> canonical WASM -> Node WebAssembly
 // Captures output.write bytes from the reserved memory64 output region
-// (u64le length at 0x80000, bytes at 0x80008) and asserts
+// (u64le length at 0x180000, bytes at 0x180008) and asserts
 // `expected_status` + `expected_output_hash` (SHA-384 domain-separated).
 // Reject vectors are delegated to `zksandbox check-vectors --class reject`.
 //
@@ -21,7 +21,29 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const LOWER = path.join(__dirname, 'lower/lower.mjs');
-const OUTPUT_OFFSET = 0x80000;
+const OUTPUT_OFFSET = 0x180000;
+const CFG = { stepLimit: 0x17F000, maxCycles: 0x17F008, memLimit: 0x17F010, maxDepth: 0x17F018,
+  stepCount: 0x17F020, cycleCount: 0x17F028, callDepth: 0x17F030, halted: 0x17F038 };
+
+function limitsConfig(caseObj) {
+  return {
+    stepLimit: caseObj.step_limit != null ? BigInt(caseObj.step_limit) : 10000000n,
+    maxCycles: caseObj.max_cycles != null ? BigInt(caseObj.max_cycles) : 1048576n,
+    memLimit: caseObj.run_memory_limit != null ? BigInt(caseObj.run_memory_limit) : 67108864n,
+    maxDepth: caseObj.max_call_depth != null ? BigInt(caseObj.max_call_depth) : 1024n,
+  };
+}
+
+function writeConfig(dv, cfg) {
+  dv.setBigUint64(CFG.stepLimit, cfg.stepLimit, true);
+  dv.setBigUint64(CFG.maxCycles, cfg.maxCycles, true);
+  dv.setBigUint64(CFG.memLimit, cfg.memLimit, true);
+  dv.setBigUint64(CFG.maxDepth, cfg.maxDepth, true);
+  dv.setBigUint64(CFG.stepCount, 0n, true);
+  dv.setBigUint64(CFG.cycleCount, 0n, true);
+  dv.setBigUint64(CFG.callDepth, 0n, true);
+  dv.setBigUint64(CFG.halted, 0n, true);
+}
 
 const CLASS_DIRS = [
   { dir: 'float', name: 'float-edge' },
@@ -66,7 +88,7 @@ function lowerScript(src, tag) {
   const jsPath = path.join(tmpDir, 'script.js');
   const wasmPath = path.join(tmpDir, 'script.wasm');
   fs.writeFileSync(jsPath, src);
-  const res = spawnSync('node', [LOWER, jsPath, wasmPath], { encoding: 'utf8' });
+  const res = spawnSync('node', [LOWER, jsPath, wasmPath], { encoding: 'utf8', env: { ...process.env, ZKVM_RUNTIME_LIMITS: '1' } });
   if (res.status !== 0) {
     fs.rmSync(tmpDir, { recursive: true, force: true });
     return { error: `lower: ${(res.stderr || res.stdout || '').trim()}` };
@@ -76,12 +98,13 @@ function lowerScript(src, tag) {
   return { wasm: bytes };
 }
 
-async function executeWasm(wasm, isolated = false) {
+async function executeWasm(wasm, isolated = false, cfg = { stepLimit: 10000000n, maxCycles: 1048576n, memLimit: 67108864n, maxDepth: 1024n }) {
   if (isolated) {
     const tmp = path.join(process.env.TMPDIR || '/tmp', `zkvm-adapter-exec-${process.pid}-${Math.random().toString(16).slice(2)}.wasm`);
     fs.writeFileSync(tmp, wasm);
-    const script = `const fs=require('fs');WebAssembly.instantiate(fs.readFileSync(process.argv[1])).then(({instance})=>{const e=instance.exports;try{e._start();}catch(err){console.log(JSON.stringify({trap:err instanceof WebAssembly.RuntimeError?'RuntimeError':String(err)}));return;}const b=e.memory?Buffer.from(e.memory.buffer):Buffer.alloc(0);let out='';if(b.length){const len=Number(b.readBigUInt64LE(0x80000));if(len>0)out=b.subarray(0x80008,0x80008+len).toString('hex');}console.log(JSON.stringify({ok:true,out}));}).catch(e=>{console.log(JSON.stringify({trap:String(e)}));});`;
-    const r = spawnSync('node', ['-e', script, tmp], { encoding: 'utf8', timeout: 1000 });
+    const cfgJson = JSON.stringify({sl:cfg.stepLimit.toString(),mc:cfg.maxCycles.toString(),ml:cfg.memLimit.toString(),md:cfg.maxDepth.toString()});
+    const script = `const fs=require('fs');const C=JSON.parse(process.argv[2]);WebAssembly.instantiate(fs.readFileSync(process.argv[1])).then(({instance})=>{const e=instance.exports;const m=e.memory;if(m){const dv=new DataView(m.buffer);dv.setBigUint64(0x17F000,BigInt(C.sl),true);dv.setBigUint64(0x17F008,BigInt(C.mc),true);dv.setBigUint64(0x17F010,BigInt(C.ml),true);dv.setBigUint64(0x17F018,BigInt(C.md),true);dv.setBigUint64(0x17F020,0n,true);dv.setBigUint64(0x17F028,0n,true);dv.setBigUint64(0x17F030,0n,true);dv.setBigUint64(0x17F038,0n,true);}try{e._start();}catch(err){console.log(JSON.stringify({trap:err instanceof WebAssembly.RuntimeError?'RuntimeError':String(err)}));return;}const b=e.memory?Buffer.from(e.memory.buffer):Buffer.alloc(0);let out='';if(b.length){const len=Number(b.readBigUInt64LE(0x180000));if(len>0)out=b.subarray(0x180008,0x180008+len).toString('hex');}console.log(JSON.stringify({ok:true,out}));}).catch(e=>{console.log(JSON.stringify({trap:String(e)}));});`;
+    const r = spawnSync('node', ['-e', script, tmp, cfgJson], { encoding: 'utf8', timeout: 1000 });
     try { fs.unlinkSync(tmp); } catch (_) {}
     if (r.error && r.error.code === 'ETIMEDOUT') return { timeout: true };
     if (r.status !== 0) return { trap: (r.stderr || 'worker failed').trim() };
@@ -94,6 +117,7 @@ async function executeWasm(wasm, isolated = false) {
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const exp = instance.exports;
   if (!exp._start) return { error: 'lowered WASM has no _start export' };
+  if (exp.memory) writeConfig(new DataView(exp.memory.buffer), cfg);
   try {
     exp._start();
   } catch (e) {
@@ -136,7 +160,7 @@ export async function runOneVector(cls, dir) {
   const runs = cls === 'determinism' ? 2 : 1;
   let firstHash = null;
   for (let r = 0; r < runs; r++) {
-    const ex = await executeWasm(lowered.wasm, cls === 'limits');
+    const ex = await executeWasm(lowered.wasm, cls === 'limits', limitsConfig(caseObj));
     if (ex.timeout) {
       return { name: caseObj.name, status: 'gap', reason: classifyGap(cls, caseObj, 'isolated execution timed out (unbounded loop / missing runtime self-limit)', true) };
     }
