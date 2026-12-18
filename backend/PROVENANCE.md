@@ -34,3 +34,11 @@ Build/test instructions remain in `README.md` and `docs/`.
   `om-verifier`'s transparent-opening `max_bits` uses saturating multiplication.
   These preserve 64-bit native behavior and tests while allowing the verifier
   core to build for `wasm32-unknown-unknown`.
+
+- Verifier-safe shared crate (F-08 dependency boundary): `om-protocol` now owns
+  `Derived`/`Instance`/keygen (`keygen.rs`), shared statement/commitment/claim
+  composition (`common.rs`), and the soundness ledger (`params.rs`). `om-prover`
+  re-exports these modules for API compatibility. `om-verifier` depends on
+  `om-protocol` instead of `om-prover`, so the verifier wasm's normal dependency
+  graph contains no prover crate; no proving logic was moved into
+  `om-protocol` (only derivation/shared verification helpers).

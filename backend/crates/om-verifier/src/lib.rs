@@ -10,8 +10,9 @@
 //!
 //! The prover/verifier-shared composition helpers (statement and
 //! commitment absorption, `M̃_0`, the bytecode Shout plan, Mosaic
-//! claim assembly, segment-claim splitting) are reused unchanged
-//! from `om_prover::common`; key derivation is `om_prover::Derived`.
+//! claim assembly, segment-claim splitting) and key derivation
+//! (`Derived`) live in the verifier-safe `om_protocol` crate; this
+//! crate has no dependency on `om-prover`.
 //! This crate adds only the verifier's own sequence of checks, in
 //! §11.6 order.
 //!
@@ -51,12 +52,12 @@ use om_memcheck::twist::{FinalMem, TwistClaims, twist_verify};
 use om_mosaic::batch_verify;
 use om_pcs::pcs::Commitment;
 use om_pcs::ring_switch::rs_verify;
-use om_prover::Derived;
-use om_prover::common::{
+use om_protocol::Derived;
+use om_protocol::common::{
     LABEL, ShoutPlan, absorb_commitment, absorb_statement, m0_eval, m0_words, mosaic_claims,
     ram_bits_ok, same_point, seg_claims, transparent_root,
 };
-use om_prover::keygen::{REG_A, WORD_BITS};
+use om_protocol::keygen::{REG_A, WORD_BITS};
 use om_router::{shift_verify, store_verify};
 use om_spartan::spartan::CrossStep;
 use om_sumcheck::mle_eval_bits;

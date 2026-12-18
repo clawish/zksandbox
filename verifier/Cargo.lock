@@ -168,7 +168,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "om-prover"
+name = "om-protocol"
 version = "0.1.0"
 dependencies = [
  "om-circuit",
@@ -234,7 +234,7 @@ dependencies = [
  "om-memcheck",
  "om-mosaic",
  "om-pcs",
- "om-prover",
+ "om-protocol",
  "om-router",
  "om-spartan",
  "om-sumcheck",

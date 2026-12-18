@@ -180,6 +180,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-protocol"
+version = "0.1.0"
+dependencies = [
+ "om-circuit",
+ "om-elf",
+ "om-field",
+ "om-format",
+ "om-isa",
+ "om-memcheck",
+ "om-mosaic",
+ "om-pcs",
+ "om-router",
+ "om-spartan",
+ "om-sumcheck",
+ "om-transcript",
+]
+
+[[package]]
 name = "om-prover"
 version = "0.1.0"
 dependencies = [
@@ -191,6 +209,7 @@ dependencies = [
  "om-memcheck",
  "om-mosaic",
  "om-pcs",
+ "om-protocol",
  "om-router",
  "om-spartan",
  "om-sumcheck",
@@ -257,7 +276,7 @@ dependencies = [
  "om-memcheck",
  "om-mosaic",
  "om-pcs",
- "om-prover",
+ "om-protocol",
  "om-router",
  "om-spartan",
  "om-sumcheck",

@@ -15,6 +15,7 @@ om-format = { path = "../om-format" }
 om-isa = { path = "../om-isa" }
 om-memcheck = { path = "../om-memcheck" }
 om-mosaic = { path = "../om-mosaic" }
+om-protocol = { path = "../om-protocol" }
 om-pcs = { path = "../om-pcs" }
 om-router = { path = "../om-router" }
 om-spartan = { path = "../om-spartan" }

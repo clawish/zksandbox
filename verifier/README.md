@@ -37,8 +37,12 @@ The verifier wasm export `zks_verify` takes five byte buffers:
 
 `verifier.wasm` imports **nothing** and exports only `memory`, `zks_alloc`,
 `zks_free`, `zks_verify`, `zks_result_ptr`, `zks_result_len`. The verifier
-crate depends on `om-verifier`/`om-format`/`zkvm-receipt` (not `om-sdk` or prover
-entry points); `bundle-scan.mjs` asserts no prover-only imports/symbols/strings.
+crate depends on `om-verifier`/`om-format`/`zkvm-receipt`; `om-verifier` now
+depends on the verifier-safe `om-protocol` crate (`Derived`, shared `common`
+helpers, `params` ledger) and has **no `om-prover` normal dependency**. The
+dependency boundary is enforced by `dep-check.mjs` (`cargo tree --edges
+normal` has no `om-prover`/`om-sdk`), and `bundle-scan.mjs` asserts no
+prover-only WASM imports/exports/symbols/strings.
 
 ## Checked-in fixtures (real seals)
 
@@ -58,6 +62,18 @@ region. The pinned profile is `ligerito` / `provable-120` / `sha384`,
 `fixtures/gen_fixtures.py` (requires `clang-20` and the backend release `om`
 CLI; fixtures are checked in so tests need neither prover nor `clang`).
 
+## Reproducible build (checkout-path independent)
+
+`build.sh` stages the minimal verifier source closure at a fixed canonical path
+(`/tmp/zksandbox-verifier-canonical-src`, serialized with `flock`) and builds
+there. This is required because Cargo package IDs (and therefore per-crate
+`-C metadata`/symbol ordering) embed absolute path-dependency paths:
+`--remap-path-prefix` only remaps source paths, so an in-place build produced the
+same function-size multiset in checkout-path-dependent order. Building from a
+fixed path makes package IDs and link ordering identical across checkouts;
+`CARGO_TARGET_DIR` is independent. `check-deterministic.sh` is the automated
+gate and CI runs the same script.
+
 ## Build + local commands (standalone)
 
 Prerequisites: Rust `1.100.1` per root `rust-toolchain.toml` with the
@@ -68,10 +84,13 @@ and Chrome/Chromium for the browser harness (`CHROME=/path/to/chrome` override).
 # one-time target install (pinned toolchain)
 rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linux-gnu
 
-# deterministic verifier wasm build (remapped paths; committed artifact)
+# deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   b8b61b3b857902b65c54149fbf4122d0b7636a26f6451f553bc7c4509f7370a7
+#   b50c71f2ad451c80ccfa0ebe8604d4b797d6c02789a7ca20176db21b31be616a
+
+# dependency boundary: no om-prover/om-sdk in the verifier normal tree
+node verifier/dep-check.mjs
 
 # bundle scan: no prover-only imports/symbols/markers
 node verifier/bundle-scan.mjs verifier/verifier.wasm
@@ -82,10 +101,9 @@ node verifier/node-test.mjs
 # same wasm + wrapper + cases in headless Chrome
 node verifier/browser-test.mjs
 
-# optional deterministic rebuild check
-cp verifier/verifier.wasm /tmp/verifier.checked.wasm
-(cd verifier && CARGO_TARGET_DIR=/tmp/verifier-target ./build.sh)
-cmp /tmp/verifier.checked.wasm verifier/verifier.wasm
+# full deterministic gate: clean repo default target, separate target dir,
+# clean second checkout path + fresh target dir, all cmp checked-in wasm
+./verifier/check-deterministic.sh
 ```
 
 Expected harness tail in both environments:
@@ -104,6 +122,7 @@ receipt hash/field tampering, extra receipt field, image_id mismatch, unknown
 status/outcome disagreement, and bound-region limit disagreement.
 
 CI: `.github/workflows/ci.yml` `verifier` job pins Rust `1.100.1` + Node
-`26.12.1`, builds with `build.sh`, compares a clean rebuild to the checked-in
-wasm, runs `bundle-scan.mjs`, `node-test.mjs`, and `browser-test.mjs`. It fails
-clearly if Chrome/Chromium is missing.
+`26.12.1`, runs `check-deterministic.sh` (clean repo default target + separate
+target dir + clean second checkout path/fresh target, all `cmp` equal to the
+checked-in wasm), runs `dep-check.mjs`, `bundle-scan.mjs`, `node-test.mjs`, and
+`browser-test.mjs`. It fails clearly if Chrome/Chromium is missing.

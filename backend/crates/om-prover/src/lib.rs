@@ -24,6 +24,9 @@
 //! - Python's test-only `hooks={"trace": fn}` is
 //!   [`prove::prove_instance_with_trace_hook`] / the `hook` argument
 //!   of [`prove::prove_execution`].
+//! - The verifier-safe derivation/shared helpers (`common`, `keygen`,
+//!   `params`) live in `om-protocol`; this crate re-exports them for API
+//!   compatibility.
 
 pub mod common;
 pub mod keygen;

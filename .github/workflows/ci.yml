@@ -42,13 +42,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
-      - name: Build verifier wasm and verify deterministic checked-in bytes
-        run: |
-          cp verifier/verifier.wasm /tmp/verifier.checked.wasm
-          (cd verifier && ./build.sh)
-          cmp /tmp/verifier.checked.wasm verifier/verifier.wasm
-          (cd verifier && CARGO_TARGET_DIR=/tmp/verifier-target ./build.sh)
-          cmp /tmp/verifier.checked.wasm verifier/verifier.wasm
+      - name: Deterministic verifier build (repo + second checkout paths)
+        run: ./verifier/check-deterministic.sh
+      - name: Dependency boundary check (no om-prover/om-sdk in verifier tree)
+        run: node verifier/dep-check.mjs
       - name: Bundle scan (no prover-only imports/symbols)
         run: node verifier/bundle-scan.mjs verifier/verifier.wasm
       - name: Node verifier harness (real + synthetic + VR-B1..B8)

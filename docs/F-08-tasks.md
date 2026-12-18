@@ -4,14 +4,23 @@ Date: 2026-12-19. **STATUS: F-05c, F-08a, F-08b, F-08c, F-08d DONE.**
 
 ## F-08 verifier wasm (split) — DONE
 
-> **STATUS 2026-12-19:** `verifier/verifier.wasm` (+ `src/lib.rs`, `build.sh`,
-> `verifier.mjs`) verifies real OK + synthetic `INTERNAL_FAULT` seals from
-> checked-in fixtures; shared `test-cases.mjs` covers all `VR-B1…VR-B8`
-> negatives + unknown `v`/status; `node-test.mjs` and `browser-test.mjs` both
-> report **17/17 PASS** on the same wasm; `bundle-scan.mjs` confirms imports=0,
-> only the minimal memory/ABI exports, and no prover-only markers; CI `verifier`
-> job runs deterministic rebuild comparison + scan + node + browser harnesses.
-> See `verifier/README.md` for exact commands and fixture details.
+> **STATUS 2026-12-19 (reproducibility + dependency-boundary fix):**
+> `verifier/verifier.wasm` (sha256 `b50c71f2ad451c80ccfa0ebe8604d4b797d6c02789a7ca20176db21b31be616a`)
+> verifies real OK + synthetic `INTERNAL_FAULT` seals from checked-in fixtures;
+> shared `test-cases.mjs` covers all `VR-B1…VR-B8` negatives + unknown
+> `v`/status; `node-test.mjs` and `browser-test.mjs` both report **17/17 PASS**
+> on the same wasm. `build.sh` stages the minimal source closure at a fixed
+> canonical path so Cargo package IDs/metadata (and link ordering) are
+> checkout-path independent; `check-deterministic.sh` cmp-checks clean repo
+> default target + separate target dir + clean second checkout/fresh target and
+> is the automated CI gate. Verifier-safe shared pieces (`Derived`, `common`,
+> `params`) moved to `backend/crates/om-protocol`; `om-verifier` has no
+> `om-prover` normal dependency. `dep-check.mjs` enforces the
+> `zksandbox-verifier`/`om-verifier` `cargo tree --edges normal` boundary (no
+> `om-prover`/`om-sdk`); `bundle-scan.mjs` confirms imports=0, only the minimal
+> memory/ABI exports, and no prover-only WASM markers. CI `verifier` job runs
+> deterministic checkout gate + dep-check + bundle scan + node + browser
+> harnesses. See `verifier/README.md` for exact commands and fixture details.
 
 Goal: a `verifier/` wasm build that verifies a seal in browser + node **without prover
 code**, rejects every `VR-B1…VR-B8`, and accepts a synthetic `INTERNAL_FAULT` receipt.
@@ -27,7 +36,7 @@ code**, rejects every `VR-B1…VR-B8`, and accepts a synthetic `INTERNAL_FAULT` 
   under the ten-status image; must verify when seal/tuple/outcome agree and be rejected
   when status/outcome disagree (`VR-B7`). Also test unknown `v`/unknown status.
 - **F-08d (DONE) — browser + node packaging/CI.** Same wasm in browser and node; no prover-only
-  imports/symbols; bundle scan test; CI job runs both; document exact commands.
+  imports/symbols; dependency boundary (`om-verifier` → verifier-safe `om-protocol`, no `om-prover`/`om-sdk` normal tree); bundle scan test; checkout-path-independent deterministic build gate; CI job runs both plus dep-check/scan; document exact commands.
 - **Acceptance:** all four slices green; browser+node verify real + synthetic receipts and
   reject all `VR-B1…VR-B8`; no prover code in verifier bundle.
 
