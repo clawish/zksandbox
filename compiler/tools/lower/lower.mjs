@@ -166,6 +166,14 @@ class FnCtx {
   }
 }
 
+
+// F-03.2e2: dynamic index bounds check. idxLocal is an i32 local holding the
+// (truncated) index; baseCode yields the array pointer. unsigned idx >= len traps.
+function boundsCheck(baseCode, idxLocal) {
+  const ti = uleb(idxLocal);
+  return [0x20, ...ti, ...baseCode, 0x28, 0x02, 0x00, 0x4f, 0x04, 0x40, 0x00, 0x0b];
+}
+
 function compileExpr(e, ctx) {
   switch (e.type) {
     case 'Literal':
@@ -211,8 +219,14 @@ function compileExpr(e, ctx) {
       let idxCode = idx.code;
       if (idx.ty === 'f64') idxCode = [...idxCode, 0xaa]; // i32.trunc_f64_s
       else if (idx.ty !== 'i32') fail('array index must be numeric');
+      const ti = ctx.temp('i32');
+      const tiU = uleb(ti);
       return {
-        code: [...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a, ...idxCode, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00], // +8 + idx*8; f64.load
+        code: [
+          ...idxCode, 0x21, ...tiU,
+          ...boundsCheck(base, ti),
+          ...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a, 0x20, ...tiU, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00,
+        ],
         ty: 'f64',
       };
     }
@@ -347,13 +361,18 @@ function compileExpr(e, ctx) {
         const v = compileExpr(e.right, ctx);
         if (v.ty !== 'f64') fail('array element assignment currently needs number');
         const tp = ctx.temp('f64');
-        const ti = uleb(tp);
+        const tv = uleb(tp);
+        const tii = ctx.temp('i32');
+        const ti = uleb(tii);
+        const base = [0x20, ...uleb(lidx)];
         return {
           code: [
-            ...v.code, 0x21, ...ti,
-            0x20, ...uleb(lidx), 0x41, ...sleb(ARRAY_HEADER), 0x6a,
-            ...idxCode, 0x41, 0x03, 0x74, 0x6a,
-            0x20, ...ti, 0x39, 0x03, 0x00, 0x20, ...ti,
+            ...idxCode, 0x21, ...ti,
+            ...v.code, 0x21, ...tv,
+            ...boundsCheck(base, tii),
+            ...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a,
+            0x20, ...ti, 0x41, 0x03, 0x74, 0x6a,
+            0x20, ...tv, 0x39, 0x03, 0x00, 0x20, ...tv,
           ],
           ty: 'f64',
         };

@@ -336,3 +336,29 @@ function f() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn traps_on_dynamic_array_bounds_and_allows_in_range() {
+    let src = r#"
+function ok(n) { let a = [1, 2, 3]; return a[n]; }
+function badGet(n) { let a = [1, 2, 3]; return a[n]; }
+function badSet(n, v) { let a = [1, 2, 3]; a[n] = v; return a[0]; }
+"#;
+    let bytes = lower(src, "bounds");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-bounds-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports; const traps=(fn)=>{{try{{fn();return false;}}catch(err){{return err instanceof WebAssembly.RuntimeError;}}}};\
+         if(e.ok(2)!==3)process.exit(3);\
+         if(!traps(()=>e.badGet(3)))process.exit(4);\
+         if(!traps(()=>e.badGet(-1)))process.exit(5);\
+         if(!traps(()=>e.badSet(3, 9)))process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
