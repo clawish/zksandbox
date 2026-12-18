@@ -3,3 +3,7 @@ name = "zkvm-receipt"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+
+[dependencies]
+sha2.workspace = true
+zkvm-runtime = { path = "../zkvm-runtime" }

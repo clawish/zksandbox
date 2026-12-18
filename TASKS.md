@@ -80,13 +80,23 @@
 - [x] **F-RT** — runtime library — **split in `docs/F-RT-tasks.md` (RT-1…RT-6)**; **RT-1…RT-6 DONE** (`compiler/crates/zkvm-runtime/`: RT-1 entry/memory64/meters/status (`tests/rt1.rs`); RT-2 I/O+closed slot dispatch (`tests/rt2.rs`); RT-3 UTF-8 strings/case tables/R-03 (`tests/rt3.rs`); RT-4 arrays/records/canonical JSON/R-01/R-08/R-09/R-21 (`tests/rt4.rs`); RT-5a math/conversions + exact annex A.3 shortest-roundtrip `numberToString` shared with RT-3d and all 37 `float/` vectors (`tests/rt5a.rs`); RT-5b integer-only canonical-NaN softfloat + mul64/divrem64 soft-vs-precompile KATs + f64 ELF bridge leg enabled under `om run` (`tests/rt5b.rs`, bridge runtime symbols); RT-5c Error/throw/try/catch/finally, annex C.2 byte-exact faults, catchability split, manifest limits, reachable `limits/` vectors (`tests/rt5c.rs`)). RT-6a real F-04.4 measurements in `docs/runtime-costs.md` (startup 104, N=100 27663, N=1000 277008, ~276.9 cycles/iteration); RT-6b `compiler/tools/vector-adapter.mjs` executes compiled vector WASM with output-hash/status assertions (pass snapshot 67/102; explicit gaps: float formatting wiring 15, string runtime wiring 3, limits status/outcome wiring 17) and `tests/rt6b.rs` asserts control/determinism green.
       (UTF-8 string methods, canonical JSON, arrays, pinned merge sort, `crypto.sha256`,
       softfloat, slot impls, step counter)
-- [ ] **F-05a / F-05b** — backend-fork integration + image manifest: F-05a local
-      integration proven; F-05b CI-reproducible build **gated on the fork's hardening
-      milestone**
+- [ ] **F-05a / F-05b** — backend-fork integration + image manifest: F-05a recipe,
+      canonical `manifest.json` (`image_id` `85476d4e…`), deterministic local build,
+      packaged artifact/region, and `om run` integration are checked in under
+      `images/js-v1/` (reproduction + OOM evidence in `images/js-v1/README.md`).
+      **Seal blocked on this WSL host:** A=28 dense prover OOM-killed at 10.73 GB
+      anon RSS + 8 GB swap (kernel log 2026-12-19 02:51:30); no fake/unsound-profile
+      seal. Run the documented `om prove`/`om verify` on a ≥32 GiB machine to close
+      the single-seal + seal-determinism acceptance. F-05b CI-reproducible build
+      **gated on the fork's hardening milestone**.
 - [ ] **F-05c** — narrow backend boundary (pinned `pcs`/`pcs_profile`/`hash_profile`;
       `SdkError` → out-of-model errors, no receipt)
-- [ ] **F-06** — receipt assembly (matches §3.3 exactly; exit-code map over all ten
-      statuses; `VR-B7`)
+- [x] **F-06** — receipt assembly in `compiler/crates/zkvm-receipt/`: exact §3.3
+      twelve-field canonical receipt, §3.4 SHA-384 domain-separated hashes,
+      §3.5 input-region parse/build, ten-field claim tuple, all ten statuses
+      (incl. synthetic `INTERNAL_FAULT`), total/injective 0..9 exit-code map,
+      outcome-document status consistency, and verifier rejects `VR-B1…B8`
+      (`tests/receipt.rs`, 7 tests green)
 - [ ] **F-07** — vector runner: all seven classes, one command, CI + standalone
 - [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`,
       accepts synthetic `INTERNAL_FAULT` receipt
