@@ -720,3 +720,27 @@ function f() { let s = "ab"; let r = s.repeat(3); let z = s.repeat(0); return r.
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_string_trim_variants() {
+    let src = r#"
+function f() {
+  let s = "  hi \t";
+  let a = s.trim(); let b = s.trimStart(); let c = s.trimEnd();
+  return a.length * 10000 + a[0] * 100 + b.length * 10 + c.length;
+}
+"#;
+    let bytes = lower(src, "strtrim");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-strtrim-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==30444)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

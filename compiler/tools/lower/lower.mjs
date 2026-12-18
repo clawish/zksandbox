@@ -376,6 +376,50 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   return { code, ty: 'str' };
 }
 
+
+// F-03.2g3 partial: trim/trimStart/trimEnd over ASCII whitespace bytes (<= 0x20).
+function compileStrTrim(baseLidx, mode, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tS = ctx.temp('i32'), tE = ctx.temp('i32');
+  const tNL = ctx.temp('i32'), tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const code = [];
+  code.push(0x20, ...uleb(baseLidx), ...ls(tA));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
+  code.push(0x41, 0x00, ...ls(tS));
+  code.push(...lg(tLen), ...ls(tE));
+  if (mode !== 'trimEnd') {
+    // while (s < len && byte[s] <= 0x20) s++
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tS), ...lg(tLen), 0x4e, 0x0d, 0x01); // s >= len -> exit
+    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tS), 0x6a, 0x2d, 0x00, 0x00, 0x41, 0x20, 0x4c, 0x45, 0x0d, 0x01); // byte<=32 else exit
+    code.push(...lg(tS), 0x41, 0x01, 0x6a, ...ls(tS), 0x0c, 0x00);
+    code.push(0x0b, 0x0b);
+  }
+  if (mode !== 'trimStart') {
+    // while (e > s && byte[e-1] <= 0x20) e--
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tE), ...lg(tS), 0x4c, 0x0d, 0x01); // e <= s -> exit
+    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tE), 0x6a, 0x41, 0x01, 0x6b, 0x2d, 0x00, 0x00, 0x41, 0x20, 0x4c, 0x45, 0x0d, 0x01);
+    code.push(...lg(tE), 0x41, 0x01, 0x6b, ...ls(tE), 0x0c, 0x00);
+    code.push(0x0b, 0x0b);
+  }
+  code.push(...lg(tE), ...lg(tS), 0x6b, ...ls(tNL));
+  code.push(0x23, 0x00, ...ls(tP));
+  code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tNL), 0x48, 0x45, 0x0d, 0x01);
+  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a);
+  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tS), 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
+  code.push(0x0b, 0x0b);
+  code.push(0x41, 0x04, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
+  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP));
+  return { code, ty: 'str' };
+}
+
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
@@ -735,6 +779,10 @@ function compileExpr(e, ctx) {
           if (method === 'repeat') {
             if (e.arguments.length !== 1) fail('String.repeat expects one argument');
             return compileStrRepeat(lidx, e.arguments[0], ctx);
+          }
+          if (method === 'trim' || method === 'trimStart' || method === 'trimEnd') {
+            if (e.arguments.length !== 0) fail(`String.${method} expects no arguments`);
+            return compileStrTrim(lidx, method, ctx);
           }
           fail(`unsupported string method ${method}`);
         }
