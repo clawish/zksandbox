@@ -857,7 +857,7 @@ pub fn to_lower(s: &str) -> StrResult<String> {
 use crate::{Runtime, Status, StringRef, MSG_ALLOC_SIZE_OVERFLOW, MSG_INTERNAL_FAULT, MSG_MEMORY_LIMIT, MSG_STRING_BOUNDARY};
 
 impl Runtime {
-    fn string_fault<T>(&mut self, err: StringError) -> Result<T, StringError> {
+    pub(crate) fn string_fault<T>(&mut self, err: StringError) -> Result<T, StringError> {
         match err {
             StringError::StringBoundary => self.halt(Status::StringBoundary, MSG_STRING_BOUNDARY),
             StringError::AllocationOverflow => self.halt(Status::MemoryLimit, MSG_ALLOC_SIZE_OVERFLOW),
@@ -871,14 +871,14 @@ impl Runtime {
         Err(err)
     }
 
-    fn read_str_bytes(&mut self, s: StringRef) -> Result<Vec<u8>, StringError> {
+    pub(crate) fn read_str_bytes(&mut self, s: StringRef) -> Result<Vec<u8>, StringError> {
         match self.read_string(s) {
             Ok(b) => Ok(b),
             Err(_) => self.string_fault(StringError::InternalFault),
         }
     }
 
-    fn check_string_alloc(&mut self, len: usize) -> Result<(), StringError> {
+    pub(crate) fn check_string_alloc(&mut self, len: usize) -> Result<(), StringError> {
         if len > u32::MAX as usize {
             return self.string_fault(StringError::AllocationOverflow);
         }
@@ -901,7 +901,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn alloc_rt_string(&mut self, bytes: &[u8]) -> Result<StringRef, StringError> {
+    pub(crate) fn alloc_rt_string(&mut self, bytes: &[u8]) -> Result<StringRef, StringError> {
         valid_utf8(bytes)?;
         self.check_string_alloc(bytes.len())?;
         match self.alloc_string(bytes) {

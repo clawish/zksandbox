@@ -11,6 +11,7 @@ pub mod case_tables;
 pub mod cycle;
 pub mod sha256;
 pub mod strings;
+pub mod values;
 pub use cycle::{cycle_cost, CYCLE_COST_TABLE, DEFAULT_CYCLE_COST};
 
 // ---------------------------------------------------------------------------
@@ -79,6 +80,9 @@ pub const MSG_CALL_DEPTH_LIMIT: &str = "call depth limit exceeded";
 pub const MSG_OUTPUT_LIMIT: &str = "output limit exceeded";
 pub const MSG_INTERNAL_FAULT: &str = "runtime internal fault";
 pub const MSG_R17: &str = "slot argument is not JSON-shaped";
+pub const MSG_R08: &str = "cyclic structure in JSON.stringify";
+pub const MSG_R21: &str = "JSON nesting depth exceeded";
+pub const MSG_R09_PREFIX: &str = "invalid JSON at offset ";
 
 pub fn default_message(status: Status) -> &'static str {
     match status {

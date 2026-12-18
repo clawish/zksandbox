@@ -58,17 +58,27 @@ host supplied builtin/slot/float.
 > `numberToString` (annex A.3) is deferred to RT-5a as permitted by the work order;
 > current lowering and RT-4 JSON/sort handle integers/decimals only.
 
-## RT-4a — arrays + array methods
+## RT-4a — arrays + array methods (DONE — `src/values.rs`, `tests/rt4.rs`)
 - Dynamic arrays, bounds (`ARRAY_BOUNDS`), push/pop/growth, `for..of`,
   `map/filter/forEach/some/every/find/findIndex/reduce` with `(el,index,array)`;
   stable merge sort with default ToString order and comparator closures.
 - **Acceptance:** `control/` + array-method tests.
 
-## RT-4b — records, shapes, canonical JSON
+## RT-4b — records, shapes, canonical JSON (DONE — `src/values.rs`, `tests/rt4.rs`)
 - Static shape enforcement at runtime (`SHAPE_MISMATCH`); optional fields serialize null;
   canonical `JSON.parse`/`JSON.stringify` key order (annex B.3); `Object.assign` merge;
   R-08 cyclic stringify; R-21 nesting depth 64; R-09 invalid JSON at offset N.
 - **Acceptance:** shape/JSON vector cases; exact fault messages.
+
+> RT-4 status: `src/values.rs` + `tests/rt4.rs` implement dynamic arrays
+> (ARRAY_BOUNDS/R-02, push/pop/growth, for..of helpers, map/filter/forEach/some/
+> every/find/findIndex/findLast/reduce/reduceRight with `(el,index,array)`, pinned
+> stable top-down merge sort, control-sort-lex), static shape conformance with
+> optional-null materialization, canonical JSON.parse/stringify with OwnPropertyKeys
+> order, R-01/R-08/R-09/R-21 byte-exact outcomes, and shape-restricted Object.assign.
+> Exact annex A.3 `numberToString` remains deferred to RT-5a; RT-4 JSON/default sort
+> use the documented integer/decimal helper. Existing control lowering vectors stay
+> green. **Next: RT-5a.** RT-5b..RT-6b open.
 
 ## RT-5a — math + conversions
 - Math whitelist/constants (abs/floor/ceil/round/trunc/sign/sqrt/min/max); String/Number/

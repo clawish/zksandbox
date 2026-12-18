@@ -66,3 +66,39 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   boundary cases, the byte-exact R-03 outcome matching
   `vectors/limits/limits-string-boundary`, `String.fromCodePoint`, and the
   manifest/table hash pin.
+
+## RT-4 additions
+
+- `src/values.rs`: runtime value model (`Undefined`, `Null`, `Bool`, `Number`,
+  `Str(StringRef)`, `Array(Rc<RefCell<Vec<Value>>>)`, `Record`) plus statically
+  declared shapes (`Shape::{Number,String,Boolean,Null,ArrayOf,Record}`,
+  `RecordShape`, required/optional fields).
+- Arrays: bounds-checked writes (`ARRAY_BOUNDS` / R-02 for index > length or
+  non-integer/negative index), push/pop/growth, shift/unshift, at, slice, concat,
+  reverse, fill, copyWithin, flat/flatMap, includes/indexOf/lastIndexOf
+  (SameValueZero), join/toString, and `for..of`-style iteration helpers
+  `array_for_each`, `map`, `filter`, `some`, `every`, `find`, `findIndex`,
+  `findLast`, `findLastIndex`, `reduce`, `reduceRight` passing
+  `(element, index, array)`.
+- Pinned stable top-down merge sort (annex B.2): recursive split/merge, left
+  run taken when `Compare(a[i], a[j]) <= 0`, NaN treated as +0, `undefined`
+  sorted last without invoking the comparator. Default comparator is
+  ToString(x) vs ToString(y) (control-sort-lex `[10,2,1]` → `1,10,2`).
+- Records + canonical JSON: `JSON.parse` with declared shape, duplicate keys
+  last-wins, byte-offset R-09 errors (`invalid JSON at offset N`), R-01 shape
+  mismatch and optional-field materialization as `null`; `JSON.stringify` compact
+  canonical form with `OwnPropertyKeys` order (annex B.3), exact string escaping
+  (raw UTF-8 non-ASCII), undefined omission/null rules, R-08 cycle detection,
+  and R-21 nesting depth limit 64. `Object.assign` is restricted to a declared
+  target shape; `Object.keys/values/entries/hasOwn/is` and `Array.isArray` are
+  provided.
+- **Number serialization state:** RT-4 uses `number_to_string_basic` for JSON
+  numbers/default array sort (integers/ordinary decimals); exact annex A.3
+  shortest-roundtrip `numberToString` remains deferred to **RT-5**. Current
+  lowering likewise handles integers/decimals only.
+- Tests in `tests/rt4.rs` cover array bounds/R-02, all list methods/callbacks,
+  pinned merge sort and control-sort-lex, shape mismatch/R-01, optional null,
+  integer-key JSON order, R-09 offsets, R-08 cycles, R-21 depth (64 ok, 65
+  faults), exact outcome bytes matching `vectors/limits/*` and
+  `vectors/string/string-json-*` expected outputs. Existing control lowering
+  vectors remain green in the lowering suite.
