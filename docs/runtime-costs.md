@@ -1,7 +1,7 @@
 # Runtime startup / cycles-per-step measurement (F-04.4)
 
 Status: **BLOCKED in this workspace (2026-12-18)** — the measurement requires the
-backend fork checkout (`OM_FORK_DIR`, default `/home/ubuntu/om-fork`), its
+backend fork checkout (`OM_FORK_DIR`, default `<repo>/backend` (vendored fork)), its
 release `om` binary, and a RISC-V guest toolchain (`clang-20` / `clang-14` +
 `ld.lld`). None are present in this WSL checkout, so no numbers are fabricated.
 
@@ -26,7 +26,7 @@ release `om` binary, and a RISC-V guest toolchain (`clang-20` / `clang-14` +
 
 `clang-20` (and `lld`) are now installed user-locally at
 `~/.local/llvm20` with a wrapper at `~/.local/bin/clang-20`, and the base
-upstream `harden` checkout is cloned/built at `/home/tauora/om-fork`
+upstream `harden` checkout is vendored at `<repo>/backend` (snapshot `f0d2e5c`; upstream base `ed123f2`)
 (`ed123f2`, `target/release/om`). Simple bridge ELF differentials run locally.
 What is still missing is the F-RT runtime image/hello artifact and the writer's
 local fork commits (c=6/pmul8/mul64/divrem64) for a real startup/step

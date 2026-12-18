@@ -3,12 +3,12 @@
 Status snapshot: 2026-12-17. This is the agent-facing work breakdown for the
 remaining F-04p implementation.
 
-**Status update 2026-12-18:** `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.4` (`divrem64`) and `F-04p.7` fixture regeneration remain blocked on the absent `om-fork` checkout in this workspace. Each numbered task is independently reviewable
+**Status update 2026-12-18:** `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.4` (`divrem64`) and `F-04p.7` fixture regeneration remain unblocked: backend source is vendored at `zksandbox/backend/`. Each numbered task is independently reviewable
 and should be one commit (plus tests) unless noted.
 
 ## Current state (do not redo)
 
-Done in `om-fork` (branch `harden`, local commits on top of `ed123f2`):
+Done in the vendored fork (`backend/`, branch `harden` snapshot `f0d2e5c` on top of upstream `ed123f2`):
 
 - `2d65615` — **c=6 layout**: `Params::default.log_cycles = 6`, keygen
   `LOG_CYCLES = 6` (64 cycles/instance), four new Direct/Mosaic witness fields

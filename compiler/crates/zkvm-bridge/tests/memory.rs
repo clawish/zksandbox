@@ -38,7 +38,7 @@ fn emitted_memory_store_load_runs_in_om_and_matches_node() {
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
     // Optional local ELF differential
-    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| "/home/ubuntu/om-fork".into()));
+    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
     if std::process::Command::new("clang-20").arg("--version").output().is_err() || !om_fork.join("target/release/om").exists() {
         return;
     }

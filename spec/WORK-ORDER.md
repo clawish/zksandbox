@@ -67,7 +67,7 @@ compiler/
   crates/zkvm-runtime/    # F-RT: the deterministic runtime runtime library
   crates/zksandbox-cli/   # CLI: `zksandbox check|compile|run|verify|vectors|image`
                           #      crate name zksandbox-cli, [[bin]] name = "zksandbox"
-backend/                  # F-05c/F-04p: the module's open-magnetar fork (boundary wrapper, precompiles)
+backend/                  # F-05c/F-04p: vendored open-magnetar fork (fork source; upstream provenance in backend/PROVENANCE.md)
 images/<image>/           # F-05: runtime build recipe + manifest.json + pinned image ID
 probes/                   # non-product instruments: F-VS micro-guest, difftest guests, NOTES.md
 verifier/                 # F-08: wasm verifier build

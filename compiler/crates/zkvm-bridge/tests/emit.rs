@@ -58,7 +58,7 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     assert_eq!(reference, 42);
 
     // Optional local end-to-end: requires clang-20 + the om-fork guest runtime and om binary.
-    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| "/home/ubuntu/om-fork".into()));
+    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
     let clang = std::process::Command::new("clang-20").arg("--version").output();
     let om = om_fork.join("target/release/om");
     if clang.is_err() || !om.exists() || !om_fork.join("guest/link.ld").exists() {

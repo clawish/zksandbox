@@ -12,7 +12,7 @@ exit codes against V8.
 
 **Local environment (2026-12-18):** `clang-20`/`ld.lld` were installed user-locally
 under `~/.local/llvm20` + `~/.local/bin/clang-20`, and the upstream `harden`
-checkout was cloned/built at `/home/tauora/om-fork` (`ed123f2`, base fork).
+checkout was vendored at `<repo>/backend` (snapshot `f0d2e5c`; upstream base `ed123f2`) (`ed123f2`, base fork).
 The memory64 ELF leg runs and matches V8. `i64.div` ELF comparison is gated on
 `OM_PRECOMPILES_AVAILABLE=1` (base fork lacks `a7=2`), and the f64 ELF leg is
 skipped because the pinned softfloat runtime symbols are not in that base

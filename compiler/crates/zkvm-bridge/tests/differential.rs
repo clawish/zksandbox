@@ -33,7 +33,7 @@ fn node_ref(wasm: &[u8], tag: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
-    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| "/home/ubuntu/om-fork".into()));
+    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
     let ok_clang = std::process::Command::new("clang-20").arg("--version").output().is_ok();
     if !ok_clang || !om_fork.join("target/release/om").exists() || !om_fork.join("guest/link.ld").exists() {
         eprintln!("skipping ELF leg for {tag}: clang-20/om-fork not available");
