@@ -639,11 +639,14 @@ How one run actually happens — the mechanics the rest of the spec assumes:
    `bgeu` (compare with `step_limit`) at each wasm-instruction boundary. One step is
    whatever stage 4 emits for one wasm op — many RV64I instructions, not one. Reaching
    the limit halts the guest cleanly and reports `status = STEP_LIMIT`.
-4. **No cycle counter in the guest.** RV64I strict has no CSR and no `rdcycle` (opcode
-   `0x73` accepts ECALL and EBREAK only). The exact cycle count is the trace length,
-   known to the prover once the trace exists; the statement binds only `T`, the padded
-   trace size (§3.3). The only cycle ceiling is the backend's own budget
-   (`--max-cycles`), which traps outside the receipt model.
+4. **No hardware cycle counter in the runtime.** RV64I strict has no CSR and no
+   `rdcycle` (opcode `0x73` accepts ECALL and EBREAK only). The runtime maintains a
+   **software cycle counter** and charges each wasm op / runtime call from the bridge's
+   pinned conservative cycle-cost table (charged cycles ≥ actual trace cycles). Before a
+   charge would exceed `max_cycles`, the runtime halts cleanly with `STEP_LIMIT` and the
+   `cycle budget exhausted` reason. The exact trace length remains known to the prover
+   (the padded `T`, §3.3); the guest's charged count is a capacity guard, not reported as
+   `steps_used`.
 5. **Prove.** Once the trace exists the prover builds the witness, commits the rows,
    opens the PCS, and produces the seal. The statement binds
    `(vk digest, T, input, output, exit_code)`; `steps_used` and `status` ride inside the
@@ -882,3 +885,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 (d) | **Naming cleanup:** manifest `max_image_memory` → `max_image_memory_bytes` (bytes unit explicit; `run_memory_limit` remains documented in bytes), `max_frames` → `max_call_depth` and status `FRAME_LIMIT` → `CALL_DEPTH_LIMIT` (exit code 7 unchanged; language-agnostic, all images), reference `backend.id = rv64i` with upstream lineage in NOTICE/provenance; added reference SDK defaults table (`step_limit` 10,000,000, `run_memory_limit` 64 MiB, empty input, host seed, host-derived `max_cycles`). |
 
 | 2026-12-18 (e) | **Dropped the memory width manifest field.** v1 is memory64-only, so `wasm.address_width` and reject `IO-B9` are removed (no memory32 images in v1, no backward-compat field). `IO-B10` remains: stage-3 validator/encoder accept memory64 modules only. |
+
+| 2026-12-18 (f) | **F-RT task split + cycle-counter mechanism.** Added `docs/F-RT-tasks.md` (RT-1…RT-6 slices). §4.3 point 4 corrected: no hardware CSR, but the runtime maintains a software cycle counter charged from the bridge's conservative per-op cycle table against `max_cycles`; overflow halts `STEP_LIMIT`/`cycle budget exhausted`; actual padded T stays prover-side. |

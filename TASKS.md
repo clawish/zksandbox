@@ -77,8 +77,9 @@
 
 ## Phase 2 — the runtime and the module (staged)
 
-- [ ] **F-RT** — runtime library (UTF-8 string methods, canonical JSON,
-      arrays, pinned merge sort, `crypto.sha256`, softfloat, slot impls, step counter)
+- [ ] **F-RT** — runtime library — **split in `docs/F-RT-tasks.md` (RT-1…RT-6; start RT-1)**
+      (UTF-8 string methods, canonical JSON, arrays, pinned merge sort, `crypto.sha256`,
+      softfloat, slot impls, step counter)
 - [ ] **F-05a / F-05b** — backend-fork integration + image manifest: F-05a local
       integration proven; F-05b CI-reproducible build **gated on the fork's hardening
       milestone**
