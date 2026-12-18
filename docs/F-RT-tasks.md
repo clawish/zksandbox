@@ -7,7 +7,7 @@ output depends on is computed in-runtime; no host-supplied builtins/slots/floats
 
 ## Status
 - **RT-1 DONE** (`compiler/crates/zkvm-runtime/`): see `tests/rt1.rs` (parsing/malformed sizes, heap bounds + reserved 0 + pinned MEMORY_LIMIT reasons, step/cycle halt outcomes, ten-status map + exact outcome bytes, step-0 copy invariant).
-- **RT-2 next.** RT-3..6 open.
+- **RT-2 DONE** (`tests/rt2.rs`): readInput/__seed/idempotent hex, output.write ordering, in-runtime SHA-256 KAT abc, outbound.request canonical append order, literal closed-slot dispatch, R-17 byte-exact. **RT-3 next.** RT-3..6 open.
 
 ## RT-1 — entry, memory64 ABI, meters, status skeleton
 - Runtime entry called by the artifact with the input region: parse

@@ -17,3 +17,19 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
 `src/cycle.rs` costs are conservative upper bounds for emitted RV64I trace cycles:
 `mul64=256` (230 measured), `divrem64=800` (779 measured), f64 softfloat `2048`
 (max 1688 measured), conversions `2048`, memory `64`, unknown `4096`.
+
+
+## RT-2 additions
+
+- `readInput()` / `__seed()` allocate runtime-memory strings (`StringRef` =
+  `[u32 LE len][UTF-8 bytes]` in `Memory64`), seed is 64 lowercase hex and idempotent.
+- Closed slot table `SlotName::{OutputWrite, CryptoSha256, OutboundRequest}` with
+  literal-only `call_slot_literal`; unknown names return `SlotError::UnknownSlot`.
+- `output.write` appends UTF-8 bytes in call order; `crypto.sha256` uses an
+  in-runtime no_std SHA-256 and returns 64 lowercase hex; `outbound.request`
+  validates JSON-shaped object args, serializes canonical JSON (integer-like key
+  order first), and appends in call order.
+- Non-JSON-shaped slot args (NaN/Infinity, wrong arity/type, non-object outbound)
+  halt `UNCAUGHT` with the byte-exact R-17 message `slot argument is not JSON-shaped`.
+- Tests in `tests/rt2.rs` cover the `vectors/slot` outputs (`first second`,
+  seed idempotence, SHA-256("abc")), outbound ordering, R-17, and closed-table names.

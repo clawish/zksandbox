@@ -5,8 +5,10 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::format;
+use core::cmp::Ordering;
 
 pub mod cycle;
+pub mod sha256;
 pub use cycle::{cycle_cost, CYCLE_COST_TABLE, DEFAULT_CYCLE_COST};
 
 // ---------------------------------------------------------------------------
@@ -307,6 +309,7 @@ pub struct Runtime {
     message: String,
     halted: bool,
     output: Vec<u8>,
+    outbound_requests: Vec<Vec<u8>>,
 }
 
 impl Runtime {
@@ -318,6 +321,7 @@ impl Runtime {
         Ok(Runtime {
             step0, memory, steps_used: 0, cycles_used: 0,
             status: Status::Ok, message: String::new(), halted: false, output: Vec::new(),
+            outbound_requests: Vec::new(),
         })
     }
     pub fn step0(&self) -> &Step0 { &self.step0 }
@@ -418,6 +422,267 @@ impl Runtime {
             cycles_used: self.cycles_used,
             output: self.outcome_bytes(),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RT-2 — I/O, slots, JSON-shaped slot arguments
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StringRef {
+    pub ptr: u64,
+    pub len: u32,
+}
+
+/// JSON-shaped slot argument. Strings are runtime-memory references (`StringRef`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SlotArg {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Str(StringRef),
+    Array(Vec<SlotArg>),
+    Object(Vec<(Vec<u8>, SlotArg)>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotReturn {
+    Undefined,
+    Str(StringRef),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotError {
+    UnknownSlot,
+    ArgNotJsonShaped,
+    AllocationFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotName { OutputWrite, CryptoSha256, OutboundRequest }
+
+impl SlotName {
+    pub fn from_literal(name: &str) -> Option<SlotName> {
+        match name {
+            "output.write" => Some(SlotName::OutputWrite),
+            "crypto.sha256" => Some(SlotName::CryptoSha256),
+            "outbound.request" => Some(SlotName::OutboundRequest),
+            _ => None,
+        }
+    }
+}
+
+impl Runtime {
+    /// Allocate a runtime string `[u32 LE byte length][UTF-8 bytes]` in memory64.
+    pub fn alloc_string(&mut self, bytes: &[u8]) -> Result<StringRef, ()> {
+        let len = u32::try_from(bytes.len()).map_err(|_| {
+            self.halt_internal(Status::MemoryLimit, MSG_ALLOC_SIZE_OVERFLOW);
+        })?;
+        let ptr = self.allocate(4 + bytes.len() as u64, 8)?;
+        let mut hdr = [0u8; 4];
+        hdr.copy_from_slice(&len.to_le_bytes());
+        self.memory.write_bytes(ptr, &hdr).map_err(|_| {
+            self.halt_internal(Status::InternalFault, MSG_INTERNAL_FAULT);
+        })?;
+        self.memory.write_bytes(ptr + 4, bytes).map_err(|_| {
+            self.halt_internal(Status::InternalFault, MSG_INTERNAL_FAULT);
+        })?;
+        Ok(StringRef { ptr, len })
+    }
+
+    pub fn read_string(&self, s: StringRef) -> Result<Vec<u8>, MemoryError> {
+        let hdr = self.memory.read_bytes(s.ptr, 4)?;
+        let len = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+        self.memory.read_bytes(s.ptr + 4, u64::from(len))
+    }
+
+    /// `readInput(): string` — copy step-0 input bytes into runtime memory.
+    pub fn read_input(&mut self) -> Result<StringRef, ()> {
+        let bytes = self.step0.input().to_vec();
+        self.alloc_string(&bytes)
+    }
+
+    /// `__seed(): string` — 64 lowercase hex chars, raw and idempotent.
+    pub fn __seed(&mut self) -> Result<StringRef, ()> {
+        let hex = self.step0.seed_hex();
+        self.alloc_string(hex.as_bytes())
+    }
+
+    /// Direct commit slot.
+    pub fn output_write(&mut self, s: StringRef) -> Result<(), SlotError> {
+        let bytes = self.read_string(s).map_err(|_| SlotError::ArgNotJsonShaped)?;
+        if core::str::from_utf8(&bytes).is_err() {
+            return self.arg_not_shaped();
+        }
+        self.append_output(&bytes);
+        Ok(())
+    }
+
+    /// Pure digest slot; returns runtime-memory string of 64 lowercase hex chars.
+    pub fn crypto_sha256(&mut self, s: StringRef) -> Result<StringRef, SlotError> {
+        let bytes = self.read_string(s).map_err(|_| SlotError::ArgNotJsonShaped)?;
+        let hex = sha256::sha256_hex(&bytes);
+        self.alloc_string(&hex).map_err(|_| SlotError::AllocationFailed)
+    }
+
+    fn arg_not_shaped<T>(&mut self) -> Result<T, SlotError> {
+        self.halt(Status::Uncaught, MSG_R17);
+        Err(SlotError::ArgNotJsonShaped)
+    }
+
+    fn json_shape_ok(&self, arg: &SlotArg, depth: usize) -> bool {
+        if depth > 64 { return false; }
+        match arg {
+            SlotArg::Null | SlotArg::Bool(_) => true,
+            SlotArg::Number(n) => n.is_finite(),
+            SlotArg::Str(s) => {
+                let Ok(bytes) = self.read_string(*s) else { return false; };
+                core::str::from_utf8(&bytes).is_ok()
+            }
+            SlotArg::Array(xs) => xs.iter().all(|x| self.json_shape_ok(x, depth + 1)),
+            SlotArg::Object(ps) => ps.iter().all(|(k, v)| {
+                core::str::from_utf8(k).is_ok() && self.json_shape_ok(v, depth + 1)
+            }),
+        }
+    }
+
+    fn json_number(n: f64, out: &mut String) {
+        if n == 0.0 { out.push('0'); return; }
+        let neg = n < 0.0;
+        let x = if neg { -n } else { n };
+        if x >= 18_446_744_073_709_551_616.0 {
+            // RT-5 replaces this with exact numberToString; keep deterministic.
+            out.push_str("0");
+            return;
+        }
+        let ip_u = x as u64;
+        let mut frac = x - (ip_u as f64);
+        if neg { out.push('-'); }
+        if ip_u == 0 {
+            out.push('0');
+        } else {
+            let mut digits = Vec::new();
+            let mut ip = ip_u;
+            while ip > 0 {
+                digits.push(b'0' + (ip % 10) as u8);
+                ip /= 10;
+            }
+            for b in digits.iter().rev() { out.push(*b as char); }
+        }
+        if frac != 0.0 {
+            out.push('.');
+            let mut count = 0;
+            while frac != 0.0 && count < 12 {
+                frac *= 10.0;
+                let d = frac as u32;
+                if d > 9 { break; }
+                out.push((b'0' + d as u8) as char);
+                frac -= d as f64;
+                count += 1;
+            }
+            while out.ends_with('0') { out.pop(); }
+            if out.ends_with('.') { out.pop(); }
+        }
+    }
+
+    fn json_write(&self, arg: &SlotArg, out: &mut String, depth: usize) -> bool {
+        if depth > 64 { return false; }
+        match arg {
+            SlotArg::Null => out.push_str("null"),
+            SlotArg::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            SlotArg::Number(n) => { if !n.is_finite() { return false; } Self::json_number(*n, out); },
+            SlotArg::Str(s) => {
+                let Ok(bytes) = self.read_string(*s) else { return false; };
+                let Ok(text) = core::str::from_utf8(&bytes) else { return false; };
+                push_json_string(out, text);
+            }
+            SlotArg::Array(xs) => {
+                out.push('[');
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 { out.push(','); }
+                    if !self.json_write(x, out, depth + 1) { return false; }
+                }
+                out.push(']');
+            }
+            SlotArg::Object(ps) => {
+                // canonical OwnPropertyKeys order: integer-like keys ascending,
+                // then remaining keys in creation order.
+                let mut order: Vec<usize> = (0..ps.len()).collect();
+                let is_int_key = |k: &[u8]| -> Option<u64> {
+                    let s = core::str::from_utf8(k).ok()?;
+                    if s.is_empty() || (s.len() > 1 && s.starts_with('0')) { return None; }
+                    if !s.bytes().all(|b| b.is_ascii_digit()) { return None; }
+                    let n: u64 = s.parse().ok()?;
+                    (n <= 0xffff_fffe).then_some(n)
+                };
+                order.sort_by(|&a, &b| {
+                    let ka = is_int_key(&ps[a].0);
+                    let kb = is_int_key(&ps[b].0);
+                    match (ka, kb) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (Some(_), None) => core::cmp::Ordering::Less,
+                        (None, Some(_)) => core::cmp::Ordering::Greater,
+                        (None, None) => Ordering::Equal,
+                    }
+                });
+                out.push('{');
+                for (i, &idx) in order.iter().enumerate() {
+                    if i > 0 { out.push(','); }
+                    let (k, v) = &ps[idx];
+                    let Ok(ks) = core::str::from_utf8(k) else { return false; };
+                    push_json_string(out, ks);
+                    out.push(':');
+                    if !self.json_write(v, out, depth + 1) { return false; }
+                }
+                out.push('}');
+            }
+        }
+        true
+    }
+
+    /// Declaration slot: validate JSON-shaped arg (object per slot table),
+    /// serialize canonically, and append in call order.
+    pub fn outbound_request(&mut self, arg: &SlotArg) -> Result<(), SlotError> {
+        if !self.json_shape_ok(arg, 0) { return self.arg_not_shaped(); }
+        if !matches!(arg, SlotArg::Object(_)) { return self.arg_not_shaped(); }
+        let mut s = String::new();
+        if !self.json_write(arg, &mut s, 0) { return self.arg_not_shaped(); }
+        self.outbound_requests.push(s.into_bytes());
+        Ok(())
+    }
+
+    pub fn outbound_requests(&self) -> &[Vec<u8>] { &self.outbound_requests }
+
+    /// Literal-only `__call` dispatch against the closed three-slot table.
+    pub fn call_literal(&mut self, slot: SlotName, args: &[SlotArg]) -> Result<SlotReturn, SlotError> {
+        if self.halted { return Err(SlotError::ArgNotJsonShaped); }
+        if !args.iter().all(|a| self.json_shape_ok(a, 0)) {
+            return self.arg_not_shaped();
+        }
+        if args.len() != 1 { return self.arg_not_shaped(); }
+        match slot {
+            SlotName::OutputWrite => {
+                let SlotArg::Str(s) = args[0] else { return self.arg_not_shaped(); };
+                self.output_write(s)?;
+                Ok(SlotReturn::Undefined)
+            }
+            SlotName::CryptoSha256 => {
+                let SlotArg::Str(s) = args[0] else { return self.arg_not_shaped(); };
+                Ok(SlotReturn::Str(self.crypto_sha256(s)?))
+            }
+            SlotName::OutboundRequest => {
+                self.outbound_request(&args[0])?;
+                Ok(SlotReturn::Undefined)
+            }
+        }
+    }
+
+    /// Resolve a literal slot name against the closed table then dispatch.
+    /// Non-listed names are the compile-time JS-B19 reject (`UnknownSlot`).
+    pub fn call_slot_literal(&mut self, name: &str, args: &[SlotArg]) -> Result<SlotReturn, SlotError> {
+        let Some(slot) = SlotName::from_literal(name) else { return Err(SlotError::UnknownSlot); };
+        self.call_literal(slot, args)
     }
 }
 

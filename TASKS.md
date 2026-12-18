@@ -77,7 +77,7 @@
 
 ## Phase 2 — the runtime and the module (staged)
 
-- [~] **F-RT** — runtime library — **split in `docs/F-RT-tasks.md` (RT-1…RT-6)**; **RT-1 DONE** (`compiler/crates/zkvm-runtime/`: entry/input-region parsing, memory64 bump heap + limits, step/software-cycle meters with pinned cost table, ten-status outcome skeleton; tests `tests/rt1.rs`). Next: RT-2 I/O + slot ABI.
+- [~] **F-RT** — runtime library — **split in `docs/F-RT-tasks.md` (RT-1…RT-6)**; **RT-1 + RT-2 DONE** (`compiler/crates/zkvm-runtime/`: RT-1 entry/input-region parsing, memory64 bump heap + limits, step/software-cycle meters with pinned cost table, ten-status outcome skeleton (`tests/rt1.rs`); RT-2 readInput/__seed/output.write/crypto.sha256/outbound.request, literal-only closed slot dispatch, R-17 byte-exact (`tests/rt2.rs`)). Next: RT-3 UTF-8 strings.
       (UTF-8 string methods, canonical JSON, arrays, pinned merge sort, `crypto.sha256`,
       softfloat, slot impls, step counter)
 - [ ] **F-05a / F-05b** — backend-fork integration + image manifest: F-05a local
