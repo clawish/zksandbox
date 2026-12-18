@@ -44,19 +44,31 @@
 - [x] **F-02** — bundler ADR (esbuild 0.28.2) + tool pin + normalized bundle + cross-cwd identity tests (`39d1b8e`); CI two-runner job still pending
 - [x] **F-02.3-ci** — GitHub Actions two-runner hash comparison job (`0d02648`)
 - [x] **F-03.1** canonical WASM encoder + validator (`3ce235d`)
-- [ ] **NEXT-1 (agent) — F-04.1-fix: `mapping.toml` i32 truncation + totality check.** `mapping.toml` currently maps i32.add/sub/shl/shr to 64-bit RV64 ops; fix to RV64I W-width ops (`addw/subw/sllw/sraw/srlw`) and mask `and/or/xor` to 32 bits. Strengthen `check_totality()` beyond name-set/length equality (compare each mapping entry against emitter's canonical sequence; i32 truncation/width aware).
-- [ ] **NEXT-2 (agent) — F-03.2-mem64: migrate stage-3 encoder/validator + lower.mjs to memory64-only.** Per spec commits `bbcb69f`,`e3f633e`,`2814c17`: `zkvm-wasm` encoder emits memory64 memory section (limits flag `0x04`, u64 LEB min/max/memarg offsets), validator checks memory section and data segments (reject non-memory64 with `IO-B10`; data-segment offset expr must be i64); `lower.mjs` migrates pointers/memory operands to i64 and removes memory32 legacy. Keep lengths/capacities/indices and branch conditions i32 (agent Q1/Q6). Tests must validate in Node/v26 memory64 per spec `bbcb69f` etc.
-- [ ] **NEXT-3 — resume remaining F-03.2 slices** after NEXT-1/NEXT-2 (e5, f2–f5, rest g3/g4–g6, rest h2/h3–h5, i1–i3); F-03.2 details below.
+- [x] **NEXT-1 (agent) — F-04.1-fix: `mapping.toml` i32 truncation + totality check.** — DONE (`89dde17`). `mapping.toml` currently maps i32.add/sub/shl/shr to 64-bit RV64 ops; fix to RV64I W-width ops (`addw/subw/sllw/sraw/srlw`) and mask `and/or/xor` to 32 bits. Strengthen `check_totality()` beyond name-set/length equality (compare each mapping entry against emitter's canonical sequence; i32 truncation/width aware).
+- [x] **NEXT-2 (agent) — F-03.2-mem64: migrate stage-3 encoder/validator + lower.mjs to memory64-only.** — DONE (`537dfc1`). Per spec commits `bbcb69f`,`e3f633e`,`2814c17`: `zkvm-wasm` encoder emits memory64 memory section (limits flag `0x04`, u64 LEB min/max/memarg offsets), validator checks memory section and data segments (reject non-memory64 with `IO-B10`; data-segment offset expr must be i64); `lower.mjs` migrates pointers/memory operands to i64 and removes memory32 legacy. Keep lengths/capacities/indices and branch conditions i32 (agent Q1/Q6). Tests must validate in Node/v26 memory64 per spec `bbcb69f` etc.
+- [x] **NEXT-3 — resume remaining F-03.2 slices** after NEXT-1/NEXT-2 (e5, f2–f5, rest g3/g4–g6, rest h2/h3–h5, i1–i3); F-03.2 details below. — DONE (`c76cd0c`, `577b8e2`, `49b890f`, `2dcce6d`).
 - [ ] **F-03.2** closed MVP+memory64 lowering/interface — **split in `docs/F-03.2-split.md`**:
       F-03.2a numeric core DONE; b control-flow and c expressions mostly DONE.
       **Bindings d1–d5 DONE** (`0d0bca7`, `dff4f4c`, `484ed6f`, `fb5851f`, `71efc3c`).
-      **Arrays e1–e4 DONE** (`90821aa`, `db4510e`, `6b01aec`, `f4759a5`); e5 methods open.
-      **Records f1 DONE** (`3a083fa`); f2–f5 open. **Strings g1 DONE**; g2, g4–g6 open,
-      g2 partial (byte indexing); g3 partial (concat/toString/valueOf, startsWith/endsWith, includes/indexOf, repeat, exact UTF-8 trim/trimStart/trimEnd); vectors/string seeded (2 cases).
-      **h1 Math whitelist + constants DONE**; h2 partial (Boolean/Number conversions,
-      Number predicates/constants); h3–h5, i1–i3 open. repeat overflow guarded in lowering (clean halt; final MEMORY_LIMIT reason mapping is F-RT). Lowering suite 26/26 green. Spec updated: `4ebe927` (max_cycles/no-silent-failure), `bbcb69f`/`e3f633e`/`2814c17` (TERMS glossary, runtime rename, memory64-only, max_image_memory_bytes, max_call_depth, backend rv64i).
+      **Arrays e1–e4 DONE** (`90821aa`, `db4510e`, `6b01aec`, `f4759a5`); **e5 DONE** (`c76cd0c`:
+      map/filter/forEach/some/every/find/findIndex/reduce with inline callbacks/captures).
+      **Records f1 DONE** (`3a083fa`); **f2–f5 DONE** (`49b890f`: declared shapes, optional-null
+      slots, canonical JSON.parse/stringify, Object.assign merge). **Strings g1 DONE**; g2 partial
+      (byte indexing + slice/codePointAt alignment traps); g3–g5 DONE and g6 basic numeric/string
+      conversions DONE (`577b8e2`, including split/replace $ patterns, case mapping known-answer
+      set, padStart/End, at/codePointAt, String.fromCodePoint, numberToString integer/decimal).
+      **h1 Math whitelist + constants DONE**; **h2 DONE** (`577b8e2`: String/Number/Boolean/
+      parseInt/parseFloat); **h3–h5 DONE at lowering stage** (`2dcce6d`: Error/throw/try/catch/
+      finally, fault trap paths, slot ABI lowering with literal-only __call dispatch); **i1–i3 DONE**
+      (`2dcce6d`: deterministic `.zksandbox` metadata, golden SHA-384 corpus, line diagnostics).
+      memory64-only lowering/validator landed (`537dfc1`). repeat overflow guarded in lowering (clean
+      halt; final MEMORY_LIMIT reason mapping is F-RT). Lowering suite 31/31 green. Spec updated:
+      `4ebe927` (max_cycles/no-silent-failure), `bbcb69f`/`e3f633e`/`2814c17` (TERMS glossary,
+      runtime rename, memory64-only, max_image_memory_bytes, max_call_depth, backend rv64i).
+      Remaining runtime-dependent work is F-RT (real input-region read, output/outbound buffers, full
+      exact numberToString, status mapping).
 - [ ] **F-03.3** determinism/golden tests for lowering
-- [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test — **reopened by reviewer finding:** needs i32 truncation fix + stronger semantic totality (NEXT-1)
+- [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test — **reopened by reviewer finding, fixed i32 width law + structural validation (`89dde17`)**
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:
       F-04.2a i32 straight-line DONE, then b control-flow, c memory, d i64/conversions,
       e softfloat floats, f invariant/trap suite
