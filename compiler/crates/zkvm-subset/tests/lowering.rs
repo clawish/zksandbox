@@ -216,3 +216,31 @@ function remAcc(a, b) { let x = a; x %= b; return x; }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_default_parameter_literals_by_call_site_desugaring() {
+    let src = r#"
+function scale(x, k = 2, b = 0.5) { return x * k + b; }
+function one() { return scale(3); }
+function two() { return scale(3, 10); }
+function three() { return scale(3, 10, 1); }
+function total() { return one() + two() + three(); }
+"#;
+    let bytes = lower(src, "defaults");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-defaults-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports; const eq=(a,b)=>Math.abs(a-b)<1e-12;\
+         if(!eq(e.one(),6.5))process.exit(3);\
+         if(!eq(e.two(),30.5))process.exit(4);\
+         if(!eq(e.three(),31))process.exit(5);\
+         if(!eq(e.total(),68))process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

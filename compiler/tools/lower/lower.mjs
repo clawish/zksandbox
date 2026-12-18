@@ -45,7 +45,13 @@ for (const st of ast.body) {
     if (funcIndex.has(name)) fail(`duplicate function ${name}`);
     funcIndex.set(name, funcs.length);
     const nparams = st.params.length;
-    if (st.params.some((p) => p.type !== 'Identifier')) fail('only identifier parameters supported');
+    // F-03.2d1: parameters may be Identifier or `Identifier = <number literal>`.
+    for (const p of st.params) {
+      if (p.type === 'Identifier') continue;
+      if (p.type === 'AssignmentPattern' && p.left.type === 'Identifier' &&
+          p.right.type === 'Literal' && typeof p.right.value === 'number') continue;
+      fail('only identifier parameters or numeric-literal defaults supported');
+    }
     funcs.push({ name, node: st, typeKey: `(${Array(nparams).fill('f64').join(',')})->f64` });
   }
 }
@@ -73,7 +79,10 @@ class FnCtx {
     this.locals = new Map(); // name -> index
     this.localTypes = [];    // index -> 'f64' | 'i32' | null
     if (!isStart) {
-      node.params.forEach((p, i) => { this.locals.set(p.name, i); this.localTypes.push('f64'); });
+      node.params.forEach((p, i) => {
+        const id = p.type === 'AssignmentPattern' ? p.left : p;
+        this.locals.set(id.name, i); this.localTypes.push('f64');
+      });
     }
     this.localCount = isStart ? 0 : node.params.length;
     this.nest = 0;       // WASM label depth inside function body
@@ -233,10 +242,18 @@ function compileExpr(e, ctx) {
       if (!funcIndex.has(name)) fail(`unknown function ${name}`);
       const fn = funcs[funcIndex.get(name)];
       const nparams = fn.node.params.length;
-      if (e.arguments.length !== nparams) fail(`arity mismatch calling ${name}`);
+      if (e.arguments.length > nparams) fail(`arity mismatch calling ${name}`);
       if (e.arguments.some((a) => a.type === 'SpreadElement')) fail('spread unsupported');
+      // F-03.2d1: omitted trailing params must have numeric-literal defaults;
+      // desugar them at the call site into f64.const arguments.
+      const args = [...e.arguments];
+      for (let i = args.length; i < nparams; i++) {
+        const p = fn.node.params[i];
+        if (p.type !== 'AssignmentPattern') fail(`arity mismatch calling ${name}: missing parameter ${i}`);
+        args.push(p.right);
+      }
       let code = [];
-      for (const arg of e.arguments) {
+      for (const arg of args) {
         const a = compileExpr(arg, ctx);
         if (a.ty !== 'f64') fail('only numeric arguments supported');
         code.push(...a.code);

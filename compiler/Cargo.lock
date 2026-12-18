@@ -94,6 +94,9 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "zkvm-bridge"
 version = "0.1.0"
+dependencies = [
+ "zkvm-wasm",
+]
 
 [[package]]
 name = "zkvm-receipt"
@@ -104,7 +107,12 @@ name = "zkvm-subset"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "zkvm-wasm",
 ]
+
+[[package]]
+name = "zkvm-wasm"
+version = "0.1.0"
 
 [[package]]
 name = "zmij"
