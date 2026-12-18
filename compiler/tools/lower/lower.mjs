@@ -66,11 +66,14 @@ for (const f of funcs) typeIdx(f.typeKey, f.node.params.map(() => 'f64'), ['f64'
 const startType = typeIdx('()->', [], []);
 
 const exportsList = [];
-for (const f of funcs) exportsList.push({ name: f.name, idx: funcIndex.get(f.name) });
+for (const f of funcs) exportsList.push({ name: f.name, idx: funcIndex.get(f.name), kind: 0x00 });
 const startIndex = funcs.length;
-exportsList.push({ name: '_start', idx: startIndex });
+exportsList.push({ name: '_start', idx: startIndex, kind: 0x00 });
+exportsList.push({ name: 'memory', idx: 0, kind: 0x02 });
 
 const memory = { locals: [] };
+const ARRAY_CAP = 64; // F-03.2e1 fixed capacity constant (no growth yet)
+const ARRAY_HEADER = 8; // i32 length at +0, padding to 8-byte elements
 
 class FnCtx {
   constructor(node, isStart) {
@@ -165,6 +168,44 @@ function compileExpr(e, ctx) {
       const idx = ctx.lookup(e.name);
       if (idx === undefined) fail(`unknown variable ${e.name}`);
       return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
+    }
+    case 'ArrayExpression': {
+      if (e.elements.some((el) => !el || el.type === 'SpreadElement')) fail('array holes/spread unsupported');
+      if (e.elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
+      const ptr = ctx.temp('i32');
+      const pidx = uleb(ptr);
+      let code = [0x23, 0x00, 0x22, ...pidx]; // global.get heap; local.tee ptr
+      // length at +0
+      code.push(0x20, ...pidx, 0x41, ...sleb(e.elements.length), 0x36, 0x02, 0x00);
+      for (let i = 0; i < e.elements.length; i++) {
+        const v = compileExpr(e.elements[i], ctx);
+        if (v.ty !== 'f64') fail('array elements currently must be numbers');
+        code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a); // i32.add
+        code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
+      }
+      // bump heap by header + capacity*8
+      code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + ARRAY_CAP * 8), 0x6a, 0x24, 0x00);
+      code.push(0x20, ...pidx);
+      return { code, ty: 'array' };
+    }
+    case 'MemberExpression': {
+      if (e.object.type !== 'Identifier') fail('only local array/member access supported');
+      const lidx = ctx.lookup(e.object.name);
+      if (lidx === undefined) fail(`unknown variable ${e.object.name}`);
+      if (ctx.localType(lidx) !== 'array') fail(`member access needs array local: ${e.object.name}`);
+      const base = [0x20, ...uleb(lidx)];
+      if (!e.computed && e.property.type === 'Identifier' && e.property.name === 'length') {
+        return { code: [...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
+      }
+      if (!e.computed) fail('only array indexing and .length supported');
+      const idx = compileExpr(e.property, ctx);
+      let idxCode = idx.code;
+      if (idx.ty === 'f64') idxCode = [...idxCode, 0xaa]; // i32.trunc_f64_s
+      else if (idx.ty !== 'i32') fail('array index must be numeric');
+      return {
+        code: [...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a, ...idxCode, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00], // +8 + idx*8; f64.load
+        ty: 'f64',
+      };
     }
     case 'UnaryExpression': {
       if (e.operator === '-') {
@@ -284,6 +325,30 @@ function compileExpr(e, ctx) {
       return { code, ty: 'f64' };
     }
     case 'AssignmentExpression': {
+      if (e.left.type === 'MemberExpression') {
+        if (e.operator !== '=') fail('compound array element assignment unsupported');
+        if (e.left.object.type !== 'Identifier' || !e.left.computed) fail('only local array index assignment supported');
+        const lidx = ctx.lookup(e.left.object.name);
+        if (lidx === undefined) fail(`unknown variable ${e.left.object.name}`);
+        if (ctx.localType(lidx) !== 'array') fail(`index assignment needs array local: ${e.left.object.name}`);
+        const idx = compileExpr(e.left.property, ctx);
+        let idxCode = idx.code;
+        if (idx.ty === 'f64') idxCode = [...idxCode, 0xaa];
+        else if (idx.ty !== 'i32') fail('array index must be numeric');
+        const v = compileExpr(e.right, ctx);
+        if (v.ty !== 'f64') fail('array element assignment currently needs number');
+        const tp = ctx.temp('f64');
+        const ti = uleb(tp);
+        return {
+          code: [
+            ...v.code, 0x21, ...ti,
+            0x20, ...uleb(lidx), 0x41, ...sleb(ARRAY_HEADER), 0x6a,
+            ...idxCode, 0x41, 0x03, 0x74, 0x6a,
+            0x20, ...ti, 0x39, 0x03, 0x00, 0x20, ...ti,
+          ],
+          ty: 'f64',
+        };
+      }
       if (e.left.type !== 'Identifier') fail('only local variable assignment supported');
       const lidx = ctx.lookup(e.left.name);
       if (lidx === undefined) fail(`unknown variable ${e.left.name}`);
@@ -534,16 +599,23 @@ for (const f of funcs) funcSec.push(...uleb(typeIndex.get(f.typeKey)));
 funcSec.push(...uleb(startType));
 
 const expSec = [...uleb(exportsList.length)];
-for (const e of exportsList) { expSec.push(...str(e.name), 0x00, ...uleb(e.idx)); }
+for (const e of exportsList) { expSec.push(...str(e.name), e.kind, ...uleb(e.idx)); }
 
 const codeSec = [...uleb(funcs.length + 1)];
 for (const f of funcs) codeSec.push(...compileFunction(f.node, false));
 codeSec.push(...compileStart());
 
+// memory section: 16 pages min (fixed arena; memory.grow is F-04.2c3)
+const memSec = [...uleb(1), 0x00, ...uleb(16)];
+// global section: one mutable i32 heap pointer, initialised to byte 1024
+const globalSec = [...uleb(1), 0x7f, 0x01, 0x41, ...sleb(1024), 0x0b];
+
 const wasm = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
   ...section(1, typeSec),
   ...section(3, funcSec),
+  ...section(5, memSec),
+  ...section(6, globalSec),
   ...section(7, expSec),
   ...section(10, codeSec),
 ];

@@ -31,10 +31,10 @@ fn lowers_fib_fixture_canonically_and_deterministically() {
     let b = lower(&src, "fib_b");
     assert_eq!(a, b, "lowering is not byte-identical across runs");
     zkvm_wasm::validate(&a).expect("canonical wasm validation");
-    // sections present: type(1), function(3), export(7), code(10) in order
+    // sections present: type(1), function(3), memory(5), global(6), export(7), code(10) in order
     let secs = zkvm_wasm::parse_sections(&a).unwrap();
     let ids: Vec<u8> = secs.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, vec![1, 3, 7, 10]);
+    assert_eq!(ids, vec![1, 3, 5, 6, 7, 10]);
     assert!(zkvm_wasm::parse_sections(&a).unwrap().iter().any(|(id, p)| *id == 7 && p.windows(3).any(|w| w == b"fib")));
 }
 
@@ -264,6 +264,46 @@ function shadow(x) {
         "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
          const e=instance.exports;\
          if(e.shadow(5)!==126)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn lowers_array_literals_index_get_set_and_length() {
+    let src = r#"
+function sum() {
+  let a = [10, 20, 30, 40];
+  let s = 0;
+  for (let i = 0; i < a.length; i = i + 1) { s = s + a[i]; }
+  return s;
+}
+function mutate() {
+  let a = [1, 2, 3];
+  a[1] = 7;
+  let b = a[1] + a.length;
+  a[0] = b;
+  return a[0] * 100 + a[2];
+}
+function allocs() {
+  let a = [1, 2];
+  let b = [3, 4];
+  return (a[0] + b[1]) * 10 + a.length;
+}
+"#;
+    let bytes = lower(src, "arrays");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-arrays-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.sum()!==100)process.exit(3);\
+         if(e.mutate()!==1003)process.exit(4);\
+         if(e.allocs()!==52)process.exit(5);\
          }}).catch(e=>{{console.error(e);process.exit(2)}});",
         p.display()
     );
