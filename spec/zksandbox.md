@@ -120,6 +120,7 @@ manifest = {
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
+  "wasm":      { "address_width": 64 },   // memory64 linear memory (v1 profile); pinned in image_id
   "limits":    { "max_memory_bytes": n, "max_frames": 1024, "max_output_bytes": n,
                  "max_script_bytes": n, "max_artifact_bytes": n, "max_input_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
@@ -142,6 +143,11 @@ Every field is normative.
 - `slots` is the closed I/O slot table (§3.5). **Every slot is implemented inside the interpreter**; there is no host-supplied variant, so the table is a pin, not an admission list. The interpreter is the module's name for the program the zkVM field calls the *guest* (§2 glossary).
 - `language.ecma_edition` and `language.unicode_version` are what make "where the spec
   is silent, ECMAScript applies" well-defined (`language/js.md` §1, annex C.1).
+- **`wasm.address_width`** pins the linear-memory address width. v1 images use **64**
+  (WASM memory64: i64 addresses, 64 KiB pages, 64-bit size/grow operands). The theoretical
+  address space is 64-bit; the reference Node/V8 build measured an implementation cap of
+  262,144 pages = **16 GiB** (2026-12-18), so `limits.max_memory_bytes` MUST fit the
+  runtime cap as well as the manifest ceiling. This field changes `image_id`.
 - **`language.floats`** is the language profile switch. `true` = the image exposes f64
   arithmetic and annex A number-to-string conversion. `false` = the image's language profile bans every
   float operation, and the subset validator rejects them. This is how the F-00 outcome
@@ -554,7 +560,11 @@ the receipt (§3.3) and why `allocator` is identified but not hash-pinned in the
 doubling) is an implementation freedom because it is not observable in output.
 Guest address 0 is **reserved** and is never valid scratch; an access to it is an
 interpreter-internal invariant fault (`INTERNAL_FAULT`, `language/js.md` §4.2), not a
-limit status and not a backend trap.
+limit status and not a backend trap. Linear memory is **memory64** (`wasm.address_width:
+64`): pointers and memory operands are i64, pages remain 64 KiB, and the 4 GiB memory32
+wall is gone. The practical cap is the runtime's memory64 maximum (reference Node/V8:
+262,144 pages = 16 GiB, measured 2026-12-18); `limits.max_memory_bytes` MUST be ≤ that
+cap and `memory_limit` MUST be ≤ the manifest ceiling.
 
 **GC.** None in v1. Records, arrays and strings live for the whole run; freeing is the
 allocator's business and is unobservable. Rationale: GC timing is a classic
@@ -653,9 +663,10 @@ made byte-stable at its pinned version, moving the bundle stage into the Rust bi
 **defined F-02 alternative** (parser + emitter in-crate), **to be decided before starting, not assumed**. This is a project-scale decision, not an implementation
 detail.
 
-**Stage 3 closed WASM feature set.** Core WebAssembly 1.0 (MVP) **only**. No GC, no SIMD,
-no threads, no tail calls, no reference types, no multi-memory, no exception handling, no
-bulk memory. The canonical encoder MUST emit sections in the fixed spec order, minimal
+**Stage 3 closed WASM feature set.** Core WebAssembly 1.0 (MVP) **plus memory64**
+(64-bit linear memory addressing; `wasm.address_width: 64` in the image manifest). No
+other post-MVP feature: no GC, no SIMD, no threads, no tail calls, no reference types,
+no multi-memory, no exception handling, no bulk memory. The canonical encoder MUST emit sections in the fixed spec order, minimal
 LEB128 encodings, no padding, no custom sections except a single deterministic
 `.zksandbox` metadata section, function and type indices assigned in source order, and no
 debug-name sections.
@@ -670,7 +681,7 @@ instruction set, and the emitter MUST satisfy these invariants:
   the manifest) — no host FPU, no compiler-intrinsic float ops;
 - no FMA contraction, no extended-precision intermediates, NaN canonicalized on every
   NaN-producing path;
-- memory is one linear region; `memory.grow` maps to the arena ceiling and fails as a
+- memory is one memory64 linear region (i64 addresses); `memory.grow` maps to the arena ceiling and fails as a
   defined outcome (`MEMORY_LIMIT`) at the ceiling, never as an unbounded allocation;
 - the slot-call trap mechanism is a single, versioned ABI (v1) — no per-backend variants;
 - no instruction whose result depends on host state, uninitialized memory, or
@@ -831,3 +842,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-17 (c) | **Clarification: bundle keeps canonical `// shape:` annotations.** §5 stage-1 normalization said "the bundle MUST contain no comments" while `language/js.md` §2.10 defines `// shape:` annotations as line comments that stage 2 must read. Wording now reads "no comments except canonical `// shape:` annotations"; ADR 0002 records the same reading. |
 
 | 2026-12-18 | **No-receipt class ruling (feedback Q2/Q4/Q5).** Added run-input `max_cycles`: a prover-capacity ceiling derived by the host from its configured prover memory budget (not a language limit and not baked into the image), bound in the input region and committed in the receipt/claim tuple (now ten fields). Guest self-counts backend cycles and halts cleanly with `STEP_LIMIT` + explicit outcome message before exceeding it; unchecked allocation-size overflow in lowering is fixed to report `MEMORY_LIMIT` with an explicit reason instead of corrupting the bump heap. All non-OK outcomes carry a visible reason (in-band outcome document); pre-receipt/backend failures use an out-of-band host failure log. Also records trim exact-UTF-8 fix and string vectors (Q1/Q3). |
+
+| 2026-12-18 (b) | **Ruling: use WASM memory64 (wasm64) from the start.** Added manifest field `wasm.address_width: 64` (pinned in `image_id`); stage-3 closed set is now Core MVP **plus memory64**; linear memory/pointers/memory ops are i64, pages remain 64 KiB. The theoretical address space is 64-bit; the reference Node/V8 cap was measured at 262,144 pages = 16 GiB, and `limits.max_memory_bytes` must fit both runtime and manifest ceilings. `memory_limit` remains a per-run input ≤ the manifest ceiling, so one image can serve small and large runs without 4g/16g/64g image editions. |

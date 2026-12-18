@@ -44,7 +44,7 @@
 - [x] **F-02** — bundler ADR (esbuild 0.28.2) + tool pin + normalized bundle + cross-cwd identity tests (`39d1b8e`); CI two-runner job still pending
 - [x] **F-02.3-ci** — GitHub Actions two-runner hash comparison job (`0d02648`)
 - [x] **F-03.1** canonical WASM encoder + validator (`3ce235d`)
-- [ ] **F-03.2** closed MVP lowering/interface — **split in `docs/F-03.2-split.md`**:
+- [ ] **F-03.2** closed MVP+memory64 lowering/interface — **split in `docs/F-03.2-split.md`**:
       F-03.2a numeric core DONE; b control-flow and c expressions mostly DONE.
       **Bindings d1–d5 DONE** (`0d0bca7`, `dff4f4c`, `484ed6f`, `fb5851f`, `71efc3c`).
       **Arrays e1–e4 DONE** (`90821aa`, `db4510e`, `6b01aec`, `f4759a5`); e5 methods open.

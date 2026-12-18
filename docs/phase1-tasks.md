@@ -145,12 +145,12 @@ in source order, no debug-name section. Unit tests + golden bytes for a tiny scr
 **Acceptance:** re-encoding a fixture is byte-identical; malformed/non-minimal LEB
 rejected by validator; section order test.
 
-### F-03.2 — Closed feature lowering (AST/IR → WASM MVP subset)
-Lower the §2 language whitelist to WASM core 1.0 MVP only (no GC/SIMD/threads/tail
-calls/ref types/multi-memory/EH/bulk-memory). Define and document the interface to the
+### F-03.2 — Closed feature lowering (AST/IR → WASM MVP+memory64 subset)
+Lower the §2 language whitelist to WASM core 1.0 MVP plus memory64 (i64 linear-memory
+addresses; no GC/SIMD/threads/tail calls/ref types/multi-memory/EH/bulk-memory). Define and document the interface to the
 bridge: memory layout, softfloat call symbols, slot-call ABI, runtime entry; reject
 unlowerable constructs with a clear diagnostic/rule.
-**Acceptance:** corpus programs compile; output is valid MVP WASM (parse/validate with
+**Acceptance:** corpus programs compile; output is valid MVP+memory64 WASM (parse/validate with
 pinned tool); no forbidden opcodes/sections; determinism (two runs same bytes).
 
 ### F-03.3 — Determinism tests + golden fixtures

@@ -174,7 +174,7 @@ COMPILE  (publisher side, once per script — no input involved)
   script
     → 1. bundle & prune        pinned bundler, normalized
     → 2. subset check          the language validator (JS-Bn, rule + location)
-    → 3. WASM emission         canonical WASM 1.0 MVP
+    → 3. WASM emission         canonical WASM 1.0 MVP + memory64
     → 4. wasm → RV64I          the mapping table (data) → RV64I ELF
   → artifact = magic ‖ ver ‖ meta ‖ payload        artifact_hash = SHA-384(label ‖ bytes)
 ```
