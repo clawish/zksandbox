@@ -1,71 +1,92 @@
 # F-RT — runtime library task split
 
-Date: 2026-12-18. Source of truth for the runtime slice order. Each slice is ≤1
-commit with tests; do not tick a slice before its test is green and `TASKS.md` updated.
-Runtime crate: `compiler/crates/zkvm-runtime/` (WORK-ORDER file tree). Every value the
-output depends on is computed in-runtime; no host-supplied builtins/slots/floats.
+Date: 2026-12-18 (refined 2026-12-19). Source of truth for runtime slice order. Each
+slice is ≤1 commit with tests; do not tick before green + `TASKS.md` updated. Crate:
+`compiler/crates/zkvm-runtime/`. All output-affecting values are computed in-runtime; no
+host supplied builtin/slot/float.
 
-## Status
-- **RT-1 DONE** (`compiler/crates/zkvm-runtime/`): see `tests/rt1.rs` (parsing/malformed sizes, heap bounds + reserved 0 + pinned MEMORY_LIMIT reasons, step/cycle halt outcomes, ten-status map + exact outcome bytes, step-0 copy invariant).
-- **RT-2 DONE** (`tests/rt2.rs`): readInput/__seed/idempotent hex, output.write ordering, in-runtime SHA-256 KAT abc, outbound.request canonical append order, literal closed-slot dispatch, R-17 byte-exact. **RT-3 next.** RT-3..6 open.
+## RT-1 — entry, memory64 ABI, meters, status skeleton (DONE)
+- `Step0::parse` / `Runtime::enter` parse normative input region
+  (`u64be(len artifact)|artifact|u64be(len input)|input|seed32|u64be step_limit|
+  u64be run_memory_limit|u64be max_cycles`), rejecting truncated, oversized or
+  trailing-byte regions deterministically.
+- Deterministic memory64 heap/allocator, reserved address 0, `run_memory_limit`
+  enforcement with pinned `MEMORY_LIMIT` messages (`memory limit exceeded`,
+  `allocation size overflow`).
+- Step meter (`step_limit` → `STEP_LIMIT`/`step limit exceeded`); conservative
+  software cycle meter with pinned per-op cost table (`max_cycles` →
+  `STEP_LIMIT`/`cycle budget exhausted`, charged ≥ actual trace cycles).
+- Ten statuses, total injective exit-code map 0..9, pinned fault messages, canonical
+  outcome-document bytes.
+- **Acceptance:** `tests/rt1.rs`; no input/artifact read after step 0.
 
-## RT-1 — entry, memory64 ABI, meters, status skeleton
-- Runtime entry called by the artifact with the input region: parse
-  `len(artifact)|artifact|len(input)|input|seed(32)|step_limit|run_memory_limit|max_cycles`
-  (all u64be as in zksandbox §3.5); reject malformed sizes.
-- Deterministic heap/allocator inside memory64 runtime memory; reserved address 0
-  invariant; respect `run_memory_limit` and report `MEMORY_LIMIT` with pinned message
-  (`memory limit exceeded` / `allocation size overflow`).
-- Step counter (one increment per wasm-instruction boundary) + `step_limit` halt.
-- Conservative software cycle counter: charge each wasm op/runtime call from the bridge's
-  pinned cycle-cost table; next charge over `max_cycles` halts cleanly with
-  `STEP_LIMIT` + `cycle budget exhausted` (no hardware CSR required; actual trace cycles
-  ≤ charged cycles).
-- Outcome document/exit-code/status skeleton: all ten status values and pinned error
-  messages path; deterministic serialization.
-- **Acceptance:** unit tests for input parsing, limits, heap bounds, step/cycle halt and
-  outcome bytes; no artifact/host reads outside the input region at step 0.
-
-## RT-2 — I/O + slot ABI
+## RT-2 — I/O + slot ABI (DONE)
 - `readInput`, `__seed` (64 lowercase hex, idempotent), `output.write`,
-  `crypto.sha256` (KAT abc), `outbound.request` append order, literal-only `__call`
-  dispatch against the closed slot table; all data in runtime memory.
-- **Acceptance:** `slot/` vectors pass against the runtime implementation; fault R-17
-  message byte-exact.
+  `crypto.sha256` in-runtime no_std, `outbound.request` canonical JSON append order;
+  literal-only closed slot dispatch; R-17 non-JSON arg message byte-exact.
+- **Acceptance:** `tests/rt2.rs`; `slot/` outputs match.
 
-## RT-3 — UTF-8 strings
-- byte length/indexing, slice/substring alignment (constant reject, dynamic
-  `STRING_BOUNDARY`), split (non-empty sep), replace/replaceAll `$` patterns,
-  trim/trimStart/trimEnd exact Unicode whitespace, repeat, padStart/padEnd, at,
-  codePointAt, includes/indexOf/startsWith/endsWith, concat/toString/valueOf,
-  `String.fromCodePoint`.
-- Pinned Unicode case-mapping tables (annex B.4; Final_Sigma, ß→SS, İ→4 bytes, ﬁ→FI).
-- **Acceptance:** string/vector families pass; multibyte boundary cases byte-exact.
+## RT-3a — UTF-8 string core
+- Byte length, byte indexing, codepoint boundary scanning; `slice`/`substring` dynamic
+  misalignment → `STRING_BOUNDARY` with exact R-03 message; concat/toString/valueOf.
+- **Acceptance:** byte-length/indexing/boundary tests incl. 1/2/3/4-byte codepoints.
 
-## RT-4 — arrays, records, canonical JSON
-- dynamic arrays: bounds (`ARRAY_BOUNDS`), push/pop/growth, `for..of`,
-  map/filter/forEach/some/every/find/findIndex/reduce with `(el,index,array)`, stable
-  merge sort with pinned comparator.
-- static shape checks at runtime (`SHAPE_MISMATCH`), optional fields serialize as null,
-  canonical `JSON.parse`/`JSON.stringify` key order (annex B.3), `Object.assign` merge,
-  JSON nesting depth 64 (R-21), cyclic stringify (R-08).
-- **Acceptance:** `control/` + shape/JSON vector coverage green.
+## RT-3b — string search/split/replace
+- `includes`, `indexOf`, `lastIndexOf`, `startsWith`, `endsWith`; `split` with
+  non-empty separator; `replace`/`replaceAll` with ECMAScript `$` replacement patterns
+  (`$&`, `$$`, `$``, `$'`); `repeat` with overflow guard.
+- **Acceptance:** string vectors for search/split/replace/repeat.
 
-## RT-5 — math, conversions, floats, faults
-- Math whitelist + constants; Number/String/Boolean/parseInt/parseFloat; exact
-  shortest-roundtrip `numberToString`; softfloat library pinned by `softfloat.hash`
-  (no host FPU; canonical NaN `0x7FF8000000000000`); precompile and soft paths
-  byte-identical.
-- `Error`/throw/try/catch/finally; fault table annex C.2 messages byte-exact; all ten
-  status exit codes.
-- **Acceptance:** `float/` + `limits/` vectors (reachable) pass; f64 ELF legs enabled;
-  no host-state dependence.
+## RT-3c — whitespace, padding, offsets, code points
+- `trim`/`trimStart`/`trimEnd` exact ECMAScript whitespace codepoint set; `padStart`/
+  `padEnd`; `at`; `codePointAt`; `String.fromCodePoint`; UTF-8 encode/decode helpers.
+- **Acceptance:** Unicode trim/padding/codePoint tests; all string vector cases that do not
+  need JSON/arrays pass.
 
-## RT-6 — hello artifact, F-04.4 measurements, vector execution
-- Build a minimal hello-world runtime artifact/image through the AOT pipeline; measure
-  (a) startup cycles before first script step, (b) cycles per runtime step with `om run`;
-  write `docs/runtime-costs.md` numbers and update TASKS/F-04.4.
-- Wire executable adapter for F-07 vector runner: all seven classes can assert
-  `expected_output_hash` + `expected_status`.
-- **Acceptance:** reproducible commands + raw numbers; F-04.4 report complete; F-07 can
-  execute the corpus against the runtime.
+## RT-3d — case mapping + number→string
+- Embed pinned Unicode case tables (annex B.4) with locale-independent
+  `toUpperCase`/`toLowerCase`: `ß→SS`, `İ` lowercase 4 bytes, Final_Sigma `ΑΣ→ας`,
+  `ﬁ→FI`; table hash wired for image manifest.
+- Exact shortest-roundtrip `numberToString(x,10)` (annex A.3) shared with RT-5.
+- **Acceptance:** case known-answers byte-exact; float-edge formatting subset exact;
+  document any still-deferred float edge cases.
+
+## RT-4a — arrays + array methods
+- Dynamic arrays, bounds (`ARRAY_BOUNDS`), push/pop/growth, `for..of`,
+  `map/filter/forEach/some/every/find/findIndex/reduce` with `(el,index,array)`;
+  stable merge sort with default ToString order and comparator closures.
+- **Acceptance:** `control/` + array-method tests.
+
+## RT-4b — records, shapes, canonical JSON
+- Static shape enforcement at runtime (`SHAPE_MISMATCH`); optional fields serialize null;
+  canonical `JSON.parse`/`JSON.stringify` key order (annex B.3); `Object.assign` merge;
+  R-08 cyclic stringify; R-21 nesting depth 64; R-09 invalid JSON at offset N.
+- **Acceptance:** shape/JSON vector cases; exact fault messages.
+
+## RT-5a — math + conversions
+- Math whitelist/constants (abs/floor/ceil/round/trunc/sign/sqrt/min/max); String/Number/
+  Boolean/parseInt/parseFloat; exact ToInt32/ToUint32, number formatting shared with RT-3d.
+- **Acceptance:** conversion/math tests; `float/` vectors green.
+
+## RT-5b — softfloat + precompiles
+- Pinned softfloat library implementation (no host FPU; canonical NaN
+  `0x7FF8000000000000`); `+ - * / %`, comparisons, unary/rounding, conversions;
+  mul64/divrem64 precompile and soft paths byte-identical.
+- **Acceptance:** differential soft vs precompile; f64 ELF bridge tests enabled.
+
+## RT-5c — faults/errors/try-catch-finally
+- `Error`/throw/try/catch/finally runtime control; all pinned annex C.2 messages;
+  catchability split (ARRAY_BOUNDS/SHAPE_MISMATCH/STRING_BOUNDARY catchable; limits
+  terminal); outcome docs and exit codes exact.
+- **Acceptance:** `limits/` vectors reachable; R-fault table tests.
+
+## RT-6a — hello artifact + F-04.4 measurements
+- Build minimal hello-world runtime artifact/image through AOT pipeline; measure with
+  `om run`: (a) startup cycles before first script step, (b) cycles per runtime step;
+  write numbers/commands into `docs/runtime-costs.md`; update TASKS F-04.4.
+- **Acceptance:** reproducible numbers; no placeholders.
+
+## RT-6b — executable adapter for F-07 vector runner
+- Provide runtime execution adapter/harness used by F-07 to execute compiled vector WASM
+  and compare `expected_output_hash` + `expected_status` across all seven classes.
+- **Acceptance:** runner can execute vectors; remaining class gaps explicitly listed.
