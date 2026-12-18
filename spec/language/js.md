@@ -4,8 +4,8 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 16, 2026 |
-| **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify |
+| **Updated** | December 18, 2026 |
+| **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify · [`../TERMS.md`](../TERMS.md) — normative vocabulary |
 | **Differential oracle** | an independent vector generator, not a JS runtime (§5.2) |
 | **Annexes** | [A — numeric law](#7-annex-a--numeric-law) · [B — pinned algorithms](#8-annex-b--pinned-algorithms) · [C — pinned tables](#9-annex-c--pinned-tables) |
 
@@ -24,7 +24,7 @@ any path; the string representation maps 1:1 onto the bridge's memory model; and
 deliberate divergence from ECMAScript, not an oversight.
 
 **Where this file is silent, ECMAScript semantics apply** as of the edition recorded in
-the interpreter image manifest field `language.ecma_edition` (framework §3.1). That field MUST be
+the runtime image manifest field `language.ecma_edition` (framework §3.1). That field MUST be
 recorded per image and MUST NOT change within an image; a different edition is a new
 image.
 
@@ -34,7 +34,7 @@ image.
 
 - **Name:** provable JS, artifact language field value `js`
 - **Contract:** for any program in this language, `output_bytes` is a pure function of
-  `(artifact_hash, input_hash, step_limit, memory_limit, max_cycles)` — byte-identical on every node,
+  `(artifact_hash, input_hash, step_limit, run_memory_limit, max_cycles)` — byte-identical on every node,
   every platform, every year (framework §4). Limits are *inputs* to the function, not
   environment.
 - **Target:** RV64I strict (no M) via the AOT pipeline (framework §5), per the 2026-12-13
@@ -127,7 +127,7 @@ compile reject, JS-B17), `valueOf`.
 *Banned:* `toFixed`, `toPrecision`, `toExponential`, `toLocaleString`. `toFixed` and
 `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly
 specified by ECMAScript (`toFixed` is pinned in annex A.4 and retained there), but both
-require arbitrary-precision decimal arithmetic in the interpreter, which is not worth the
+require arbitrary-precision decimal arithmetic in the runtime, which is not worth the
 cycles in v1.
 
 **`Boolean.prototype`:** `toString`, `valueOf`.
@@ -162,10 +162,10 @@ pretty-printing**; canonical form per §2.8 and annex A.5).
 **Error constructor:** `new Error(message)` — `message` must be a string expression.
 No other constructor exists.
 
-### 2.5 I/O surface — everything inside the interpreter
+### 2.5 I/O surface — everything inside the runtime
 
 **Ruling 2026-12-13: there is no host surface.** A program may not receive any value from
-outside the proof. Every builtin below reads or writes **interpreter memory only** —
+outside the proof. Every builtin below reads or writes **runtime memory only** —
 the backend's guest ABI — upstream's term — is memory-mapped (input region, append-only output region, exit
 code at halt), which covers the whole surface. `readInput` and `__seed` read the input
 region; `output.write` and `outbound.request` append to the output region. No host
@@ -194,16 +194,16 @@ be a JSON-shaped value, else run-time fault R-17.
 Slot classes are normative (framework §3.5):
 
 - **pure** — the result MUST be a pure function of the arguments, computed inside the
-  interpreter (or by a backend precompile, which is in-circuit and therefore proven).
+  runtime (or by a backend precompile, which is in-circuit and therefore proven).
   There is no host-supplied variant: a value the proof does not cover cannot appear in a
   receipt.
 - **commit / declaration** — the slot returns no value. `output.write` appends the string
   to the output region; `outbound.request` appends a *declaration* to the output region,
   from which the receipt's `outbound_requests` is read. **No response value ever
-  re-enters the interpreter in v1** — declarations are one-way. This is what keeps
+  re-enters the runtime in v1** — declarations are one-way. This is what keeps
   `outbound_requests` a pure function of the program.
 - There is no "slot not admitted" fault: the slot table is a closed, statically known
-  set implemented in the interpreter itself.
+  set implemented in the runtime itself.
 
 ### 2.6 Coercion, equality, ordering
 
@@ -326,10 +326,10 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 |---|---|---|
 | JS-B1 | `Math.random`, all of `Date` (including `new Date(...)` with arguments), `performance.now`, `crypto.getRandomValues`, any wall-clock or entropy read | breaks the determinism law. `__seed()` is the only entropy source (§2.5); anything not flowing through it is banned |
 | JS-B2 | `eval`, `new Function`, dynamic `import`, `Function.prototype.bind`/`call`/`apply` | dynamic codegen is uncompilable AOT; `bind`/`call`/`apply` exist only to supply `this` |
-| JS-B3 | `async`/`await`, generators, `Promise`, timers (`setTimeout` and friends), microtasks, `queueMicrotask` | async reorders observable time; the I/O slot table is the single seam, and every slot runs inside the interpreter |
+| JS-B3 | `async`/`await`, generators, `Promise`, timers (`setTimeout` and friends), microtasks, `queueMicrotask` | async reorders observable time; the I/O slot table is the single seam, and every slot runs inside the runtime |
 | JS-B4 | **No dynamic shape.** Property reads or writes of keys not present in the same scope's object literal or in a declared shape annotation; computed keys; object spread; assignment to `length`; non-index property write on an array; `delete`; `Object.assign` outside statically-known/declared shapes; `Object.defineProperty`, `Object.create`, `Object.fromEntries`, `Object.setPrototypeOf`, `Object.freeze`; the `__proto__` key; `Proxy`; `Reflect`; `JSON.parse` without a declared shape | shapes must be statically evident (§2.10). Statically evident cases reject at compile time; the one dynamic case — a parsed value that does not conform — is the run-time trap `SHAPE_MISMATCH` |
 | JS-B5 | `RegExp` — **total ban in v1** (literals and the `RegExp` constructor) | backtracking is nondeterministic in time; an RE2-safe class is a v2 item (§6.2) |
-| JS-B6 | `globalThis`, `window`, `self`, `global`, `process`, `require`, `console`, `fetch`, `XMLHttpRequest`, `localStorage`, any ambient global or host binding | no ambient authority; the only outside surface is §2.5, and it is entirely in-interpreter |
+| JS-B6 | `globalThis`, `window`, `self`, `global`, `process`, `require`, `console`, `fetch`, `XMLHttpRequest`, `localStorage`, any ambient global or host binding | no ambient authority; the only outside surface is §2.5, and it is entirely in-runtime |
 | JS-B7 | mutation of any built-in prototype (`String.prototype.x = …`, `Array.prototype`, …) | library drift is nondeterminism |
 | JS-B8 | **No accessors.** `get`/`set` in object literals, at any position; `toJSON`, `valueOf`, `toString`, `Symbol.toPrimitive` as record keys; any user-defined method that would participate in coercion | the construct itself is rejected — no side-effect test is needed or attempted, because side-effect freedom is not statically decidable. Accessors and coercion hooks would make coercion impure |
 | JS-B9 | `Symbol`, `BigInt`, `WeakMap`, `WeakSet`, `Map`, `Set`, `WeakRef`, `FinalizationRegistry`, typed arrays, `ArrayBuffer`, `DataView` | v1 scope cut — JSON-shaped data only (§6.3, §6.4) |
@@ -340,9 +340,9 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | JS-B14 | `instanceof` | there are no classes, so there are no prototype chains to test; use `typeof` (six pinned results) and `message` comparison |
 | JS-B15 | property reads of `__proto__`, `constructor`, `prototype` — on any value | prototype-chain escapes via property names. These names are not record keys, so a static key whitelist cannot catch them |
 | JS-B16 | **Sparse arrays.** A constant index write that the compiler can prove exceeds the statically-known length → compile reject; any other out-of-range or non-integer index write → the run-time trap `ARRAY_BOUNDS` | no holes, ever (§2.1). The constant/dynamic split mirrors the string-boundary rule — a fully dynamic index is not statically decidable |
-| JS-B17 | **Implementation-approximated numerics.** `Math.sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/asinh/acosh/atanh/exp/expm1/log/log1p/log2/log10/pow/cbrt/hypot`; the `**` and `**=` operators; `Number.prototype.toPrecision`, `toExponential`, `toFixed`; `Number.prototype.toString` with a radix other than `10` | the transcendental and approximated functions are not correctly rounded by any standard, so bit-exact results would depend on the libm. `toFixed` and `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly specified (annex A.4) but need arbitrary-precision decimal arithmetic in the interpreter. v2 path in §6.6 |
+| JS-B17 | **Implementation-approximated numerics.** `Math.sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/asinh/acosh/atanh/exp/expm1/log/log1p/log2/log10/pow/cbrt/hypot`; the `**` and `**=` operators; `Number.prototype.toPrecision`, `toExponential`, `toFixed`; `Number.prototype.toString` with a radix other than `10` | the transcendental and approximated functions are not correctly rounded by any standard, so bit-exact results would depend on the libm. `toFixed` and `toPrecision` are banned **on cost grounds, not correctness grounds** — both are exactly specified (annex A.4) but need arbitrary-precision decimal arithmetic in the runtime. v2 path in §6.6 |
 | JS-B18 | **Anything not in the §2 whitelist** — unlisted syntax, operators, built-ins, properties, a `throw` operand that is not `new Error(...)`, and the constructs named as absent in §2.2/§2.3/§2.4 | the whitelist is closed; this rule makes "not listed" citeable |
-| JS-B19 | `__call` with a non-literal `name`, or a literal `name` absent from the §2.5 slot table | the I/O surface is a closed, statically known ABI implemented in the interpreter (framework §3.5) |
+| JS-B19 | `__call` with a non-literal `name`, or a literal `name` absent from the §2.5 slot table | the I/O surface is a closed, statically known ABI implemented in the runtime (framework §3.5) |
 
 ---
 
@@ -352,9 +352,9 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| steps | run | `step_limit` from the I/O boundary; counted as **interpreter steps** — the interpreter counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
-| cycles (prover capacity) | run | `max_cycles` from the I/O boundary, derived by the host from its prover memory budget; the interpreter self-counts backend cycles and halts cleanly **before** exceeding it, emitting `STEP_LIMIT` with the `cycle budget exhausted` reason | `STEP_LIMIT` |
-| memory | run | manifest `max_memory_bytes`, lowered by `memory_limit` | `MEMORY_LIMIT` |
+| steps | run | `step_limit` from the I/O boundary; counted as **runtime steps** — the runtime counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
+| cycles (prover capacity) | run | `max_cycles` from the I/O boundary, derived by the host from its prover memory budget; the runtime self-counts backend cycles and halts cleanly **before** exceeding it, emitting `STEP_LIMIT` with the `cycle budget exhausted` reason | `STEP_LIMIT` |
+| memory | run | manifest `max_image_memory`, lowered by `run_memory_limit` | `MEMORY_LIMIT` |
 | frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
 | script size | publish | manifest `max_script_bytes` | publish reject |
@@ -383,10 +383,10 @@ OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
   the limit meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
   program threw it or the engine raised it.
 
-`INTERNAL_FAULT` is the interpreter's own-invariant status: set when the interpreter
+`INTERNAL_FAULT` is the runtime's own-invariant status: set when the runtime
 detects a violation of its own memory or execution rules (for example, an access to
 reserved guest address 0) and halts cleanly. No program compiled under this spec is
-supposed to reach it; it exists so that an interpreter-internal fault is a defined halt
+supposed to reach it; it exists so that an runtime-internal fault is a defined halt
 that still produces a receipt, never a backend trap. It is terminal and never catchable.
 
 `status` appears in the receipt (framework §3.3) and is part of the seal claim; its
@@ -410,13 +410,13 @@ the partial writes are discarded:
 { "status": "MEMORY_LIMIT", "error": { "name": "Error", "message": "allocation size overflow" } }
 { "status": "FRAME_LIMIT", "error": { "name": "Error", "message": "frame limit exceeded" } }
 { "status": "OUTPUT_LIMIT", "error": { "name": "Error", "message": "output limit exceeded" } }
-{ "status": "INTERNAL_FAULT", "error": { "name": "Error", "message": "interpreter internal fault" } }
+{ "status": "INTERNAL_FAULT", "error": { "name": "Error", "message": "runtime internal fault" } }
 ```
 
 **No silent failure.** Every non-`OK` outcome carries an `error` object with a pinned
 `message`; limit trips are terminal (never catchable) and use the messages shown above.
 The outcome document is committed in `output_hash`. Failures that occur **before** the
-interpreter can reach a defined outcome (boundary rejects, backend/prover refusal) produce
+runtime can reach a defined outcome (boundary rejects, backend/prover refusal) produce
 no receipt and MUST be reported by the host through an out-of-band failure log naming the
 stage and reason.
 
@@ -430,7 +430,7 @@ Invariants:
 - **The document's `status` MUST equal the receipt's `status`.** They are two views of
   one fact; divergence is a conformance bug.
 - The document is **minimal**: it does not repeat `steps_used` or `memory_used`. The step
-  count lives in the claim tuple (framework §3.3), which the interpreter commits once;
+  count lives in the claim tuple (framework §3.3), which the runtime commits once;
   repeating it in this document would create two sources of truth that can diverge.
 - Keys are emitted in the order shown (creation order).
 - `output_hash` commits to this document exactly as it commits to `ok` output.
@@ -444,7 +444,7 @@ Invariants:
 | float-edge | `float/` | shortest-roundtrip number-to-string: `0.1+0.2`, `-0`, denormals, `2⁵³±1` **as literals** (`**` is banned — use literals and `*`), numeric-literal rounding (`9007199254740993` → `9007199254740992`), `NaN`/`±Infinity` canonical forms, `%` on negative operands |
 | string | `string/` | **byte** `length`, byte indexing, multibyte boundaries, byte length of 2/3/4-byte codepoints, `slice` alignment (constant misaligned → reject; dynamic misaligned → `STRING_BOUNDARY`), empty-separator `split`, `split`/`replace` `$` patterns, case mapping incl. `ß` → `SS` and the Final_Sigma condition (annex B.4), canonical JSON key order **with integer-like keys**, optional fields serializing as `null` |
 | control | `control/` | closures over loop vars, `switch` fallthrough, `try`/`finally` ordering, rest/spread bounds, `sort` stability and pinned comparison order (annex B.2), unlabeled `break`/`continue` |
-| slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-interpreter implementations |
+| slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-runtime implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
 | limits | `limits/` | step trip, cycle-budget trip (`max_cycles`), memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
@@ -482,7 +482,7 @@ or `outbound.request`.
 | 5 | Deterministic GC | v1 has none (framework §4.1); a pinned deterministic collector is a v2 item |
 | 6 | Transcendental `Math` functions | v1 ban (JS-B17); v2 path is a **correctly-rounded** libm pinned by hash plus vectors |
 | 7 | `toFixed` / `toPrecision` / `toExponential`, non-10 radix `toString` | deferred to v2 on **cost** grounds; the algorithms are pinned (annex A.4) and need no new law |
-| 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the interpreter image manifest (`language.unicode_version`); confirm before the first image is built |
+| 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the runtime image manifest (`language.unicode_version`); confirm before the first image is built |
 | 9 | Async / slot-call cancellation | **closed for v1**: no async (JS-B3), no responses (§2.5), no cancellation |
 | 10 | Whether an error type vocabulary beyond one `Error` is needed | v1 has one builtin `Error`; catch-site discrimination is by `message`. Revisit if the app corpus needs typed catches |
 | 11 | Whether `throw` should accept a variable rather than only `new Error(...)` | closed for v1 as the latter (statically decidable `name`/`message`); revisit if it proves too restrictive |
@@ -603,7 +603,7 @@ encoded as **64 lowercase hex characters**. It is **raw and idempotent**: the sa
 on every call, no internal counter, no hidden state, no derived stream. Programs that
 need a stream derive one themselves from the seed value; the derivation is the program's
 business and is deterministic by construction. There is no `rng.*` slot in v1. If a
-pinned DRBG slot is ever added, it is a separately-decided in-interpreter builtin with its
+pinned DRBG slot is ever added, it is a separately-decided in-runtime builtin with its
 derivation pinned in this annex — it is not implied by `__seed()`.
 
 ### B.2 `Array.prototype.sort`
@@ -639,11 +639,11 @@ order — and the `string` vectors cover it explicitly.
 ### B.4 Case mapping
 
 `toUpperCase` and `toLowerCase` decode the UTF-8 byte sequence to codepoints, apply the
-**locale-insensitive full case mappings** of the Unicode version recorded in the interpreter
+**locale-insensitive full case mappings** of the Unicode version recorded in the runtime
 manifest (`language.unicode_version`), and re-encode as UTF-8. The mappings come from
 `UnicodeData.txt` plus the **unconditional** entries of `SpecialCasing.txt`, including
 the **Final_Sigma** condition for `toLowerCase`. No locale, no language tag, no
-tailoring. The tables MUST be embedded in the interpreter image and pinned by hash; the
+tailoring. The tables MUST be embedded in the runtime image and pinned by hash; the
 implementation MUST NOT consult a host ICU or host locale. Known-answer vectors:
 `"ß".toUpperCase() === "SS"`, `"İ".toLowerCase()` has byte length 4,
 `"ΑΣ".toLowerCase() === "ας"` (Final_Sigma), `"ﬁ".toUpperCase() === "FI"`.
@@ -654,7 +654,7 @@ implementation MUST NOT consult a host ICU or host locale. Known-answer vectors:
 
 ### C.1 Unicode
 
-`language.unicode_version` in the interpreter image manifest names the exact Unicode version. The
+`language.unicode_version` in the runtime image manifest names the exact Unicode version. The
 case-mapping tables (annex B.4) and any code-point classification used by the
 implementation are pinned by hash in the manifest. A different Unicode version is a new
 image.
@@ -705,3 +705,5 @@ ship with a `limits` vector in the same commit.
 | 2026-12-16 | **Input size limit:** `input_bytes` ≤ manifest `max_input_bytes`, enforced at the boundary (`IO-B6`); listed in the §4.1 limits table (framework §1.1, §1.2). |
 
 | 2026-12-18 | **No silent limit failures; guest-checked cycle budget.** §4.1 adds the `cycles (prover capacity)` row (`max_cycles`, guest self-counted). §4.3 outcome documents now carry a pinned `error.message` for every non-OK status, including `cycle budget exhausted` under `STEP_LIMIT` and `allocation size overflow` under `MEMORY_LIMIT`; pre-receipt failures use a host failure log. `limits` vectors add the cycle-budget trip. |
+
+| 2026-12-18 (b) | Terminology + memory64 review: `memory_limit` → `run_memory_limit`, references to interpreter → runtime per `spec/TERMS.md`; memory64 widths pinned (addresses i64; lengths/indices/branch conditions i32); explicit failure reasons and limit names unchanged. |

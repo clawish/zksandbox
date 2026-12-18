@@ -6,10 +6,10 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 16, 2026 |
-| **Owns** | Engine layer architecture, interpreter images, artifacts, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
+| **Updated** | December 18, 2026 |
+| **Owns** | Engine layer architecture, runtime images, artifacts, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
 | **Defers to** | Proof-system math → the module's backend fork (open-magnetar lineage) · JS grammar, numeric law, status semantics → [`language/js.md`](./language/js.md) |
-| **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition · [`WORK-ORDER.md`](./WORK-ORDER.md) — the build order |
+| **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition · [`TERMS.md`](./TERMS.md) — normative vocabulary · [`WORK-ORDER.md`](./WORK-ORDER.md) — the build order |
 | **Enforced by** | `vectors/` (CI here) + every embedding host's own CI running the same vectors |
 
 ---
@@ -22,7 +22,7 @@
 
 ```
 COMPILE:  { script bytes, image_id, compiler_image? }      ──> { artifact bytes, artifact_hash } | REJECT { rule_id, location }
-RUN:      { artifact bytes, input_bytes, seed, step_limit, memory_limit, max_cycles }
+RUN:      { artifact bytes, input_bytes, seed, step_limit, run_memory_limit, max_cycles }
                                                           ──> { receipt } | REJECT { rule_id, location }
 VERIFY:   { receipt, image registry }                       ──> ACCEPT | REJECT { rule_id }
 ```
@@ -34,20 +34,20 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | Field | Direction | Law |
 |---|---|---|
 | `script` | compile in | raw program bytes; size ≤ the target image's `max_script_bytes` |
-| `image_id` | compile in | **required** — the target interpreter image. Supplies the backend selector, the language profile, and the publish-time limits the artifact is built against |
+| `image_id` | compile in | **required** — the target runtime image. Supplies the backend selector, the language profile, and the publish-time limits the artifact is built against |
 | `compiler_image` | compile in | optional; defaults to the module's pinned compiler. Pins the factory **including the Node runtime and the bundler version** (§5) |
 | `artifact` | run in | artifact bytes (§3.2); size ≤ manifest `max_artifact_bytes` |
 | `input_bytes` | run in | arbitrary bytes, MUST be well-formed UTF-8 (`IO-B1`); size ≤ manifest `max_input_bytes` (`IO-B6`) |
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
-| `step_limit` | run in | positive integer, **interpreter steps** (§3.3; ruling ①, 2026-12-13). The interpreter counts its own steps and halts at the limit. `steps_used` is a deterministic interpreter result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
-| `memory_limit` | run in | positive integer ≤ manifest `max_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
-| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget (measured ≈1.6–1.85 KiB/padded cycle → largest power-of-two T that fits), not a language limit. The interpreter self-counts and halts cleanly before exceeding it; it is bound in the input region and committed in the claim tuple so the outcome is reproducible (`IO-B5`) |
+| `step_limit` | run in | positive integer, **runtime steps** (§3.3; ruling ①, 2026-12-13). The runtime counts its own steps and halts at the limit. `steps_used` is a deterministic runtime result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
+| `run_memory_limit` | run in | positive integer ≤ manifest `max_image_memory`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
+| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget (measured ≈1.6–1.85 KiB/padded cycle → largest power-of-two T that fits), not a language limit. The runtime self-counts and halts cleanly before exceeding it; it is bound in the input region and committed in the claim tuple so the outcome is reproducible (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
 
 ### 1.2 Boundary rejects
 
-The module rejects at its own boundary — before any interpreter code runs — with these IDs.
+The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
 
 | ID | Condition |
@@ -56,10 +56,12 @@ A boundary reject produces no receipt and no seal.
 | `IO-B2` | `seed` missing, or not exactly 32 bytes |
 | `IO-B3` | artifact header malformed, or `artifact_format_version` unsupported |
 | `IO-B4` | artifact `backend` or `language` unknown to this module build |
-| `IO-B5` | `step_limit`, `memory_limit`, or `max_cycles` not a positive integer, or `memory_limit` above the image ceiling |
+| `IO-B5` | `step_limit`, `run_memory_limit`, or `max_cycles` not a positive integer, or `run_memory_limit` above the image ceiling |
 | `IO-B6` | `input_bytes` size exceeds the manifest's `max_input_bytes` |
 | `IO-B7` | `image_id` unknown to this module build (compile path), or `script` / artifact over the image's publish-time limit |
 | `IO-B8` | artifact or image names a backend profile outside the pinned set (`ligerito` / `provable-120` / `sha384`), or the named profile disagrees with the verifying key (§3.1) |
+| `IO-B9` | image manifest `wasm.address_width` is not `64` (v1 requires WASM memory64) |
+| `IO-B10` | stage-3 validator rejects a module whose memory section limits flag lacks memory64 bit `0x04` (i.e. a memory32 module) |
 
 Compile-stage rejects cite language rule IDs (`JS-Bn`, `language/js.md` §3) for anything
 the subset validator decides, and `IO-Bn` for boundary conditions. Run-stage rejects
@@ -75,18 +77,18 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 
 | Component | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
-| **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | interpreter `image_id` |
-| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, step_limit, memory_limit, max_cycles, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
+| **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | runtime `image_id` |
+| **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit, max_cycles, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
 | **AOT toolchain** | compile factory (bundle → subset-check → WASM → wasm→riscv → artifact) | Yes, versioned | `compiler_image` |
 
 **The embedding host** (whatever runs zksandbox — a network node, a CLI, a browser) is *outside* this spec entirely: it loads the image, supplies the run inputs, runs the prover, and consumes receipts. It supplies **no value the proof depends on** — no host functions, no slot implementations, no float implementations (§3.5). zksandbox neither knows nor cares what the host is.
 
 **Glossary (ruling 2026-12-13 — the module's terms, fixed):**
 
-- **interpreter** — the program the module proves: the artifact's compiled script together with the image's fixed runtime library (builtins, softfloat, slot implementations, the step counter), running on the backend. The product term for what the zkVM field generically calls the *guest*. The backend's own ABI documentation keeps the field's word (*guest ABI*, *guest ELF*); this spec uses **interpreter** for the module's program.
+- **runtime** — the program the module proves: the artifact's compiled script together with the image's fixed runtime library (builtins, softfloat, slot implementations, the step counter), running on the backend. The product term for what the zkVM field generically calls the *guest*. The backend's own ABI documentation keeps the field's word (*guest ABI*, *guest ELF*); this spec uses **runtime** for the module's program.
 - **host** — the unproven program outside the boundary that loads the image, supplies inputs, runs the prover, consumes receipts. Outside this spec entirely.
-- **backend** — the swappable zkVM machinery (vCPU + prover + verifier) the interpreter runs on. It is neither host nor interpreter: the host *invokes* it, the interpreter *runs on* it.
-- **probe** — a non-product program used to measure or validate a backend (F-VS micro-program, differential-test guests, upstream workload ELFs). Probes are instruments, not the interpreter; they live under `probes/`, never under the product image directory.
+- **backend** — the swappable zkVM machinery (vCPU + prover + verifier) the runtime runs on. It is neither host nor runtime: the host *invokes* it, the runtime *runs on* it.
+- **probe** — a non-product program used to measure or validate a backend (F-VS micro-program, differential-test guests, upstream workload ELFs). Probes are instruments, not the runtime; they live under `probes/`, never under the product image directory.
 
 **The swap line:** proof backends are added and retired through the module's backend selector and release process. Old receipts stay valid forever under their own image pins — no migration, ever.
 
@@ -94,11 +96,11 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 
 ---
 
-## 3. Interpreter Images, Artifacts & Receipts
+## 3. Runtime Images, Artifacts & Receipts
 
-### 3.1 Interpreter images
+### 3.1 Runtime images
 
-An interpreter image is a **bundle**: one machine (ISA + proof system) and one language
+An runtime image is a **bundle**: one machine (ISA + proof system) and one language
 definition (per `spec/language/`). The bundle is built once, pinned by hash
 (`image_id`), and never mutated — a change is a new image.
 
@@ -116,12 +118,13 @@ manifest = {
   "v": 1,
   "backend":   { "id": "<backend id>", "version": "<string>",
                  "verifying_key": "<hex>",   // the full vk blob (measured 2,818 B), not a digest
-                 "pcs": "ligerito", "pcs_profile": "provable-120", "hash_profile": "sha384" },
+                 "pcs": "ligerito", "pcs_profile": "provable-120", "hash_profile": "sha384",
+                 "ram_log_words": 28 },   // A: backend RAM = 2^A 8-byte words (2 GiB at A=28)
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
   "wasm":      { "address_width": 64 },   // memory64 linear memory (v1 profile); pinned in image_id
-  "limits":    { "max_memory_bytes": n, "max_frames": 1024, "max_output_bytes": n,
+  "limits":    { "max_image_memory": n, "max_frames": 1024, "max_output_bytes": n,
                  "max_script_bytes": n, "max_artifact_bytes": n, "max_input_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
   "precompiles": [ "mul64", "divrem64" ],   // the image's precompile menu (§3.6)
@@ -140,14 +143,28 @@ Every field is normative.
   backend's `test` profile (8 queries per level — about 5 bits of soundness) and
   `conjectured-100` (an unproven bound) are **unreachable**: a receipt's soundness claim is
   meaningful only under a provable parameter set.
-- `slots` is the closed I/O slot table (§3.5). **Every slot is implemented inside the interpreter**; there is no host-supplied variant, so the table is a pin, not an admission list. The interpreter is the module's name for the program the zkVM field calls the *guest* (§2 glossary).
+- `slots` is the closed I/O slot table (§3.5). **Every slot is implemented inside the runtime**; there is no host-supplied variant, so the table is a pin, not an admission list. The runtime is the module's name for the program the zkVM field calls the *guest* (§2 glossary).
 - `language.ecma_edition` and `language.unicode_version` are what make "where the spec
   is silent, ECMAScript applies" well-defined (`language/js.md` §1, annex C.1).
+- **`backend.ram_log_words`** (`A`) is the backend circuit RAM capacity: `2^A` 8-byte
+  words. The v1 backend bounds `3 ≤ A ≤ 28` because the circuit's RAM address window
+  check is 32-bit (`RAM_BASE = 2^31`; valid byte addresses `[2^31, 2^31 + 8·2^A)`), so
+  **A=28 gives 2 GiB total guest RAM** — the hard v1 circuit cap. Changing A is a
+  backend-fork circuit change, new keygen/verifying key and new `image_id`.
 - **`wasm.address_width`** pins the linear-memory address width. v1 images use **64**
-  (WASM memory64: i64 addresses, 64 KiB pages, 64-bit size/grow operands). The theoretical
-  address space is 64-bit; the reference Node/V8 build measured an implementation cap of
-  262,144 pages = **16 GiB** (2026-12-18), so `limits.max_memory_bytes` MUST fit the
-  runtime cap as well as the manifest ceiling. This field changes `image_id`.
+  (WASM memory64: i64 addresses, 64 KiB pages, 64-bit size/grow operands), and the
+  boundary MUST reject any other value (`IO-B9`). The theoretical address space is
+  64-bit; the local Node/V8 reference harness caps memory64 at 262,144 pages = 16 GiB
+  (2026-12-18), but the **product backend cap is the smaller of that and `2^(A+3)`
+  bytes** — with the current A ≤ 28 circuit, 2 GiB. `limits.max_image_memory` is the
+  image policy ceiling for the runtime's linear memory and MUST fit inside backend RAM
+  after runtime code/stack/IO overhead; the reference v1 image sets
+  `max_image_memory = 1073741824` (1 GiB) and default `run_memory_limit = 67108864`
+  (64 MiB). This field changes `image_id`.
+- **`limits.max_image_memory`** is the image ceiling for **runtime linear memory** (the
+  PJS heap plus runtime state) for any run of this image — not artifact bytes and not
+  backend/prover RAM. `run_memory_limit ≤ max_image_memory ≤ 2^(A+3)` (minus runtime
+  overhead in practice).
 - **`language.floats`** is the language profile switch. `true` = the image exposes f64
   arithmetic and annex A number-to-string conversion. `false` = the image's language profile bans every
   float operation, and the subset validator rejects them. This is how the F-00 outcome
@@ -188,31 +205,31 @@ artifact carries no input and no seed — those are run-time inputs (§1.1).
 
 ### 3.3 Receipts
 
-Every execution that reaches the interpreter produces a receipt, including runs that end in
+Every execution that reaches the runtime produces a receipt, including runs that end in
 a non-`OK` status — those are defined outcomes, not failures to produce a receipt.
 
-> **Carve-out (ruling 2026-12-13):** a run that never reaches the interpreter — a backend
+> **Carve-out (ruling 2026-12-13):** a run that never reaches the runtime — a backend
 > trap such as an exceeded cycle ceiling, or any boundary reject — is **outside the
 > receipt model**. It produces no proof and therefore no receipt. It is not a receipt with
-> a limit status. All limit statuses in the enum below are interpreter-reachable by
-> construction (the interpreter self-enforces them and halts cleanly).
+> a limit status. All limit statuses in the enum below are runtime-reachable by
+> construction (the runtime self-enforces them and halts cleanly).
 
-An **interpreter-internal fault** (e.g. an access to reserved guest address 0) is **not**
-a backend trap: the interpreter detects the violation of its own invariant, halts cleanly,
+An **runtime-internal fault** (e.g. an access to reserved guest address 0) is **not**
+a backend trap: the runtime detects the violation of its own invariant, halts cleanly,
 and the run produces a receipt with `status = INTERNAL_FAULT` (`language/js.md` §4.2).
 
 ```
 receipt = {
   v,                  // receipt format version, = 1. Listed first: creation order.
-  image_id,           // which interpreter image ran (pins machine + language profile + limits + tables)
+  image_id,           // which runtime image ran (pins machine + language profile + limits + tables)
   artifact_hash,      // which program ran  ← binds output to program
   seal,               // the proof-system's attestation (opaque, lowercase hex)
   input_hash,         // canonical input commitment (§3.4)
   step_limit,         // the run's step budget (§1.1) — committed in the bound claim tuple
-  memory_limit,       // the run's memory ceiling (§1.1) — committed in the bound claim tuple
+  run_memory_limit,       // the run's memory ceiling (§1.1) — committed in the bound claim tuple
   max_cycles,         // the run's prover-capacity cycle ceiling (§1.1) — committed in the claim tuple
   output_hash,        // canonical output commitment (§3.4)
-  steps_used,           // interpreter steps, self-counted and committed in the bound claim tuple
+  steps_used,           // runtime steps, self-counted and committed in the bound claim tuple
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
                       // | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT
                       // | INTERNAL_FAULT
@@ -227,7 +244,7 @@ is created first, not by special rule. The receipt contains no integer-like keys
 **What the seal covers.** The seal attests to the complete ten-field claim tuple:
 
 ```
-( image_id, artifact_hash, input_hash, step_limit, memory_limit, max_cycles,
+( image_id, artifact_hash, input_hash, step_limit, run_memory_limit, max_cycles,
   output_hash, status, steps_used,
   SHA-384(canonical_json(outbound_requests)) )
 ```
@@ -239,19 +256,19 @@ in this layout.)
 
 **How each field gets its authority** (the backend's statement binds exactly
 `(vk digest, T, input, output, exit_code)`; everything else is committed by the
-interpreter into the bound output — review ruling 2026-12-13):
+runtime into the bound output — review ruling 2026-12-13):
 
 | Receipt field | Authority | Note |
 |---|---|---|
 | `image_id` | the manifest hash, **not** `vk.digest()` (§3.1) | the manifest names the verifying key, so the seal validates under it |
-| `artifact_hash` | interpreter commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
+| `artifact_hash` | runtime commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
 | `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
-| `step_limit` | run input; sits in the bound `input` region (§3.5), read from there; interpreter commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
-| `memory_limit` | run input; sits in the bound `input` region (§3.5), read from there; interpreter commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
-| `max_cycles` | run input; sits in the bound `input` region (§3.5), read from there; interpreter commits it in the claim tuple | prover-capacity ceiling derived from host memory config; committed so a receipt reproduces its own halt point across provers |
-| `output_hash` | **read out of** the bound claim tuple | the interpreter's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
+| `step_limit` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
+| `run_memory_limit` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
+| `max_cycles` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | prover-capacity ceiling derived from host memory config; committed so a receipt reproduces its own halt point across provers |
+| `output_hash` | **read out of** the bound claim tuple | the runtime's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
 | `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
-| `steps_used` | interpreter self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
+| `steps_used` | runtime self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
 | `outbound_requests` | digest committed in the bound claim tuple | append-only, in call order |
 
 **`status` ↔ `exit_code` mapping (normative).** The map from the status enum to `exit_code`
@@ -285,10 +302,10 @@ deliberately coupled pair of decisions:
   that a run stayed within `step_limit`, or ended in a defined limit status, without
   re-execution. The memory ceiling is an input only — with `memory_used` absent (§4.1),
   nobody can check memory usage from the receipt.
-- `steps_used` is **provable** (ruling ①, 2026-12-13): the interpreter counts its own steps
+- `steps_used` is **provable** (ruling ①, 2026-12-13): the runtime counts its own steps
   and commits the count into the bound claim tuple, so the seal covers it. The backend's
   own cycle count `T` is a **ceiling, not a measurement**, and is never reported as `steps_used`.
-  The counter costs ≈2 cycles per interpreter step (measured ≈5–10% on a bytecode
+  The counter costs ≈2 cycles per runtime step (measured ≈5–10% on a bytecode
   dispatch); it is also the mechanism that would freeze block boundaries if chunked
   proving is ever adopted.
 - `memory_used` is **deliberately absent**, because including it would make the
@@ -296,8 +313,8 @@ deliberately coupled pair of decisions:
   it out is what buys the allocator freedom in §4.1. **Do not re-add `memory_used` to the
   receipt** — it would silently convert an implementation freedom into a determinism
   obligation.
-- `step_limit` and `memory_limit` are **inputs, not observations** (ruling 2026-12-16). §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit,
-  memory_limit)`; without both limits in the claim tuple the receipt commits only two of
+- `step_limit` and `run_memory_limit` are **inputs, not observations** (ruling 2026-12-16). §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit,
+  run_memory_limit)`; without both limits in the claim tuple the receipt commits only two of
   the four arguments and two runs differing only in a limit are indistinguishable.
   Committing the memory *ceiling* does not pin the allocator — `memory_used` stays out.
 
@@ -349,10 +366,10 @@ key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or u
 supplied bytes are the program's output, or the outcome document when `status ≠ OK`) ·
 `VR-B7` `exit_code` outside the status image, or a non-`OK` receipt whose outcome document
 `status` disagrees with it (§3.3) · `VR-B8` the claim tuple's `step_limit` or
-`memory_limit` disagrees with the corresponding `u64be` field of the bound input region
+`run_memory_limit` disagrees with the corresponding `u64be` field of the bound input region
 (§3.5).
 
-### 3.5 I/O slot ABI — all inside the interpreter
+### 3.5 I/O slot ABI — all inside the runtime
 
 **Ruling 2026-12-13 (supersedes the 12-12 hostcall design):** the module has **no
 host-supplied functions**. A user's script is general — the module cannot know what it
@@ -368,17 +385,17 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
 `language/js.md` §2.5; this section defines the classes and where each one lives.
 
 - **Named slots only.** The artifact selects a slot with `__call(name, args)`, `name` a
-  **string literal** from the slot table; the interpreter issues the call. A non-literal or
+  **string literal** from the slot table; the runtime issues the call. A non-literal or
   unlisted name is a compile reject (`JS-B19`). There is no dynamic dispatch and no slot
   discovery in v1.
 - **The seed is not a slot.** `__seed()` is a language builtin (`language/js.md` §2.5):
   it returns the run's 32-byte seed as 64 lowercase hex characters, raw and idempotent,
-  with no hidden state. The seed words are read from the input region inside the interpreter.
+  with no hidden state. The seed words are read from the input region inside the runtime.
   There is no `rng.*` slot in v1.
 - **Run inputs are inside the bound input region.** The boundary places the artifact bytes,
-  `input_bytes`, the 32-byte `seed`, and the run limits (`step_limit`, `memory_limit`,
+  `input_bytes`, the 32-byte `seed`, and the run limits (`step_limit`, `run_memory_limit`,
   `max_cycles`) in the input region before the run — the backend's statement binds that region as `input`.
-  The interpreter reads the limits from there and commits the same values into the claim
+  The runtime reads the limits from there and commits the same values into the claim
   tuple. A limit committed in the tuple that disagrees with the bound input is rejected
   (`VR-B8`).
 
@@ -392,39 +409,39 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   | 4 | `len(input_bytes)` | `input_bytes` |
   | 5 | 32 | `seed` |
   | 6 | 8 | `step_limit` as `u64be` |
-  | 7 | 8 | `memory_limit` as `u64be` |
+  | 7 | 8 | `run_memory_limit` as `u64be` |
   | 8 | 8 | `max_cycles` as `u64be` |
 
   No padding, no other bytes; total length = `8 + len(artifact) + 8 + len(input) + 32 + 8 + 8 + 8`.
   The verifier locates every field by these lengths. `input_hash` remains the §3.4 formula
   over fields 4–5 only (it does not hash this layout); the verifier recomputes it from the
-  bound input, and compares the claim tuple's `step_limit`/`memory_limit`/`max_cycles` with fields 6–8
+  bound input, and compares the claim tuple's `step_limit`/`run_memory_limit`/`max_cycles` with fields 6–8
   (`VR-B8`). Re-execution rebuilds the same region from the same values. **The layout is
   fixed per receipt format `v`: any change to it MUST bump `v`.**
-- **Every slot is implemented inside the interpreter.** `readInput`, `__seed`, and every slot
-  below read and write interpreter memory only. There is no host-supplied variant of any slot,
+- **Every slot is implemented inside the runtime.** `readInput`, `__seed`, and every slot
+  below read and write runtime memory only. There is no host-supplied variant of any slot,
   so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
-- **pure slots** — the result is a pure function of the arguments, computed in the interpreter
-  (`crypto.sha256` is the in-interpreter RV64I implementation, or a backend **precompile** where
+- **pure slots** — the result is a pure function of the arguments, computed in the runtime
+  (`crypto.sha256` is the in-runtime RV64I implementation, or a backend **precompile** where
   the module's backend provides one — a precompile is *in the circuit*, hence proven, and
   is not a host call).
-- **commit slots** — return no value; the interpreter appends bytes to the output region
+- **commit slots** — return no value; the runtime appends bytes to the output region
   (`output.write`).
-- **declaration slots** — return no value; the interpreter records a declared external
+- **declaration slots** — return no value; the runtime records a declared external
   call in `receipt.outbound_requests` (`outbound.request`) by appending to the output
-  region. **Declarations are one-way: no response value ever re-enters the interpreter in
+  region. **Declarations are one-way: no response value ever re-enters the runtime in
   v1.** This is what makes `outbound_requests` a pure function of the program, and
   therefore safe to commit inside the seal.
-- **Floats are always in the interpreter.** F-00 outcome (b) (host-side floats) is retired: float
-  operations run through the manifest-pinned softfloat library inside the interpreter. This is
+- **Floats are always in the runtime.** F-00 outcome (b) (host-side floats) is retired: float
+  operations run through the manifest-pinned softfloat library inside the runtime. This is
   why `host_float_impl` is gone from the receipt.
-- **Cost consequence, accepted.** Expensive primitives are interpreter cycles until the module's
-  backend fork grows precompiles for them. In particular, asymmetric cryptography in the interpreter
+- **Cost consequence, accepted.** Expensive primitives are runtime cycles until the module's
+  backend fork grows precompiles for them. In particular, asymmetric cryptography in the runtime
   (e.g. an Ed25519 verify ≈ 10M cycles under soft-multiply) is beyond the monolithic
   cycle ceiling; a script that needs it depends on a backend precompile. This is recorded
   as an open design item, not a host call.
 - **64×64 multiply and divide are precompiles, not an ISA extension** (ruling 2026-12-13).
-  The interpreter target stays **RV64I strict (no M)**: the multiplication check
+  The runtime target stays **RV64I strict (no M)**: the multiplication check
   (`a × b = lo:hi`) is a gadget inside the backend circuit, so a multiply-light script pays
   nothing and a multiply-heavy one pays per call instead of ≈522 cycles each. The M
   extension was the alternative and is **not planned**. `docs/oq13-gadget-decode.md`
@@ -444,7 +461,7 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
 
 **Ruling 2026-12-14: we build our own, and only what our language needs.** A
 precompile is a gadget *inside the backend circuit*: the proof covers it, it costs far less
-than the same operation as interpreter instructions, and it is not a host call (§3.5). The
+than the same operation as runtime instructions, and it is not a host call (§3.5). The
 fork has **no precompile surface today** (`ECALL` with `a7 ≠ 0` is unprovable), so this is
 fork work — feature **F-04p**. The list below is the module's menu; everything outside it
 does not exist, and scripts must not be able to reach anything else.
@@ -470,11 +487,11 @@ does not exist, and scripts must not be able to reach anything else.
 4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
    a script can call a precompile only if its image has it, exactly like a slot.
 
-**Tier 1 — required for the interpreter to be usable at all.**
+**Tier 1 — required for the runtime to be usable at all.**
 
 | Precompile | Why | Reference |
 |---|---|---|
-| `mul64` — 64×64 → 128-bit product | the interpreter's multiply today is a soft libcall at ≈522 cycles per multiply (measured). This is the single biggest cycle saver in the runtime, and the reason the M extension is not planned. **RULED 2026-12-17: `mul64` is a mandatory v1 requirement** — the v1 budget is baseline T = 2^18 (262,144 cycles, ~473 MiB prover RSS) with a <1 GiB ceiling at T = 2^19; `numberToString` at soft-multiply cost needs T = 2^20–2^22 (1.8–6.4 GiB), and conversion is 99.5% multiply | zkDTVM's 32-bit `alu/mul.rs` chip (row layout), not portable as-is |
+| `mul64` — 64×64 → 128-bit product | the runtime's multiply today is a soft libcall at ≈522 cycles per multiply (measured). This is the single biggest cycle saver in the runtime, and the reason the M extension is not planned. **RULED 2026-12-17: `mul64` is a mandatory v1 requirement** — the v1 budget is baseline T = 2^18 (262,144 cycles, ~473 MiB prover RSS) with a <1 GiB ceiling at T = 2^19; `numberToString` at soft-multiply cost needs T = 2^20–2^22 (1.8–6.4 GiB), and conversion is 99.5% multiply | zkDTVM's 32-bit `alu/mul.rs` chip (row layout), not portable as-is |
 | `divrem64` — 64-bit quotient + remainder | division is the multiply check plus a range check on the remainder; without it, `%` and `/` stay ≈500+ cycles. **RULED 2026-12-17: mandatory v1 precompile** (both Tier-1 entries are mandatory) | zkDTVM's `alu/divrem.rs` |
 
 **RULED 2026-12-17: higher tiers compose from the Tier-1 leaves.** 256-bit arithmetic,
@@ -489,18 +506,18 @@ demand), consuming the Tier-2 format.
 
 | Precompile | Why |
 |---|---|
-| `sha256_compress` — one 64-word block | `crypto.sha256` is a slot the module's own apps lean on; in-interpreter it is byte-oriented code at ≈66k cycles for four hashes (measured F-VS floor). The compression function is the primitive; padding and length encoding stay in the interpreter |
+| `sha256_compress` — one 64-word block | `crypto.sha256` is a slot the module's own apps lean on; in-runtime it is byte-oriented code at ≈66k cycles for four hashes (measured F-VS floor). The compression function is the primitive; padding and length encoding stay in the runtime |
 | `sha256_extend` — message-schedule expansion | same reason; the pair is what makes a hash cost a hash instead of a program |
 | `keccak_permute` — one 24-round permutation | only if a script needs Keccak (Ethereum-adjacent data). Deferred until a real script asks |
 
 **Tier 3 — deferred until a script demonstrates need.** Asymmetric cryptography
-(Ed25519/secp256k1 verify ≈ 10M cycles in-interpreter, past the monolithic ceiling), 256-bit
+(Ed25519/secp256k1 verify ≈ 10M cycles in-runtime, past the monolithic ceiling), 256-bit
 modular arithmetic, field-tower operations. zkDTVM ships these as precompiles; we do not
 port them speculatively — each is a circuit component someone must justify with a workload.
 
 **Explicitly excluded.** Private-input channels (zkDTVM's `HINT_*`) — they are unproven
 inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum-specific
-helpers (jumpdest scan, RLP branch scan, …). A general-purpose interpreter has no use for
+helpers (jumpdest scan, RLP branch scan, …). A general-purpose runtime has no use for
 them. The 2026-12-17(b) c=6 / `NW = 131,072` ruling gives precompile witness headroom (7,680 bits/instance); the old "zero-headroom" constraint applies only to the fixed c=2 layout it replaced.
 
 ### 3.7 Verification paths
@@ -523,7 +540,7 @@ Old images stay pinned and retrievable (§2), which is what keeps a rerun possib
 ## 4. Determinism Law
 
 **The law:** for any program in a qualified language, `output_bytes` is a **pure function
-of `(artifact_hash, input_hash, step_limit, memory_limit, max_cycles)`** — byte-identical across every
+of `(artifact_hash, input_hash, step_limit, run_memory_limit, max_cycles)`** — byte-identical across every
 node, every platform, every year. Limits are *inputs* to the function, not environment:
 two runs with different limits MAY produce different `output_bytes` (a limit trip is a
 defined outcome), and both are correct.
@@ -534,7 +551,7 @@ defined outcome), and both are correct.
   I/O boundary, read via `__seed()`. `input_hash` commits to the seed.
 - **No ambient authority.** No globals, no environment, no locale, no timezone, no
   filesystem, no process state, no host-provided values at all. The I/O slot table is the
-  whole outside surface, and every slot in it runs inside the interpreter (§3.5).
+  whole outside surface, and every slot in it runs inside the runtime (§3.5).
 - **Float discipline.** IEEE-754 binary64, round-to-nearest-ties-to-even, correctly
   rounded operations only, NaN canonicalized, `±0` preserved, no FMA contraction, no
   extended precision, no fast-math, no host libm (`language/js.md` annex A.2). Applies
@@ -559,12 +576,13 @@ the receipt (§3.3) and why `allocator` is identified but not hash-pinned in the
 (§3.1). Capacity is bounded by the memory ceiling; growth policy (e.g. amortized
 doubling) is an implementation freedom because it is not observable in output.
 Guest address 0 is **reserved** and is never valid scratch; an access to it is an
-interpreter-internal invariant fault (`INTERNAL_FAULT`, `language/js.md` §4.2), not a
+runtime-internal invariant fault (`INTERNAL_FAULT`, `language/js.md` §4.2), not a
 limit status and not a backend trap. Linear memory is **memory64** (`wasm.address_width:
 64`): pointers and memory operands are i64, pages remain 64 KiB, and the 4 GiB memory32
-wall is gone. The practical cap is the runtime's memory64 maximum (reference Node/V8:
-262,144 pages = 16 GiB, measured 2026-12-18); `limits.max_memory_bytes` MUST be ≤ that
-cap and `memory_limit` MUST be ≤ the manifest ceiling.
+wall is gone at the wasm layer. The product backend's current circuit caps guest RAM at
+`2^A` words (A=28 → 2 GiB; the Node/V8 16 GiB hook is only the local reference-harness
+cap). `limits.max_image_memory` MUST fit inside backend RAM minus runtime overhead, and
+`run_memory_limit` MUST be ≤ the manifest ceiling.
 
 **GC.** None in v1. Records, arrays and strings live for the whole run; freeing is the
 allocator's business and is unobservable. Rationale: GC timing is a classic
@@ -574,24 +592,24 @@ deterministic collector is a v2 item (§9.6).
 **Ceiling.** The module fails **deterministically** at the memory limit: `status =
 MEMORY_LIMIT`, with the same failure shape across every host — a defined outcome with a
 committed outcome document, never a crash, never a hang, never a host-dependent
-allocation failure. `memory_limit` MAY lower the manifest ceiling and MUST NOT raise it
+allocation failure. `run_memory_limit` MAY lower the manifest ceiling and MUST NOT raise it
 (`IO-B5`).
 
 ### 4.2 State discipline — four rules (review 2026-12-13, Q5)
 
 The step counter (§3.3) is what would freeze clean boundaries if chunked proving is ever
 adopted, but it is **necessary, not sufficient**. The binding constraint is that the
-interpreter must be able to snapshot its complete state at an arbitrary step boundary and
+runtime must be able to snapshot its complete state at an arbitrary step boundary and
 resume from it exactly. Four rules follow. All four are free to honour in Phase 1 — each
 describes code v1 writes anyway — and violating any one of them forces a rewrite later.
 
-1. **All mutable state lives in interpreter memory.** No host-side shadow state, and no
-   allocator bookkeeping outside the interpreter's own RAM. §4.1's allocator freedom is
+1. **All mutable state lives in runtime memory.** No host-side shadow state, and no
+   allocator bookkeeping outside the runtime's own RAM. §4.1's allocator freedom is
    freedom of *strategy*, not freedom to keep state outside the boundary.
 2. **A slot call is atomic with respect to a step boundary.** A boundary must never fall
    inside a slot-call sequence, or pending slot state becomes part of the snapshot. The v1
-   ABI makes this free — declarations are one-way and no response re-enters the interpreter
-   (§3.5). **Keep it that way:** a v2 slot that returns a value into the interpreter would
+   ABI makes this free — declarations are one-way and no response re-enters the runtime
+   (§3.5). **Keep it that way:** a v2 slot that returns a value into the runtime would
    break this rule.
 3. **The artifact is read into RAM once, at step 0, and never re-read from `input`.**
    Otherwise every block's input would have to carry the full artifact, making per-block
@@ -666,7 +684,17 @@ detail.
 **Stage 3 closed WASM feature set.** Core WebAssembly 1.0 (MVP) **plus memory64**
 (64-bit linear memory addressing; `wasm.address_width: 64` in the image manifest). No
 other post-MVP feature: no GC, no SIMD, no threads, no tail calls, no reference types,
-no multi-memory, no exception handling, no bulk memory. The canonical encoder MUST emit sections in the fixed spec order, minimal
+no multi-memory, no exception handling, no bulk memory.
+- **Widths (memory64):** addresses and memory operands (`load`/`store` address,
+  `memory.size`/`memory.grow` operands, `memarg` effective addresses) are **i64**;
+  lengths, capacities, and array/string indices stay **i32**; branch/control conditions
+  (`if`, `br_if`, `br_table`, `select`) and all other core ops stay **i32** — memory64
+  does not subsume i32.
+- **Memory encoding:** the canonical encoder emits a memory64 memory section only; a
+  module whose memory limits flag lacks bit `0x04` is rejected (`IO-B10`). `memarg`
+  offsets are **u64 minimal unsigned LEB128**; active data-segment offset expressions
+  MUST be **i64**; the validator MUST inspect data segments and the memory section
+  (not only the code section). The canonical encoder MUST emit sections in the fixed spec order, minimal
 LEB128 encodings, no padding, no custom sections except a single deterministic
 `.zksandbox` metadata section, function and type indices assigned in source order, and no
 debug-name sections.
@@ -744,7 +772,7 @@ Vector classes (each program: input → expected output, byte-exact):
 | float-edge | numeric law (incl. canonical number-to-string conversion) |
 | string | string law (byte length, UTF-8 boundaries, canonical JSON) |
 | control | grammar completeness (closures, ordering, pinned `sort`) |
-| slot | I/O slot ABI stability; in-interpreter pure-slot equivalence |
+| slot | I/O slot ABI stability; in-runtime pure-slot equivalence |
 | reject-cases | every banned construct produces the cited rule rejection |
 | determinism | same input → same output hash, cross-run / cross-platform / cross-OS bundle |
 | limits | every limit and every runtime fault produces its defined, committed status |
@@ -769,7 +797,7 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
-  the factory (including the Node runtime and bundler version); `image_id` pins the interpreter
+  the factory (including the Node runtime and bundler version); `image_id` pins the runtime
   image.
 - The receipt carries `v` as its first field; a verifier MUST reject an unsupported `v`
   (`VR-B4`). `v` is a format discriminator and is not part of the seal claim (§3.3).
@@ -797,7 +825,7 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
 | 6 | Deterministic GC | v1 has none (§4.1); a pinned collector is a v2 item |
 | 7 | Correctly-rounded transcendental libm | v2 path for `language/js.md` JS-B17 |
-| 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first interpreter build |
+| 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first runtime build |
 | 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | open — if it fails, the Rust in-crate bundle stage is a defined alternative, decided before starting (§5) |
@@ -844,3 +872,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 | **No-receipt class ruling (feedback Q2/Q4/Q5).** Added run-input `max_cycles`: a prover-capacity ceiling derived by the host from its configured prover memory budget (not a language limit and not baked into the image), bound in the input region and committed in the receipt/claim tuple (now ten fields). Guest self-counts backend cycles and halts cleanly with `STEP_LIMIT` + explicit outcome message before exceeding it; unchecked allocation-size overflow in lowering is fixed to report `MEMORY_LIMIT` with an explicit reason instead of corrupting the bump heap. All non-OK outcomes carry a visible reason (in-band outcome document); pre-receipt/backend failures use an out-of-band host failure log. Also records trim exact-UTF-8 fix and string vectors (Q1/Q3). |
 
 | 2026-12-18 (b) | **Ruling: use WASM memory64 (wasm64) from the start.** Added manifest field `wasm.address_width: 64` (pinned in `image_id`); stage-3 closed set is now Core MVP **plus memory64**; linear memory/pointers/memory ops are i64, pages remain 64 KiB. The theoretical address space is 64-bit; the reference Node/V8 cap was measured at 262,144 pages = 16 GiB, and `limits.max_memory_bytes` must fit both runtime and manifest ceilings. `memory_limit` remains a per-run input ≤ the manifest ceiling, so one image can serve small and large runs without 4g/16g/64g image editions. |
+
+| 2026-12-18 (c) | **Terminology + memory64 review rulings.** Added `spec/TERMS.md` (normative glossary); renamed product term **interpreter → runtime** (runtime image/runtime library/runtime memory) and run input/receipt `memory_limit` → `run_memory_limit`; manifest `limits.max_memory_bytes` → `limits.max_image_memory`, added `backend.ram_log_words` (A=28 → 2 GiB circuit RAM cap), reference v1 image `max_image_memory` = 1 GiB and default run limit 64 MiB. Encoded agent review: lengths/capacities/indices stay i32 while addresses/memory operands are i64; memory64 only; `IO-B9` rejects non-64 address_width; `IO-B10` rejects memory32 memory-section flag; `memarg` offset u64 minimal LEB and data-segment offsets i64 with validator checks; i32 branch conditions retained. |

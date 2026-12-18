@@ -142,7 +142,7 @@ The public instance is four values: `(T, input, output, exit_code)`.
 |---|---|
 | `T` | trace length the proof is over — a power of two (`proof.log_t = log₂ T` is checked). Not the real cycle count (padding included). |
 | `input` | the public input bytes |
-| `output` | the public output bytes — the interpreter's claim tuple rides here (`steps_used`, `status`, …) |
+| `output` | the public output bytes — the runtime's claim tuple rides here (`steps_used`, `status`, …) |
 | `exit_code` | `a0` at HALT; our `status` rides on it under a total, injective map (`VR-B7`) |
 
 The verifier checks `T` is a power of two in `[4, 2^40]` and `proof.log_t` matches; it
@@ -185,7 +185,7 @@ machine (vk), the language profile, the limits, the slot table, the precompiles,
 softfloat and case tables.
 
 ```
-RUN  (per input: artifact bytes, input_bytes, seed, step_limit, memory_limit)
+RUN  (per input: artifact bytes, input_bytes, seed, step_limit, run_memory_limit)
   boundary rejects IO-B1…B5, B7, B8
   → the backend's vCPU executes the artifact's RV64I instructions
         one virtual cycle = one trace row   (an instruction is one cycle,
@@ -193,10 +193,10 @@ RUN  (per input: artifact bytes, input_bytes, seed, step_limit, memory_limit)
   → the runtime counts its own steps:  addi (count) + bgeu (vs step_limit)
         at each wasm-instruction boundary; on reaching the limit → halt,
         status = STEP_LIMIT, outcome document { "status": "STEP_LIMIT" }
-  → memory ceiling (memory_limit) → MEMORY_LIMIT; frames → FRAME_LIMIT;
+  → memory ceiling (run_memory_limit) → MEMORY_LIMIT; frames → FRAME_LIMIT;
         output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
-  → the interpreter writes the claim tuple into the output region:
-        (image_id, artifact_hash, input_hash, step_limit, memory_limit,
+  → the runtime writes the claim tuple into the output region:
+        (image_id, artifact_hash, input_hash, step_limit, run_memory_limit,
          output_hash, status, steps_used, SHA-384(canonical_json(outbound_requests)))
   → after the run: run_padded appends HALTED rows until the trace length is a
         power of two T (≥ 4) above the real cycle count
@@ -214,7 +214,7 @@ PROVE  (after the trace exists)
 
 ```
 RECEIPT
-  { v, image_id, artifact_hash, seal, input_hash, step_limit, memory_limit,
+  { v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit,
     output_hash, steps_used, status, outbound_requests }
   (the nine-field claim tuple is what the seal attests to — §3.3)
 ```
@@ -227,5 +227,5 @@ VERIFY
 
 Who does what: the **host** (outside the spec) loads the image, supplies the run inputs,
 runs the prover and consumes receipts; the **backend** is vCPU + prover + verifier; the
-**interpreter** (the artifact's compiled code plus the image's runtime library) is what
+**runtime** (the artifact's compiled code plus the image's runtime library) is what
 gets proven. Nothing the host supplies is a value in the proof.

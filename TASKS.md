@@ -57,12 +57,12 @@
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:
       F-04.2a i32 straight-line DONE, then b control-flow, c memory, d i64/conversions,
       e softfloat floats, f invariant/trap suite
-- [ ] **F-04.3** differential vs WASM interpreter
+- [ ] **F-04.3** differential vs WASM runtime
 - [ ] **F-04.4** startup/cycles-per-step report
 
-## Phase 2 — the interpreter and the module (staged)
+## Phase 2 — the runtime and the module (staged)
 
-- [ ] **F-RT** — interpreter runtime library (UTF-8 string methods, canonical JSON,
+- [ ] **F-RT** — runtime runtime library (UTF-8 string methods, canonical JSON,
       arrays, pinned merge sort, `crypto.sha256`, softfloat, slot impls, step counter)
 - [ ] **F-05a / F-05b** — backend-fork integration + image manifest: F-05a local
       integration proven; F-05b CI-reproducible build **gated on the fork's hardening

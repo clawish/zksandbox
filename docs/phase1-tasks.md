@@ -183,15 +183,15 @@ Emit RV64I strict (it must not rely on M; softfloat/arith calls per mapping):
 **Acceptance:** invariant tests (AST/ELF inspection: no M/FPU opcodes; softfloat calls
 present; trap cases); ELF builds and `om run` executes simple programs.
 
-### F-04.3 — Differential test vs WASM reference interpreter
-Choose/pin a WASM reference interpreter (e.g. wasmi/wasm3 pinned in lockfile) and a
+### F-04.3 — Differential test vs WASM reference runtime
+Choose/pin a WASM reference runtime (e.g. wasmi/wasm3 pinned in lockfile) and a
 test harness running the same WASM and bridge ELF on fixtures (i32/i64/f32/f64 ops,
 memory, traps, slots) comparing outputs/trap status; CI job.
-**Acceptance:** differential suite green; document any interpreter-only limitation.
+**Acceptance:** differential suite green; document any runtime-only limitation.
 
 ### F-04.4 — Startup / cycles-per-step measurement report
-Measure with `om run` on a hello-world interpreter artifact: (a) startup cycles before
-first script step, (b) cycles per interpreter step; write `docs/interpreter-costs.md`
+Measure with `om run` on a hello-world runtime artifact: (a) startup cycles before
+first script step, (b) cycles per runtime step; write `docs/runtime-costs.md`
 with method, command, raw numbers; update TASKS/WORK-ORDER remark.
 **Acceptance:** reproducible commands + numbers recorded; reviewer can rerun.
 
