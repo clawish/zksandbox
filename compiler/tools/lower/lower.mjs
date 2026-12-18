@@ -285,6 +285,56 @@ function compileStrEdge(kind, baseLidx, arg, ctx) {
   return { code, ty: 'i32' };
 }
 
+
+// F-03.2g3 partial: naive byte search for includes/indexOf (one-argument form).
+function compileStrFind(baseLidx, arg, ctx, wantBool) {
+  const a = compileExpr(arg, ctx);
+  if (a.ty !== 'str') fail('String search argument must be a string');
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
+  const tI = ctx.temp('i32'), tJ = ctx.temp('i32'), tR = ctx.temp('i32'), tM = ctx.temp('i32');
+  const code = [];
+  code.push(0x20, ...uleb(baseLidx), ...ls(tA));
+  code.push(...a.code, ...ls(tB));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
+  code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
+  code.push(0x41, 0x7f, ...ls(tR)); // -1
+  // if lenB == 0 -> 0 else if lenB <= lenA search
+  code.push(...lg(tLB), 0x45, 0x04, 0x40);
+  code.push(0x41, 0x00, ...ls(tR));
+  code.push(0x05);
+  code.push(...lg(tLB), ...lg(tLA), 0x4c, 0x04, 0x40); // le_s
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40); // outer block exit; outer loop
+  // if i > lenA - lenB br exit (depth 1)
+  code.push(...lg(tI), ...lg(tLA), ...lg(tLB), 0x6b, 0x4a, 0x0d, 0x01);
+  code.push(0x41, 0x00, ...ls(tJ));
+  code.push(0x41, 0x01, ...ls(tM));
+  code.push(0x02, 0x40, 0x03, 0x40); // inner block; inner loop
+  // if j >= lenB br innerExit (depth 1)
+  code.push(...lg(tJ), ...lg(tLB), 0x4e, 0x0d, 0x01);
+  // if A[i+j] != B[j] { m=0; br innerExit }
+  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, ...lg(tJ), 0x6a, 0x2d, 0x00, 0x00);
+  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tJ), 0x6a, 0x2d, 0x00, 0x00);
+  code.push(0x47, 0x04, 0x40);
+  code.push(0x41, 0x00, ...ls(tM), 0x0c, 0x02);
+  code.push(0x0b);
+  code.push(...lg(tJ), 0x41, 0x01, 0x6a, ...ls(tJ), 0x0c, 0x00);
+  code.push(0x0b, 0x0b); // end inner loop/block
+  // if (m) { res = i; br exit outer (depth 1) }
+  code.push(...lg(tM), 0x04, 0x40);
+  code.push(...lg(tI), ...ls(tR), 0x0c, 0x02);
+  code.push(0x0b);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
+  code.push(0x0b, 0x0b); // end outer loop/block
+  code.push(0x0b); // end if lenB <= lenA
+  code.push(0x0b); // end if lenB == 0 else
+  if (wantBool) code.push(...lg(tR), 0x41, 0x7f, 0x47); // res != -1
+  else code.push(...lg(tR), 0xb7); // to f64
+  return { code, ty: wantBool ? 'i32' : 'f64' };
+}
+
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
@@ -636,6 +686,10 @@ function compileExpr(e, ctx) {
           if (method === 'startsWith' || method === 'endsWith') {
             if (e.arguments.length !== 1) fail(`String.${method} currently supports one argument`);
             return compileStrEdge(method, lidx, e.arguments[0], ctx);
+          }
+          if (method === 'includes' || method === 'indexOf') {
+            if (e.arguments.length !== 1) fail(`String.${method} currently supports one argument`);
+            return compileStrFind(lidx, e.arguments[0], ctx, method === 'includes');
           }
           fail(`unsupported string method ${method}`);
         }
