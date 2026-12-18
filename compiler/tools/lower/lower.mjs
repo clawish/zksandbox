@@ -250,6 +250,41 @@ function compileStringConcat(acode, bcode, ctx) {
   return { code, ty: 'str' };
 }
 
+
+// F-03.2g3 partial: startsWith/endsWith predicates over UTF-8 bytes.
+function compileStrEdge(kind, baseLidx, arg, ctx) {
+  const a = compileExpr(arg, ctx);
+  if (a.ty !== 'str') fail(`String.${kind} argument must be a string`);
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
+  const tI = ctx.temp('i32'), tR = ctx.temp('i32');
+  const code = [];
+  code.push(0x20, ...uleb(baseLidx), ...ls(tA));
+  code.push(...a.code, ...ls(tB));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
+  code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
+  code.push(0x41, 0x00, ...ls(tR));
+  // if (lenB <= lenA)
+  code.push(...lg(tLB), ...lg(tLA), 0x4c, 0x04, 0x40);
+  code.push(0x41, 0x01, ...ls(tR));
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40); // block exit; loop
+  code.push(...lg(tI), ...lg(tLB), 0x48, 0x45, 0x0d, 0x01); // i < lenB? else exit
+  // compare byte A[idxA+i] with B[i]
+  if (kind === 'startsWith') {
+    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+  } else {
+    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tLA), 0x6a, ...lg(tLB), 0x6b, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+  }
+  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+  code.push(0x47, 0x04, 0x40, 0x41, 0x00, ...ls(tR), 0x0b); // if != then res=0
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  code.push(0x0b); // end if outer
+  code.push(...lg(tR));
+  return { code, ty: 'i32' };
+}
+
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
@@ -597,6 +632,10 @@ function compileExpr(e, ctx) {
           if (method === 'toString' || method === 'valueOf') {
             if (e.arguments.length !== 0) fail(`${method} expects no arguments`);
             return { code: [0x20, ...uleb(lidx)], ty: 'str' };
+          }
+          if (method === 'startsWith' || method === 'endsWith') {
+            if (e.arguments.length !== 1) fail(`String.${method} currently supports one argument`);
+            return compileStrEdge(method, lidx, e.arguments[0], ctx);
           }
           fail(`unsupported string method ${method}`);
         }

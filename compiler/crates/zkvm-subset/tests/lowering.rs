@@ -642,3 +642,31 @@ function bad(n) { let s = "ABC"; return s[n]; }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_string_startswith_endswith_predicates() {
+    let src = r#"
+function f() {
+  let s = "hello";
+  let r = 0;
+  if (s.startsWith("he")) { r += 1; }
+  if (!s.startsWith("lo")) { r += 10; }
+  if (s.endsWith("lo")) { r += 100; }
+  if (!s.endsWith("he")) { r += 1000; }
+  return r;
+}
+"#;
+    let bytes = lower(src, "stredge");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-stredge-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==1111)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
