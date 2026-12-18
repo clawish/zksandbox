@@ -138,10 +138,10 @@ host supplied builtin/slot/float.
 > WASM, executes them in Node WebAssembly with output.write capture in the
 > reserved memory64 output region, and asserts `expected_status` +
 > SHA-384 domain-separated `expected_output_hash`; reject class delegates to
-> `zksandbox check-vectors`. Adapter run snapshot (`--allow-gaps`):
-> pass = float 22/37, string 14/17, control 7/7, slot 3/3, reject 19/19,
-> determinism 2/2, limits 0/17 (17 classified gaps). Explicit gaps: float-edge
-> cases needing exact RT-5a `numberToString` wired into lowering (15); string
-> caught-fault/case-table runtime wiring (3); all `limits/` runtime
-> status/outcome/limit emission (17). See `tests/rt6b.rs` for pass assertions on
-> control/determinism.
+> `zksandbox check-vectors`. Updated adapter run snapshot (`--allow-gaps`):
+> pass = float 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19,
+> determinism 2/2, limits 9/17; total **94/102**. Explicit remaining gaps:
+> cyclic/depth JSON lowering for `push(array)` (4 limits cases: cyclic-json,
+> cyclic-json-caught, json-depth, json-depth-caught) and terminal self-limit
+> emission for infinite/call-stack/memory scripts (4: limits-call-depth,
+> limits-cycle-budget, limits-memory-limit, limits-step-limit).

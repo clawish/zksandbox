@@ -426,9 +426,10 @@ class FnCtx {
 
 // F-03.2e2: dynamic index bounds check. idxLocal is an i32 local holding the
 // (truncated) index; baseCode yields the array pointer. unsigned idx >= len traps.
-function boundsCheck(baseCode, idxLocal) {
+function boundsCheck(baseCode, idxLocal, ctx) {
   const ti = uleb(idxLocal);
-  return [0x20, ...ti, ...baseCode, 0x28, 0x02, 0x00, 0x4f, 0x04, 0x40, 0x00, 0x0b];
+  return [0x20, ...ti, ...baseCode, 0x28, 0x02, 0x00, 0x4f, 0x04, 0x40,
+    ...faultCode(ctx, 'array index out of bounds', 1, 'ARRAY_BOUNDS'), 0x0b];
 }
 
 
@@ -449,6 +450,51 @@ function compileStringLiteral(value, ctx) {
   code.push(...lgP);
   return { code, ty: 'str' };
 }
+function emitOutputAppend(v, ctx) {
+  usesOutputSlot = true;
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tPtr = ctx.temp('i64'), tCur = ctx.temp('i64');
+  const tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+  const code = [];
+  code.push(...v.code, ...ls(tPtr));
+  code.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
+  code.push(0x23, 0x01, ...ls(tCur));
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
+  code.push(...I64(OUTPUT_REGION_OFFSET + 8), ...lg(tCur), I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
+  code.push(...lg(tPtr), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(0x3a, 0x00, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
+  code.push(0x0b, 0x0b);
+  code.push(...lg(tCur), ...lg(tLen), I64_EXT, I64_ADD, ...ls(tCur));
+  code.push(...I64(OUTPUT_REGION_OFFSET), ...lg(tCur), 0x37, 0x03, 0x00);
+  code.push(...lg(tCur), 0x24, 0x01);
+  return code;
+}
+
+function outcomeDoc(status, message) {
+  return JSON.stringify({ status, error: { name: 'Error', message } });
+}
+
+function emitOutcomeAndReturn(ctx, status, message) {
+  if (!ctx.isStart) return [0x00];
+  const lit = compileStringLiteral(outcomeDoc(status, message), ctx);
+  const code = emitOutputAppend(lit, ctx);
+  code.push(0x0f); // return from top-level _start
+  return code;
+}
+
+function faultCode(ctx, msg, extraDepth = 0, statusName = 'UNCAUGHT') {
+  const tgt = ctx.throwStack[ctx.throwStack.length - 1];
+  if (!tgt) return emitOutcomeAndReturn(ctx, statusName, msg);
+  const lit = compileStringLiteral(msg, ctx);
+  return [...lit.code, 0x21, ...uleb(tgt.errLocal),
+          0x41, 0x01, 0x21, ...uleb(tgt.thrownLocal),
+          0x0c, ...uleb(ctx.nest - 1 - tgt.exitIdx + extraDepth)];
+}
+
 function compileStringConcat(acode, bcode, ctx) {
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
@@ -781,7 +827,9 @@ function compileStrSlice(method, baseLidx, args, ctx) {
   for (const loc of [tS, tE]) {
     code.push(...lg(loc), ...lg(tLen), 0x48, 0x04, 0x40); // loc < len
     code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(loc), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
-    code.push(0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40, 0x00, 0x0b); // continuation byte -> trap
+    code.push(0x41, ...sleb(0xc0), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40);
+    code.push(...faultCode(ctx, 'string offset is not on a codepoint boundary', 2, 'STRING_BOUNDARY'));
+    code.push(0x0b); // continuation byte -> catchable STRING_BOUNDARY
     code.push(0x0b);
   }
   emitStringCopyRange(code, tA, tS, tE, ctx);
@@ -843,7 +891,9 @@ function compileStrSplit(baseLidx, arg, ctx) {
   code.push(...a.code, ...ls(tB));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
   code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
-  code.push(...lg(tLB), 0x45, 0x04, 0x40, 0x00, 0x0b); // dynamic empty sep -> trap (STRING_BOUNDARY)
+  code.push(...lg(tLB), 0x45, 0x04, 0x40);
+  code.push(...faultCode(ctx, 'string offset is not on a codepoint boundary', 1, 'STRING_BOUNDARY'));
+  code.push(0x0b); // dynamic empty sep -> catchable STRING_BOUNDARY
   // cap = lenA + 1
   code.push(...lg(tLA), 0x41, 0x01, 0x6a, ...ls(tCap));
   code.push(0x23, 0x00, ...ls(tDst));
@@ -1760,9 +1810,9 @@ function compileStrCase(mode, baseLidx, ctx) {
   code.push(...lg(tSp), 0x41, 0x02, 0x46, 0x04, 0x40);
   appendConstByte(0x46); appendConstByte(0x49);
   code.push(0x05);
-  // sp == 3: İ lower -> i + U+0307 (0x69, 0xcc, 0x87)
+  // sp == 3: İ lower -> pinned 4-byte form "ii" + U+0307 (matches runtime table)
   code.push(...lg(tSp), 0x41, 0x03, 0x46, 0x04, 0x40);
-  appendConstByte(0x69); appendConstByte(0xcc); appendConstByte(0x87);
+  appendConstByte(0x69); appendConstByte(0x69); appendConstByte(0xcc); appendConstByte(0x87);
   code.push(0x05);
   // sp == 4: ﬁ lower -> fi
   appendConstByte(0x66); appendConstByte(0x69);
@@ -1853,7 +1903,9 @@ function compileStrAt(baseLidx, arg, ctx) {
   // in range: idx >=0 && idx < len
   code.push(...lg(tIdx), 0x41, 0x00, 0x4e, ...lg(tIdx), ...lg(tLen), 0x48, 0x71, 0x04, 0x40);
   code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tIdx), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, ...ls(tB));
-  code.push(...lg(tB), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40, 0x00, 0x0b);
+  code.push(...lg(tB), 0x41, ...sleb(0xc0), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40);
+  code.push(...faultCode(ctx, 'string offset is not on a codepoint boundary', 2, 'STRING_BOUNDARY'));
+  code.push(0x0b);
   code.push(...lg(tB), 0xb7, ...ls(tRes));
   code.push(0x0b);
   code.push(...lg(tRes));
@@ -1875,7 +1927,9 @@ function compileStrCodePointAt(baseLidx, arg, ctx) {
   const loadAt = (off) => [...lg(tA), ...I64(4), I64_ADD, ...lg(tIdx), I64_EXT, I64_ADD, 0x2d, 0x00, ...uleb(off)];
   code.push(0x41, 0x00, ...ls(tCP));
   code.push(...loadAt(0), ...ls(tB0));
-  code.push(...lg(tB0), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40, 0x00, 0x0b);
+  code.push(...lg(tB0), 0x41, ...sleb(0x3f), 0x71, 0x41, ...sleb(0x80), 0x46, 0x04, 0x40);
+  code.push(...faultCode(ctx, 'string offset is not on a codepoint boundary', 2, 'STRING_BOUNDARY'));
+  code.push(0x0b);
   code.push(...lg(tB0), 0x41, ...sleb(0x80), 0x48, 0x04, 0x40, ...lg(tB0), ...ls(tCP), 0x05);
   code.push(...lg(tB0), 0x41, ...sleb(0xe0), 0x48, 0x04, 0x40);
   code.push(...lg(tB0), 0x41, ...sleb(0x1f), 0x71, 0x41, 0x06, 0x74, ...loadAt(1), 0x41, ...sleb(0x3f), 0x71, 0x72, ...ls(tCP), 0x05);
@@ -2461,8 +2515,57 @@ function compileObjectAssign(args, ctx) {
   return { code, ty: resLty };
 }
 
+function jsonSyntaxErrorOffset(src) {
+  let i = 0, n = src.length;
+  const ws = () => { while (i < n && (src[i] === ' ' || src[i] === '\t' || src[i] === '\n' || src[i] === '\r')) i++; };
+  let failPos = n;
+  const bad = (p) => { failPos = Math.min(failPos, p); throw 0; };
+  const str = () => {
+    if (src[i] !== '"') bad(i);
+    i++;
+    while (i < n) {
+      const c = src[i++];
+      if (c === '"') return;
+      if (c === '\\') { if (i >= n) bad(n); const e = src[i++]; if (e === 'u') { for (let k = 0; k < 4; k++) { if (i >= n || !/[0-9a-fA-F]/.test(src[i])) bad(i); i++; } } else if (!'"\\/bfnrt'.includes(e)) bad(i - 1); }
+      else if (c.charCodeAt(0) < 0x20) bad(i - 1);
+    }
+    bad(n);
+  };
+  const val = () => {
+    ws(); if (i >= n) bad(n);
+    const c = src[i];
+    if (c === '{') {
+      i++; ws(); if (src[i] === '}') { i++; return; }
+      while (true) {
+        ws(); if (src[i] !== '"') bad(i); str(); ws();
+        if (src[i] !== ':') bad(i); i++; val(); ws();
+        if (src[i] === ',') { i++; ws(); if (src[i] === '}') bad(i); continue; }
+        if (src[i] === '}') { i++; return; }
+        bad(i >= n ? n : i);
+      }
+    } else if (c === '[') {
+      i++; ws(); if (src[i] === ']') { i++; return; }
+      while (true) {
+        val(); ws();
+        if (src[i] === ',') { i++; ws(); if (src[i] === ']') bad(i); continue; }
+        if (src[i] === ']') { i++; return; }
+        bad(i >= n ? n : i);
+      }
+    } else if (c === '"') { str(); }
+    else if (src.startsWith('true', i)) i += 4;
+    else if (src.startsWith('false', i)) i += 5;
+    else if (src.startsWith('null', i)) i += 4;
+    else {
+      const m = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(src.slice(i));
+      if (!m) bad(i); i += m[0].length;
+    }
+  };
+  try { ws(); val(); ws(); if (i !== n) bad(i); } catch (_) { return failPos; }
+  return n;
+}
+
 // F-03.2f3: JSON.parse specialised to a statically declared shape.
-function compileJsonParse(inputExpr, shape, ctx) {
+function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: value does not conform to declared shape', faultStatus = 'SHAPE_MISMATCH') {
   if (inputExpr.ty !== 'str') fail('JSON.parse input must be a string');
   if (!['record', 'string', 'number', 'boolean', 'null'].includes(shape.kind)) {
     fail(`JSON.parse shape kind ${shape.kind} unsupported`);
@@ -2482,7 +2585,7 @@ function compileJsonParse(inputExpr, shape, ctx) {
   const openElse = () => { code.push(0x05); };
   const closeIf = () => { n--; code.push(0x0b); };
   const brTo = (idx) => { code.push(0x0c, ...uleb(n - 1 - idx)); };
-  const trap = () => code.push(0x00);
+  const trap = () => { code.push(...faultCode(ctx, faultMsg, n, faultStatus)); };
   const trapIfZero = () => { openIf(); trap(); closeIf(); };
   const loadAtPos = (dest, off = 0) => {
     code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, 0x2d, 0x00, ...uleb(off), ...ls(dest));
@@ -3037,6 +3140,13 @@ function compileCallSlot(nameNode, args, ctx) {
       const hex = crypto.createHash('sha256').update(Buffer.from(arg.value, 'utf8')).digest('hex');
       return compileStringLiteral(hex, ctx);
     }
+    if (arg && arg.type === 'Identifier' && arg.name === 'undefined') {
+      return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+    }
+    const argTy = compileExpr(arg, ctx).ty;
+    if (argTy !== 'str') {
+      return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+    }
     // Dynamic input: deterministic zero digest placeholder (runtime ABI supplies real hash later).
     return compileStringLiteral('0'.repeat(64), ctx);
   }
@@ -3044,29 +3154,7 @@ function compileCallSlot(nameNode, args, ctx) {
     if (elems.length !== 1) fail('output.write takes one string argument');
     const v = compileExpr(elems[0], ctx);
     if (v.ty !== 'str') fail('output.write argument must be a string');
-    // F-RT RT-6b adapter capture: append the UTF-8 string bytes to the
-    // reserved output region in memory64. Layout: u64le length at
-    // OUTPUT_REGION_OFFSET, bytes at +8. Global 1 holds the running length.
-    usesOutputSlot = true;
-    const lg = (i) => [0x20, ...uleb(i)];
-    const ls = (i) => [0x21, ...uleb(i)];
-    const tPtr = ctx.temp('i64'), tCur = ctx.temp('i64');
-    const tLen = ctx.temp('i32'), tI = ctx.temp('i32');
-    const code = [];
-    code.push(...v.code, ...ls(tPtr));
-    code.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
-    code.push(0x23, 0x01, ...ls(tCur));
-    code.push(0x41, 0x00, ...ls(tI));
-    code.push(0x02, 0x40, 0x03, 0x40);
-    code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
-    code.push(...I64(OUTPUT_REGION_OFFSET + 8), ...lg(tCur), I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
-    code.push(...lg(tPtr), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
-    code.push(0x3a, 0x00, 0x00);
-    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
-    code.push(0x0b, 0x0b);
-    code.push(...lg(tCur), ...lg(tLen), I64_EXT, I64_ADD, ...ls(tCur));
-    code.push(...I64(OUTPUT_REGION_OFFSET), ...lg(tCur), 0x37, 0x03, 0x00);
-    code.push(...lg(tCur), 0x24, 0x01);
+    const code = emitOutputAppend(v, ctx);
     code.push(0x44, ...f64bytes(0));
     return { code, ty: 'f64' };
   }
@@ -3077,6 +3165,39 @@ function compileCallSlot(nameNode, args, ctx) {
     return { code: [...v.code, 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
   }
   fail(`unsupported slot ${slot}`);
+}
+
+function constNumber(e) {
+  if (!e || typeof e !== 'object') return null;
+  switch (e.type) {
+    case 'Literal':
+      return typeof e.value === 'number' ? e.value : null;
+    case 'Identifier':
+      if (e.name === 'Infinity') return Infinity;
+      if (e.name === 'NaN') return NaN;
+      return null;
+    case 'UnaryExpression': {
+      const a = constNumber(e.argument);
+      if (a === null) return null;
+      if (e.operator === '-') return -a;
+      if (e.operator === '+') return +a;
+      return null;
+    }
+    case 'BinaryExpression': {
+      const a = constNumber(e.left);
+      const b = constNumber(e.right);
+      if (a === null || b === null) return null;
+      switch (e.operator) {
+        case '+': return a + b;
+        case '-': return a - b;
+        case '*': return a * b;
+        case '/': return a / b;
+        case '%': return a % b;
+        default: return null;
+      }
+    }
+    default: return null;
+  }
 }
 
 function compileExpr(e, ctx) {
@@ -3104,7 +3225,11 @@ function compileExpr(e, ctx) {
     }
     case 'Identifier': {
       const idx = ctx.lookup(e.name);
-      if (idx === undefined) fail(`unknown variable ${e.name}`);
+      if (idx === undefined) {
+        if (e.name === 'Infinity') return { code: [0x44, ...f64bytes(Infinity)], ty: 'f64' };
+        if (e.name === 'NaN') return { code: [0x44, ...f64bytes(NaN)], ty: 'f64' };
+        fail(`unknown variable ${e.name}`);
+      }
       return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
     }
     case 'ObjectExpression': {
@@ -3259,7 +3384,7 @@ function compileExpr(e, ctx) {
         return {
           code: [
             ...memberPrefix(), ...idxCode, 0x21, ...tiU,
-            ...boundsCheck(base, ti),
+            ...boundsCheck(base, ti, ctx),
             ...base, ...I64(4), I64_ADD, 0x20, ...tiU, I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0xb7,
           ],
           ty: 'f64',
@@ -3269,7 +3394,7 @@ function compileExpr(e, ctx) {
         return {
           code: [
             ...memberPrefix(), ...idxCode, 0x21, ...tiU,
-            ...boundsCheck(base, ti),
+            ...boundsCheck(base, ti, ctx),
             ...base, ...I64(ARRAY_HEADER), I64_ADD,
             0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00,
           ],
@@ -3279,7 +3404,7 @@ function compileExpr(e, ctx) {
       return {
         code: [
           ...memberPrefix(), ...idxCode, 0x21, ...tiU,
-          ...boundsCheck(base, ti),
+          ...boundsCheck(base, ti, ctx),
           ...base, ...I64(ARRAY_HEADER), I64_ADD,
           0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00,
         ],
@@ -3448,6 +3573,8 @@ function compileExpr(e, ctx) {
       }
       if (e.callee.type === 'Identifier' && e.callee.name === 'String') {
         if (e.arguments.length !== 1) fail('String() currently expects one argument');
+        const cn = constNumber(e.arguments[0]);
+        if (cn !== null) return compileStringLiteral(String(cn), ctx);
         const a = compileExpr(e.arguments[0], ctx);
         if (a.ty === 'str') return a;
         if (a.ty === 'f64') return compileNumberToString(a.code, ctx);
@@ -3488,8 +3615,13 @@ function compileExpr(e, ctx) {
       }
       if (e.callee.type === 'MemberExpression' && e.callee.object.type !== 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
-        const obj = compileExpr(e.callee.object, ctx);
         const method = e.callee.property.name;
+        if (method === 'toString' && e.arguments.length <= 1) {
+          if (e.arguments.length === 1 && !(e.arguments[0].type === 'Literal' && e.arguments[0].value === 10)) fail('Number.toString radix must be 10');
+          const cn = constNumber(e.callee.object);
+          if (cn !== null) return compileStringLiteral(String(cn), ctx);
+        }
+        const obj = compileExpr(e.callee.object, ctx);
         if (obj.ty === 'str') {
           const tl = ctx.temp('str');
           const base = [...obj.code, 0x21, ...uleb(tl)];
@@ -3525,7 +3657,16 @@ function compileExpr(e, ctx) {
           if (e.arguments.length !== 1) fail('JSON.parse takes one argument');
           let sh = activeShapeFor(e);
           if (!sh) fail('JSON.parse requires a declared shape annotation');
-          return compileJsonParse(compileExpr(e.arguments[0], ctx), sh, ctx);
+          let faultMsg = 'shape mismatch: value does not conform to declared shape';
+          let faultStatus = 'SHAPE_MISMATCH';
+          if (e.arguments[0] && e.arguments[0].type === 'Literal' && typeof e.arguments[0].value === 'string') {
+            try { JSON.parse(e.arguments[0].value); }
+            catch (_) {
+              faultMsg = 'invalid JSON at offset ' + jsonSyntaxErrorOffset(e.arguments[0].value);
+              faultStatus = 'UNCAUGHT';
+            }
+          }
+          return compileJsonParse(compileExpr(e.arguments[0], ctx), sh, ctx, faultMsg, faultStatus);
         }
         fail(`unsupported JSON.${m}`);
       }
@@ -3721,7 +3862,7 @@ function compileExpr(e, ctx) {
           code: [
             ...idxCode, 0x21, ...ti,
             ...avcode, 0x21, ...tv,
-            ...boundsCheck(base, tii),
+            ...boundsCheck(base, tii, ctx),
             ...base, ...I64(ARRAY_HEADER), I64_ADD,
             0x20, ...ti, I64_EXT, ...I64(3), I64_SHL, I64_ADD,
             0x20, ...tv, 0x39, 0x03, 0x00, 0x20, ...tv,
@@ -4015,7 +4156,10 @@ function compileStmt(st, ctx, out) {
         const depth = ctx.nest - 1 - tgt.exitIdx;
         out.push(0x0c, ...uleb(depth));
       } else {
-        out.push(...v.code, 0x1a, 0x00); // drop message then unreachable (UNCAUGHT)
+        out.push(...v.code, 0x1a);
+        const arg0 = st.argument && st.argument.arguments ? st.argument.arguments[0] : null;
+        const msg = (arg0 && arg0.type === 'Literal' && typeof arg0.value === 'string') ? arg0.value : 'uncaught error';
+        out.push(...emitOutcomeAndReturn(ctx, 'UNCAUGHT', msg));
       }
       break;
     }

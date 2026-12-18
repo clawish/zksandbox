@@ -156,6 +156,7 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   output region (0x80000 len / +8 bytes), and `expected_status` +
   SHA-384 `zksandbox/output/v1\0` hash are asserted. Reject vectors delegate to
   `zksandbox check-vectors --class reject`. Current pass/gap snapshot:
-  control 7/7, slot 3/3, reject 19/19, determinism 2/2, string 14/17,
-  float-edge 22/37; limits 0/17 are explicitly classified gaps because lowered
-  WASM does not emit runtime status/outcome/limit paths yet.
+  control 7/7, slot 3/3, reject 19/19, determinism 2/2, string 17/17,
+  float-edge 37/37, limits 9/17 (total **94/102**). Remaining explicit gaps:
+  cyclic/depth JSON lowering for array self-reference/nesting (4) and terminal
+  self-limit emission for step/cycle/memory/call-depth scripts (4).

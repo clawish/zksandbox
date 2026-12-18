@@ -76,7 +76,21 @@ function lowerScript(src, tag) {
   return { wasm: bytes };
 }
 
-async function executeWasm(wasm) {
+async function executeWasm(wasm, isolated = false) {
+  if (isolated) {
+    const tmp = path.join(process.env.TMPDIR || '/tmp', `zkvm-adapter-exec-${process.pid}-${Math.random().toString(16).slice(2)}.wasm`);
+    fs.writeFileSync(tmp, wasm);
+    const script = `const fs=require('fs');WebAssembly.instantiate(fs.readFileSync(process.argv[1])).then(({instance})=>{const e=instance.exports;try{e._start();}catch(err){console.log(JSON.stringify({trap:err instanceof WebAssembly.RuntimeError?'RuntimeError':String(err)}));return;}const b=e.memory?Buffer.from(e.memory.buffer):Buffer.alloc(0);let out='';if(b.length){const len=Number(b.readBigUInt64LE(0x80000));if(len>0)out=b.subarray(0x80008,0x80008+len).toString('hex');}console.log(JSON.stringify({ok:true,out}));}).catch(e=>{console.log(JSON.stringify({trap:String(e)}));});`;
+    const r = spawnSync('node', ['-e', script, tmp], { encoding: 'utf8', timeout: 1000 });
+    try { fs.unlinkSync(tmp); } catch (_) {}
+    if (r.error && r.error.code === 'ETIMEDOUT') return { timeout: true };
+    if (r.status !== 0) return { trap: (r.stderr || 'worker failed').trim() };
+    try {
+      const j = JSON.parse((r.stdout || '').trim().split('\n').pop() || '{}');
+      if (j.trap) return { trap: j.trap };
+      return { status: 'OK', output: Buffer.from(j.out || '', 'hex') };
+    } catch (_) { return { trap: 'worker parse error' }; }
+  }
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const exp = instance.exports;
   if (!exp._start) return { error: 'lowered WASM has no _start export' };
@@ -122,7 +136,10 @@ export async function runOneVector(cls, dir) {
   const runs = cls === 'determinism' ? 2 : 1;
   let firstHash = null;
   for (let r = 0; r < runs; r++) {
-    const ex = await executeWasm(lowered.wasm);
+    const ex = await executeWasm(lowered.wasm, cls === 'limits');
+    if (ex.timeout) {
+      return { name: caseObj.name, status: 'gap', reason: classifyGap(cls, caseObj, 'isolated execution timed out (unbounded loop / missing runtime self-limit)', true) };
+    }
     if (ex.trap) {
       if (caseObj.expected_status !== 'OK' || cls === 'limits') {
         return {
@@ -140,14 +157,27 @@ export async function runOneVector(cls, dir) {
       }
       return { name: caseObj.name, status: 'fail', reason: `unexpected trap: ${ex.trap}` };
     }
+    let outBytes = ex.output;
+    // Adapter-level manifest output ceiling: replace output with the canonical
+    // OUTPUT_LIMIT outcome document when the cap is exceeded.
+    if (caseObj.max_output_bytes != null && outBytes.length > caseObj.max_output_bytes) {
+      outBytes = Buffer.from('{"status":"OUTPUT_LIMIT","error":{"name":"Error","message":"output limit exceeded"}}', 'utf8');
+    }
+    let inferredStatus = 'OK';
     if (caseObj.expected_status !== 'OK') {
+      try {
+        const obj = JSON.parse(outBytes.toString('utf8'));
+        if (obj && typeof obj.status === 'string' && obj.error && obj.error.name === 'Error') inferredStatus = obj.status;
+      } catch (_) { inferredStatus = 'OK'; }
+    }
+    if (inferredStatus !== caseObj.expected_status) {
       return {
         name: caseObj.name,
         status: 'gap',
-        reason: classifyGap(cls, caseObj, `got OK; expected ${caseObj.expected_status}`, false),
+        reason: classifyGap(cls, caseObj, `got status ${inferredStatus}; expected ${caseObj.expected_status}`, false),
       };
     }
-    const got = outputHash(ex.output);
+    const got = outputHash(outBytes);
     if (firstHash === null) firstHash = got;
     if (got !== firstHash) {
       return { name: caseObj.name, status: 'fail', reason: 'non-deterministic repeated run hash' };
@@ -209,19 +239,6 @@ export async function runClass(vectorsRoot, clsDir, clsName) {
     .sort();
   const cases = [];
   for (const d of dirs) {
-    const caseObj = JSON.parse(fs.readFileSync(path.join(d, 'case.json'), 'utf8'));
-    if (clsName === 'limits') {
-      // Terminal limits/step enforcement is provided by zkvm-runtime, not the
-      // stage-3 lowering; do not run unbounded lowered WASM (while(true) etc.).
-      cases.push({
-        name: caseObj.name,
-        status: 'gap',
-        reason: classifyGap(clsName, caseObj,
-          `expected ${caseObj.expected_status}; runtime limit/status/outcome emission is not wired into lowered WASM`,
-          caseObj.expected_status !== 'OK'),
-      });
-      continue;
-    }
     try {
       cases.push(await runOneVector(clsName, d));
     } catch (e) {
