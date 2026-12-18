@@ -3,7 +3,7 @@
   "class": "float-edge",
   "rule": null,
   "script": "script.js",
-  "memory_limit": null,
+  "run_memory_limit": null,
   "expected_status": "OK",
   "expected_output_hash": "6c5ad35159e931540362271f6eafe1036464a3470c9de315888c317bb906645a5ba5ca9665346551b794fbcd95928b1f",
   "oracle": true,

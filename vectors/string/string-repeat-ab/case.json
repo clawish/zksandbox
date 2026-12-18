@@ -1,0 +1,11 @@
+{
+  "name": "string-repeat-ab",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "c3e642968377e17fd968e9809883fc9aa428955e2d52ec8ad09c4d7d4d48d992b936b28c699e69bd558f9d0e46435dbd",
+  "oracle": false,
+  "oracle_output": "ababab"
+}

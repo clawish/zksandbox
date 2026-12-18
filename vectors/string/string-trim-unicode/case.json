@@ -1,0 +1,11 @@
+{
+  "name": "string-trim-unicode",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "293c9556b1c297c0cf81b8e9982eca04947bbd9b163e8dda5343cdbf2b880354cd79f840e098c3cedc928d558ad74ca0",
+  "oracle": false,
+  "oracle_output": "hi"
+}

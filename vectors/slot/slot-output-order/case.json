@@ -1,0 +1,11 @@
+{
+  "name": "slot-output-order",
+  "class": "slot",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "4391b121c1e8e1491d2e2d3472bbff9be2fdc20fbc290af56b979cebd5496c88e28da8d4b228e649f20049ce3213dd4e",
+  "oracle": false,
+  "oracle_output": "first second"
+}

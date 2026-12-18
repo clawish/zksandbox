@@ -46,7 +46,7 @@ it and do not restate it.
   "input": "input.bin",             // relative path to raw input_bytes; omit for empty input
   "seed": "0000…00",                // 64 lowercase hex chars = 32 bytes; omit for all-zero
   "step_limit": 100000000,           // optional; harness default otherwise
-  "memory_limit": null,             // optional; null = image manifest ceiling
+  "run_memory_limit": null,             // optional; null = image manifest ceiling
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
                                     // | UNCAUGHT | STEP_LIMIT | MEMORY_LIMIT
                                     // | FRAME_LIMIT | OUTPUT_LIMIT | reject

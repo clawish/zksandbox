@@ -1,0 +1,11 @@
+{
+  "name": "determinism-hello",
+  "class": "determinism",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "e4cf9628a7fc17296e6428a44e02b7bc452af6af89e92f912016b4b76ebcd99211c4b5cb62663308a7850013b952f74e",
+  "oracle": false,
+  "oracle_output": "deterministic hello"
+}

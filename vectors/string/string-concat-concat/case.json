@@ -1,0 +1,11 @@
+{
+  "name": "string-concat-concat",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "09d2588b523e39be3e2d157a73514b3c6278045405251b8b8c5f9940a564082f56895f9e4a4af845cb0f8010bd4a7124",
+  "oracle": false,
+  "oracle_output": "abcdef"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "control-loop-sum",
+  "class": "control",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "518fa35b80b3e754a4c0e23d1f496a333bfe0eab38e9ba8a0e7c2084a71dca7327155707dd392ffa6e8b2fdf1e19838a",
+  "oracle": false,
+  "oracle_output": "55"
+}
