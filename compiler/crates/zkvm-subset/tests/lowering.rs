@@ -478,3 +478,34 @@ function grow() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_for_of_over_arrays_with_break_continue() {
+    let src = r#"
+function f() {
+  let a = [1, 2, 3, 4, 5, 6];
+  let s = 0;
+  for (const x of a) { s += x; }
+  let t = 0;
+  for (let y of a) {
+    if (y == 3) { continue; }
+    if (y > 5) { break; }
+    t += y;
+  }
+  return s * 100 + t;
+}
+"#;
+    let bytes = lower(src, "forof");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-forof-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==2112)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

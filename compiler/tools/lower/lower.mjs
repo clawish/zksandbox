@@ -726,6 +726,51 @@ function compileStmt(st, ctx, out) {
       ctx.exitScope();
       break;
     }
+    case 'ForOfStatement': {
+      if (st.await) fail('for-await unsupported');
+      ctx.enterScope();
+      let varIdx;
+      if (st.left.type === 'VariableDeclaration') {
+        if (st.left.declarations.length !== 1) fail('for..of needs one binding');
+        ctx.predeclarePattern(st.left.declarations[0].id);
+        if (st.left.declarations[0].id.type !== 'Identifier') fail('for..of currently supports identifier binding only');
+        varIdx = ctx.lookup(st.left.declarations[0].id.name);
+        ctx.setLocalType(varIdx, 'f64');
+      } else if (st.left.type === 'Identifier') {
+        varIdx = ctx.lookup(st.left.name);
+        if (varIdx === undefined) fail(`unknown variable ${st.left.name}`);
+      } else {
+        fail('unsupported for..of binding');
+      }
+      const iter = compileExpr(st.right, ctx);
+      if (iter.ty !== 'array') fail('for..of currently iterates arrays only');
+      const tPtr = ctx.temp('i32'), tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+      const lg = (i) => [0x20, ...uleb(i)];
+      const ls = (i) => [0x21, ...uleb(i)];
+      out.push(...iter.code, ...ls(tPtr));
+      out.push(...lg(tPtr), 0x28, 0x02, 0x00, ...ls(tLen));
+      out.push(0x41, 0x00, ...ls(tI));
+      out.push(0x02, 0x40); // block exit
+      const exitIdx = ctx.nest; ctx.nest += 1;
+      out.push(0x03, 0x40); // loop header
+      const loopIdx = ctx.nest; ctx.nest += 1;
+      out.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx)); // !(i<len) br exit
+      // element -> loop variable
+      out.push(...lg(tPtr), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00,
+               ...ls(varIdx));
+      out.push(0x02, 0x40); // continue target
+      const contIdx = ctx.nest; ctx.nest += 1;
+      ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
+      compileStmt(st.body, ctx, out);
+      ctx.loops.pop();
+      ctx.nest -= 1; out.push(0x0b); // end cont block
+      out.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+      out.push(0x0c, ...uleb(ctx.nest - 1 - loopIdx)); // br loop
+      ctx.nest -= 1; out.push(0x0b); // end loop
+      ctx.nest -= 1; out.push(0x0b); // end exit block
+      ctx.exitScope();
+      break;
+    }
     case 'BreakStatement': {
       if (!ctx.loops.length) fail('break outside loop');
       const lc = ctx.loops[ctx.loops.length - 1];
