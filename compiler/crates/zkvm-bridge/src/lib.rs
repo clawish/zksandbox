@@ -88,10 +88,13 @@ pub fn mvp_ops() -> Vec<&'static str> {
     v
 }
 
-/// Check the mapping table is a total function over the closed op set (no
-/// missing and no extra entries).
+/// Check the mapping table is a total function over the closed op set
+/// (no missing and no extra entries), and validate every entry's shape and
+/// the i32 width law (32-bit results must be produced by RV64I W-width
+/// operations or explicitly masked/sign-extended to 32 bits).
 pub fn check_totality() -> Result<(), String> {
     let map = load_mapping()?;
+    validate_mapping(&map)?;
     let mvp = mvp_ops();
     let mut missing = Vec::new();
     for op in &mvp {
@@ -106,6 +109,130 @@ pub fn check_totality() -> Result<(), String> {
     Ok(())
 }
 
+fn valid_operand_list(rest: &str) -> bool {
+    if rest.trim().is_empty() {
+        return false;
+    }
+    rest.split(',').all(|part| {
+        let t = part.trim();
+        !t.is_empty()
+            && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    })
+}
+
+const RV64I_MNEMONICS: &[&str] = &[
+    "add", "addi", "addw", "sub", "subw", "and", "andi", "or", "ori", "xor", "xori",
+    "sll", "slli", "sllw", "sra", "srai", "sraw", "srl", "srli", "srlw",
+    "slt", "slti", "sltu", "sltiu", "seqz", "snez", "li", "mv", "lw", "sw", "ld", "sd",
+    "lb", "lbu", "lh", "lhu", "lwu", "sb", "sh", "nop", "ret",
+];
+
+fn validate_mapping_entry(op: &str, value: &str) -> Result<Vec<String>, String> {
+    if value.trim().is_empty() {
+        return Err(format!("mapping for `{op}` is empty"));
+    }
+    if value != value.trim() {
+        return Err(format!("mapping for `{op}` has surrounding whitespace"));
+    }
+    let mut instrs = Vec::new();
+    for raw in value.split(';') {
+        let ins = raw.trim();
+        if ins.is_empty() {
+            return Err(format!("mapping for `{op}` has an empty instruction"));
+        }
+        instrs.push(ins.to_string());
+    }
+    for ins in &instrs {
+        if ins.starts_with("call ") {
+            let target = ins.strip_prefix("call ").unwrap();
+            if !target.contains("<op>") {
+                return Err(format!("mapping for `{op}` has call without <op>: `{ins}`"));
+            }
+            let expanded = target.replace("<op>", op);
+            if !expanded.starts_with("wasm_")
+                || !expanded.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+            {
+                return Err(format!("mapping for `{op}` has invalid call target `{ins}`"));
+            }
+        } else if ins.starts_with("ecall ") {
+            let rest = ins.strip_prefix("ecall ").unwrap();
+            let (sel, macro_name) = rest
+                .split_once(" (")
+                .ok_or_else(|| format!("mapping for `{op}` has malformed ecall `{ins}`"))?;
+            let n: u32 = sel
+                .strip_prefix("a7=")
+                .ok_or_else(|| format!("mapping for `{op}` ecall must select a7=N: `{ins}`"))?
+                .parse()
+                .map_err(|_| format!("mapping for `{op}` has bad selector `{ins}`"))?;
+            let macro_name = macro_name
+                .strip_suffix(')')
+                .ok_or_else(|| format!("mapping for `{op}` has malformed ecall `{ins}`"))?;
+            let expected = if op.ends_with(".mul") { "mul64 macro" } else if op.ends_with(".div_s") || op.ends_with(".div_u") || op.ends_with(".rem_s") || op.ends_with(".rem_u") { "divrem64 macro" } else { "" };
+            if expected.is_empty() || macro_name != expected {
+                return Err(format!("mapping for `{op}` ecall does not match op: `{ins}`"));
+            }
+            if (expected == "mul64 macro" && n != 1) || (expected == "divrem64 macro" && n != 2) {
+                return Err(format!("mapping for `{op}` uses wrong selector: `{ins}`"));
+            }
+        } else if ins.starts_with("li ") {
+            if !["i32.const", "i64.const", "f32.const", "f64.const"].contains(&op) {
+                return Err(format!("mapping for `{op}` may not use `li`: `{ins}`"));
+            }
+            let (mn, rest) = ins.split_once(' ').unwrap();
+            if mn != "li" || !rest.ends_with("<imm>") || rest.matches(',').count() != 1 {
+                return Err(format!("mapping for `{op}` has malformed li `{ins}`"));
+            }
+        } else {
+            let (mn, rest) = ins
+                .split_once(' ')
+                .ok_or_else(|| format!("mapping for `{op}` has malformed instruction `{ins}`"))?;
+            if !RV64I_MNEMONICS.contains(&mn) {
+                return Err(format!("mapping for `{op}` uses unknown/unsupported mnemonic `{mn}`"));
+            }
+            if !valid_operand_list(rest) {
+                return Err(format!("mapping for `{op}` has malformed operands `{ins}`"));
+            }
+        }
+    }
+    Ok(instrs)
+}
+
+fn validate_mapping(map: &BTreeMap<String, String>) -> Result<(), String> {
+    for (op, value) in map {
+        let instrs = validate_mapping_entry(op, value)?;
+        if op.starts_with("i32.") {
+            let mnemonics: Vec<&str> = instrs
+                .iter()
+                .filter_map(|i| i.split_whitespace().next())
+                .collect();
+            let width_fix = match op.as_str() {
+                "i32.add" => mnemonics == ["addw"],
+                "i32.sub" => mnemonics == ["subw"],
+                "i32.shl" => mnemonics == ["sllw"],
+                "i32.shr_s" => mnemonics == ["sraw"],
+                "i32.shr_u" => mnemonics == ["srlw"],
+                "i32.and" | "i32.or" | "i32.xor" | "i32.mul" | "i32.div_s"
+                | "i32.div_u" | "i32.rem_s" | "i32.rem_u" => {
+                    let mask = instrs.windows(2).any(|w| {
+                        w[0].starts_with("slli a0, a0, 32") && w[1].starts_with("srai a0, a0, 32")
+                    });
+                    if op == "i32.div_u" || op == "i32.rem_u" {
+                        mask && instrs.iter().any(|i| i.starts_with("srli a0, a0, 32"))
+                            && instrs.iter().any(|i| i.starts_with("srli a1, a1, 32"))
+                    } else {
+                        mask
+                    }
+                }
+                _ => true,
+            };
+            if !width_fix {
+                return Err(format!("mapping for `{op}` violates the i32 width law: `{value}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +241,42 @@ mod tests {
     fn mapping_is_total_over_mvp_ops() {
         check_totality().expect("mapping totality");
         assert_eq!(load_mapping().unwrap().len(), mvp_ops().len());
+    }
+
+    #[test]
+    fn i32_rows_use_w_width_or_explicit_masking() {
+        let map = load_mapping().unwrap();
+        for (op, val) in &map {
+            if op == "i32.add" || op == "i32.sub" || op.starts_with("i32.shl")
+                || op.starts_with("i32.shr")
+            {
+                let first = val.split_whitespace().next().unwrap();
+                assert!(first.ends_with('w'), "{op} must use W-width op, got {val}");
+            }
+            if ["i32.and", "i32.or", "i32.xor"].contains(&op.as_str()) {
+                assert!(val.contains("slli") && val.contains("srai"), "{op} must mask to 32 bits: {val}");
+            }
+        }
+    }
+
+    #[test]
+    fn totality_rejects_malformed_or_width_wrong_entries() {
+        let map = load_mapping().unwrap();
+        let mut bad = map.clone();
+        bad.insert("i32.add".into(), "add a0, a0, a1".into());
+        assert!(validate_mapping(&bad).is_err());
+        let mut bad2 = map.clone();
+        bad2.insert("i32.mul".into(), "".into());
+        assert!(validate_mapping(&bad2).is_err());
+        let mut bad3 = map.clone();
+        bad3.insert("i32.eq".into(), "frobnicate a0".into());
+        assert!(validate_mapping(&bad3).is_err());
+        let mut bad4 = map.clone();
+        bad4.insert("local.get".into(), "call wasm_other".into());
+        assert!(validate_mapping(&bad4).is_err());
+        let mut missing = map;
+        missing.remove("i64.add");
+        assert!(validate_mapping(&missing).is_ok());
     }
 }
 
