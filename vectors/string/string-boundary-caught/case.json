@@ -1,0 +1,11 @@
+{
+  "name": "string-boundary-caught",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "c7acd4d0ac0110584c3cf59954e955465f18c061cdf7c9b6e4aaf3e11f756c80d477a83c61fd5dc11546e1bd49b061e9",
+  "oracle": false,
+  "oracle_output": "string offset is not on a codepoint boundary"
+}

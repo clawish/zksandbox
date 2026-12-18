@@ -1,0 +1,11 @@
+{
+  "name": "limits-string-boundary",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "STRING_BOUNDARY",
+  "expected_output_hash": "6d069da89ae3eb7000a34dac4b8230e275c767b57a80bd6e322a20c555d29ed3fc40ce3ffc567d6d010cd5d2790c1168",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"STRING_BOUNDARY\",\"error\":{\"name\":\"Error\",\"message\":\"string offset is not on a codepoint boundary\"}}"
+}

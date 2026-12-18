@@ -1,0 +1,11 @@
+{
+  "name": "string-json-optional-null",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "434937053930f557fd97c41b4e652e7bdd31f40c71894c74e4b3cf6ace6c80744762ddc75fd10deecd92bc9b491db2a4",
+  "oracle": false,
+  "oracle_output": "{\"id\":1,\"name\":null}"
+}

@@ -1,0 +1,11 @@
+{
+  "name": "string-shape-mismatch-caught",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "d420b275fd43c8f5891ba34b1c8f6326cd4b1044425a9979cb00987d946b37a9ffe54e9d499ed230e807af285da99f45",
+  "oracle": false,
+  "oracle_output": "shape mismatch: value does not conform to declared shape"
+}

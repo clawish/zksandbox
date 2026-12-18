@@ -1,0 +1,11 @@
+{
+  "name": "limits-shape-mismatch",
+  "class": "limits",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "SHAPE_MISMATCH",
+  "expected_output_hash": "b5c9b99faf2eb9ac47c2b7658c7074dbda2f189549c26dcff06fba0d2def325b229768f771268bcb226027ef0587480c",
+  "oracle": false,
+  "oracle_output": "{\"status\":\"SHAPE_MISMATCH\",\"error\":{\"name\":\"Error\",\"message\":\"shape mismatch: value does not conform to declared shape\"}}"
+}
