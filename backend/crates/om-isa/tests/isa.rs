@@ -180,7 +180,8 @@ fn fibonacci() {
     assert_eq!(vm.exit_code, 55);
     assert_eq!(vm.instret, 3 + 10 * 5 + 3);
     let real = vm.trace.iter().filter(|r| !r.rom.halted).count();
-    assert_eq!(real as u64, vm.instret);
+    // The final ECALL expands to 3 rows (1 head row + 2 dispatch rows).
+    assert_eq!(real as u64, vm.instret + 2);
     assert!(vm.trace.len().is_power_of_two());
     assert!(vm.trace.last().unwrap().rom.halted);
 }

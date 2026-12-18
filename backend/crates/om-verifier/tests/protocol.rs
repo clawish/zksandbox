@@ -169,7 +169,7 @@ fn fib_real_ligerito_accepts() {
     assert!(verify_bytes_strict_with_derived(&f.derived, &f.inst, &f.blob).is_ok());
     // The reference layout assembles exactly 68 Mosaic claims.
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
-    assert_eq!(v.mosaic_claims, 68);
+    assert_eq!(v.mosaic_claims, 79);
     assert!(v.mosaic_claims <= om_mosaic::MAX_CLAIMS);
 }
 
@@ -202,7 +202,7 @@ fn wrong_public_data_rejects() {
             ..f.inst.clone()
         },
         PublicInstance {
-            t: 64,
+            t: 128,
             ..f.inst.clone()
         },
         PublicInstance {
@@ -544,12 +544,12 @@ fn provable120_profile_is_the_provable_one() {
 }
 
 #[test]
-fn provable120_accepts_and_mosaic_claims_exactly_68() {
+fn provable120_accepts_and_mosaic_claims_exactly_79() {
     let f = p120();
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
     // §05.7 powers-of-gamma cap, and the exact §11.7/§13.2 count.
     assert!(v.mosaic_claims <= 256);
-    assert_eq!(v.mosaic_claims, 68);
+    assert_eq!(v.mosaic_claims, 79);
     assert!(verify_with_derived(
         &f.derived,
         &f.inst,
@@ -634,4 +634,24 @@ fn x0_load_invalid_or_misaligned_rejected_and_valid_accepted_in_ligerito() {
     let (inst, proof) = prove_instance(&vk, b"", None).expect("valid x0 load proves");
     assert_eq!(inst.exit_code, 7);
     assert!(verify(&vk, &inst, (&proof).into()));
+}
+
+#[test]
+fn divrem64_precompile_proof_smoke() {
+    // a0 = 100; a1 = 7; a7 = 2; ecall (q=14 in a0, r=2 in a1); a7 = 0; ecall halt.
+    let mut prog = vec![
+        addi(10, 0, 100),
+        addi(11, 0, 7),
+        addi(17, 0, 2),
+        ecall(),
+        addi(17, 0, 0),
+        ecall(),
+    ];
+    let _ = &mut prog;
+    let (vk, _, _) = make_vk(&prog, PcsMode::Ligerito);
+    let derived = Derived::new(&vk);
+    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove divrem64");
+    assert_eq!(inst.exit_code, 14, "quotient in a0 at halt");
+    assert!(verify_with_derived(&derived, &inst, (&proof).into()));
+    assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
 }

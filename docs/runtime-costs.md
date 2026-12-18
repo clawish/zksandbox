@@ -1,9 +1,6 @@
 # Runtime startup / cycles-per-step measurement (F-04.4)
 
-Status: **BLOCKED in this workspace (2026-12-18)** — the measurement requires the
-backend fork checkout (`OM_FORK_DIR`, default `<repo>/backend` (vendored fork)), its
-release `om` binary, and a RISC-V guest toolchain (`clang-20` / `clang-14` +
-`ld.lld`). None are present in this WSL checkout, so no numbers are fabricated.
+Status: **BLOCKED on the F-RT runtime image/hello artifact (2026-12-18)** — `clang-20` + `ld.lld` and vendored `backend/` with built `backend/target/release/om` are present; the remaining requirement is the compiled runtime image/hello artifact (F-RT) to measure, so no numbers are fabricated.
 
 ## Method (reproducible on a builder with the pinned toolchain)
 
@@ -24,10 +21,8 @@ release `om` binary, and a RISC-V guest toolchain (`clang-20` / `clang-14` +
 
 ## Current blocker
 
-`clang-20` (and `lld`) are now installed user-locally at
-`~/.local/llvm20` with a wrapper at `~/.local/bin/clang-20`, and the base
-upstream `harden` checkout is vendored at `<repo>/backend` (snapshot `f0d2e5c`; upstream base `ed123f2`)
-(`ed123f2`, `target/release/om`). Simple bridge ELF differentials run locally.
-What is still missing is the F-RT runtime image/hello artifact and the writer's
-local fork commits (c=6/pmul8/mul64/divrem64) for a real startup/step
-measurement; numbers remain pending that runtime artifact.
+`clang-20` (and `lld`) are installed user-locally at `~/.local/llvm20`
+(`~/.local/bin/clang-20`); the vendored fork (`backend/`, c=6/pmul8/mul64/divrem64)
+is built at `backend/target/release/om`. Simple bridge ELF differentials run
+locally and pass. The F-RT runtime image/hello artifact is still needed for the
+real startup/step measurement; numbers remain pending that artifact.

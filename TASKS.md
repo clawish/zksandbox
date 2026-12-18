@@ -23,7 +23,7 @@
 
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
 
-- [ ] **F-04p — `mul64`/`divrem64` precompiles (mandatory v1, first priority)** — full
+- [~] **F-04p — `mul64`/`divrem64` precompiles (mandatory v1, first priority)** — Tier-1 `mul64` + `divrem64` + cleanup DONE in vendored `backend/`; Tier-2 SHA/Keccak remain backlog — full
       agent-facing breakdown in **`docs/F-04p-tasks.md`**. Design `docs/mul64-design.md`;
       layout c=6 `NW=131,072`, 7,680 bits/instance `pw` reserve, memory neutral.
       Subtasks (each one commit + tests):
@@ -31,10 +31,10 @@
   - [x] F-04p.1b `pmul8` 8×8 tile R1CS gadget + witness fill, exhaustive test (`ea06197`)
   - [x] F-04p.2 `pmul8` VM/reference semantics + row-level KATs (`79fed64`; proof smoke landed with F-04p.3)
   - [x] F-04p.3 `mul64` 230-cycle macro + ECALL a7=0/1 dispatch, KATs, real proof smoke (`3c26334`, `e365d8e`)
-  - [ ] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count — **next after vendoring: backend source now at `zksandbox/backend/`**
+  - [x] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count — **DONE in vendored `backend/`** (`backend/crates/om-isa/src/bytecode.rs`: 779 cycles/call, KATs + zero-divisor trap + proof smoke; selector a7=2)
   - [x] F-04p.5 F-00 re-measurement with precompile path — gate 31/31+64/64, table 724k→466k typical (`a565c4a`)
   - [x] F-04p.6 menu/ABI/manifest alignment notes in `docs/mul64-design.md`/bridge README (closed selector map 0/1/2, unknown traps, pinned menu)
-  - [~] F-04p.7 old c=2 fixture cleanup — easy T=64/rho=15 updates done, 4 legacy golden vector tests marked ignored (om-fork `f0d2e5c`); regeneration now unblocked via `zksandbox/backend/`
+  - [x] F-04p.7 old c=2 fixture cleanup — regenerated c=6 `cpu.json` and `fib_ligerito_test.json` via Rust generators in `backend/` (`om-circuit/examples/regen_cpu_vector.rs`, `om-prover/examples/regen_fib_vector.rs`); 4 legacy tests unignored and green; stale c=2 constants in backend tests updated
   - Note: feasibility spike closed 2026-12-17; `divrem64`, macro trimming, conversion optimization, Tier-2 SHA are production backlog, not Phase-1 blockers
       Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
 - [x] **F-01** — subset validator + static shape checker + CLI — **done** (`91dfe9a`..`8a8055f`, 19 reject vectors, 25 tests green). Detailed tasks:
@@ -72,7 +72,7 @@
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test — **reopened by reviewer finding, fixed i32 width law + structural validation (`89dde17`)**
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:
       F-04.2a i32 straight-line DONE; **F-04.2b–f generic emitter DONE in-tree** (control flow, memory64 ops/traps/grow ceiling, i64/precompile div/rem, softfloat calls, invariant scan, trap/slot ABI v1 docs). ELF builds/`om run` available with vendored `backend/`; verified locally.
-- [~] **F-04.3** differential vs WASM runtime — Node/V8 reference suite green (`tests/differential.rs`, `docs/differential.md`); ELF/om leg uses vendored `backend/`.
+- [x] **F-04.3** differential vs WASM runtime — Node/V8 reference suite + ELF `om run` legs green (`tests/differential.rs`, `docs/differential.md`); i64.div ELF runs against vendored `backend/` a7=2; f64 ELF leg still skipped (softfloat runtime symbols absent from guest runtime).
 - [~] **F-04.4** startup/cycles-per-step report — methodology/commands recorded (`docs/runtime-costs.md`); numbers still need F-RT runtime image/hello artifact (om + clang-20 available via vendored backend).
 
 ## Phase 2 — the runtime and the module (staged)

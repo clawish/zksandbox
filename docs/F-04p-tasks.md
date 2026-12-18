@@ -3,7 +3,7 @@
 Status snapshot: 2026-12-17. This is the agent-facing work breakdown for the
 remaining F-04p implementation.
 
-**Status update 2026-12-18:** `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.4` (`divrem64`) and `F-04p.7` fixture regeneration remain unblocked: backend source is vendored at `zksandbox/backend/`. Each numbered task is independently reviewable
+**Status update 2026-12-18:** `F-04p.4` (`divrem64`, a7=2) is implemented in vendored `backend/crates/om-isa/src/bytecode.rs`: 64-iteration branchless restoring division using only RV64I/virtual rows (no new columns), divisor-zero traps, inclusive KATs + proof smoke (`om-verifier divrem64_precompile_proof_smoke`), measured **779 cycles/call** (ecall path). `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.7` regenerated `reference/vectors/10-cpu/cpu.json` and `reference/vectors/11-12/fib_ligerito_test.json` for c=6 using the Rust generators `backend/crates/om-circuit/examples/regen_cpu_vector.rs` and `backend/crates/om-prover/examples/regen_fib_vector.rs`; the 4 legacy tests are unignored and green. Each numbered task is independently reviewable
 and should be one commit (plus tests) unless noted.
 
 ## Current state (do not redo)

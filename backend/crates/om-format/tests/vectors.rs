@@ -42,7 +42,7 @@ fn bit_length(x: usize) -> usize {
 fn derive_shape(vk: &VerifyingKey, t: u64) -> (ProofShape, usize) {
     let cpu = om_circuit::Params {
         ram_log_words: vk.abi.ram_log_words,
-        log_cycles: 2,
+        log_cycles: 6,
     };
     let segments = om_circuit::layout(&cpu);
     let nu = bit_length(2 * om_circuit::num_w_cols(&cpu)) - 1;
@@ -56,8 +56,9 @@ fn derive_shape(vk: &VerifyingKey, t: u64) -> (ProofShape, usize) {
     let (rom_a, rom_d) = choose_ad(2.max(bit_length(rom_len - 1)));
     let (ram_a, ram_d) = vk.ram_ad();
 
+    let log_cycles = 6usize;
     let n = t.trailing_zeros() as usize;
-    let s = n - 2;
+    let s = n - log_cycles;
     let mut comps: Vec<(i64, usize)> = Vec::new();
     let mut next_id = segments.len() as i64;
     let mut aux = |log_size: usize| {
@@ -97,7 +98,6 @@ fn derive_shape(vk: &VerifyingKey, t: u64) -> (ProofShape, usize) {
 }
 
 #[test]
-#[ignore = "legacy c=2 golden vector; regenerate for the c=6 fork layout"]
 fn fib_ligerito_test_vector() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../reference/vectors/11-12/fib_ligerito_test.json");
@@ -171,8 +171,7 @@ fn fib_ligerito_test_vector() {
     let proof = decode_proof(&vk, &proof_hex, t, &shape).expect("decode proof");
     assert_eq!(encode_proof(&vk, &proof), proof_hex);
 
-    // Exact size model (spec 12.5: 12 454 of the 15 630 bytes are
-    // outside the PCS opening for this vector).
+    // Exact size model for the c=6 vector (14 406 bytes outside the PCS opening).
     let (ram_a, ram_d) = vk.ram_ad();
     let k = pcs_free_k_count(
         t.trailing_zeros() as usize,
@@ -186,5 +185,5 @@ fn fib_ligerito_test_vector() {
         shape.nu,
         REG_D,
     );
-    assert_eq!(4 + 2 + 32 + 16 * k, 12_454);
+    assert_eq!(4 + 2 + 32 + 16 * k, 14_406);
 }

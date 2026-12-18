@@ -97,7 +97,7 @@ fn keygen_from_code_prove_verify() {
     assert_eq!(u64::from_le_bytes(output[..8].try_into().unwrap()), 13);
 
     let (instance, proof_blob) = prove_input(&vk, b"").expect("prove");
-    assert_eq!(instance.t, 32);
+    assert_eq!(instance.t, 64);
     assert_eq!(instance.output, output);
     verify(&vk, &instance, &proof_blob).expect("verify accepts");
     verify_bytes(&encode_vk(&vk), &encode_instance(&instance), &proof_blob)

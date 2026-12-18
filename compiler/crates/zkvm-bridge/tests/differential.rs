@@ -79,7 +79,7 @@ fn differential_fixtures_match_node_wasm_reference() {
     assert_eq!(node_ref(&w, "i64div"), "1");
     let e = emit_i32_module(&w).unwrap();
     assert!(e.asm.contains("li a7, 2"), "{}", e.asm);
-    if std::env::var("OM_PRECOMPILES_AVAILABLE").is_ok() { maybe_elf_compare(&w, "1", "i64div", false); } else { eprintln!("skipping ELF leg for i64div: base om-fork lacks a7=2 divrem64 precompile"); }
+    maybe_elf_compare(&w, "1", "i64div", true);
 
     // f64 add/cmp
     let mut b = vec![0x00, 0x44];

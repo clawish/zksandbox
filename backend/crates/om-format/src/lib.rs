@@ -1173,7 +1173,7 @@ pub fn pcs_free_k_count(
 ) -> usize {
     let ni = i128::try_from(n).expect("n fits in i128");
     let elli = i128::try_from(ell).expect("ell fits in i128");
-    let s = ni - 2;
+    let s = ni - LOG_CYCLES as i128;
     // Spartan (§6.7).
     let mut cnt: i128 =
         2 * 3 * (rho as i128 + s) + 6 + 2 * nu as i128 + 1 + num_segments as i128 + 2 * (8 + s) + 2;
@@ -1308,7 +1308,7 @@ mod tests {
         .expect("valid vk")
     }
 
-    /// A synthetic shape: N=n at T=32; rom_d=2 exercises the Shout
+    /// A synthetic shape at c=6 (minimum T=64); rom_d=2 exercises Shout
     /// virtualization, ram choose_ad(4)=(4,1) the d=1 Twist branch.
     fn shape(ell: usize) -> ProofShape {
         ProofShape {
@@ -1322,7 +1322,7 @@ mod tests {
     }
 
     fn proof(vk: &VerifyingKey, shape: &ProofShape) -> Proof {
-        let (n, s) = (5usize, 3usize);
+        let (n, s) = (6usize, 0usize);
         let (ram_a, ram_d) = vk.ram_ad();
         let pcs_proof = match vk.pcs {
             PcsMode::Transparent => {
@@ -1407,7 +1407,7 @@ mod tests {
     #[test]
     fn instance_roundtrip() {
         let inst = PublicInstance {
-            t: 32,
+            t: 64,
             input: b"hello".to_vec(),
             output: vec![13, 0, 0, 0, 0, 0, 0, 0],
             exit_code: 7,
@@ -1422,14 +1422,14 @@ mod tests {
         let sh = shape(16);
         let pr = proof(&vk, &sh);
         let blob = encode_proof(&vk, &pr);
-        let back = decode_proof(&vk, &blob, 32, &sh).expect("decode proof");
+        let back = decode_proof(&vk, &blob, 64, &sh).expect("decode proof");
         assert_eq!(back, pr);
         assert_eq!(encode_proof(&vk, &back), blob);
         // Size model is exact outside the PCS opening (Python
         // test_size_model): total - ligerito = header + 16 * N_K.
         let (ram_a, ram_d) = vk.ram_ad();
         let k = pcs_free_k_count(
-            5,
+            6,
             ram_a,
             ram_d,
             sh.rom_a,
@@ -1454,7 +1454,7 @@ mod tests {
         let sh = shape(8);
         let pr = proof(&vk, &sh);
         let blob = encode_proof(&vk, &pr);
-        let back = decode_proof(&vk, &blob, 32, &sh).expect("decode proof");
+        let back = decode_proof(&vk, &blob, 64, &sh).expect("decode proof");
         assert_eq!(back, pr);
         assert_eq!(encode_proof(&vk, &back), blob);
     }
@@ -1527,7 +1527,7 @@ mod tests {
     #[test]
     fn instance_and_proof_negatives() {
         let inst = PublicInstance {
-            t: 32,
+            t: 64,
             input: vec![1, 2],
             output: vec![3],
             exit_code: 0,
@@ -1551,30 +1551,30 @@ mod tests {
         let vk = vk(PcsMode::Ligerito);
         let sh = shape(16);
         let blob = encode_proof(&vk, &proof(&vk, &sh));
-        assert!(decode_proof(&vk, &blob[..blob.len() - 1], 32, &sh).is_err());
+        assert!(decode_proof(&vk, &blob[..blob.len() - 1], 64, &sh).is_err());
         let mut long = blob.clone();
         long.push(0);
         assert_eq!(
-            decode_proof(&vk, &long, 32, &sh),
+            decode_proof(&vk, &long, 64, &sh),
             Err(FormatError::TrailingBytes)
         );
         assert_eq!(
-            decode_proof(&vk, &blob, 64, &sh),
+            decode_proof(&vk, &blob, 128, &sh),
             Err(FormatError::ProofLogTMismatch)
         );
-        assert_eq!(decode_proof(&vk, &blob, 48, &sh), Err(FormatError::BadT));
+        assert_eq!(decode_proof(&vk, &blob, 32, &sh), Err(FormatError::BadT));
         let mut bad_ver = blob.clone();
         bad_ver[4] = 2;
         assert_eq!(
-            decode_proof(&vk, &bad_ver, 32, &sh),
+            decode_proof(&vk, &bad_ver, 64, &sh),
             Err(FormatError::BadProofMagicOrVersion)
         );
     }
 
     #[test]
     fn size_model_matches_python() {
-        // Values computed by reference/openmagnetar/proof_format.py.
-        assert_eq!(pcs_free_k_count(5, 4, 1, 4, 2, 16, 37, 10, 14, REG_D), 795);
+        // c=6 synthetic shape model (T=64).
+        assert_eq!(pcs_free_k_count(6, 4, 1, 4, 2, 16, 37, 10, 14, REG_D), 813);
         let p = LigeritoParams::new(9, vec![3], vec![2], vec![8]);
         let got = ligerito_expected_bytes(&p, 32);
         assert!((got - 3_201.436_712_470_223).abs() < 1e-6, "{got}");

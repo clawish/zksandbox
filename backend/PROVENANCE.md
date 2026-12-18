@@ -13,3 +13,18 @@ Vendored snapshot: `harden` branch at `f0d2e5c`, including:
 
 Upstream license files (`LICENSE-APACHE`, `LICENSE-MIT`) are retained here.
 Build/test instructions remain in `README.md` and `docs/`.
+
+
+## Post-snapshot additions in zksandbox (2026-12-18)
+
+- Implemented `divrem64` (`ECALL a7=2`) in `crates/om-isa/src/bytecode.rs`:
+  branchless 64-step restoring division using only ordinary RV64I virtual rows
+  (no circuit/column changes); divisor zero traps; measured 779 cycles/call
+  (dispatch + 773-row macro). KATs + proof smoke added in `om-isa` and
+  `om-verifier`.
+- Regenerated the c=6 golden vectors `reference/vectors/10-cpu/cpu.json` and
+  `reference/vectors/11-12/fib_ligerito_test.json` via the Rust generators
+  `crates/om-circuit/examples/regen_cpu_vector.rs` and
+  `crates/om-prover/examples/regen_fib_vector.rs` (the Python reference in
+  `reference/` remains the historical c=2 model). Unignored all four legacy
+  vector tests and updated stale c=2 constants in backend tests.

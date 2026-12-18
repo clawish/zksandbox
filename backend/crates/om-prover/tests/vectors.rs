@@ -26,7 +26,6 @@ fn to_hex(b: &[u8]) -> String {
 }
 
 #[test]
-#[ignore = "legacy c=2 golden vector; regenerate for the c=6 fork layout"]
 fn fib_ligerito_test_vector_byte_for_byte() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../reference/vectors/11-12/fib_ligerito_test.json");
@@ -104,7 +103,7 @@ fn fib_ligerito_test_vector_byte_for_byte() {
     let derived = Derived::new(&vk);
     let di = derived.instance(inst.t).expect("instance derivation");
     assert_eq!(di.ell, v["ell"].as_u64().expect("ell") as usize);
-    assert_eq!(di.ell, 16);
+    assert_eq!(di.ell, 17);
     assert_eq!(
         di.layout.placements.len(),
         v["components"].as_u64().expect("components") as usize

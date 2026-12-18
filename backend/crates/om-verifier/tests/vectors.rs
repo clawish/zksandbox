@@ -21,7 +21,6 @@ fn to_hex(b: &[u8]) -> String {
 }
 
 #[test]
-#[ignore = "legacy c=2 golden vector; regenerate for the c=6 fork layout"]
 fn replay_stored_python_vector() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../reference/vectors/11-12/fib_ligerito_test.json");
