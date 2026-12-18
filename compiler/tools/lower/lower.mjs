@@ -219,19 +219,56 @@ function compileExpr(e, ctx) {
       if (idx === undefined) fail(`unknown variable ${e.name}`);
       return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
     }
+    case 'ObjectExpression': {
+      if (e.properties.length === 0) fail('empty object literal not supported yet');
+      const keys = [];
+      for (const prop of e.properties) {
+        if (prop.type !== 'Property' || prop.kind !== 'init' || prop.computed) fail('only plain non-computed object properties supported');
+        if (prop.method || prop.shorthand === true) {
+          if (prop.shorthand !== true) fail('object methods unsupported');
+        }
+        let key;
+        if (prop.key.type === 'Identifier') key = prop.key.name;
+        else if (prop.key.type === 'Literal' && (typeof prop.key.value === 'string' || typeof prop.key.value === 'number')) key = String(prop.key.value);
+        else fail('unsupported object property key');
+        if (keys.includes(key)) fail(`duplicate object property ${key}`);
+        keys.push(key);
+      }
+      const ptr = ctx.temp('i32');
+      const pidx = uleb(ptr);
+      let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
+      for (let i = 0; i < e.properties.length; i++) {
+        const v = compileExpr(e.properties[i].value, ctx);
+        if (v.ty !== 'f64') fail('object property values currently must be numbers');
+        code.push(0x20, ...pidx, 0x41, ...sleb(i * 8), 0x6a, ...v.code, 0x39, 0x03, 0x00);
+      }
+      code.push(0x20, ...pidx, 0x41, ...sleb(e.properties.length * 8), 0x6a, 0x24, 0x00);
+      code.push(0x20, ...pidx);
+      return { code, ty: `rec:${keys.join(',')}` };
+    }
     case 'ArrayExpression': {
       if (e.elements.some((el) => !el || el.type === 'SpreadElement')) fail('array holes/spread unsupported');
       return compileArrayElements(e.elements, ctx);
     }
     case 'MemberExpression': {
-      if (e.object.type !== 'Identifier') fail('only local array/member access supported');
+      if (e.object.type !== 'Identifier') fail('only local array/record member access supported');
       const lidx = ctx.lookup(e.object.name);
       if (lidx === undefined) fail(`unknown variable ${e.object.name}`);
-      if (ctx.localType(lidx) !== 'array') fail(`member access needs array local: ${e.object.name}`);
+      const lty = ctx.localType(lidx);
       const base = [0x20, ...uleb(lidx)];
-      if (!e.computed && e.property.type === 'Identifier' && e.property.name === 'length') {
-        return { code: [...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
+      if (!e.computed && e.property.type === 'Identifier') {
+        const name = e.property.name;
+        if (lty === 'array' && name === 'length') {
+          return { code: [...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
+        }
+        if (lty.startsWith('rec:')) {
+          const fields = lty.slice(4).split(',');
+          const fi = fields.indexOf(name);
+          if (fi < 0) fail(`unknown record property ${name} on ${e.object.name}`);
+          return { code: [...base, 0x2b, 0x03, ...uleb(fi * 8)], ty: 'f64' }; // f64.load
+        }
       }
+      if (lty !== 'array') fail(`member access needs array local: ${e.object.name}`);
       if (!e.computed) fail('only array indexing and .length supported');
       const idx = compileExpr(e.property, ctx);
       let idxCode = idx.code;
@@ -373,8 +410,25 @@ function compileExpr(e, ctx) {
     }
     case 'AssignmentExpression': {
       if (e.left.type === 'MemberExpression') {
-        if (e.operator !== '=') fail('compound array element assignment unsupported');
-        if (e.left.object.type !== 'Identifier' || !e.left.computed) fail('only local array index assignment supported');
+        if (e.operator !== '=') fail('compound member assignment unsupported');
+        if (e.left.object.type === 'Identifier' && !e.left.computed && e.left.property.type === 'Identifier') {
+          const ridx = ctx.lookup(e.left.object.name);
+          if (ridx === undefined) fail(`unknown variable ${e.left.object.name}`);
+          const rty = ctx.localType(ridx);
+          if (rty.startsWith('rec:')) {
+            const fields = rty.slice(4).split(',');
+            const fi = fields.indexOf(e.left.property.name);
+            if (fi < 0) fail(`unknown record property ${e.left.property.name} on ${e.left.object.name}`);
+            const v = compileExpr(e.right, ctx);
+            if (v.ty !== 'f64') fail('record property assignment currently needs number');
+            const tv = uleb(ctx.temp('f64'));
+            return {
+              code: [...v.code, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv],
+              ty: 'f64',
+            };
+          }
+        }
+        if (!e.left.computed) fail('only local array index or record property assignment supported');
         const lidx = ctx.lookup(e.left.object.name);
         if (lidx === undefined) fail(`unknown variable ${e.left.object.name}`);
         if (ctx.localType(lidx) !== 'array') fail(`index assignment needs array local: ${e.left.object.name}`);

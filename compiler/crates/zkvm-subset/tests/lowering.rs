@@ -398,3 +398,28 @@ function callh2() { return h(2, 3, 4); }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_object_literals_property_get_set_and_shapes() {
+    let src = r#"
+function obj() { let p = {x: 1, y: 2}; p.x = p.x + p.y; return p.x * 100 + p.y; }
+function two() { let a = {k: 5}; let b = {k: 7, m: 1}; return a.k * 100 + b.k * 10 + b.m; }
+function shorthand(v) { let p = {v}; return p.v + 1; }
+"#;
+    let bytes = lower(src, "records");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-records-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.obj()!==302)process.exit(3);\
+         if(e.two()!==571)process.exit(4);\
+         if(e.shorthand(41)!==42)process.exit(5);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
