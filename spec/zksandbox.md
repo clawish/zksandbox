@@ -137,7 +137,7 @@ manifest = {
   "backend":   { "id": "<backend id>", "version": "<string>",
                  "verifying_key": "<hex>",   // the full vk blob (measured 2,818 B), not a digest
                  "pcs": "ligerito", "pcs_profile": "provable-120", "hash_profile": "sha384",
-                 "ram_log_words": 28 },   // A: backend RAM = 2^A 8-byte words (2 GiB at A=28)
+                 "ram_log_words": 24 },   // A: backend RAM = 2^A 8-byte words (128 MiB at A=24; 28 hard circuit max)
   "language":  { "id": "js", "spec_version": "<semver of spec/language/js.md>",
                  "ecma_edition": "<string>", "unicode_version": "<string>",
                  "floats": true },
@@ -170,7 +170,8 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   backend-fork circuit change, new keygen/verifying key and new `image_id`. A also sets
   the prover's dense witness domain: measured A=28 hello proof reached ~10.2 GiB RSS;
   hosts MUST gate `(A, T)` against `prover.max_memory_bytes` before proving. The v1
-  reference image A default is selected by the A/T sweep task (not assumed to be 28).
+  reference image uses **A=24** so its hello seal can be produced/tested on ordinary
+  hosts; larger A is a profile for hosts with the measured budget.
 - **v1 linear memory is always WASM memory64** (i64 addresses, 64 KiB pages, 64-bit
   size/grow operands) — there is no width field and no memory32 image in v1. The
   theoretical address space is 64-bit; the local Node/V8 reference harness caps memory64
@@ -178,8 +179,10 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   bytes** — with the current A ≤ 28 circuit, 2 GiB. `limits.max_image_memory_bytes` is
   the image policy ceiling for the runtime's linear memory and MUST fit inside backend
   RAM after runtime code/stack/IO overhead; the reference v1 image sets
-  `max_image_memory_bytes = 1073741824` (1 GiB) and default `run_memory_limit = 67108864`
-  (64 MiB).
+  `ram_log_words = 24` (128 MiB backend RAM), `max_image_memory_bytes = 100663296`
+  (96 MiB) and default `run_memory_limit = 67108864` (64 MiB). A=28 (2 GiB) remains the
+  hard circuit ceiling but is **not the v1 default**: its dense witness measured ~10.2 GiB
+  and is reserved for out-of-core/big-host profiles after F-10.
 - **`limits.max_image_memory_bytes`** is the image ceiling for **runtime linear memory** (the
   PJS heap plus runtime state) for any run of this image — not artifact bytes and not
   backend/prover RAM. `run_memory_limit ≤ max_image_memory_bytes ≤ 2^(A+3)` (minus runtime
