@@ -41,7 +41,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
 | `step_limit` | run in | positive integer, **runtime steps** (§3.3; ruling ①, 2026-12-13). The runtime counts its own steps and halts at the limit. `steps_used` is a deterministic runtime result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
 | `run_memory_limit` | run in | positive integer ≤ manifest `max_image_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
-| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget (measured ≈1.6–1.85 KiB/padded cycle → largest power-of-two T that fits), not a language limit. The runtime self-counts and halts cleanly before exceeding it; it is bound in the input region and committed in the claim tuple so the outcome is reproducible (`IO-B5`) |
+| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget **after** accounting for both the T-linear trace footprint (≈1.6–1.85 KiB/padded cycle) and the A-dependent dense circuit RAM/ROM witness footprint; not a language limit. The runtime self-counts and halts cleanly before exceeding it; it is bound in the input region and committed in the claim tuple so the outcome is reproducible (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 
 **Reference SDK defaults (host-filled; visible in the receipt).** End users do not pick
@@ -54,6 +54,17 @@ different defaults, but they MUST be documented/visible and committed in the rec
 | `rule_id`, `location` | reject out | every reject cites a rule ID and a location (`<stage>:<path>:<line>:<col>` or `<stage>:<field>`) |
 
 ### 1.2 Boundary rejects
+
+**Host proving configuration (outside the receipt).** The embedding host configures
+`prover.max_memory_bytes` — the host RAM budget it will allow the prover process. This is
+an operational capacity limit, **not** a language/runtime memory limit and **not** a
+receipt field: it does not bound the runtime's linear memory (`run_memory_limit`) and is
+never committed. Before proving, the host MUST select an admissible image profile
+(`backend.ram_log_words` A) and `max_cycles` whose measured prover footprint (trace T plus
+the dense 2^A RAM/ROM witness domain) fits `prover.max_memory_bytes`; if no admissible
+combination fits, the host MUST refuse before proving and report an out-of-model host
+failure (no receipt, no forged status). Empirical warning: A=28 dense witness reached
+~10.2 GiB on a hello run — A is a proving-memory parameter, not just guest address space.
 
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
@@ -156,7 +167,10 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   words. The v1 backend bounds `3 ≤ A ≤ 28` because the circuit's RAM address window
   check is 32-bit (`RAM_BASE = 2^31`; valid byte addresses `[2^31, 2^31 + 8·2^A)`), so
   **A=28 gives 2 GiB total guest RAM** — the hard v1 circuit cap. Changing A is a
-  backend-fork circuit change, new keygen/verifying key and new `image_id`.
+  backend-fork circuit change, new keygen/verifying key and new `image_id`. A also sets
+  the prover's dense witness domain: measured A=28 hello proof reached ~10.2 GiB RSS;
+  hosts MUST gate `(A, T)` against `prover.max_memory_bytes` before proving. The v1
+  reference image A default is selected by the A/T sweep task (not assumed to be 28).
 - **v1 linear memory is always WASM memory64** (i64 addresses, 64 KiB pages, 64-bit
   size/grow operands) — there is no width field and no memory32 image in v1. The
   theoretical address space is 64-bit; the local Node/V8 reference harness caps memory64
@@ -887,3 +901,5 @@ synthetic receipt instead — the `exit_code` map carries its pinned entry (§3.
 | 2026-12-18 (e) | **Dropped the memory width manifest field.** v1 is memory64-only, so `wasm.address_width` and reject `IO-B9` are removed (no memory32 images in v1, no backward-compat field). `IO-B10` remains: stage-3 validator/encoder accept memory64 modules only. |
 
 | 2026-12-18 (f) | **F-RT task split + cycle-counter mechanism.** Added `docs/F-RT-tasks.md` (RT-1…RT-6 slices). §4.3 point 4 corrected: no hardware CSR, but the runtime maintains a software cycle counter charged from the bridge's conservative per-op cycle table against `max_cycles`; overflow halts `STEP_LIMIT`/`cycle budget exhausted`; actual padded T stays prover-side. |
+
+| 2026-12-18 (g) | **Prover memory budget added (`prover.max_memory_bytes`, host-only).** §1.1 gains host proving config outside receipt; `max_cycles` derivation now accounts for T-linear trace footprint **and** A-dependent dense 2^A witness footprint. Host MUST refuse pre-proof (out-of-model failure log) when no admissible (A,T) fits budget. A=28 hello `om prove` measured ~10.2 GiB RSS → OOM on 12 GiB WSL; reference v1 A default to be chosen by A/T sweep, not assumed 28. |
