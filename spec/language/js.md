@@ -354,8 +354,8 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 |---|---|---|---|
 | steps | run | `step_limit` from the I/O boundary; counted as **runtime steps** — the runtime counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
 | cycles (prover capacity) | run | `max_cycles` from the I/O boundary, derived by the host from its prover memory budget; the runtime self-counts backend cycles and halts cleanly **before** exceeding it, emitting `STEP_LIMIT` with the `cycle budget exhausted` reason | `STEP_LIMIT` |
-| memory | run | manifest `max_image_memory`, lowered by `run_memory_limit` | `MEMORY_LIMIT` |
-| frames | run | manifest `max_frames` = 1024 | `FRAME_LIMIT` |
+| memory | run | manifest `max_image_memory_bytes`, lowered by `run_memory_limit` | `MEMORY_LIMIT` |
+| call depth | run | manifest `max_call_depth` = 1024 | `CALL_DEPTH_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
 | script size | publish | manifest `max_script_bytes` | publish reject |
 | artifact size | publish | manifest `max_artifact_bytes` | publish reject |
@@ -369,7 +369,7 @@ general; the frame cap is the contract.
 
 ```
 OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
-   | STEP_LIMIT | MEMORY_LIMIT | FRAME_LIMIT | OUTPUT_LIMIT | INTERNAL_FAULT
+   | STEP_LIMIT | MEMORY_LIMIT | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | INTERNAL_FAULT
 ```
 
 **Catchability split** — this is normative, because it changes the language:
@@ -377,7 +377,7 @@ OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
 - **Catchable by `try/catch`:** `ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`.
   These are program-level faults. A caught fault never reaches `status`; it surfaces as
   an `Error` value with a pinned message (annex C.2).
-- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `FRAME_LIMIT`, `OUTPUT_LIMIT`,
+- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT`,
   `INTERNAL_FAULT`.
   Resource exhaustion MUST NOT be catchable — catching a step-limit trip would make
   the limit meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
@@ -408,7 +408,7 @@ the partial writes are discarded:
 { "status": "UNCAUGHT", "error": { "name": "Error", "message": "<program's or pinned>" } }
 { "status": "MEMORY_LIMIT", "error": { "name": "Error", "message": "memory limit exceeded" } }
 { "status": "MEMORY_LIMIT", "error": { "name": "Error", "message": "allocation size overflow" } }
-{ "status": "FRAME_LIMIT", "error": { "name": "Error", "message": "frame limit exceeded" } }
+{ "status": "CALL_DEPTH_LIMIT", "error": { "name": "Error", "message": "call depth limit exceeded" } }
 { "status": "OUTPUT_LIMIT", "error": { "name": "Error", "message": "output limit exceeded" } }
 { "status": "INTERNAL_FAULT", "error": { "name": "Error", "message": "runtime internal fault" } }
 ```
@@ -707,3 +707,5 @@ ship with a `limits` vector in the same commit.
 | 2026-12-18 | **No silent limit failures; guest-checked cycle budget.** §4.1 adds the `cycles (prover capacity)` row (`max_cycles`, guest self-counted). §4.3 outcome documents now carry a pinned `error.message` for every non-OK status, including `cycle budget exhausted` under `STEP_LIMIT` and `allocation size overflow` under `MEMORY_LIMIT`; pre-receipt failures use a host failure log. `limits` vectors add the cycle-budget trip. |
 
 | 2026-12-18 (b) | Terminology + memory64 review: `memory_limit` → `run_memory_limit`, references to interpreter → runtime per `spec/TERMS.md`; memory64 widths pinned (addresses i64; lengths/indices/branch conditions i32); explicit failure reasons and limit names unchanged. |
+
+| 2026-12-18 (c) | Naming cleanup: `max_image_memory` → `max_image_memory_bytes`, `max_frames` → `max_call_depth`, status `FRAME_LIMIT` → `CALL_DEPTH_LIMIT` (exit code 7 unchanged). |

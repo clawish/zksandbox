@@ -193,7 +193,7 @@ RUN  (per input: artifact bytes, input_bytes, seed, step_limit, run_memory_limit
   → the runtime counts its own steps:  addi (count) + bgeu (vs step_limit)
         at each wasm-instruction boundary; on reaching the limit → halt,
         status = STEP_LIMIT, outcome document { "status": "STEP_LIMIT" }
-  → memory ceiling (run_memory_limit) → MEMORY_LIMIT; frames → FRAME_LIMIT;
+  → memory ceiling (run_memory_limit) → MEMORY_LIMIT; frames → CALL_DEPTH_LIMIT;
         output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
   → the runtime writes the claim tuple into the output region:
         (image_id, artifact_hash, input_hash, step_limit, run_memory_limit,
