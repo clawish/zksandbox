@@ -24,6 +24,10 @@ release `om` binary, and a RISC-V guest toolchain (`clang-20` / `clang-14` +
 
 ## Current blocker
 
-`which clang-20` -> not found; `om-fork` absent (`/home/ubuntu/om-fork` and
-`/home/tauora/om-fork` do not exist). The bridge's optional ELF differential
-tests report the same skip locally.
+`clang-20` (and `lld`) are now installed user-locally at
+`~/.local/llvm20` with a wrapper at `~/.local/bin/clang-20`, and the base
+upstream `harden` checkout is cloned/built at `/home/tauora/om-fork`
+(`ed123f2`, `target/release/om`). Simple bridge ELF differentials run locally.
+What is still missing is the F-RT runtime image/hello artifact and the writer's
+local fork commits (c=6/pmul8/mul64/divrem64) for a real startup/step
+measurement; numbers remain pending that runtime artifact.

@@ -10,8 +10,11 @@ fixture is executed in Node/V8 and emitted by the bridge; when `clang-20` and an
 the emitted RV64I assembly with the guest linker script and compares `om run`
 exit codes against V8.
 
-**Local environment limitation (2026-12-18):** this WSL workspace has no
-`clang-20` and no `om-fork` checkout, so the ELF leg is skipped locally and
-reported in test output. The WASM reference leg and bridge structural/invariant
-checks run and pass in CI/local tests; run on a builder with the pinned
-toolchain to exercise the ELF leg.
+**Local environment (2026-12-18):** `clang-20`/`ld.lld` were installed user-locally
+under `~/.local/llvm20` + `~/.local/bin/clang-20`, and the upstream `harden`
+checkout was cloned/built at `/home/tauora/om-fork` (`ed123f2`, base fork).
+The memory64 ELF leg runs and matches V8. `i64.div` ELF comparison is gated on
+`OM_PRECOMPILES_AVAILABLE=1` (base fork lacks `a7=2`), and the f64 ELF leg is
+skipped because the pinned softfloat runtime symbols are not in that base
+guest runtime. The writer's local fork commits are still required for full
+F-04p/F-04.2d–e ELF coverage.
