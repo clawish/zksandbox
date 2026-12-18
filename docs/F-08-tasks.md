@@ -1,0 +1,37 @@
+# F-08 — verifier wasm task split / F-05c boundary notes
+
+Date: 2026-12-19.
+
+## F-08 verifier wasm (split)
+
+Goal: a `verifier/` wasm build that verifies a seal in browser + node **without prover
+code**, rejects every `VR-B1…VR-B8`, and accepts a synthetic `INTERNAL_FAULT` receipt.
+
+- **F-08a — verifier core + node harness.** Implement/compile the verifier core to wasm;
+  verify a real receipt/seal from an image fixture using only receipt + artifact bytes +
+  output bytes (no prover code in bundle). Node test harness + deterministic build.
+- **F-08b — VR-B1…B8 reject matrix.** Explicit negative fixtures for each reject rule:
+  seal/image-key mismatch, artifact mismatch, image_id mismatch, receipt field outside
+  claim, seal malformed, output hash mismatch, bad status/exit-code, bound-region limit
+  disagreement. Each must be rejected with the exact VR code.
+- **F-08c — synthetic `INTERNAL_FAULT` receipt.** Build a verifier-side synthetic receipt
+  under the ten-status image; must verify when seal/tuple/outcome agree and be rejected
+  when status/outcome disagree (`VR-B7`). Also test unknown `v`/unknown status.
+- **F-08d — browser + node packaging/CI.** Same wasm in browser and node; no prover-only
+  imports/symbols; bundle scan test; CI job runs both; document exact commands.
+- **Acceptance:** all four slices green; browser+node verify real + synthetic receipts and
+  reject all `VR-B1…VR-B8`; no prover code in verifier bundle.
+
+## F-05c narrow backend boundary (split)
+
+Goal: a wrapper over the vendored fork SDK exposing keygen/execute/prove/verify only,
+with security profile pinned at the boundary.
+
+- **F-05c-1 — boundary wrapper + profile pin.** Expose only the four operations; pin
+  `pcs=ligerito`, `pcs_profile=provable-120`, `hash_profile=sha384`; reject unsound
+  profiles (`test`, `conjectured-100`) and any caller-supplied prover params (`IO-B8`).
+  Tests that unsound-profile keys are unreachable.
+- **F-05c-2 — error taxonomy.** Map `SdkError`/backend failures to **out-of-model errors**
+  (no status, no receipt) per §3.3; distinct error type for a receipt whose backend this
+  build cannot run. Tests include refusal/no-receipt paths; no pass-through params.
+- **Acceptance:** both slices green; boundary surface documented; profile pin enforced.

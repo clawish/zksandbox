@@ -82,8 +82,7 @@
       softfloat, slot impls, step counter)
 - [~] **P-1 (agent) — prover memory budget + low-A seal test.** **DONE:** host gate `zkvm_receipt::prover_budget` + CLI example refuses pre-proof with explicit out-of-model failure log (no receipt/status); distinct low-A image `images/js-v1-a20/` (A=20, image_id `25b0e4ff…`) rebuilt/package/proved/verified on this host: real `provable-120` seal T=1024, 145798 B proof, ~237.2 MiB RSS, `om verify` **OK**, two runs byte-identical (see `images/js-v1-a20/README.md`). **PENDING:** A/T RSS/wall sweep (16/20/24/26/28 on adequate machine) to choose any future production profile default.
 - [~] **F-05a / F-05b** — backend-fork integration + image manifest: **F-05a DONE via low-A integration image** `images/js-v1-a20/` (A=20, own manifest/image_id `25b0e4ff…`, real `provable-120` seal T=1024 + `om verify` OK + deterministic proof/instance; recipe/commands/evidence in its README). High-A `images/js-v1/` (A=28) remains recipe/high-memory profile; production A=24/A/T sweep pending P-1. F-05b CI-reproducible build **gated on the fork's hardening milestone**.
-- [ ] **F-05c** — narrow backend boundary (pinned `pcs`/`pcs_profile`/`hash_profile`;
-      `SdkError` → out-of-model errors, no receipt)
+- [ ] **F-05c** — narrow backend boundary — **split in `docs/F-08-tasks.md`** (F-05c-1 wrapper+profile pin, F-05c-2 error taxonomy/out-of-model tests)
 - [x] **F-06** — receipt assembly in `compiler/crates/zkvm-receipt/`: exact §3.3
       twelve-field canonical receipt, §3.4 SHA-384 domain-separated hashes,
       §3.5 input-region parse/build, ten-field claim tuple, all ten statuses
@@ -91,8 +90,7 @@
       outcome-document status consistency, and verifier rejects `VR-B1…B8`
       (`tests/receipt.rs`, 7 tests green)
 - [ ] **F-07** — vector runner: all seven classes, one command, CI + standalone — **split in `docs/F-07-tasks.md`** (F-07a CLI/acceptance, F-07b CI+standalone docs, F-07c negative tests+docs). Formal contract now in spec §7; strict mode 102/102, no `--allow-gaps`.
-- [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`,
-      accepts synthetic `INTERNAL_FAULT` receipt
+- [ ] **F-08** — verify wasm: browser + node, no prover code; rejects `VR-B1…VR-B8`, accepts synthetic `INTERNAL_FAULT` — **split in `docs/F-08-tasks.md`** (F-08a core+node, F-08b VR matrix, F-08c synthetic internal fault, F-08d browser/node/CI)
 
 ### Later verification hardening (after RT/runner)
 - [ ] **V-1** end-to-end artifact pipeline tests: script → artifact → RV64I ELF → prove/verify → receipt/output_hash (not just runtime library unit calls).
