@@ -586,3 +586,37 @@ function f() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_boolean_number_conversions_and_number_predicates() {
+    let src = r#"
+function f() {
+  let b = 0;
+  if (Boolean(2)) { b += 1; }
+  if (!Boolean(0)) { b += 10; }
+  if (!Boolean(0 / 0)) { b += 100; }
+  if (!Boolean("")) { b += 1000; }
+  let n = Number(3) + Number(4);
+  let t = 0;
+  if (Number.isInteger(3)) { t += 1; }
+  if (!Number.isInteger(3.5)) { t += 10; }
+  if (Number.isNaN(0 / 0)) { t += 100; }
+  if (Number.isFinite(1)) { t += 1000; }
+  if (!Number.isFinite(1 / 0)) { t += 10000; }
+  return b * 1000 + n * 100 + t + Number.EPSILON * 0;
+}
+"#;
+    let bytes = lower(src, "conversions");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-conversions-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         if(instance.exports.f()!==1122811)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

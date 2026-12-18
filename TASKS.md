@@ -49,8 +49,9 @@
       **Bindings d1–d5 DONE** (`0d0bca7`, `dff4f4c`, `484ed6f`, `fb5851f`, `71efc3c`).
       **Arrays e1–e4 DONE** (`90821aa`, `db4510e`, `6b01aec`, `f4759a5`); e5 methods open.
       **Records f1 DONE** (`3a083fa`); f2–f5 open. **Strings g1 DONE**; g2, g4–g6 open,
-      g3 partial (concat/toString/valueOf landed). **h1 Math whitelist + constants DONE**
-      (`h1` commit); replaying h2–h5, i1–i3 open. Lowering suite 20/20 green.
+      g3 partial (concat/toString/valueOf landed). **h1 Math whitelist + constants DONE**;
+      h2 partial (Boolean/Number conversions, Number predicates/constants); h3–h5, i1–i3
+      open. Lowering suite 21/21 green.
 - [ ] **F-03.3** determinism/golden tests for lowering
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:

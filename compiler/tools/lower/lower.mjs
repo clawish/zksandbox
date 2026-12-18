@@ -381,6 +381,14 @@ function compileExpr(e, ctx) {
           e.property.type === 'Identifier' && Object.prototype.hasOwnProperty.call(MATH_CONSTS, e.property.name)) {
         return { code: [0x44, ...f64bytes(MATH_CONSTS[e.property.name])], ty: 'f64' };
       }
+      if (e.object.type === 'Identifier' && e.object.name === 'Number' && !e.computed &&
+          e.property.type === 'Identifier') {
+        const nc = { EPSILON: Number.EPSILON, MAX_SAFE_INTEGER: Number.MAX_SAFE_INTEGER, MIN_SAFE_INTEGER: Number.MIN_SAFE_INTEGER,
+          MAX_VALUE: Number.MAX_VALUE, MIN_VALUE: Number.MIN_VALUE, POSITIVE_INFINITY: Infinity, NEGATIVE_INFINITY: -Infinity, NaN: NaN };
+        if (Object.prototype.hasOwnProperty.call(nc, e.property.name)) {
+          return { code: [0x44, ...f64bytes(nc[e.property.name])], ty: 'f64' };
+        }
+      }
       if (e.object.type !== 'Identifier') fail('only local array/record member access supported');
       const lidx = ctx.lookup(e.object.name);
       if (lidx === undefined) fail(`unknown variable ${e.object.name}`);
@@ -515,6 +523,48 @@ function compileExpr(e, ctx) {
       if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
           e.callee.object.name === 'Math' && !e.callee.computed && e.callee.property.type === 'Identifier') {
         return compileMathCall(e.callee.property.name, e.arguments, ctx);
+      }
+      if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
+          e.callee.object.name === 'Number' && !e.callee.computed && e.callee.property.type === 'Identifier') {
+        const m = e.callee.property.name;
+        if (!['isInteger', 'isFinite', 'isNaN'].includes(m)) fail(`unsupported Number.${m}`);
+        if (e.arguments.length !== 1) fail(`Number.${m} expects one argument`);
+        const a = compileExpr(e.arguments[0], ctx);
+        if (a.ty !== 'f64') fail(`Number.${m} needs a number`);
+        const tx = ctx.temp('f64'); const ux = uleb(tx);
+        const code = [...a.code, 0x21, ...ux];
+        if (m === 'isNaN') {
+          code.push(0x20, ...ux, 0x20, ...ux, 0x62); // x != x
+        } else if (m === 'isFinite') {
+          code.push(0x20, ...ux, 0x20, ...ux, 0x61); // x == x
+          code.push(0x20, ...ux, 0x20, ...ux, 0xa1, 0x44, ...f64bytes(0), 0x61); // x - x == 0
+          code.push(0x71); // and
+        } else {
+          code.push(0x20, ...ux, 0x20, ...ux, 0x61); // x == x
+          code.push(0x20, ...ux, 0x20, ...ux, 0xa1, 0x44, ...f64bytes(0), 0x61);
+          code.push(0x71);
+          code.push(0x20, ...ux, 0x9d, 0x20, ...ux, 0x61); // trunc(x) == x
+          code.push(0x71);
+        }
+        return { code, ty: 'i32' };
+      }
+      if (e.callee.type === 'Identifier' && (e.callee.name === 'Boolean' || e.callee.name === 'Number')) {
+        if (e.arguments.length !== 1) fail(`${e.callee.name} expects one argument`);
+        const a = compileExpr(e.arguments[0], ctx);
+        if (e.callee.name === 'Number') {
+          if (a.ty === 'f64') return a;
+          if (a.ty === 'i32') return { code: [...a.code, 0xb7], ty: 'f64' };
+          fail('Number() conversion supports numbers only until g6');
+        }
+        if (a.ty === 'i32') return a;
+        if (a.ty === 'str') {
+          return { code: [...a.code, 0x28, 0x02, 0x00, 0x41, 0x00, 0x47], ty: 'i32' }; // len != 0
+        }
+        if (a.ty !== 'f64') fail('Boolean() argument type unsupported');
+        const tx = ctx.temp('f64'); const ux = uleb(tx);
+        return { code: [...a.code, 0x21, ...ux,
+          0x20, ...ux, 0x44, ...f64bytes(0), 0x62,
+          0x20, ...ux, 0x20, ...ux, 0x61, 0x71], ty: 'i32' };
       }
       if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
