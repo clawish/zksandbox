@@ -57,8 +57,70 @@ function str(s) { const b = Buffer.from(s, 'utf8'); return [...uleb(b.length), .
 function section(id, payload) { return [id, ...uleb(payload.length), ...payload]; }
 
 // ---- compiler state -------------------------------------------------------
-const funcs = []; // {name, node, typeKey}
+const ARRAY_CB_ARITY = { map: 3, filter: 3, forEach: 3, some: 3, every: 3, find: 3, findIndex: 3, reduce: 4 };
+const callbackFuncs = new Map(); // callback AST node -> synthetic function entry
+const funcs = []; // {name, node, paramTypes, typeKey, synthetic?}
 const funcIndex = new Map();
+let syntheticCounter = 0;
+
+function scanCallbacks(node) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) { for (const x of node) scanCallbacks(x); return; }
+  if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression' &&
+      !node.callee.computed && node.callee.property && node.callee.property.type === 'Identifier') {
+    const method = node.callee.property.name;
+    const arity = ARRAY_CB_ARITY[method];
+    if (arity) {
+      const cbArg = method === 'reduce' ? node.arguments[0] : node.arguments[0];
+      if (cbArg && (cbArg.type === 'ArrowFunctionExpression' || cbArg.type === 'FunctionExpression')) {
+        if (cbArg.async || cbArg.generator) fail(`${method} callback cannot be async/generator`);
+        // Normalize params to exactly `arity` identifiers.
+        const params = [];
+        const paramTypes = [];
+        const provided = cbArg.params || [];
+        if (provided.length > arity) fail(`${method} callback has too many parameters`);
+        for (let i = 0; i < arity; i++) {
+          const src = provided[i];
+          let name;
+          if (src) {
+            if (src.type !== 'Identifier') fail(`${method} callback parameters must be identifiers`);
+            name = src.name;
+          } else {
+            name = `__cbarg${syntheticCounter}_${i}`;
+          }
+          params.push({ type: 'Identifier', name });
+          paramTypes.push(i === arity - 1 ? 'array' : 'f64');
+        }
+        let body;
+        if (cbArg.body.type === 'BlockStatement') body = cbArg.body;
+        else body = { type: 'BlockStatement', body: [{ type: 'ReturnStatement', argument: cbArg.body }] };
+        const synthNode = {
+          type: 'FunctionDeclaration',
+          id: { type: 'Identifier', name: `__callback_${syntheticCounter}` },
+          params,
+          body,
+          _paramTypes: paramTypes,
+        };
+        const name = synthNode.id.name;
+        const entry = {
+          name, node: synthNode, hasRest: false, fixedCount: arity,
+          paramTypes, typeKey: `(${paramTypes.join(',')})->f64`,
+          synthetic: true, coerceResultF64: true,
+        };
+        callbackFuncs.set(cbArg, entry);
+        funcs.push(entry);
+        funcIndex.set(name, funcs.length - 1);
+        syntheticCounter++;
+        scanCallbacks(cbArg.body);
+      }
+    }
+  }
+  for (const k of Object.keys(node)) {
+    if (k === 'loc' || k === 'start' || k === 'end' || k === 'range') continue;
+    scanCallbacks(node[k]);
+  }
+}
+
 for (const st of ast.body) {
   if (st.type === 'FunctionDeclaration') {
     if (!st.id || !st.id.name) fail('anonymous function declaration');
@@ -67,35 +129,38 @@ for (const st of ast.body) {
     funcIndex.set(name, funcs.length);
     const nparams = st.params.length;
     // F-03.2d1: parameters may be Identifier or `Identifier = <number literal>`.
-    // F-03.2d2: an optional trailing `...rest` becomes one i32 array-pointer param.
+    // F-03.2d2: an optional trailing `...rest` becomes one i64 array-pointer param.
     let hasRest = false;
+    const paramTypes = [];
     for (let pi = 0; pi < st.params.length; pi++) {
       const p = st.params[pi];
-      if (p.type === 'Identifier') continue;
+      if (p.type === 'Identifier') { paramTypes.push('f64'); continue; }
       if (p.type === 'AssignmentPattern' && p.left.type === 'Identifier' &&
-          p.right.type === 'Literal' && typeof p.right.value === 'number') continue;
+          p.right.type === 'Literal' && typeof p.right.value === 'number') { paramTypes.push('f64'); continue; }
       if (p.type === 'RestElement' && pi === st.params.length - 1 && p.argument.type === 'Identifier') {
-        hasRest = true; continue;
+        hasRest = true; paramTypes.push('array'); continue;
       }
       fail('only identifier parameters, numeric-literal defaults, or a trailing rest parameter supported');
     }
-    const ptypes = st.params.map((p) => p.type === 'RestElement' ? 'i64' : 'f64');
-    funcs.push({ name, node: st, hasRest, fixedCount: nparams - (hasRest ? 1 : 0),
-                 typeKey: `(${ptypes.join(',')})->f64` });
+    funcs.push({ name, node: st, paramTypes, hasRest, fixedCount: nparams - (hasRest ? 1 : 0),
+                 typeKey: `(${paramTypes.join(',')})->f64` });
   }
 }
-// Type table in first-use order (declared functions, then _start).
+// Type table in first-use order (declared functions + synthetic callbacks, then _start).
 const types = [];
 const typeIndex = new Map();
 function typeIdx(key, params, results) {
   if (!typeIndex.has(key)) { typeIndex.set(key, types.length); types.push({ params, results }); }
   return typeIndex.get(key);
 }
-for (const f of funcs) typeIdx(f.typeKey, f.node.params.map((p) => p.type === 'RestElement' ? 'i64' : 'f64'), ['f64']);
+for (const f of funcs) typeIdx(f.typeKey, f.paramTypes, ['f64']);
 const startType = typeIdx('()->', [], []);
 
 const exportsList = [];
-for (const f of funcs) exportsList.push({ name: f.name, idx: funcIndex.get(f.name), kind: 0x00 });
+for (const f of funcs) {
+  if (f.synthetic) continue;
+  exportsList.push({ name: f.name, idx: funcIndex.get(f.name), kind: 0x00 });
+}
 const startIndex = funcs.length;
 exportsList.push({ name: '_start', idx: startIndex, kind: 0x00 });
 exportsList.push({ name: 'memory', idx: 0, kind: 0x02 });
@@ -105,24 +170,25 @@ const ARRAY_CAP = 64; // F-03.2e1 fixed capacity constant (no growth yet)
 const ARRAY_HEADER = 8; // i32 length at +0, padding to 8-byte elements
 
 class FnCtx {
-  constructor(node, isStart) {
+  constructor(node, isStart, meta) {
     this.node = node;
     this.isStart = isStart;
+    this.coerceResultF64 = !!(meta && meta.coerceResultF64);
     this.scopes = [new Map()]; // block scope stack: name -> index (F-03.2d5)
-    this.localTypes = [];    // index -> 'f64' | 'i32' | null
+    this.localTypes = [];    // index -> 'f64' | 'i32' | 'array' | null
     if (!isStart) {
+      const ptypes = (meta && meta.paramTypes) || node.params.map((p) => p.type === 'RestElement' ? 'array' : 'f64');
       node.params.forEach((p, i) => {
-        if (p.type === 'RestElement') {
-          this.scopes[0].set(p.argument.name, i); this.localTypes.push('array');
-        } else {
-          const id = p.type === 'AssignmentPattern' ? p.left : p;
-          this.scopes[0].set(id.name, i); this.localTypes.push('f64');
-        }
+        const id = p.type === 'RestElement' ? p.argument
+          : p.type === 'AssignmentPattern' ? p.left : p;
+        this.scopes[0].set(id.name, i);
+        this.localTypes.push(ptypes[i] || 'f64');
       });
     }
     this.localCount = isStart ? 0 : node.params.length;
     this.nest = 0;       // WASM label depth inside function body
     this.loops = [];     // { breakIdx, continueIdx } label indices
+    this.cbReturns = []; // callback return targets { resultLocal, exitIdx }
   }
   enterScope() { this.scopes.push(new Map()); }
   exitScope() { this.scopes.pop(); }
@@ -550,6 +616,233 @@ function compileMathCall(method, args, ctx) {
   fail(`unsupported Math.${method}`);
 }
 
+// F-03.2e5: array higher-order methods. Inline arrow/function callbacks are
+// lowered in the caller frame (so captured outer locals work); identifier
+// callbacks call the declared wasm function.
+function compileArrayCallbackMethod(method, lidx, args, ctx) {
+  const arity = ARRAY_CB_ARITY[method];
+  if (!arity) fail(`unsupported array method ${method}`);
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const F64_ZERO = [0x44, ...f64bytes(0)];
+  const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+  const tEl = ctx.temp('f64'), tRes = ctx.temp('f64');
+  const tAcc = ctx.temp('f64'), tOut = ctx.temp('i32'), tCap = ctx.temp('i32');
+  const tDst = ctx.temp('i64');
+  const code = [];
+
+  const cbArg = args[0];
+  const inline = !!(cbArg && (cbArg.type === 'ArrowFunctionExpression' || cbArg.type === 'FunctionExpression'));
+  let cbEntry = null;
+  if (!inline) {
+    if (!(cbArg && cbArg.type === 'Identifier' && funcIndex.has(cbArg.name))) {
+      fail(`${method} requires a callback function`);
+    }
+    cbEntry = funcs[funcIndex.get(cbArg.name)];
+    if (cbEntry.synthetic) fail(`${method} callback not inline`);
+    if (cbEntry.fixedCount > arity) fail(`${method} callback has too many parameters`);
+  }
+
+  let paramLocals = [];
+  if (inline) {
+    if (cbArg.async || cbArg.generator) fail(`${method} callback cannot be async/generator`);
+    const provided = cbArg.params || [];
+    if (provided.length > arity) fail(`${method} callback has too many parameters`);
+    ctx.enterScope();
+    for (let j = 0; j < provided.length; j++) {
+      const p = provided[j];
+      if (p.type !== 'Identifier') fail(`${method} callback parameters must be identifiers`);
+      const ty = j === arity - 1 ? 'array' : 'f64';
+      if (ty === 'array') {
+        // Use an i64 local for the array pointer so the callback can index it.
+        const idx = ctx.temp('array');
+        ctx.scopes[ctx.scopes.length - 1].set(p.name, idx);
+        ctx.localTypes[idx] = 'array';
+        paramLocals.push({ idx, ty });
+      } else {
+        const idx = ctx.temp('f64');
+        ctx.scopes[ctx.scopes.length - 1].set(p.name, idx);
+        paramLocals.push({ idx, ty });
+      }
+    }
+  }
+
+  const openBlock = () => { code.push(0x02, 0x40); const idx = ctx.nest; ctx.nest++; return idx; };
+  const openLoop = () => { code.push(0x03, 0x40); const idx = ctx.nest; ctx.nest++; return idx; };
+  const closeCtrl = () => { ctx.nest--; code.push(0x0b); };
+  const openIf = () => { code.push(0x04, 0x40); ctx.nest++; };
+  const brTo = (targetIdx) => { code.push(0x0c, ...uleb(ctx.nest - 1 - targetIdx)); };
+
+  const emitLoadEl = () => {
+    code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
+  };
+  const emitStoreEl = () => {
+    code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tOut), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tRes), 0x39, 0x03, 0x00);
+  };
+  const emitInvoke = (kinds) => {
+    if (inline) {
+      // Bind callback parameters from the current el/idx/array/acc values.
+      for (let j = 0; j < paramLocals.length; j++) {
+        const kind = kinds[j];
+        const pl = paramLocals[j];
+        if (kind === 'el') code.push(...lg(tEl));
+        else if (kind === 'acc') code.push(...lg(tAcc));
+        else if (kind === 'idx') code.push(...lg(tI), 0xb7);
+        else if (kind === 'array') code.push(...lg(tP));
+        else fail(`internal callback arg ${kind}`);
+        code.push(...ls(pl.idx));
+      }
+      // Compile the callback body inline, intercepting `return`.
+      const body = cbArg.body;
+      if (body.type === 'BlockStatement') {
+        code.push(...F64_ZERO, ...ls(tRes));
+        const exitIdx = openBlock();
+        ctx.cbReturns.push({ resultLocal: tRes, exitIdx });
+        const savedLoops = ctx.loops;
+        ctx.loops = [];
+        compileStmt(body, ctx, code);
+        ctx.loops = savedLoops;
+        ctx.cbReturns.pop();
+        closeCtrl();
+      } else {
+        const savedLoops = ctx.loops;
+        ctx.loops = [];
+        const v = compileExpr(body, ctx);
+        ctx.loops = savedLoops;
+        if (v.ty === 'f64') code.push(...v.code);
+        else if (v.ty === 'i32') code.push(...v.code, 0xb7);
+        else fail(`${method} callback must return a number/boolean`);
+        code.push(...ls(tRes));
+      }
+    } else {
+      const ptypes = (cbEntry && cbEntry.paramTypes) || [];
+      for (let j = 0; j < cbEntry.fixedCount; j++) {
+        const kind = kinds[j];
+        const want = ptypes[j] || 'f64';
+        if (kind === 'el') code.push(...lg(tEl));
+        else if (kind === 'acc') code.push(...lg(tAcc));
+        else if (kind === 'idx') {
+          if (want === 'f64') code.push(...lg(tI), 0xb7);
+          else code.push(...lg(tI));
+        } else if (kind === 'array') {
+          if (want === 'array') code.push(...lg(tP));
+          else code.push(...F64_ZERO);
+        } else fail(`internal callback arg ${kind}`);
+      }
+      code.push(0x10, ...uleb(funcIndex.get(cbEntry.name)));
+      code.push(...ls(tRes));
+    }
+  };
+  const emitTruthyRes = () => {
+    code.push(...lg(tRes), ...F64_ZERO, 0x62, ...lg(tRes), ...lg(tRes), 0x61, 0x71);
+  };
+
+  // Load source pointer and length.
+  code.push(...lg(lidx), ...ls(tP));
+  code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
+
+  const allocResult = () => {
+    code.push(0x23, 0x00, ...ls(tDst));
+    code.push(...lg(tDst), 0x41, 0x00, 0x36, 0x02, 0x00); // len = 0 initially
+    code.push(...lg(tLen), ...ls(tCap));
+    code.push(...lg(tCap), 0x41, 0x01, 0x48, 0x04, 0x40, 0x41, 0x01, ...ls(tCap), 0x0b);
+    code.push(...lg(tDst), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
+    code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+  };
+  const emitLoopOpen = () => {
+    code.push(0x41, 0x00, ...ls(tI));
+    const exitIdx = openBlock();
+    const loopIdx = openLoop();
+    code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx));
+    return { exitIdx, loopIdx };
+  };
+  const emitLoopClose = (loopIdx) => {
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+    brTo(loopIdx);
+    closeCtrl();
+    closeCtrl();
+  };
+
+  let resultTy = 'f64';
+  if (method === 'map' || method === 'filter') {
+    allocResult(); resultTy = 'array';
+    if (method === 'filter') code.push(0x41, 0x00, ...ls(tOut));
+    const { loopIdx } = emitLoopOpen();
+    emitLoadEl(); code.push(...ls(tEl));
+    emitInvoke(['el', 'idx', 'array']);
+    if (method === 'map') {
+      code.push(...lg(tI), ...ls(tOut));
+      emitStoreEl();
+      emitLoopClose(loopIdx);
+      code.push(...lg(tDst), ...lg(tLen), 0x36, 0x02, 0x00);
+    } else {
+      emitTruthyRes();
+      openIf();
+      emitStoreEl();
+      code.push(...lg(tOut), 0x41, 0x01, 0x6a, ...ls(tOut));
+      closeCtrl();
+      emitLoopClose(loopIdx);
+      code.push(...lg(tDst), ...lg(tOut), 0x36, 0x02, 0x00);
+    }
+    code.push(...lg(tDst));
+  } else if (method === 'forEach') {
+    resultTy = 'f64';
+    const { loopIdx } = emitLoopOpen();
+    emitLoadEl(); code.push(...ls(tEl));
+    emitInvoke(['el', 'idx', 'array']);
+    emitLoopClose(loopIdx);
+    code.push(...F64_ZERO);
+  } else if (method === 'some' || method === 'every' || method === 'find' || method === 'findIndex') {
+    const tFlag = ctx.temp('i32');
+    if (method === 'every') code.push(0x41, 0x01, ...ls(tFlag));
+    else code.push(0x41, 0x00, ...ls(tFlag));
+    if (method === 'find') code.push(...F64_ZERO, ...ls(tRes));
+    if (method === 'findIndex') code.push(0x44, ...f64bytes(-1), ...ls(tRes));
+    const { exitIdx, loopIdx } = emitLoopOpen();
+    emitLoadEl(); code.push(...ls(tEl));
+    emitInvoke(['el', 'idx', 'array']);
+    emitTruthyRes();
+    if (method === 'every') code.push(0x45);
+    openIf();
+    if (method === 'some') code.push(0x41, 0x01, ...ls(tFlag));
+    else if (method === 'every') code.push(0x41, 0x00, ...ls(tFlag));
+    else if (method === 'find') code.push(...lg(tEl), ...ls(tRes));
+    else code.push(...lg(tI), 0xb7, ...ls(tRes));
+    brTo(exitIdx);
+    closeCtrl();
+    emitLoopClose(loopIdx);
+    if (method === 'some' || method === 'every') { code.push(...lg(tFlag)); resultTy = 'i32'; }
+    else { code.push(...lg(tRes)); resultTy = 'f64'; }
+  } else if (method === 'reduce') {
+    if (args.length < 1 || args.length > 2) fail('reduce expects callback and optional initial value');
+    resultTy = 'f64';
+    if (args.length === 2) {
+      const init = compileExpr(args[1], ctx);
+      if (init.ty !== 'f64') fail('reduce initial value must be numeric');
+      code.push(...init.code, ...ls(tAcc));
+      code.push(0x41, 0x00, ...ls(tI));
+    } else {
+      code.push(...lg(tLen), 0x45, 0x04, 0x40, 0x00, 0x0b);
+      code.push(...lg(tP), ...I64(8), I64_ADD, 0x2b, 0x03, 0x00, ...ls(tAcc));
+      code.push(0x41, 0x01, ...ls(tI));
+    }
+    const exitIdx = openBlock();
+    const loopIdx = openLoop();
+    code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx));
+    emitLoadEl(); code.push(...ls(tEl));
+    emitInvoke(['acc', 'el', 'idx', 'array']);
+    code.push(...lg(tRes), ...ls(tAcc));
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+    brTo(loopIdx);
+    closeCtrl(); closeCtrl();
+    code.push(...lg(tAcc));
+  } else {
+    fail(`unsupported array method ${method}`);
+  }
+  if (inline) ctx.exitScope();
+  return { code, ty: resultTy };
+}
+
 function compileExpr(e, ctx) {
   switch (e.type) {
     case 'Literal':
@@ -848,6 +1141,9 @@ function compileExpr(e, ctx) {
           fail(`unsupported string method ${method}`);
         }
         if (lty !== 'array') fail(`method call needs array or string local: ${e.callee.object.name}`);
+        if (Object.prototype.hasOwnProperty.call(ARRAY_CB_ARITY, method)) {
+          return compileArrayCallbackMethod(method, lidx, e.arguments, ctx);
+        }
         if (method !== 'push' && method !== 'pop') fail(`unsupported array method ${method}`);
         const lg = (i) => [0x20, ...uleb(i)];
         const ls = (i) => [0x21, ...uleb(i)];
@@ -1089,14 +1385,34 @@ function compileStmt(st, ctx, out) {
       break;
     }
     case 'ReturnStatement': {
+      if (ctx.cbReturns.length) {
+        const cb = ctx.cbReturns[ctx.cbReturns.length - 1];
+        if (!st.argument) {
+          out.push(0x44, ...f64bytes(0));
+        } else {
+          const v = compileExpr(st.argument, ctx);
+          if (v.ty === 'f64') out.push(...v.code);
+          else if (v.ty === 'i32') out.push(...v.code, 0xb7);
+          else fail('callback return must be numeric');
+        }
+        out.push(0x21, ...uleb(cb.resultLocal));
+        const depth = ctx.nest - 1 - cb.exitIdx;
+        out.push(0x0c, ...uleb(depth));
+        break;
+      }
       if (ctx.isStart) {
         if (st.argument) fail('return value in top-level script unsupported');
         out.push(0x0f);
       } else {
-        if (!st.argument) fail('return needs a value in numeric core');
-        const v = compileExpr(st.argument, ctx);
-        if (v.ty !== 'f64') fail('only numeric return supported');
-        out.push(...v.code, 0x0f);
+        if (!st.argument) {
+          if (!ctx.coerceResultF64) fail('return needs a value in numeric core');
+          out.push(0x44, ...f64bytes(0), 0x0f);
+        } else {
+          const v = compileExpr(st.argument, ctx);
+          if (v.ty === 'f64') out.push(...v.code, 0x0f);
+          else if (v.ty === 'i32') out.push(...v.code, 0xb7, 0x0f);
+          else fail('only numeric return supported');
+        }
       }
       break;
     }
@@ -1269,8 +1585,8 @@ function encodeLocalDecls(ctx, nparams) {
   return out;
 }
 
-function compileFunction(node, isStart) {
-  const ctx = new FnCtx(node, isStart);
+function compileFunction(node, isStart, meta) {
+  const ctx = new FnCtx(node, isStart, meta);
   const stmts = isStart ? startStmts : node.body.body;
   ctx.predeclareBlock(stmts);
   const body = [];
@@ -1318,7 +1634,7 @@ const expSec = [...uleb(exportsList.length)];
 for (const e of exportsList) { expSec.push(...str(e.name), e.kind, ...uleb(e.idx)); }
 
 const codeSec = [...uleb(funcs.length + 1)];
-for (const f of funcs) codeSec.push(...compileFunction(f.node, false));
+for (const f of funcs) codeSec.push(...compileFunction(f.node, false, f));
 codeSec.push(...compileStart());
 
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)

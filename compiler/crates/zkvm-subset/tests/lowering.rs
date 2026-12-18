@@ -745,3 +745,44 @@ function k() { let s = "\u0001x\u001f"; let a = s.trim(); return a.length * 100 
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_array_higher_order_methods_and_closures() {
+    let src = r#"
+function hof() {
+  let a = [1, 2, 3, 4, 5];
+  let m = a.map((x, i) => x * 10 + i);
+  let f = a.filter((x) => x % 2 == 1);
+  let s = 0;
+  a.forEach((x, i) => { s += x * i; });
+  let has = a.some((x) => x > 4);
+  let all = a.every((x) => x > 0);
+  let found = a.find((x) => x == 3);
+  let idx = a.findIndex((x) => x == 4);
+  let red = a.reduce((acc, x) => acc + x, 0);
+  let red2 = a.reduce((acc, x) => acc * x);
+  return m.length * 100000000 + m[4] + f.length * 10000 + f[0] * 1000 + s
+    + (has ? 100 : 0) + (all ? 10 : 0) + found * idx + red + red2;
+}
+function blockCb() {
+  let a = [2, 4, 5];
+  let t = 0;
+  let k = 0;
+  a.forEach((x, i) => { if (x > 3) { k += i; } t += x; });
+  return k * 100 + t;
+}
+"#;
+    let bytes = lower(src, "hof");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-hof-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports; if(e.hof()!==500031348)process.exit(3); if(e.blockCb()!==311)process.exit(4);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
