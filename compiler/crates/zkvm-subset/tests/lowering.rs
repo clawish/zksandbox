@@ -60,7 +60,7 @@ fn lowering_rejects_unsupported_constructs_with_nonzero_exit() {
     let root = root();
     let script = root.join("tools/lower/lower.mjs");
     let src = std::env::temp_dir().join(format!("zkvm-lower-bad-{}.js", std::process::id()));
-    std::fs::write(&src, "const s = 'nope';").unwrap();
+    std::fs::write(&src, "const s = () => 1;").unwrap();
     let out = Command::new("node").arg(&script).arg(&src).arg("/tmp/nope.wasm").output().unwrap();
     let _ = std::fs::remove_file(&src);
     assert!(!out.status.success());
@@ -502,6 +502,31 @@ function f() {
     let js = format!(
         "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
          if(instance.exports.f()!==2112)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn lowers_string_literals_concat_template_and_byte_length() {
+    let src = r#"
+function s() { let a = "hello"; let b = " world"; let c = a + b; return c.length; }
+function tmpl() { let name = "arche"; let t = `hi ${name}!`; return t.length; }
+function bytes() { let x = "árche"; return x.length; }
+"#;
+    let bytes = lower(src, "strings");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-strings-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.s()!==11)process.exit(3);\
+         if(e.tmpl()!==9)process.exit(4);\
+         if(e.bytes()!==6)process.exit(5);\
          }}).catch(e=>{{console.error(e);process.exit(2)}});",
         p.display()
     );

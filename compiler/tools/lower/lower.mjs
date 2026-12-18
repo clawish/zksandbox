@@ -194,6 +194,62 @@ function boundsCheck(baseCode, idxLocal) {
 }
 
 
+
+// F-03.2g1: string values are pointers to [i32 byte length][UTF-8 bytes].
+function compileStringLiteral(value, ctx) {
+  const bytes = Buffer.from(value, 'utf8');
+  const ptr = ctx.temp('i32');
+  const pidx = uleb(ptr);
+  const alloc = (4 + bytes.length + 7) & ~7;
+  let code = [0x23, 0x00, 0x21, ...pidx];
+  code.push(0x20, ...pidx, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
+  for (let i = 0; i < bytes.length; i++) {
+    code.push(0x20, ...pidx, 0x41, ...sleb(4 + i), 0x6a, 0x41, ...sleb(bytes[i]), 0x3a, 0x00, 0x00);
+  }
+  code.push(0x20, ...pidx, 0x41, ...sleb(alloc), 0x6a, 0x24, 0x00);
+  code.push(0x20, ...pidx);
+  return { code, ty: 'str' };
+}
+function compileStringConcat(acode, bcode, ctx) {
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
+  const tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const code = [];
+  code.push(...acode, ...ls(tA));
+  code.push(...bcode, ...ls(tB));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
+  code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
+  code.push(0x23, 0x00, ...ls(tP));
+  // new length = lenA + lenB
+  code.push(...lg(tP), ...lg(tLA), ...lg(tLB), 0x6a, 0x36, 0x02, 0x00);
+  const copyLoop = (destOffCode, srcPtr, srcLen, destPtr) => {
+    const c = [];
+    c.push(...lg(tI), 0x41, 0x00, ...ls(tI)); // handled outside? placeholder
+    return c;
+  };
+  // copy A loop
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLA), 0x48, 0x45, 0x0d, 0x01);
+  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a);
+  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  // copy B loop
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLB), 0x48, 0x45, 0x0d, 0x01);
+  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tLA), 0x6a, ...lg(tI), 0x6a);
+  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
+  // heap += align8(4 + lenA + lenB)
+  code.push(0x41, 0x04, ...lg(tLA), 0x6a, ...lg(tLB), 0x6a, 0x41, 0x07, 0x6a,
+            0x41, 0x78, 0x71, ...ls(tSz));
+  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP));
+  return { code, ty: 'str' };
+}
+
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
@@ -220,8 +276,20 @@ function compileExpr(e, ctx) {
     case 'Literal':
       if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
       if (typeof e.value === 'boolean') return { code: [0x41, e.value ? 1 : 0], ty: 'i32' };
+      if (typeof e.value === 'string') return compileStringLiteral(e.value, ctx);
       fail(`unsupported literal ${JSON.stringify(e.value)}`);
       break;
+    case 'TemplateLiteral': {
+      let cur = compileStringLiteral(e.quasis[0].value.cooked ?? e.quasis[0].value.raw, ctx);
+      for (let i = 0; i < e.expressions.length; i++) {
+        const ex = compileExpr(e.expressions[i], ctx);
+        if (ex.ty !== 'str') fail('template expressions must be strings until number-to-string (g6)');
+        cur = compileStringConcat(cur.code, ex.code, ctx);
+        const q = compileStringLiteral(e.quasis[i + 1].value.cooked ?? e.quasis[i + 1].value.raw, ctx);
+        cur = compileStringConcat(cur.code, q.code, ctx);
+      }
+      return cur;
+    }
     case 'Identifier': {
       const idx = ctx.lookup(e.name);
       if (idx === undefined) fail(`unknown variable ${e.name}`);
@@ -266,7 +334,7 @@ function compileExpr(e, ctx) {
       const base = [0x20, ...uleb(lidx)];
       if (!e.computed && e.property.type === 'Identifier') {
         const name = e.property.name;
-        if (lty === 'array' && name === 'length') {
+        if ((lty === 'array' || lty === 'str') && name === 'length') {
           return { code: [...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
         }
         if (lty.startsWith('rec:')) {
@@ -325,6 +393,10 @@ function compileExpr(e, ctx) {
         const op = imap[e.operator];
         if (op !== undefined) return { code: [...a.code, ...b.code, op], ty: 'i32' };
         fail(`unsupported i32 operator ${e.operator}`);
+      }
+      if (a.ty === 'str' || b.ty === 'str') {
+        if (e.operator !== '+' || a.ty !== 'str' || b.ty !== 'str') fail('strings support only + concatenation');
+        return compileStringConcat(a.code, b.code, ctx);
       }
       if (a.ty !== 'f64' || b.ty !== 'f64') fail(`operator ${e.operator} needs numbers`);
       if (e.operator === '%') {
