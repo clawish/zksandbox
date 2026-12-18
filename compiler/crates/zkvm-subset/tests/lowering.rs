@@ -362,3 +362,39 @@ function badSet(n, v) { let a = [1, 2, 3]; a[n] = v; return a[0]; }
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_rest_parameters_as_packed_fixed_array() {
+    let src = r#"
+function g(a, ...rest) {
+  let s = 0;
+  for (let i = 0; i < rest.length; i++) { s += rest[i]; }
+  return a * 1000 + s;
+}
+function h(...xs) {
+  if (xs.length == 0) { return -1; }
+  return xs[0] * 10 + xs[xs.length - 1];
+}
+function callg() { return g(1, 2, 3, 4); }
+function callg0() { return g(5); }
+function callh() { return h(); }
+function callh2() { return h(2, 3, 4); }
+"#;
+    let bytes = lower(src, "rest");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-rest-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.callg()!==1009)process.exit(3);\
+         if(e.callg0()!==5000)process.exit(4);\
+         if(e.callh()!==-1)process.exit(5);\
+         if(e.callh2()!==24)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

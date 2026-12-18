@@ -46,13 +46,21 @@ for (const st of ast.body) {
     funcIndex.set(name, funcs.length);
     const nparams = st.params.length;
     // F-03.2d1: parameters may be Identifier or `Identifier = <number literal>`.
-    for (const p of st.params) {
+    // F-03.2d2: an optional trailing `...rest` becomes one i32 array-pointer param.
+    let hasRest = false;
+    for (let pi = 0; pi < st.params.length; pi++) {
+      const p = st.params[pi];
       if (p.type === 'Identifier') continue;
       if (p.type === 'AssignmentPattern' && p.left.type === 'Identifier' &&
           p.right.type === 'Literal' && typeof p.right.value === 'number') continue;
-      fail('only identifier parameters or numeric-literal defaults supported');
+      if (p.type === 'RestElement' && pi === st.params.length - 1 && p.argument.type === 'Identifier') {
+        hasRest = true; continue;
+      }
+      fail('only identifier parameters, numeric-literal defaults, or a trailing rest parameter supported');
     }
-    funcs.push({ name, node: st, typeKey: `(${Array(nparams).fill('f64').join(',')})->f64` });
+    const ptypes = st.params.map((p) => p.type === 'RestElement' ? 'i32' : 'f64');
+    funcs.push({ name, node: st, hasRest, fixedCount: nparams - (hasRest ? 1 : 0),
+                 typeKey: `(${ptypes.join(',')})->f64` });
   }
 }
 // Type table in first-use order (declared functions, then _start).
@@ -62,7 +70,7 @@ function typeIdx(key, params, results) {
   if (!typeIndex.has(key)) { typeIndex.set(key, types.length); types.push({ params, results }); }
   return typeIndex.get(key);
 }
-for (const f of funcs) typeIdx(f.typeKey, f.node.params.map(() => 'f64'), ['f64']);
+for (const f of funcs) typeIdx(f.typeKey, f.node.params.map((p) => p.type === 'RestElement' ? 'i32' : 'f64'), ['f64']);
 const startType = typeIdx('()->', [], []);
 
 const exportsList = [];
@@ -83,8 +91,12 @@ class FnCtx {
     this.localTypes = [];    // index -> 'f64' | 'i32' | null
     if (!isStart) {
       node.params.forEach((p, i) => {
-        const id = p.type === 'AssignmentPattern' ? p.left : p;
-        this.scopes[0].set(id.name, i); this.localTypes.push('f64');
+        if (p.type === 'RestElement') {
+          this.scopes[0].set(p.argument.name, i); this.localTypes.push('array');
+        } else {
+          const id = p.type === 'AssignmentPattern' ? p.left : p;
+          this.scopes[0].set(id.name, i); this.localTypes.push('f64');
+        }
       });
     }
     this.localCount = isStart ? 0 : node.params.length;
@@ -174,6 +186,27 @@ function boundsCheck(baseCode, idxLocal) {
   return [0x20, ...ti, ...baseCode, 0x28, 0x02, 0x00, 0x4f, 0x04, 0x40, 0x00, 0x0b];
 }
 
+
+// F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
+function compileArrayElements(elements, ctx) {
+  if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
+  const ptr = ctx.temp('i32');
+  const pidx = uleb(ptr);
+  let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
+  // length at +0
+  code.push(0x20, ...pidx, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
+  for (let i = 0; i < elements.length; i++) {
+    const v = compileExpr(elements[i], ctx);
+    if (v.ty !== 'f64') fail('array elements currently must be numbers');
+    code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a); // i32.add
+    code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
+  }
+  // bump heap by header + capacity*8
+  code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + ARRAY_CAP * 8), 0x6a, 0x24, 0x00);
+  code.push(0x20, ...pidx);
+  return { code, ty: 'array' };
+}
+
 function compileExpr(e, ctx) {
   switch (e.type) {
     case 'Literal':
@@ -188,22 +221,7 @@ function compileExpr(e, ctx) {
     }
     case 'ArrayExpression': {
       if (e.elements.some((el) => !el || el.type === 'SpreadElement')) fail('array holes/spread unsupported');
-      if (e.elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
-      const ptr = ctx.temp('i32');
-      const pidx = uleb(ptr);
-      let code = [0x23, 0x00, 0x22, ...pidx]; // global.get heap; local.tee ptr
-      // length at +0
-      code.push(0x20, ...pidx, 0x41, ...sleb(e.elements.length), 0x36, 0x02, 0x00);
-      for (let i = 0; i < e.elements.length; i++) {
-        const v = compileExpr(e.elements[i], ctx);
-        if (v.ty !== 'f64') fail('array elements currently must be numbers');
-        code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a); // i32.add
-        code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
-      }
-      // bump heap by header + capacity*8
-      code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + ARRAY_CAP * 8), 0x6a, 0x24, 0x00);
-      code.push(0x20, ...pidx);
-      return { code, ty: 'array' };
+      return compileArrayElements(e.elements, ctx);
     }
     case 'MemberExpression': {
       if (e.object.type !== 'Identifier') fail('only local array/member access supported');
@@ -328,12 +346,13 @@ function compileExpr(e, ctx) {
       if (!funcIndex.has(name)) fail(`unknown function ${name}`);
       const fn = funcs[funcIndex.get(name)];
       const nparams = fn.node.params.length;
-      if (e.arguments.length > nparams) fail(`arity mismatch calling ${name}`);
+      const fixedCount = fn.fixedCount;
+      if (e.arguments.length > fixedCount && !fn.hasRest) fail(`arity mismatch calling ${name}`);
       if (e.arguments.some((a) => a.type === 'SpreadElement')) fail('spread unsupported');
-      // F-03.2d1: omitted trailing params must have numeric-literal defaults;
+      // F-03.2d1: omitted trailing fixed params must have numeric-literal defaults;
       // desugar them at the call site into f64.const arguments.
-      const args = [...e.arguments];
-      for (let i = args.length; i < nparams; i++) {
+      const args = [...e.arguments].slice(0, Math.min(e.arguments.length, fixedCount));
+      for (let i = args.length; i < fixedCount; i++) {
         const p = fn.node.params[i];
         if (p.type !== 'AssignmentPattern') fail(`arity mismatch calling ${name}: missing parameter ${i}`);
         args.push(p.right);
@@ -343,6 +362,11 @@ function compileExpr(e, ctx) {
         const a = compileExpr(arg, ctx);
         if (a.ty !== 'f64') fail('only numeric arguments supported');
         code.push(...a.code);
+      }
+      if (fn.hasRest) {
+        // F-03.2d2: pack extra call-site arguments into a fixed array (e1 layout).
+        const rest = compileArrayElements(e.arguments.slice(fixedCount), ctx);
+        code.push(...rest.code);
       }
       code.push(0x10, ...uleb(funcIndex.get(name)));
       return { code, ty: 'f64' };
