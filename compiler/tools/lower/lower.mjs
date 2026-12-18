@@ -271,6 +271,56 @@ function compileArrayElements(elements, ctx) {
   return { code, ty: 'array' };
 }
 
+
+const MATH_CONSTS = {
+  E: Math.E, PI: Math.PI, LN2: Math.LN2, LN10: Math.LN10,
+  LOG2E: Math.LOG2E, LOG10E: Math.LOG10E, SQRT2: Math.SQRT2, SQRT1_2: Math.SQRT1_2,
+};
+function compileMathCall(method, args, ctx) {
+  const oneArg = ['abs', 'floor', 'ceil', 'trunc', 'round', 'sign', 'sqrt'];
+  if (oneArg.includes(method)) {
+    if (args.length !== 1) fail(`Math.${method} expects one argument`);
+    const a = compileExpr(args[0], ctx);
+    if (a.ty !== 'f64') fail(`Math.${method} needs a number`);
+    if (method === 'round') {
+      const tx = ctx.temp('f64');
+      const ux = uleb(tx);
+      // copysign(floor(x + 0.5), x): ties toward +inf and preserves -0
+      return { code: [
+        ...a.code, 0x21, ...ux,
+        0x20, ...ux, 0x44, ...f64bytes(0.5), 0xa0, 0x9c,
+        0x20, ...ux, 0xa6,
+      ], ty: 'f64' };
+    }
+    if (method === 'sign') {
+      const tx = ctx.temp('f64');
+      const ux = uleb(tx);
+      return { code: [
+        ...a.code, 0x21, ...ux,
+        0x20, ...ux, 0x44, ...f64bytes(0), 0x64, 0x04, 0x7c, 0x44, ...f64bytes(1), 0x05,
+        0x20, ...ux, 0x44, ...f64bytes(0), 0x63, 0x04, 0x7c, 0x44, ...f64bytes(-1), 0x05,
+        0x20, ...ux, 0x0b, 0x0b,
+      ], ty: 'f64' };
+    }
+    const op = { abs: 0x99, ceil: 0x9b, floor: 0x9c, trunc: 0x9d, sqrt: 0x9f }[method];
+    return { code: [...a.code, op], ty: 'f64' };
+  }
+  if (method === 'min' || method === 'max') {
+    if (args.length === 0) {
+      return { code: [0x44, ...f64bytes(method === 'min' ? Infinity : -Infinity)], ty: 'f64' };
+    }
+    let code = [];
+    for (const arg of args) {
+      const a = compileExpr(arg, ctx);
+      if (a.ty !== 'f64') fail(`Math.${method} needs numbers`);
+      code.push(...a.code);
+    }
+    for (let i = 1; i < args.length; i++) code.push(method === 'min' ? 0xa4 : 0xa5);
+    return { code, ty: 'f64' };
+  }
+  fail(`unsupported Math.${method}`);
+}
+
 function compileExpr(e, ctx) {
   switch (e.type) {
     case 'Literal':
@@ -327,6 +377,10 @@ function compileExpr(e, ctx) {
       return compileArrayElements(e.elements, ctx);
     }
     case 'MemberExpression': {
+      if (e.object.type === 'Identifier' && e.object.name === 'Math' && !e.computed &&
+          e.property.type === 'Identifier' && Object.prototype.hasOwnProperty.call(MATH_CONSTS, e.property.name)) {
+        return { code: [0x44, ...f64bytes(MATH_CONSTS[e.property.name])], ty: 'f64' };
+      }
       if (e.object.type !== 'Identifier') fail('only local array/record member access supported');
       const lidx = ctx.lookup(e.object.name);
       if (lidx === undefined) fail(`unknown variable ${e.object.name}`);
@@ -458,6 +512,10 @@ function compileExpr(e, ctx) {
       return { code: [0x20, ...idx, 0x20, ...idx, ...one, op, 0x21, ...idx], ty: 'f64' };
     }
     case 'CallExpression': {
+      if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
+          e.callee.object.name === 'Math' && !e.callee.computed && e.callee.property.type === 'Identifier') {
+        return compileMathCall(e.callee.property.name, e.arguments, ctx);
+      }
       if (e.callee.type === 'MemberExpression' && e.callee.object.type === 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
         const lidx = ctx.lookup(e.callee.object.name);

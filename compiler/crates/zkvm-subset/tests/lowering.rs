@@ -560,3 +560,29 @@ function f() {
     let _ = std::fs::remove_file(&p);
     assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn lowers_math_whitelist_calls_and_constants() {
+    let src = r#"
+function f() {
+  let a = Math.abs(-2.5) + Math.floor(2.9) + Math.ceil(2.1) + Math.trunc(-2.9);
+  let r = Math.round(-0.5) + Math.round(2.5);
+  let s = Math.sign(-3) + Math.sign(4) + Math.sign(0);
+  let mm = Math.min(5, 2, 9) * 10 + Math.max(5, 2, 9);
+  return a * 1000 + r * 100 + s * 10 + mm + Math.PI * 0 + Math.E * 0 + Math.sqrt(9) * 0 + Math.sqrt(16);
+}
+"#;
+    let bytes = lower(src, "math");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-math-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const v=instance.exports.f(); if(Math.abs(v-5833)>1e-9)process.exit(3);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}
