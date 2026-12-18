@@ -9,7 +9,10 @@ use core::cmp::Ordering;
 
 pub mod case_tables;
 pub mod cycle;
+pub mod faults;
+pub mod math;
 pub mod sha256;
+pub mod softfloat;
 pub mod strings;
 pub mod values;
 pub use cycle::{cycle_cost, CYCLE_COST_TABLE, DEFAULT_CYCLE_COST};
@@ -316,6 +319,9 @@ pub struct Runtime {
     halted: bool,
     output: Vec<u8>,
     outbound_requests: Vec<Vec<u8>>,
+    max_output_bytes: u64,
+    max_call_depth: u32,
+    call_depth: u32,
 }
 
 impl Runtime {
@@ -328,8 +334,33 @@ impl Runtime {
             step0, memory, steps_used: 0, cycles_used: 0,
             status: Status::Ok, message: String::new(), halted: false, output: Vec::new(),
             outbound_requests: Vec::new(),
+            max_output_bytes: u64::MAX,
+            max_call_depth: 1024,
+            call_depth: 0,
         })
     }
+
+    /// Construct a runtime with manifest-level limits (not part of the fixed
+    /// input-region layout; the image manifest supplies these policy ceilings).
+    pub fn enter_with_limits(
+        region: &[u8],
+        max_output_bytes: u64,
+        max_call_depth: u32,
+    ) -> Result<Self, EntryError> {
+        let mut rt = Self::enter(region)?;
+        rt.max_output_bytes = max_output_bytes;
+        rt.max_call_depth = max_call_depth;
+        Ok(rt)
+    }
+
+    pub fn set_manifest_limits(&mut self, max_output_bytes: u64, max_call_depth: u32) {
+        self.max_output_bytes = max_output_bytes;
+        self.max_call_depth = max_call_depth;
+    }
+
+    pub fn max_output_bytes(&self) -> u64 { self.max_output_bytes }
+    pub fn max_call_depth(&self) -> u32 { self.max_call_depth }
+    pub fn call_depth(&self) -> u32 { self.call_depth }
     pub fn step0(&self) -> &Step0 { &self.step0 }
     pub fn artifact(&self) -> &[u8] { self.step0.artifact() }
     pub fn input(&self) -> &[u8] { self.step0.input() }
@@ -346,7 +377,7 @@ impl Runtime {
     pub fn steps_used(&self) -> u64 { self.steps_used }
     pub fn cycles_used(&self) -> u64 { self.cycles_used }
 
-    fn halt_internal(&mut self, status: Status, message: &str) {
+    pub(crate) fn halt_internal(&mut self, status: Status, message: &str) {
         if !self.halted {
             self.status = status;
             self.message = String::from(message);
@@ -408,8 +439,17 @@ impl Runtime {
         }
     }
 
-    /// Append program output bytes (used by output.write in RT-2).
+    /// Append program output bytes (used by output.write in RT-2). Enforces
+    /// the manifest `max_output_bytes` ceiling (OUTPUT_LIMIT / "output limit exceeded").
     pub fn append_output(&mut self, bytes: &[u8]) {
+        if self.halted {
+            return;
+        }
+        let next = self.output.len() as u64 + bytes.len() as u64;
+        if next > self.max_output_bytes {
+            self.halt_internal(Status::OutputLimit, MSG_OUTPUT_LIMIT);
+            return;
+        }
         self.output.extend_from_slice(bytes);
     }
     pub fn output(&self) -> &[u8] { &self.output }

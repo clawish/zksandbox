@@ -102,3 +102,37 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   faults), exact outcome bytes matching `vectors/limits/*` and
   `vectors/string/string-json-*` expected outputs. Existing control lowering
   vectors remain green in the lowering suite.
+
+## RT-5 additions
+
+- **RT-5a (`src/math.rs`, `tests/rt5a.rs`)**:
+  - Math whitelist + constants (E/PI/LN2/LN10/LOG2E/LOG10E/SQRT2/SQRT1_2 pinned bits);
+    `abs/floor/ceil/trunc/round/sign/sqrt/min/max/fround` over soft-float bits
+    (JS `Math.round` ties toward `+∞`, `-0` preserved; `min/max` NaN/-0 rules).
+  - `String`/`Number`/`Boolean` conversions, ECMAScript `parseInt`/`parseFloat`,
+    exact `ToInt32`/`ToUint32` modulo semantics, and runtime StringRef conversion
+    helpers.
+  - Annex A.3 `numberToString(x,10)` shared with RT-3d: in-binary integer-only
+    core flt2dec candidate digits + exact decimal midpoint tie correction via a
+    small big integer; passes all 37 `vectors/float/*` expectations and 1008
+    random/edge patterns byte-identical to `probes/f00-numeric/oracle_a3.py`.
+    RT-4 JSON/default sort now use this exact printer as well.
+- **RT-5b (`src/softfloat.rs`, `tests/rt5b.rs`, bridge runtime symbols)**:
+  - Pinned in-runtime binary64 softfloat: integer-bit-only add/sub/mul/div/sqrt/
+    rem, comparisons, unary/sign/min/max, floor/ceil/trunc/nearest/round, integer
+    conversions; canonical NaN `0x7FF8000000000000`; ±0 preserved.
+  - Soft `mul64`/`divrem64` shift/add-divide paths and ECALL-precompile contract
+    wrappers tested byte-identical (including 200 deterministic patterns).
+  - `zkvm-bridge/runtime/{softfloat.c,softint.S,softfloat_wrappers.c,softfloat_symbols.S}`
+    provide the dotted `wasm_softfloat_f64.*` / `wasm_fcmp_f64.*` symbols; the
+    `f64add` ELF differential leg in `zkvm-bridge/tests/differential.rs` is now
+    enabled and runs through `om run` (no longer skipped).
+- **RT-5c (`src/faults.rs`, `tests/rt5c.rs`)**:
+  - `Error` construction/throw, try/catch/finally helpers with catchable-fault
+    restoration and finally ordering; terminal limits are never caught.
+  - Annex C.2 messages byte-exact: R-01/R-02/R-03/R-08/R-09/R-17/R-21; outcome
+    document and exit-code map 0..9 exact for all ten statuses.
+  - Runtime manifest limits `max_output_bytes`/`max_call_depth` and call-frame
+    depth tracking; reachable `limits/` vectors reproduced runtime-level
+    (step, cycle budget, memory/allocation, call depth, output cap, catchable
+    caught variants, uncaught throw, slot-arg shape).

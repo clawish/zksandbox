@@ -80,22 +80,41 @@ host supplied builtin/slot/float.
 > use the documented integer/decimal helper. Existing control lowering vectors stay
 > green. **Next: RT-5a.** RT-5b..RT-6b open.
 
-## RT-5a — math + conversions
+## RT-5a — math + conversions (DONE — `src/math.rs`, `tests/rt5a.rs`)
 - Math whitelist/constants (abs/floor/ceil/round/trunc/sign/sqrt/min/max); String/Number/
   Boolean/parseInt/parseFloat; exact ToInt32/ToUint32, number formatting shared with RT-3d.
 - **Acceptance:** conversion/math tests; `float/` vectors green.
 
-## RT-5b — softfloat + precompiles
+> RT-5a status: `src/math.rs` + `tests/rt5a.rs` implement the Math whitelist,
+> constants, String/Number/Boolean/parseInt/parseFloat, ToInt32/ToUint32, and
+> exact annex A.3 `numberToString` (all 37 `float/` expectations; 1008 random/edge
+> patterns byte-identical to the independent `oracle_a3.py`; RT-4 JSON/sort updated
+> to the exact printer).
+
+## RT-5b — softfloat + precompiles (DONE — `src/softfloat.rs`, `tests/rt5b.rs`, bridge ELF leg enabled)
 - Pinned softfloat library implementation (no host FPU; canonical NaN
   `0x7FF8000000000000`); `+ - * / %`, comparisons, unary/rounding, conversions;
   mul64/divrem64 precompile and soft paths byte-identical.
 - **Acceptance:** differential soft vs precompile; f64 ELF bridge tests enabled.
 
-## RT-5c — faults/errors/try-catch-finally
+> RT-5b status: `src/softfloat.rs` is the integer-bit-only canonical NaN
+> softfloat library (add/sub/mul/div/sqrt/rem/comparisons/rounding/conversions),
+> with `mul64`/`divrem64` soft vs precompile KATs in `tests/rt5b.rs`. Bridge
+> runtime symbols live under `compiler/crates/zkvm-bridge/runtime/`; the `f64add`
+> ELF leg in `zkvm-bridge/tests/differential.rs` now links and passes under
+> `om run`.
+
+## RT-5c — faults/errors/try-catch-finally (DONE — `src/faults.rs`, `tests/rt5c.rs`)
 - `Error`/throw/try/catch/finally runtime control; all pinned annex C.2 messages;
   catchability split (ARRAY_BOUNDS/SHAPE_MISMATCH/STRING_BOUNDARY catchable; limits
   terminal); outcome docs and exit codes exact.
 - **Acceptance:** `limits/` vectors reachable; R-fault table tests.
+
+> RT-5c status: `src/faults.rs` + `tests/rt5c.rs` implement Error/throw and
+> try/catch/finally helpers with catchable-vs-terminal split, all annex C.2
+> messages byte-exact, manifest output/call-depth limits, and runtime-level
+> coverage of every reachable `limits/` vector (caught and uncaught forms plus
+> uncaught throw). **Next: RT-6a/RT-6b.**
 
 ## RT-6a — hello artifact + F-04.4 measurements
 - Build minimal hello-world runtime artifact/image through AOT pipeline; measure with

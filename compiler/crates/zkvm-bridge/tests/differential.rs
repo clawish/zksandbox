@@ -48,16 +48,25 @@ fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
     }
     std::fs::write(&asm, &asm_text).unwrap();
     let ram = 2147483648usize; let inw = 57344usize; let outw = 61440usize;
-    let st = std::process::Command::new("clang-20")
-        .args(["--target=riscv64","-march=rv64i","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-static"])
+    let rt_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime");
+    let need_softfloat = e.asm.contains("wasm_softfloat_") || e.asm.contains("wasm_fcmp_");
+    let mut cmd = std::process::Command::new("clang-20");
+    cmd.args(["--target=riscv64","-march=rv64i","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-static"])
         .arg(format!("-Wl,-T,{}", om_fork.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__input_base={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__output_base={}", ram + 8*outw))
         .args(["-Wl,--defsym=__stack_size=65536"])
-        .arg(om_fork.join("guest/rt/start.S")).arg(&asm).arg("-o").arg(&elf)
-        .status().unwrap();
+        .arg(om_fork.join("guest/rt/start.S"));
+    if need_softfloat {
+        cmd.arg(rt_dir.join("softint.S"))
+           .arg(rt_dir.join("softfloat.c"))
+           .arg(rt_dir.join("softfloat_wrappers.c"))
+           .arg(rt_dir.join("softfloat_symbols.S"));
+    }
+    cmd.arg(&asm).arg("-o").arg(&elf);
+    let st = cmd.status().unwrap();
     assert!(st.success(), "clang link failed for {tag}");
     let run = std::process::Command::new(om_fork.join("target/release/om"))
         .args(["run","--elf"]).arg(&elf)
@@ -91,7 +100,7 @@ fn differential_fixtures_match_node_wasm_reference() {
     assert_eq!(node_ref(&w, "f64add"), "1");
     let e = emit_i32_module(&w).unwrap();
     assert!(e.asm.contains("call wasm_softfloat_f64.add"));
-    eprintln!("skipping ELF leg for f64add: pinned softfloat runtime symbols are not part of the base om-fork guest runtime");
+    maybe_elf_compare(&w, "1", "f64add", true);
 
     // memory64 store/load + memory.size
     let mut b = vec![0x00];
