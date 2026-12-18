@@ -335,6 +335,47 @@ function compileStrFind(baseLidx, arg, ctx, wantBool) {
   return { code, ty: wantBool ? 'i32' : 'f64' };
 }
 
+
+// F-03.2g3 partial: String.prototype.repeat (non-negative integer count).
+function compileStrRepeat(baseLidx, arg, ctx) {
+  const a = compileExpr(arg, ctx);
+  let acode = a.code;
+  if (a.ty === 'f64') acode = [...acode, 0xaa]; // trunc to i32
+  else if (a.ty !== 'i32') fail('String.repeat count must be numeric');
+  const lg = (i) => [0x20, ...uleb(i)];
+  const ls = (i) => [0x21, ...uleb(i)];
+  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tN = ctx.temp('i32');
+  const tNL = ctx.temp('i32'), tP = ctx.temp('i32'), tK = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const code = [];
+  code.push(...acode, ...ls(tN));
+  // negative count -> trap
+  code.push(...lg(tN), 0x41, 0x00, 0x48, 0x04, 0x40, 0x00, 0x0b);
+  code.push(0x20, ...uleb(baseLidx), ...ls(tA));
+  code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
+  code.push(...lg(tLen), ...lg(tN), 0x6c, ...ls(tNL)); // new length
+  code.push(0x23, 0x00, ...ls(tP));
+  code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
+  // outer k = 0; while k < n
+  code.push(0x41, 0x00, ...ls(tK));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tK), ...lg(tN), 0x48, 0x45, 0x0d, 0x01);
+  code.push(0x41, 0x00, ...ls(tI));
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
+  // dest = P + 4 + k*len + i ; src = A + 4 + i
+  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tK), ...lg(tLen), 0x6c, 0x6a, ...lg(tI), 0x6a);
+  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
+  code.push(0x0b, 0x0b); // end inner
+  code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00);
+  code.push(0x0b, 0x0b); // end outer
+  // heap += align8(4 + nc0 + newLen)
+  code.push(0x41, 0x08, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
+  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP));
+  return { code, ty: 'str' };
+}
+
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
@@ -690,6 +731,10 @@ function compileExpr(e, ctx) {
           if (method === 'includes' || method === 'indexOf') {
             if (e.arguments.length !== 1) fail(`String.${method} currently supports one argument`);
             return compileStrFind(lidx, e.arguments[0], ctx, method === 'includes');
+          }
+          if (method === 'repeat') {
+            if (e.arguments.length !== 1) fail('String.repeat expects one argument');
+            return compileStrRepeat(lidx, e.arguments[0], ctx);
           }
           fail(`unsupported string method ${method}`);
         }
