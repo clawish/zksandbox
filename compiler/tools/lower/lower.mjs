@@ -106,14 +106,23 @@ class FnCtx {
     }
     return undefined;
   }
+  predeclarePattern(id) {
+    if (id.type === 'Identifier') { this.declare(id.name); return; }
+    if (id.type === 'ArrayPattern') {
+      for (const el of id.elements) {
+        if (el === null) continue;
+        if (el.type !== 'Identifier') fail('only identifier or flat array bindings supported');
+        this.declare(el.name);
+      }
+      return;
+    }
+    fail('only identifier or flat array bindings supported');
+  }
   predeclareBlock(stmts) {
     // direct let/const declarations of one block (not nested blocks)
     for (const st of stmts) {
       if (st && st.type === 'VariableDeclaration') {
-        for (const d of st.declarations) {
-          if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
-          this.declare(d.id.name);
-        }
+        for (const d of st.declarations) this.predeclarePattern(d.id);
       }
     }
   }
@@ -397,6 +406,27 @@ function compileStmt(st, ctx, out) {
   switch (st.type) {
     case 'VariableDeclaration': {
       for (const d of st.declarations) {
+        if (d.id.type === 'ArrayPattern') {
+          if (!d.init) fail('array destructuring needs an initializer');
+          const v = compileExpr(d.init, ctx);
+          if (v.ty !== 'array') fail('array destructuring needs a known array');
+          const tp = ctx.temp('array');
+          out.push(...v.code, 0x21, ...uleb(tp)); // local.set tmp
+          for (let i = 0; i < d.id.elements.length; i++) {
+            const el = d.id.elements[i];
+            if (el === null) continue;
+            const lidx = ctx.lookup(el.name);
+            if (lidx === undefined) fail(`unknown variable ${el.name}`);
+            ctx.setLocalType(lidx, 'f64');
+            out.push(
+              0x20, ...uleb(tp), 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a,
+              0x2b, 0x03, 0x00, // f64.load
+              0x21, ...uleb(lidx),
+            );
+          }
+          continue;
+        }
+        if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
         const lidx = ctx.lookup(d.id.name);
         if (lidx === undefined) fail(`unknown variable ${d.id.name}`);
         const idx = uleb(lidx);
@@ -484,10 +514,7 @@ function compileStmt(st, ctx, out) {
       // init; block(exit) { loop(header) { test; br_if exit; block(cont) { body } update; br loop } }
       ctx.enterScope();
       if (st.init && st.init.type === 'VariableDeclaration') {
-        for (const d of st.init.declarations) {
-          if (d.id.type !== 'Identifier') fail('only identifier bindings supported');
-          ctx.declare(d.id.name);
-        }
+        for (const d of st.init.declarations) ctx.predeclarePattern(d.id);
       }
       if (st.init) {
         if (st.init.type === 'VariableDeclaration') compileStmt(st.init, ctx, out);
