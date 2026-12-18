@@ -51,7 +51,7 @@
       **Records f1 DONE** (`3a083fa`); f2–f5 open. **Strings g1 DONE**; g2, g4–g6 open,
       g2 partial (byte indexing); g3 partial (concat/toString/valueOf, startsWith/endsWith, includes/indexOf, repeat, exact UTF-8 trim/trimStart/trimEnd); vectors/string seeded (2 cases).
       **h1 Math whitelist + constants DONE**; h2 partial (Boolean/Number conversions,
-      Number predicates/constants); h3–h5, i1–i3 open. Lowering suite 26/26 green. Spec updated `4ebe927` (max_cycles/no-silent-failure ruling).
+      Number predicates/constants); h3–h5, i1–i3 open. repeat overflow guarded in lowering (clean halt; final MEMORY_LIMIT reason mapping is F-RT). Lowering suite 26/26 green. Spec updated `4ebe927` (max_cycles/no-silent-failure ruling).
 - [ ] **F-03.3** determinism/golden tests for lowering
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test
 - [ ] **F-04.2** bridge emitter + invariants — **split in `docs/F-03.2-split.md`**:

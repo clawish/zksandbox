@@ -352,6 +352,12 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   code.push(...lg(tN), 0x41, 0x00, 0x48, 0x04, 0x40, 0x00, 0x0b);
   code.push(0x20, ...uleb(baseLidx), ...ls(tA));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
+  // Q2 guard: avoid i32 length overflow corrupting the bump heap. The final
+  // runtime mapping of this clean halt to MEMORY_LIMIT + reason is F-RT's.
+  code.push(...lg(tN), 0x45, 0x04, 0x40);
+  code.push(0x05);
+  code.push(...lg(tLen), 0x41, ...sleb(0x7fffffff), ...lg(tN), 0x6d, 0x4a, 0x04, 0x40, 0x00, 0x0b);
+  code.push(0x0b);
   code.push(...lg(tLen), ...lg(tN), 0x6c, ...ls(tNL)); // new length
   code.push(0x23, 0x00, ...ls(tP));
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
