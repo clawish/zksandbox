@@ -31,6 +31,27 @@ function sleb(v) {
   }
   return out;
 }
+function uleb64(v) {
+  let x = typeof v === 'bigint' ? v : BigInt(v);
+  const out = [];
+  do { let b = Number(x & 0x7fn); x >>= 7n; if (x) b |= 0x80; out.push(b); } while (x);
+  return out;
+}
+function sleb64(v) {
+  let x = typeof v === 'bigint' ? v : BigInt(v);
+  const out = [];
+  while (true) {
+    const b = Number(x & 0x7fn); x >>= 7n;
+    const sign = b & 0x40;
+    const done = (x === 0n && !sign) || (x === -1n && sign);
+    out.push(done ? b : (b | 0x80));
+    if (done) break;
+  }
+  return out;
+}
+const I64 = (v) => [0x42, ...sleb64(v)];
+const I64_ADD = 0x7c, I64_SUB = 0x7d, I64_MUL = 0x7e, I64_SHL = 0x86;
+const I64_EXT = 0xac;
 function f64bytes(x) { const b = Buffer.alloc(8); b.writeDoubleLE(x); return [...b]; }
 function str(s) { const b = Buffer.from(s, 'utf8'); return [...uleb(b.length), ...b]; }
 function section(id, payload) { return [id, ...uleb(payload.length), ...payload]; }
@@ -58,7 +79,7 @@ for (const st of ast.body) {
       }
       fail('only identifier parameters, numeric-literal defaults, or a trailing rest parameter supported');
     }
-    const ptypes = st.params.map((p) => p.type === 'RestElement' ? 'i32' : 'f64');
+    const ptypes = st.params.map((p) => p.type === 'RestElement' ? 'i64' : 'f64');
     funcs.push({ name, node: st, hasRest, fixedCount: nparams - (hasRest ? 1 : 0),
                  typeKey: `(${ptypes.join(',')})->f64` });
   }
@@ -70,7 +91,7 @@ function typeIdx(key, params, results) {
   if (!typeIndex.has(key)) { typeIndex.set(key, types.length); types.push({ params, results }); }
   return typeIndex.get(key);
 }
-for (const f of funcs) typeIdx(f.typeKey, f.node.params.map((p) => p.type === 'RestElement' ? 'i32' : 'f64'), ['f64']);
+for (const f of funcs) typeIdx(f.typeKey, f.node.params.map((p) => p.type === 'RestElement' ? 'i64' : 'f64'), ['f64']);
 const startType = typeIdx('()->', [], []);
 
 const exportsList = [];
@@ -195,57 +216,53 @@ function boundsCheck(baseCode, idxLocal) {
 
 
 
-// F-03.2g1: string values are pointers to [i32 byte length][UTF-8 bytes].
+// F-03.2g1: string values are i64 pointers to [i32 byte length][UTF-8 bytes].
 function compileStringLiteral(value, ctx) {
   const bytes = Buffer.from(value, 'utf8');
-  const ptr = ctx.temp('i32');
+  const ptr = ctx.temp('i64');
   const pidx = uleb(ptr);
+  const lgP = [0x20, ...pidx];
   const alloc = (4 + bytes.length + 7) & ~7;
   let code = [0x23, 0x00, 0x21, ...pidx];
-  code.push(0x20, ...pidx, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
+  code.push(...lgP, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
   for (let i = 0; i < bytes.length; i++) {
-    code.push(0x20, ...pidx, 0x41, ...sleb(4 + i), 0x6a, 0x41, ...sleb(bytes[i]), 0x3a, 0x00, 0x00);
+    code.push(...lgP, ...I64(4 + i), I64_ADD, 0x41, ...sleb(bytes[i]), 0x3a, 0x00, 0x00);
   }
-  code.push(0x20, ...pidx, 0x41, ...sleb(alloc), 0x6a, 0x24, 0x00);
-  code.push(0x20, ...pidx);
+  code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
+  code.push(...lgP);
   return { code, ty: 'str' };
 }
 function compileStringConcat(acode, bcode, ctx) {
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
-  const tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const tA = ctx.temp('i64'), tB = ctx.temp('i64'), tP = ctx.temp('i64');
+  const tLA = ctx.temp('i32'), tLB = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
   const code = [];
   code.push(...acode, ...ls(tA));
   code.push(...bcode, ...ls(tB));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
   code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
   code.push(0x23, 0x00, ...ls(tP));
-  // new length = lenA + lenB
+  // new length = lenA + lenB (i32)
   code.push(...lg(tP), ...lg(tLA), ...lg(tLB), 0x6a, 0x36, 0x02, 0x00);
-  const copyLoop = (destOffCode, srcPtr, srcLen, destPtr) => {
-    const c = [];
-    c.push(...lg(tI), 0x41, 0x00, ...ls(tI)); // handled outside? placeholder
-    return c;
-  };
   // copy A loop
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tLA), 0x48, 0x45, 0x0d, 0x01);
-  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a);
-  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
+  code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
   // copy B loop
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tLB), 0x48, 0x45, 0x0d, 0x01);
-  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tLA), 0x6a, ...lg(tI), 0x6a);
-  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tLA), I64_EXT, I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
+  code.push(...lg(tB), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
   // heap += align8(4 + lenA + lenB)
   code.push(0x41, 0x04, ...lg(tLA), 0x6a, ...lg(tLB), 0x6a, 0x41, 0x07, 0x6a,
             0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(...lg(tP));
   return { code, ty: 'str' };
 }
@@ -257,8 +274,8 @@ function compileStrEdge(kind, baseLidx, arg, ctx) {
   if (a.ty !== 'str') fail(`String.${kind} argument must be a string`);
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
-  const tI = ctx.temp('i32'), tR = ctx.temp('i32');
+  const tA = ctx.temp('i64'), tB = ctx.temp('i64');
+  const tLA = ctx.temp('i32'), tLB = ctx.temp('i32'), tI = ctx.temp('i32'), tR = ctx.temp('i32');
   const code = [];
   code.push(0x20, ...uleb(baseLidx), ...ls(tA));
   code.push(...a.code, ...ls(tB));
@@ -273,11 +290,12 @@ function compileStrEdge(kind, baseLidx, arg, ctx) {
   code.push(...lg(tI), ...lg(tLB), 0x48, 0x45, 0x0d, 0x01); // i < lenB? else exit
   // compare byte A[idxA+i] with B[i]
   if (kind === 'startsWith') {
-    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+    code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
   } else {
-    code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tLA), 0x6a, ...lg(tLB), 0x6b, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+    code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tLA), I64_EXT, I64_ADD,
+              ...lg(tLB), I64_EXT, I64_SUB, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
   }
-  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00);
+  code.push(...lg(tB), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
   code.push(0x47, 0x04, 0x40, 0x41, 0x00, ...ls(tR), 0x0b); // if != then res=0
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
   code.push(0x0b); // end if outer
@@ -292,7 +310,8 @@ function compileStrFind(baseLidx, arg, ctx, wantBool) {
   if (a.ty !== 'str') fail('String search argument must be a string');
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tB = ctx.temp('i32'), tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
+  const tA = ctx.temp('i64'), tB = ctx.temp('i64');
+  const tLA = ctx.temp('i32'), tLB = ctx.temp('i32');
   const tI = ctx.temp('i32'), tJ = ctx.temp('i32'), tR = ctx.temp('i32'), tM = ctx.temp('i32');
   const code = [];
   code.push(0x20, ...uleb(baseLidx), ...ls(tA));
@@ -315,8 +334,8 @@ function compileStrFind(baseLidx, arg, ctx, wantBool) {
   // if j >= lenB br innerExit (depth 1)
   code.push(...lg(tJ), ...lg(tLB), 0x4e, 0x0d, 0x01);
   // if A[i+j] != B[j] { m=0; br innerExit }
-  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, ...lg(tJ), 0x6a, 0x2d, 0x00, 0x00);
-  code.push(...lg(tB), 0x41, 0x04, 0x6a, ...lg(tJ), 0x6a, 0x2d, 0x00, 0x00);
+  code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, ...lg(tJ), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(...lg(tB), ...I64(4), I64_ADD, ...lg(tJ), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
   code.push(0x47, 0x04, 0x40);
   code.push(0x41, 0x00, ...ls(tM), 0x0c, 0x02);
   code.push(0x0b);
@@ -344,8 +363,9 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   else if (a.ty !== 'i32') fail('String.repeat count must be numeric');
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tN = ctx.temp('i32');
-  const tNL = ctx.temp('i32'), tP = ctx.temp('i32'), tK = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const tA = ctx.temp('i64'), tP = ctx.temp('i64');
+  const tLen = ctx.temp('i32'), tN = ctx.temp('i32');
+  const tNL = ctx.temp('i32'), tK = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
   const code = [];
   code.push(...acode, ...ls(tN));
   // negative count -> trap
@@ -358,7 +378,7 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   code.push(0x05);
   code.push(...lg(tLen), 0x41, ...sleb(0x7fffffff), ...lg(tN), 0x6d, 0x4a, 0x04, 0x40, 0x00, 0x0b);
   code.push(0x0b);
-  code.push(...lg(tLen), ...lg(tN), 0x6c, ...ls(tNL)); // new length
+  code.push(...lg(tLen), ...lg(tN), 0x6c, ...ls(tNL)); // new length (i32)
   code.push(0x23, 0x00, ...ls(tP));
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
   // outer k = 0; while k < n
@@ -368,16 +388,18 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
-  // dest = P + 4 + k*len + i ; src = A + 4 + i
-  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tK), ...lg(tLen), 0x6c, 0x6a, ...lg(tI), 0x6a);
-  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  // dest = P + 4 + k*len + i (i64); src = A + 4 + i
+  code.push(...lg(tP), ...I64(4), I64_ADD,
+            ...lg(tK), ...lg(tLen), 0x6c, I64_EXT, I64_ADD,
+            ...lg(tI), I64_EXT, I64_ADD);
+  code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
   code.push(0x0b, 0x0b); // end inner
   code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00);
   code.push(0x0b, 0x0b); // end outer
-  // heap += align8(4 + nc0 + newLen)
+  // heap += align8(4 + newLen)
   code.push(0x41, 0x08, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(...lg(tP));
   return { code, ty: 'str' };
 }
@@ -387,14 +409,15 @@ function compileStrRepeat(baseLidx, arg, ctx) {
 function compileStrTrim(baseLidx, mode, ctx) {
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
-  const tA = ctx.temp('i32'), tLen = ctx.temp('i32'), tPos = ctx.temp('i32');
+  const tA = ctx.temp('i64'), tP = ctx.temp('i64');
+  const tLen = ctx.temp('i32'), tPos = ctx.temp('i32');
   const tStart = ctx.temp('i32'), tLast = ctx.temp('i32'), tCP = ctx.temp('i32'), tWS = ctx.temp('i32');
   const tB0 = ctx.temp('i32'), tB1 = ctx.temp('i32'), tB2 = ctx.temp('i32');
   const tNS = ctx.temp('i32'), tNE = ctx.temp('i32'), tNL = ctx.temp('i32');
-  const tP = ctx.temp('i32'), tI = ctx.temp('i32'), tSz = ctx.temp('i32');
+  const tI = ctx.temp('i32'), tSz = ctx.temp('i32');
   const code = [];
   const byteAt = (off) => [
-    ...lg(tA), 0x41, 0x04, 0x6a, ...lg(tPos), 0x6a, 0x2d, 0x00, ...uleb(off),
+    ...lg(tA), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, 0x2d, 0x00, ...uleb(off),
   ];
   code.push(0x20, ...uleb(baseLidx), ...ls(tA));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLen));
@@ -444,12 +467,12 @@ function compileStrTrim(baseLidx, mode, ctx) {
   code.push(0x41, 0x04, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
   code.push(0x23, 0x00, ...ls(tP));
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...lg(tSz), 0x6a, 0x24, 0x00);
+  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tNL), 0x48, 0x45, 0x0d, 0x01);
-  code.push(...lg(tP), 0x41, 0x04, 0x6a, ...lg(tI), 0x6a);
-  code.push(...lg(tA), 0x41, 0x04, 0x6a, ...lg(tNS), 0x6a, ...lg(tI), 0x6a, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+  code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
+  code.push(...lg(tA), ...I64(4), I64_ADD, ...lg(tNS), I64_EXT, I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00);
   code.push(0x0b, 0x0b);
   code.push(...lg(tP));
@@ -458,21 +481,22 @@ function compileStrTrim(baseLidx, mode, ctx) {
 // F-03.2e1/e? allocate a fixed-capacity array literal from AST element expressions.
 function compileArrayElements(elements, ctx) {
   if (elements.length > ARRAY_CAP) fail(`array literal exceeds fixed capacity ${ARRAY_CAP}`);
-  const ptr = ctx.temp('i32');
+  const ptr = ctx.temp('i64');
   const pidx = uleb(ptr);
+  const lgP = [0x20, ...pidx];
   let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
   // length at +0, capacity at +4 (F-03.2e3)
-  code.push(0x20, ...pidx, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
-  code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_CAP), 0x36, 0x02, 0x04);
+  code.push(...lgP, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
+  code.push(...lgP, ...I64(4), I64_ADD, 0x41, ...sleb(ARRAY_CAP), 0x36, 0x02, 0x00);
   for (let i = 0; i < elements.length; i++) {
     const v = compileExpr(elements[i], ctx);
     if (v.ty !== 'f64') fail('array elements currently must be numbers');
-    code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a); // i32.add
+    code.push(...lgP, ...I64(ARRAY_HEADER + i * 8), I64_ADD);
     code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
   }
   // bump heap by header + capacity*8
-  code.push(0x20, ...pidx, 0x41, ...sleb(ARRAY_HEADER + ARRAY_CAP * 8), 0x6a, 0x24, 0x00);
-  code.push(0x20, ...pidx);
+  code.push(...lgP, ...I64(ARRAY_HEADER + ARRAY_CAP * 8), I64_ADD, 0x24, 0x00);
+  code.push(...lgP);
   return { code, ty: 'array' };
 }
 
@@ -565,16 +589,17 @@ function compileExpr(e, ctx) {
         if (keys.includes(key)) fail(`duplicate object property ${key}`);
         keys.push(key);
       }
-      const ptr = ctx.temp('i32');
+      const ptr = ctx.temp('i64');
       const pidx = uleb(ptr);
+      const lgP = [0x20, ...pidx];
       let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
       for (let i = 0; i < e.properties.length; i++) {
         const v = compileExpr(e.properties[i].value, ctx);
         if (v.ty !== 'f64') fail('object property values currently must be numbers');
-        code.push(0x20, ...pidx, 0x41, ...sleb(i * 8), 0x6a, ...v.code, 0x39, 0x03, 0x00);
+        code.push(...lgP, ...(i === 0 ? [] : [...I64(i * 8), I64_ADD]), ...v.code, 0x39, 0x03, 0x00);
       }
-      code.push(0x20, ...pidx, 0x41, ...sleb(e.properties.length * 8), 0x6a, 0x24, 0x00);
-      code.push(0x20, ...pidx);
+      code.push(...lgP, ...(e.properties.length === 0 ? [] : [...I64(e.properties.length * 8), I64_ADD]), 0x24, 0x00);
+      code.push(...lgP);
       return { code, ty: `rec:${keys.join(',')}` };
     }
     case 'ArrayExpression': {
@@ -625,7 +650,7 @@ function compileExpr(e, ctx) {
           code: [
             ...idxCode, 0x21, ...tiU,
             ...boundsCheck(base, ti),
-            ...base, 0x41, 0x04, 0x6a, 0x20, ...tiU, 0x6a, 0x2d, 0x00, 0x00, 0xb7,
+            ...base, ...I64(4), I64_ADD, 0x20, ...tiU, I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0xb7,
           ],
           ty: 'f64',
         };
@@ -634,7 +659,8 @@ function compileExpr(e, ctx) {
         code: [
           ...idxCode, 0x21, ...tiU,
           ...boundsCheck(base, ti),
-          ...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a, 0x20, ...tiU, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00,
+          ...base, ...I64(ARRAY_HEADER), I64_ADD,
+          0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00,
         ],
         ty: 'f64',
       };
@@ -829,48 +855,48 @@ function compileExpr(e, ctx) {
           if (e.arguments.length !== 1) fail('push expects exactly one argument');
           const v = compileExpr(e.arguments[0], ctx);
           if (v.ty !== 'f64') fail('push value must be a number');
-          const tP = ctx.temp('i32'), tLen = ctx.temp('i32'), tV = ctx.temp('f64');
-          const tCap = ctx.temp('i32'), tNP = ctx.temp('i32'), tI = ctx.temp('i32');
+          const tP = ctx.temp('i64'), tLen = ctx.temp('i32'), tV = ctx.temp('f64');
+          const tCap = ctx.temp('i32'), tNP = ctx.temp('i64'), tI = ctx.temp('i32');
           const ldo = uleb(lidx);
           const code = [];
           code.push(...v.code, ...ls(tV));
           code.push(...lg(lidx), ...ls(tP));
           code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
           // if (len == cap) grow: copy to new bp, double cap, update heap and local
-          code.push(...lg(tLen), ...lg(tP), 0x28, 0x02, 0x04, 0x46, 0x04, 0x40);
+          code.push(...lg(tLen), ...lg(tP), ...I64(4), I64_ADD, 0x28, 0x02, 0x00, 0x46, 0x04, 0x40);
           code.push(0x23, 0x00, ...ls(tNP));
           code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00); // new.len
-          code.push(...lg(tP), 0x28, 0x02, 0x04, 0x41, 0x01, 0x74, ...ls(tCap)); // cap = oldcap*2
-          code.push(...lg(tNP), ...lg(tCap), 0x36, 0x02, 0x04); // new.cap
+          code.push(...lg(tP), ...I64(4), I64_ADD, 0x28, 0x02, 0x00, 0x41, 0x01, 0x74, ...ls(tCap)); // cap = oldcap*2
+          code.push(...lg(tNP), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00); // new.cap
           code.push(0x41, 0x00, ...ls(tI));
           code.push(0x02, 0x40, 0x03, 0x40); // block exit; loop
           code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01); // if !(i < len) br exit
-          code.push(...lg(tNP), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a);
-          code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00);
+          code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+          code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
           code.push(0x39, 0x03, 0x00);
           code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
           code.push(0x0c, 0x00, 0x0b, 0x0b); // br loop; end loop; end block
           // heap = np + 8 + cap*8
-          code.push(...lg(tNP), 0x41, 0x08, 0x6a, ...lg(tCap), 0x41, 0x03, 0x74, 0x6a, 0x24, 0x00);
+          code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
           code.push(...lg(tNP), 0x21, ...ldo); // array local = np
           code.push(...lg(tNP), ...ls(tP));
           code.push(0x0b); // end if
           // p[8 + len*8] = v
-          code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tLen), 0x41, 0x03, 0x74, 0x6a, ...lg(tV), 0x39, 0x03, 0x00);
+          code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tLen), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tV), 0x39, 0x03, 0x00);
           code.push(...lg(tP), ...lg(tLen), 0x41, 0x01, 0x6a, 0x36, 0x02, 0x00);
           code.push(...lg(tLen), 0x41, 0x01, 0x6a, 0xb7); // result = f64(len+1)
           return { code, ty: 'f64' };
         }
         // pop
         if (e.arguments.length !== 0) fail('pop expects no arguments');
-        const tP = ctx.temp('i32'), tLen = ctx.temp('i32');
+        const tP = ctx.temp('i64'), tLen = ctx.temp('i32');
         const ldo = uleb(lidx);
         const code = [];
         code.push(...lg(lidx), ...ls(tP));
         code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
         code.push(...lg(tLen), 0x45, 0x04, 0x40, 0x00, 0x0b); // len==0 -> unreachable trap
         code.push(...lg(tP), ...lg(tLen), 0x41, 0x01, 0x6b, 0x36, 0x02, 0x00); // len-1
-        code.push(...lg(tP), 0x41, 0x08, 0x6a, ...lg(tLen), 0x41, 0x01, 0x6b, 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00);
+        code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tLen), 0x41, 0x01, 0x6b, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
         return { code, ty: 'f64' };
       }
       if (e.callee.type !== 'Identifier') fail('only direct function calls supported');
@@ -943,8 +969,8 @@ function compileExpr(e, ctx) {
             ...idxCode, 0x21, ...ti,
             ...v.code, 0x21, ...tv,
             ...boundsCheck(base, tii),
-            ...base, 0x41, ...sleb(ARRAY_HEADER), 0x6a,
-            0x20, ...ti, 0x41, 0x03, 0x74, 0x6a,
+            ...base, ...I64(ARRAY_HEADER), I64_ADD,
+            0x20, ...ti, I64_EXT, ...I64(3), I64_SHL, I64_ADD,
             0x20, ...tv, 0x39, 0x03, 0x00, 0x20, ...tv,
           ],
           ty: 'f64',
@@ -1003,7 +1029,7 @@ function compileStmt(st, ctx, out) {
           const v = compileExpr(d.init, ctx);
           if (!v.ty.startsWith('rec:')) fail('record destructuring needs a known record');
           const fields = v.ty.slice(4).split(',');
-          const tp = ctx.temp('i32');
+          const tp = ctx.temp('i64');
           out.push(...v.code, 0x21, ...uleb(tp));
           for (const prop of d.id.properties) {
             if (prop.type !== 'Property' || prop.computed || prop.value.type !== 'Identifier') fail('only flat record destructuring supported');
@@ -1033,7 +1059,7 @@ function compileStmt(st, ctx, out) {
             if (lidx === undefined) fail(`unknown variable ${el.name}`);
             ctx.setLocalType(lidx, 'f64');
             out.push(
-              0x20, ...uleb(tp), 0x41, ...sleb(ARRAY_HEADER + i * 8), 0x6a,
+              0x20, ...uleb(tp), ...I64(ARRAY_HEADER + i * 8), I64_ADD,
               0x2b, 0x03, 0x00, // f64.load
               0x21, ...uleb(lidx),
             );
@@ -1174,7 +1200,7 @@ function compileStmt(st, ctx, out) {
       }
       const iter = compileExpr(st.right, ctx);
       if (iter.ty !== 'array') fail('for..of currently iterates arrays only');
-      const tPtr = ctx.temp('i32'), tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+      const tPtr = ctx.temp('i64'), tLen = ctx.temp('i32'), tI = ctx.temp('i32');
       const lg = (i) => [0x20, ...uleb(i)];
       const ls = (i) => [0x21, ...uleb(i)];
       out.push(...iter.code, ...ls(tPtr));
@@ -1186,7 +1212,7 @@ function compileStmt(st, ctx, out) {
       const loopIdx = ctx.nest; ctx.nest += 1;
       out.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx)); // !(i<len) br exit
       // element -> loop variable
-      out.push(...lg(tPtr), 0x41, 0x08, 0x6a, ...lg(tI), 0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00,
+      out.push(...lg(tPtr), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00,
                ...ls(varIdx));
       out.push(0x02, 0x40); // continue target
       const contIdx = ctx.nest; ctx.nest += 1;
@@ -1226,11 +1252,15 @@ function compileStmt(st, ctx, out) {
   }
 }
 
+function wasmValtype(ty) {
+  const t = String(ty || 'f64');
+  return t === 'f64' ? 0x7c : t === 'i32' ? 0x7f : 0x7e;
+}
 function encodeLocalDecls(ctx, nparams) {
   const groups = [];
   for (let i = nparams; i < ctx.localTypes.length; i++) {
     const ty = ctx.localTypes[i] || 'f64';
-    const vt = ty === 'f64' ? 0x7c : 0x7f;
+    const vt = wasmValtype(ty);
     if (groups.length && groups[groups.length - 1][1] === vt) groups[groups.length - 1][0]++;
     else groups.push([1, vt]);
   }
@@ -1276,9 +1306,9 @@ const typeSec = [];
 typeSec.push(...uleb(types.length));
 for (const t of types) {
   typeSec.push(0x60, ...uleb(t.params.length));
-  for (const p of t.params) typeSec.push(p === 'f64' ? 0x7c : 0x7f);
+  for (const p of t.params) typeSec.push(wasmValtype(p));
   typeSec.push(...uleb(t.results.length));
-  for (const r of t.results) typeSec.push(r === 'f64' ? 0x7c : 0x7f);
+  for (const r of t.results) typeSec.push(wasmValtype(r));
 }
 const funcSec = [...uleb(funcs.length + 1)];
 for (const f of funcs) funcSec.push(...uleb(typeIndex.get(f.typeKey)));
@@ -1291,10 +1321,10 @@ const codeSec = [...uleb(funcs.length + 1)];
 for (const f of funcs) codeSec.push(...compileFunction(f.node, false));
 codeSec.push(...compileStart());
 
-// memory section: 16 pages min (fixed arena; memory.grow is F-04.2c3)
-const memSec = [...uleb(1), 0x00, ...uleb(16)];
-// global section: one mutable i32 heap pointer, initialised to byte 1024
-const globalSec = [...uleb(1), 0x7f, 0x01, 0x41, ...sleb(1024), 0x0b];
+// memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
+const memSec = [...uleb(1), 0x04, ...uleb64(16)];
+// global section: one mutable i64 heap pointer, initialised to byte 1024
+const globalSec = [...uleb(1), 0x7e, 0x01, ...I64(1024), 0x0b];
 
 const wasm = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
