@@ -99,3 +99,19 @@ test('semantic differential covers runtime families with independent references 
   ]);
   for (const s of report.skipped) assert.ok(s.reason.length > 0);
 });
+
+test('one V-03 gate command combines oracle + differential and rejects --allow-gaps', () => {
+  const gate = path.join(HERE, 'v03-gate.mjs');
+  const r = spawnSync('node', [gate, '--json'], { encoding: 'utf8', cwd: REPO });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.result, 'PASS');
+  assert.deepEqual(j.oracle, { oracle_true: 39, passed: 39, failed: 0, gaps: 0, out_of_scope: 63 });
+  assert.equal(j.differential.covered, 79);
+  assert.equal(j.differential.skipped, 4);
+  assert.equal(j.differential.reject_out_of_scope, 19);
+  assert.equal(j.differential.failures, 0);
+  const bad = spawnSync('node', [gate, '--allow-gaps'], { encoding: 'utf8', cwd: REPO });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /--allow-gaps is not supported/);
+});

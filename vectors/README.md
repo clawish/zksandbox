@@ -166,3 +166,34 @@ node compiler/tools/vector-runner.mjs               # strict 102/102, coverage s
 ```
 
 Evidence: `spec/notes/v02-evidence.md`.
+
+
+### Independent oracle and semantic differential (V-03)
+
+The V-03 gate is one strict command (no `--allow-gaps`):
+
+```bash
+node compiler/tools/v03-gate.mjs
+```
+
+It runs two independent checks:
+
+- **V-03a — `compiler/tools/vector-oracle.py`:** standalone from-spec oracle
+  (no JS engine, no zkvm-runtime/lowering code, no expected-hash input) over
+  every `oracle: true` vector. The current scope is all 37 float-edge cases
+  (annex A.3 exact-rational `Number::toString`) plus 2 literal UTF-8 string
+  cases = **39/39 pass**, 0 gaps; the 63 `oracle: false` cases are reported out
+  of scope, never as oracle passes. Supports `--json`; a stale expected hash is
+  a failing mismatch (`compiler/tools/v03.test.mjs`).
+- **V-03b — `compiler/tools/semantic-differential.mjs`:** compares actual
+  stage-3 lowered WASM artifact behavior against independent references:
+  Node/V8 native JS + host shim for standard-intersection programs (control/
+  arrays/sort, slot/seed/output, determinism, 10 UTF-8/string cases), the V-03a
+  spec oracle for all 37 float-edge + 2 literal string cases, annex C.2/§4.3
+  spec fault/limit tables for 19 fault/limit status cases, and the pinned
+  optional-field shape law for 1 canonical-JSON shape case. **79/83 non-reject
+  vectors covered, 0 failures, 4 explicit host-dependent string skips** (byte
+  indexing/byte length/Unicode table version) that do not count as passes; 19
+  compile-time reject vectors are out of scope for runtime differential.
+
+Evidence: `spec/notes/v03-evidence.md`.
