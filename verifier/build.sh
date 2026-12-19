@@ -6,6 +6,8 @@
 # remaps source paths, so building in-place made function ordering checkout-path
 # dependent. We therefore stage the minimal source closure at a fixed absolute
 # path, build there with path remapping, and copy the resulting wasm back.
+# rustc also embeds its toolchain sysroot path in panic/source metadata, so the
+# sysroot is remapped as well; otherwise bytes depend on $HOME / RUSTUP_HOME.
 # CARGO_TARGET_DIR is honored independently and does not affect output bytes.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,7 +46,8 @@ cp "$REPO/compiler/Cargo.toml" "$STAGE/compiler/"
 cp -R "$REPO/compiler/crates" "$STAGE/compiler/crates"
 
 # This build sets its own RUSTFLAGS so external flags cannot alter output bytes.
-export RUSTFLAGS="--remap-path-prefix=$STAGE=/zkroot --remap-path-prefix=$CARGO_HOME_DIR=/cargo"
+RUST_SYSROOT="$(rustc --print sysroot)"
+export RUSTFLAGS="--remap-path-prefix=$STAGE=/zkroot --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$RUST_SYSROOT=/rustsys"
 export CARGO_TARGET_DIR="$TARGET_DIR"
 cd "$STAGE/verifier"
 cargo build --release --locked --target wasm32-unknown-unknown

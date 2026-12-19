@@ -68,10 +68,10 @@ and `outbound_requests` digest derivation changed; no A=26/A=28 proofs.
   feeds the attested envelope as the public instance output to
   `om_verifier::verify_bytes_strict`, and re-runs `verify_receipt`. The wasm
   `output` buffer is now the supplied minimal attested envelope. Rebuilt
-  deterministic `verifier/verifier.wasm`: 724,695 B, sha256
-  `01d1534f7dcb88183f4ce121107cb6e3574c53497653b08c3aecae1fbc953d23`,
+  deterministic `verifier/verifier.wasm`: 724,199 B, sha256
+  `33766819d4a7c626a03cf52e22731d489c93d8071844f89c2869ed73e9387599`,
   sha384
-  `e2cbdbce879d167c8fe76a7fc955322eeb8a2ea5ecf8651875cb2b87af08ce2c30df42e2ffa28ac0a908f3fce443dfa1`.
+  `aa99fc7cc885ddf8b20867fff5a641068a35f0b73613b96cbb3f603da1f4a3d8bff7c1aab703dfbdcb44b612527566bf`.
 - `compiler/crates/zkvm-backend` adapter/example and `f19` tests updated to
   verify the attested envelope as public output; registry validation IDs
   updated to the F-23 manifests.
