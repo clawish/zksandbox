@@ -106,5 +106,4 @@
 - [ ] **F-06b** — chained receipts / recursive backend — v2, not scheduled — brief in `tasks/feature/F-06b-tasks.md`
 - [ ] **P-03** — Q10 out-of-core proving feasibility — report only: peak RSS vs T,
       wall clock, scratch size — brief in `tasks/probe/P-03-tasks.md`
-- [ ] open questions in `spec/zksandbox.md` §9 (e.g. OQ 11 bundler byte-stability,
-      pending F-02 measurement)
+- [ ] open questions in `spec/zksandbox.md` §9 (OQ 12 tracked as P-03; OQ 11 bundler byte-stability closed 2026-12-19)
