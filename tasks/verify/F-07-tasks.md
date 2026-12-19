@@ -34,5 +34,5 @@ engine; the runner wraps it and must not weaken checks.
 - Tests via temp fixtures: wrong expected hash, wrong status, missing/malformed
   `case.json`, reject wrong rule ID/location, missing class, empty class, adapter gap
   exit non-zero.
-- Update `TASKS.md`, `tasks/F-RT-tasks.md` (mark RT-6b consumed), `vectors/README.md`.
+- Update `TASKS.md`, `tasks/feature/F-RT-tasks.md` (mark RT-6b consumed), `vectors/README.md`.
 - **Acceptance:** runner test suite green; F-07 can be marked done only after F-07a+b+c.
