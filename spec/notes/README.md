@@ -27,6 +27,7 @@ spec wins.
 | [`f14-map-set.md`](./f14-map-set.md) | F-14 Annex D.1 `map-set` extension, 2.0.0 manifest/image and registry dispatch evidence |
 | [`f18-number-formats.md`](./f18-number-formats.md) | F-18 Annex D.4 `number-formats` exact conversions, 2.0.0 image and registry dispatch evidence |
 | [`f17-libm.md`](./f17-libm.md) | F-17 Annex D.3 `libm` pinned subset (`cbrt`/`hypot`), 2.0.0 image and registry dispatch evidence |
+| [`f15-bigint.md`](./f15-bigint.md) | F-15 Annex D.2 `bigint` literals/operators/conversions, 2.0.0 image and registry dispatch evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

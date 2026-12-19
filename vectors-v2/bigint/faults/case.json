@@ -1,0 +1,9 @@
+{
+  "name": "faults",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "e85ee48549663b97cd7fc3c903ca16b2cbabc3081876c0c22b73fc14b4a95b00ac1216004a4c0bb58ab033cd5dbd185f",
+  "oracle": true,
+  "oracle_output": "|division by zero|division by zero|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|cannot mix BigInt and other types|exponent must be non-negative|invalid BigInt string|invalid BigInt string|invalid BigInt string|invalid BigInt string|invalid BigInt string|invalid BigInt string|radix out of range|radix out of range|cannot serialize a BigInt"
+}

@@ -1,0 +1,10 @@
+let a = 12345678901234567890n;
+let b = a * 3n;
+let c = a * 3n;
+let d = b.toString(36);
+let e = b.toString(36);
+let f = Number(a);
+let g = Number(a);
+let h = (b / 7n) % 1000n;
+let i = (b / 7n) % 1000n;
+__call("output.write", [String(b)+"|"+String(c)+"|"+d+"|"+e+"|"+String(f)+"|"+String(g)+"|"+String(h)+"|"+String(i)]);

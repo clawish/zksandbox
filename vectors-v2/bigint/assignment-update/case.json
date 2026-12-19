@@ -1,0 +1,9 @@
+{
+  "name": "assignment-update",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "05e65eb7b3d2d6ca72f1b3f3a416af91047a4e044165cfa4215f4d44ea810321c5d74ac23c6f2b0c2448e5ce798c41e1",
+  "oracle": true,
+  "oracle_output": "5|5|7|7|5|1|3"
+}

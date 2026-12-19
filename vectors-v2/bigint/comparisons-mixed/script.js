@@ -1,0 +1,18 @@
+let a = 1n == 1;
+let b = 1n == 1.5;
+let c = 1n === 1;
+let d = 1n !== 1;
+let e = 1n < 1.5;
+let f = 1.5 > 1n;
+let g = -1n < 0;
+let h = -2n < -1.5;
+let i = 1n == NaN;
+let j = 1n != NaN;
+let k = 1n < Infinity;
+let l = -Infinity < 1n;
+let m = 9007199254740993n == 9007199254740992;
+let n = 9007199254740993n > 9007199254740992;
+let o = 9007199254740993n < 9007199254740994;
+let p = 123n <= 123;
+let q = 123n >= 123;
+__call("output.write", [String(a)+"|"+String(b)+"|"+String(c)+"|"+String(d)+"|"+String(e)+"|"+String(f)+"|"+String(g)+"|"+String(h)+"|"+String(i)+"|"+String(j)+"|"+String(k)+"|"+String(l)+"|"+String(m)+"|"+String(n)+"|"+String(o)+"|"+String(p)+"|"+String(q)]);

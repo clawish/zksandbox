@@ -1,6 +1,6 @@
 # F-15 — BigInt language extension (0.2.x backlog)
 
-**Status:** open — next task (0.2.x). **Type:** feature.
+**Status:** DONE (F-15a `eb0ba92`, F-15b `ca684a3`, F-15c commit adding `spec/notes/f15-bigint.md`). **Type:** feature.
 
 ## Job
 
@@ -26,16 +26,16 @@ existing vector corpus stay byte-identical.
 
 ## Deliverables (three slices, one commit each, pushed to origin/develop)
 
-- [ ] **F-15a — literal/type surface.** `bigint` primitive, `n`-suffixed decimal/
+- [x] **F-15a — literal/type surface.** `bigint` primitive, `n`-suffixed decimal/
       `0x`/`0o`/`0b` literals (fractional/exponent literal reject), `typeof`
       gains `"bigint"` (seven results), `BigInt(x)` conversion, compile rejects
       for `new BigInt`/unary `+`/`>>>`/literal negative exponent.
-- [ ] **F-15b — operators + faults.** `+ - * / % **`, unary `-`/`~`, bitwise,
+- [x] **F-15b — operators + faults.** `+ - * / % **`, unary `-`/`~`, bitwise,
       `<< >>`, `++`/`--` and compound forms; truncating `/`, sign of `%`;
       bigint/number comparison law; faults R-05 (mixing), R-06 (div zero), R-07
       (parse), R-10 (radix), R-12 (JSON.stringify), R-14 (negative exponent) with
       pinned messages; `Number(bigint)` rounding.
-- [ ] **F-15c — conversions, vectors, image, evidence.** `toString(radix)` 2..36
+- [x] **F-15c — conversions, vectors, image, evidence.** `toString(radix)` 2..36
       exact; string concatenation; JSON policy; conformance/reject/oracle vectors;
       runtime/compiler support with deterministic limb-cost metering; a 2.0.0
       `bigint` image executed end-to-end through the registry path; evidence note
@@ -43,12 +43,12 @@ existing vector corpus stay byte-identical.
 
 ## Do
 
-- [ ] Take annex D.2 as the spec: activate it through the 2.0.0 manifest
+- [x] Take annex D.2 as the spec: activate it through the 2.0.0 manifest
       extension `bigint`; report contradictions instead of inventing semantics.
-- [ ] Implement exact integer semantics and deterministic size/limit handling.
-- [ ] Add vectors for boundaries, conversions, mixing errors, JSON behavior and
+- [x] Implement exact integer semantics and deterministic size/limit handling.
+- [x] Add vectors for boundaries, conversions, mixing errors, JSON behavior and
       determinism; update oracle/differential coverage.
-- [ ] Record proof/determinism evidence and update task docs.
+- [x] Record proof/determinism evidence and update task docs.
 
 ## Constraints
 
@@ -60,3 +60,9 @@ existing vector corpus stay byte-identical.
 
 Amended spec + complete vectors/rejects + deterministic implementation pass all
 strict gates with oracle coverage recorded.
+
+## Completion summary
+
+- **F-15a (`eb0ba92`):** new `no_std` `zkvm-bigint` crate with canonical signed limbs and exact arithmetic/bitwise/shift/comparison/radix/conversion algorithms; parser BigInt literal bridge; subset activation removes only BigInt from JS-B9.
+- **F-15b (`ca684a3`):** lowering and runtime ABI for literals, `typeof`, `BigInt()`/`Number()`, `toString(radix)`, all operators/compound/update, string concatenation, JSON R-12, catchable R-05/R-06/R-07/R-10/R-12/R-14 and compile rejects; limb-cost metering.
+- **F-15c:** independent Python-integer oracle, 8 conformance vectors (119 Rust differential trace calls) + 9 reject cases, gate `F15 BIGINT PASS`, new 2.0.0 `images/js-v1-bigint/` image (`image_id=d35b89af…a75b`, real-runtime `om run` twice identical, `steps_used=1006`, output `true`), registry dispatch test, refreshed V-01/V-05b evidence, evidence note `spec/notes/f15-bigint.md`; v1 corpus 102/102; V-05 mandatory 10/10; no A=26/A=28 proofs; no wire/version changes.

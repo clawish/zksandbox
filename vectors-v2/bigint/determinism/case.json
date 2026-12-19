@@ -1,0 +1,9 @@
+{
+  "name": "determinism",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "21f2e1563780a9396bbe39a9855c7edb229a1d018879b71416f549c3477465ad6c1da41de1d5251e59853eaccc4284f7",
+  "oracle": true,
+  "oracle_output": "37037036703703703670|37037036703703703670|7te1hrwpnjipi|7te1hrwpnjipi|12345678901234567000|12345678901234567000|381|381"
+}

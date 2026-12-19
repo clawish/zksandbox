@@ -1,0 +1,9 @@
+{
+  "name": "conversions",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "518a4b6279b89cda8be65fae67be984892685e8aedc5dbb3fbb7cf70587cd63fab75fa04110bc35eb0533ff13862c062",
+  "oracle": true,
+  "oracle_output": "42|0|42|0|1|1|9007199254740992|1.2345678901234568e+29|-1.2345678901234568e+29|1|0|ff|-11111111|255|21i3v9|1000"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "literals-type",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "3eeb0ebd2e2e587c9485e56341768be180d16af7c2c7233eb2f05009364a312b7018ca63b0e0646f8fba0557840fa8dd",
+  "oracle": true,
+  "oracle_output": "0|123|255|63|5|-123|0|bigint|bigint"
+}

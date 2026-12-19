@@ -1,0 +1,9 @@
+{
+  "name": "comparisons-mixed",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "1a56485a1a08b506b14a2e714b6a262eb27135f25e9d5e7bd4587d5a16a8355a7b2af037f360292862b62c4eda880343",
+  "oracle": true,
+  "oracle_output": "true|false|false|true|true|true|true|true|false|true|true|true|false|true|true|true|true"
+}

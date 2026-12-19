@@ -1,0 +1,9 @@
+{
+  "name": "unary-plus-reject",
+  "class": "reject",
+  "rule": "JS-B18",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "lower",
+  "expected_error": "unary + on a bigint"
+}

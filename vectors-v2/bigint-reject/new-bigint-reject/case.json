@@ -1,0 +1,9 @@
+{
+  "name": "new-bigint-reject",
+  "class": "reject",
+  "rule": "JS-B18",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "lower",
+  "expected_error": "new BigInt is a compile reject"
+}

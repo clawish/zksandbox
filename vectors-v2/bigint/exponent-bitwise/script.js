@@ -1,0 +1,15 @@
+let a = 2n ** 16n;
+let b = (-3n) ** 3n;
+let c = 0n ** 0n;
+let d = 1n ** 100n;
+let e = ~0n;
+let f = ~(-5n);
+let g = (-5n) & 3n;
+let h = (-5n) | 3n;
+let i = (-5n) ^ 3n;
+let j = 1n << 65n;
+let k = (-8n) >> 1n;
+let l = (-7n) >> 1n;
+let m = 8n << -1n;
+let n = (-8n) >> -1n;
+__call("output.write", [String(a)+"|"+String(b)+"|"+String(c)+"|"+String(d)+"|"+String(e)+"|"+String(f)+"|"+String(g)+"|"+String(h)+"|"+String(i)+"|"+String(j)+"|"+String(k)+"|"+String(l)+"|"+String(m)+"|"+String(n)]);

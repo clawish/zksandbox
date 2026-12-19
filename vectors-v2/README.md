@@ -19,6 +19,11 @@
   cases with an independent exact-Fraction oracle and Rust differential calls.
 - `libm-reject/` — v1 JS-B17 rejects and residual unreleased JS-B17 functions
   (`sin`/`cos`/`tan`/`exp`/`log`/`pow`/`**`) under the `libm` extension.
+- `bigint/` — Annex D.2 `bigint` literals/type, arithmetic, exponent/bitwise,
+  mixed comparisons, conversions, assignment/update, faults and determinism
+  conformance cases with independent Python-integer oracle + Rust calls.
+- `bigint-reject/` — v1 JS-B9 BigInt rejects and compile rejects (`new BigInt`,
+  unary `+`, `>>>`, literal negative exponent, `>>>=`, `**=`).
 
 Run the strict gates:
 
@@ -29,4 +34,6 @@ node compiler/tools/f18-number-formats-gate.mjs
 # F18 NUMBER-FORMATS PASS: conformance=18 oracle_calls=146 rust_diff=ok reject=9 activation=ok v1_corpus=unchanged
 node compiler/tools/f17-libm-gate.mjs
 # F17 LIBM PASS: conformance=7 oracle_calls=74 rust_diff=ok reject=11 activation=ok v1_corpus=unchanged
+node compiler/tools/f15-bigint-gate.mjs
+# F15 BIGINT PASS: conformance=8 oracle_calls=119 rust_diff=ok reject=9 activation=ok v1_corpus=unchanged
 ```

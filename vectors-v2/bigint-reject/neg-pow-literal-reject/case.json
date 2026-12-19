@@ -1,0 +1,9 @@
+{
+  "name": "neg-pow-literal-reject",
+  "class": "reject",
+  "rule": "JS-B18",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "lower",
+  "expected_error": "BigInt exponent must be non-negative"
+}

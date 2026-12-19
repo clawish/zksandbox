@@ -1,0 +1,9 @@
+{
+  "name": "exponent-bitwise",
+  "class": "bigint",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "1915008b2d1820e7fdbec73dbe794e3a33e4f9f22f0e52e10dd90f3db688faae7934adf47e9f96e3f18c0b2146f8a183",
+  "oracle": true,
+  "oracle_output": "65536|-27|1|1|-1|4|3|-5|-8|36893488147419103232|-4|-4|4|-16"
+}

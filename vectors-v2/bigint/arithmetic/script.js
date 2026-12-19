@@ -1,0 +1,12 @@
+let a = 123456789012345678901234567890n;
+let b = 98765432109876543210n;
+let s1 = a + b;
+let s2 = a - b;
+let s3 = a * b;
+let s4 = a / b;
+let s5 = a % b;
+let n1 = -7n / 3n;
+let n2 = -7n % 3n;
+let n3 = 7n / -3n;
+let n4 = 7n % -3n;
+__call("output.write", [String(s1)+"|"+String(s2)+"|"+String(s3)+"|"+String(s4)+"|"+String(s5)+"|"+String(n1)+"|"+String(n2)+"|"+String(n3)+"|"+String(n4)]);

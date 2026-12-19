@@ -1,0 +1,17 @@
+let a = BigInt("  +42 ");
+let b = BigInt("-000");
+let c = BigInt(42);
+let d = BigInt(-0);
+let e = BigInt(1.0);
+let f = BigInt(true);
+let g = Number(9007199254740993n);
+let h = Number(123456789012345678901234567890n);
+let i = Number(-123456789012345678901234567890n);
+let j = Number(1n);
+let k = Number(-0n);
+let l = (255n).toString(16);
+let m = (-255n).toString(2);
+let n = (255n).toString();
+let o = (123456789n).toString(36);
+let p = String(1000n);
+__call("output.write", [String(a)+"|"+String(b)+"|"+String(c)+"|"+String(d)+"|"+String(e)+"|"+String(f)+"|"+String(g)+"|"+String(h)+"|"+String(i)+"|"+String(j)+"|"+String(k)+"|"+l+"|"+m+"|"+n+"|"+o+"|"+p]);
