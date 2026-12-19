@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 om-sdk = { path = "../../../backend/crates/om-sdk" }
 zkvm-receipt = { path = "../zkvm-receipt" }
+zkvm-registry = { path = "../zkvm-registry" }

@@ -490,15 +490,25 @@ pub fn validate_entry(input: RegisterImage) -> Result<ImageEntry, RegistryError>
     })
 }
 
-/// Thread-safe registry of immutable image entries. Lookup/dispatch always
-/// takes an `Arc<ImageEntry>` snapshot; add/remove affects later lookups only.
-#[derive(Default)]
+/// Thread-safe registry of immutable image entries plus shared caches keyed by
+/// `(image_id, backend_id, namespace)`. Lookup/dispatch always takes an
+/// `Arc<ImageEntry>` snapshot; add/remove affects later lookups only.
 pub struct ImageRegistry {
     entries: RwLock<HashMap<String, Arc<ImageEntry>>>,
+    caches: dispatch::HostCaches<Vec<u8>>,
+}
+
+impl Default for ImageRegistry {
+    fn default() -> Self {
+        Self { entries: RwLock::new(HashMap::new()), caches: dispatch::HostCaches::new() }
+    }
 }
 
 impl ImageRegistry {
     pub fn new() -> Self { Self::default() }
+
+    /// Shared host cache, keyed by image_id + backend.id + namespace.
+    pub fn caches(&self) -> &dispatch::HostCaches<Vec<u8>> { &self.caches }
 
     /// Register a new immutable entry. Duplicate keys are rejected (an entry
     /// is never replaced/mutated; remove first and register a new entry).

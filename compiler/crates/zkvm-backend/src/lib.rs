@@ -19,6 +19,8 @@
 
 use std::fmt;
 
+pub mod registry;
+
 use om_sdk::{
     AbiParams, Hasher, PcsMode, PcsProfile, PcsProfile as SdkPcsProfile, SdkError, SdkParams,
 };

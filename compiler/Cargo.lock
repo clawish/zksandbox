@@ -409,6 +409,7 @@ version = "0.1.0"
 dependencies = [
  "om-sdk",
  "zkvm-receipt",
+ "zkvm-registry",
 ]
 
 [[package]]
@@ -433,6 +434,7 @@ version = "0.1.0"
 dependencies = [
  "sha2",
  "zkvm-receipt",
+ "zkvm-runtime",
 ]
 
 [[package]]
