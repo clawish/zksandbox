@@ -16,6 +16,7 @@ const ENABLE_RUNTIME_ABI = process.env.ZKVM_RUNTIME_ABI === '1';
 const LANGUAGE_EXTENSIONS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split(',').map(x => x.trim());
 const ENABLE_NUMBER_FORMATS = LANGUAGE_EXTENSIONS.includes('number-formats');
 const ENABLE_LIBM = LANGUAGE_EXTENSIONS.includes('libm');
+const ENABLE_BIGINT = LANGUAGE_EXTENSIONS.includes('bigint');
 const SLOT_IMPORTS = [
   { name: 'zkrt_read_input', params: [], results: ['i64'] },
   { name: 'zkrt_seed', params: [], results: ['i64'] },
@@ -33,9 +34,31 @@ const LIBM_IMPORTS = [
   { name: 'zkrt_libm_cbrt', params: ['i64'], results: ['i64'] },
   { name: 'zkrt_libm_hypot', params: ['i64', 'i64'], results: ['i64'] },
 ];
+const BIGINT_IMPORTS = [
+  { name: 'zkrt_big_neg', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_big_not', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_big_add', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_sub', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_mul', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_div', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_mod', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_pow', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_and', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_or', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_xor', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_shl', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_shr', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_cmp', params: ['i64', 'i64'], results: ['i32'] },
+  { name: 'zkrt_big_cmp_f64', params: ['i64', 'i64'], results: ['i32'] },
+  { name: 'zkrt_big_to_string', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_big_to_number', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_big_from_string', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_big_from_number', params: ['i64'], results: ['i64'] },
+];
 const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
   ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : []),
-     ...(ENABLE_LIBM ? LIBM_IMPORTS : [])]
+     ...(ENABLE_LIBM ? LIBM_IMPORTS : []),
+     ...(ENABLE_BIGINT ? BIGINT_IMPORTS : [])]
   : [];
 const IMPORT_COUNT = RUNTIME_IMPORTS.length;
 const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
@@ -1165,7 +1188,7 @@ function compileMathCall(method, args, ctx) {
 // ---- closure / function-value lowering (F-03.2 control) --------------------
 const GLOBAL_VALUE_NAMES = new Set([
   'Math','Number','String','Boolean','Array','Object','JSON','Error',
-  'parseInt','parseFloat','readInput','__seed','__call','undefined','NaN','Infinity','Map','Set',
+  'parseInt','parseFloat','readInput','__seed','__call','undefined','NaN','Infinity','Map','Set','BigInt',
 ]);
 const closureByNode = new Map();
 const closureDescriptors = [];
@@ -3154,6 +3177,9 @@ function compileJsonStringifyArrayCheck(arg, ctx) {
 
 // F-03.2f4: canonical JSON.stringify for statically known shapes/values.
 function compileJsonStringify(arg, ctx) {
+  if (arg.ty === 'bigint') {
+    return { code: [...arg.code, 0x1a, ...faultCode(ctx, 'cannot serialize a BigInt', 0, 'UNCAUGHT')], ty: 'str' };
+  }
   if (arg.ty === 'dyn') return { code: compileJsonDynString(arg.code, ctx, 0), ty: 'str' };
   if (arg.ty === 'dynarr') return { code: compileJsonDynArrCode(arg.code, ctx, 0), ty: 'str' };
   if (arg.ty === 'map' || arg.ty === 'set') {
@@ -4332,10 +4358,226 @@ function compileNumberFormatCall(method, thisVal, args, ctx) {
   return { code, ty: 'str' };
 }
 
+const BIG_DEC_SENTINEL = [0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x7f];
+
+function compileBytesLiteral(bytes, ty, ctx) {
+  const ptr = ctx.temp('i64');
+  const pidx = uleb(ptr);
+  const lgP = [0x20, ...pidx];
+  const alloc = (4 + bytes.length + 7) & ~7;
+  const code = [0x23, 0x00, 0x21, ...pidx];
+  code.push(...lgP, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
+  let off = 0;
+  while (off + 8 <= bytes.length) {
+    let v = 0n;
+    for (let j = 0; j < 8; j++) v |= BigInt(bytes[off + j]) << BigInt(8 * j);
+    const sv = v >= (1n << 63n) ? v - (1n << 64n) : v;
+    code.push(...lgP, ...I64(sv), 0x37, 0x00, ...uleb(4 + off));
+    off += 8;
+  }
+  while (off < bytes.length) {
+    code.push(...lgP, ...I64(4 + off), I64_ADD, 0x41, ...sleb(bytes[off]), 0x3a, 0x00, 0x00);
+    off += 1;
+  }
+  code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
+  code.push(...lgP);
+  return { code, ty };
+}
+
+function bigIntLiteralBytes(decimalDigits) {
+  // Compile-time construction of the canonical sign+little-endian-u64-limbs blob.
+  let v = BigInt(decimalDigits);
+  const neg = v < 0n;
+  let mag = neg ? -v : v;
+  const limbs = [];
+  while (mag > 0n) {
+    limbs.push(Number(mag & 0xFFFFFFFFFFFFFFFFn));
+    mag >>= 64n;
+  }
+  const bytes = [neg ? 1 : 0];
+  for (const w of limbs) {
+    let x = w;
+    for (let j = 0; j < 8; j++) { bytes.push(x & 0xff); x = Math.floor(x / 256); }
+  }
+  return bytes;
+}
+
+function compileBigIntLiteral(decimalDigits, ctx) {
+  return compileBytesLiteral(bigIntLiteralBytes(decimalDigits), 'bigint', ctx);
+}
+
+function compileBigToDecimalString(val, ctx) {
+  if (val.ty !== 'bigint') fail('BigInt decimal conversion needs a bigint');
+  if (!ENABLE_BIGINT) fail('BigInt requires the bigint extension');
+  const idx = importIndex.get('zkrt_big_to_string');
+  if (idx === undefined) fail('BigInt toString runtime import missing');
+  const tStr = ctx.temp('i64');
+  const code = [...val.code, ...I64(0x7FF8000000000001n), 0x10, ...uleb(idx), ...wS(tStr)];
+  code.push(...wL(tStr));
+  return { code, ty: 'str' };
+}
+
+function compileBigIntToString(val, args, ctx) {
+  if (val.ty !== 'bigint') fail('BigInt.toString receiver must be a bigint');
+  if (!ENABLE_BIGINT) fail('BigInt requires the bigint extension');
+  if (!ENABLE_RUNTIME_ABI) fail('BigInt requires a runtime-ABI 2.0 image');
+  if (args.length > 1) fail('BigInt.toString expects at most one argument');
+  const idx = importIndex.get('zkrt_big_to_string');
+  if (idx === undefined) fail('BigInt toString runtime import missing');
+  let argBitsCode;
+  if (args.length === 0) {
+    argBitsCode = I64(0x7FF8000000000001n);
+  } else {
+    const argv = compileExpr(args[0], ctx);
+    if (argv.ty === 'undef') argBitsCode = [...argv.code, 0x1a, ...I64(0x7FF8000000000001n)];
+    else if (argv.ty === 'bigint') fail('BigInt.toString radix must be a number');
+    else { const av = compileCompiledToNumberF64(argv, ctx); argBitsCode = [...av.code, 0xbd]; }
+  }
+  const tStr = ctx.temp('i64');
+  const code = [...val.code, ...argBitsCode, 0x10, ...uleb(idx), ...wS(tStr)];
+  code.push(...wL(tStr), 0x50);
+  wIf(code, ctx);
+  code.push(...faultCode(ctx, 'radix out of range', 0, 'UNCAUGHT'));
+  wEnd(code, ctx);
+  code.push(...wL(tStr));
+  return { code, ty: 'str' };
+}
+
+function compileBigIntCtor(args, ctx) {
+  if (!ENABLE_BIGINT) fail('BigInt requires the bigint extension');
+  if (!ENABLE_RUNTIME_ABI) fail('BigInt requires a runtime-ABI 2.0 image');
+  if (args.length > 1) fail('BigInt expects at most one argument');
+  if (args.length === 0) return { code: faultCode(ctx, 'invalid BigInt string', 0, 'UNCAUGHT'), ty: 'bigint' };
+  const argv = compileExpr(args[0], ctx);
+  if (argv.ty === 'bigint') return argv;
+  if (argv.ty === 'str') {
+    const idx = importIndex.get('zkrt_big_from_string');
+    const tPtr = ctx.temp('i64');
+    const code = [...argv.code, 0x10, ...uleb(idx), ...wS(tPtr)];
+    code.push(...wL(tPtr), 0x50);
+    wIf(code, ctx);
+    code.push(...faultCode(ctx, 'invalid BigInt string', 0, 'UNCAUGHT'));
+    wEnd(code, ctx);
+    code.push(...wL(tPtr));
+    return { code, ty: 'bigint' };
+  }
+  if (argv.ty === 'f64' || argv.ty === 'i32') {
+    const idx = importIndex.get('zkrt_big_from_number');
+    const tPtr = ctx.temp('i64');
+    const code = [];
+    if (argv.ty === 'i32') code.push(...argv.code, 0xb7);
+    else code.push(...argv.code);
+    code.push(0xbd, 0x10, ...uleb(idx), ...wS(tPtr));
+    code.push(...wL(tPtr), 0x50);
+    wIf(code, ctx);
+    code.push(...faultCode(ctx, 'invalid BigInt string', 0, 'UNCAUGHT'));
+    wEnd(code, ctx);
+    code.push(...wL(tPtr));
+    return { code, ty: 'bigint' };
+  }
+  if (argv.ty === 'null' || argv.ty === 'undef') {
+    const code = [...argv.code, 0x1a, ...faultCode(ctx, 'invalid BigInt string', 0, 'UNCAUGHT')];
+    return { code, ty: 'bigint' };
+  }
+  fail(`BigInt() argument type ${argv.ty} unsupported`);
+}
+
+function compileBigUnaryMethod(method, val, ctx) {
+  const importName = method === '-' ? 'zkrt_big_neg' : 'zkrt_big_not';
+  const idx = importIndex.get(importName);
+  if (idx === undefined) fail(`BigInt runtime import ${importName} missing`);
+  return { code: [...val.code, 0x10, ...uleb(idx)], ty: 'bigint' };
+}
+
+function compileBigBinaryMethod(op, a, b, ctx) {
+  const map = {
+    '+': 'zkrt_big_add', '-': 'zkrt_big_sub', '*': 'zkrt_big_mul',
+    '/': 'zkrt_big_div', '%': 'zkrt_big_mod', '**': 'zkrt_big_pow',
+    '&': 'zkrt_big_and', '|': 'zkrt_big_or', '^': 'zkrt_big_xor',
+    '<<': 'zkrt_big_shl', '>>': 'zkrt_big_shr',
+  };
+  const importName = map[op];
+  if (!importName) fail(`unsupported BigInt operator ${op}`);
+  const idx = importIndex.get(importName);
+  if (idx === undefined) fail(`BigInt runtime import ${importName} missing`);
+  const tPtr = ctx.temp('i64');
+  const code = [...a.code, ...b.code, 0x10, ...uleb(idx), ...wS(tPtr)];
+  let errMsg = null, errStatus = 'UNCAUGHT';
+  if (op === '/' || op === '%') errMsg = 'division by zero';
+  else if (op === '**') errMsg = 'exponent must be non-negative';
+  else if (op === '<<' || op === '>>') { errMsg = 'memory limit exceeded'; errStatus = 'MEMORY_LIMIT'; }
+  if (op === '/' || op === '%' || op === '**' || op === '<<' || op === '>>') {
+    code.push(...wL(tPtr), 0x50);
+    wIf(code, ctx);
+    code.push(...faultCode(ctx, errMsg, 0, errStatus));
+    wEnd(code, ctx);
+  }
+  code.push(...wL(tPtr));
+  return { code, ty: 'bigint' };
+}
+
+function compileBigCompareValues(op, a, b, ctx) {
+  const idx = importIndex.get('zkrt_big_cmp');
+  if (idx === undefined) fail('BigInt cmp runtime import missing');
+  const tC = ctx.temp('i32');
+  const code = [...a.code, ...b.code, 0x10, ...uleb(idx), ...wS(tC)];
+  code.push(...wL(tC), 0x41, 0x00);
+  if (op === '===' || op === '==') code.push(0x46);
+  else if (op === '!==' || op === '!=') code.push(0x47);
+  else {
+    const cmpOp = { '<': 0x48, '>': 0x4a, '<=': 0x4c, '>=': 0x4e }[op];
+    code.push(cmpOp);
+  }
+  return { code, ty: 'i32' };
+}
+
+function compileBigCompareNumber(op, left, right, ctx) {
+  const idx = importIndex.get('zkrt_big_cmp_f64');
+  if (idx === undefined) fail('BigInt cmp_f64 runtime import missing');
+  const bigOnLeft = left.ty === 'bigint';
+  const tBig = ctx.temp('i64'), tNum = ctx.temp('i64'), tC = ctx.temp('i32');
+  const code = [];
+  if (bigOnLeft) {
+    code.push(...left.code, ...wS(tBig));
+    code.push(...right.code, 0xbd, ...wS(tNum));
+  } else {
+    code.push(...left.code, 0xbd, ...wS(tNum));
+    code.push(...right.code, ...wS(tBig));
+  }
+  code.push(...wL(tBig), ...wL(tNum), 0x10, ...uleb(idx), ...wS(tC));
+  // cmp = sign(big - number), or 2 for NaN. For number-on-left, invert sign.
+  const eq = (x) => { code.push(...wL(tC), 0x41, ...sleb(x), 0x46); };
+  const ne = (x) => { code.push(...wL(tC), 0x41, ...sleb(x), 0x47); };
+  if (op === '==') eq(0);
+  else if (op === '!=') ne(0);
+  else if (op === '<') {
+    if (bigOnLeft) eq(-1); else eq(1);
+  } else if (op === '>') {
+    if (bigOnLeft) eq(1); else eq(-1);
+  } else if (op === '<=') {
+    code.push(...wL(tC), 0x41, ...sleb(bigOnLeft ? -1 : 1), 0x46);
+    code.push(...wL(tC), 0x41, 0x00, 0x46, 0x72);
+  } else if (op === '>=') {
+    code.push(...wL(tC), 0x41, ...sleb(bigOnLeft ? 1 : -1), 0x46);
+    code.push(...wL(tC), 0x41, 0x00, 0x46, 0x72);
+  }
+  return { code, ty: 'i32' };
+}
+
+function isNegativeBigIntLiteral(node) {
+  return !!node && node.type === 'UnaryExpression' && node.operator === '-' &&
+    node.argument && node.argument.type === 'Literal' && node.argument.bigint !== undefined &&
+    node.argument.bigint !== null;
+}
+
 function compileExpr(e, ctx) {
   if (e && e.loc && e.loc.start && e.loc.start.line) currentLine = e.loc.start.line;
   switch (e.type) {
     case 'Literal':
+      if (e.bigint !== undefined && e.bigint !== null) {
+        if (!ENABLE_BIGINT) fail('BigInt literal requires the bigint extension');
+        return compileBigIntLiteral(e.bigint, ctx);
+      }
       if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
       if (typeof e.value === 'boolean') return { code: [0x41, e.value ? 1 : 0], ty: 'i32' };
       if (typeof e.value === 'string') return compileStringLiteral(e.value, ctx);
@@ -4349,6 +4591,7 @@ function compileExpr(e, ctx) {
         if (ex.ty === 'f64') ex = compileNumberToString(ex.code, ctx);
         else if (ex.ty === 'i32') ex = compileI32BoolToString(ex.code, ctx);
         else if (ex.ty === 'dyn') ex = compileDynToString(ex.code, ctx);
+        else if (ex.ty === 'bigint' && ENABLE_BIGINT) ex = compileBigToDecimalString(ex, ctx);
         else if (ex.ty === 'null') ex = compileStringLiteral('null', ctx);
         else if (ex.ty === 'undef') ex = compileStringLiteral('undefined', ctx);
         else if (ex.ty !== 'str') fail('template expressions must be strings or numbers');
@@ -4564,13 +4807,32 @@ function compileExpr(e, ctx) {
       };
     }
     case 'UnaryExpression': {
+      if (e.operator === 'typeof') {
+        const a = compileExpr(e.argument, ctx);
+        const t = a.ty;
+        let name;
+        if (t === 'f64') name = 'number';
+        else if (t === 'i32') name = 'boolean';
+        else if (t === 'str') name = 'string';
+        else if (t === 'bigint') name = 'bigint';
+        else if (t === 'undef') name = 'undefined';
+        else if (t === 'null') name = 'object';
+        else if (t === 'fn') name = 'function';
+        else if (t === 'error' || t === 'map' || t === 'set' || t === 'dynarr' || t === 'array' || t === 'sarr' || t.startsWith('rec:')) name = 'object';
+        else if (t === 'dyn') name = 'object';
+        else fail(`typeof unsupported type ${t}`);
+        const lit = compileStringLiteral(name, ctx);
+        return { code: [...a.code, 0x1a, ...lit.code], ty: 'str' };
+      }
       if (e.operator === '-') {
         const a = compileExpr(e.argument, ctx);
+        if (a.ty === 'bigint' && ENABLE_BIGINT) return compileBigUnaryMethod('-', a, ctx);
         if (a.ty !== 'f64') fail('unary - needs number');
         return { code: [...a.code, 0x9a], ty: 'f64' }; // f64.neg
       }
       if (e.operator === '+') {
         const a = compileExpr(e.argument, ctx);
+        if (a.ty === 'bigint') fail('unary + on a bigint is a compile reject');
         if (a.ty !== 'f64') fail('unary + needs number');
         return a;
       }
@@ -4581,6 +4843,7 @@ function compileExpr(e, ctx) {
       }
       if (e.operator === '~') {
         const a = compileExpr(e.argument, ctx);
+        if (a.ty === 'bigint' && ENABLE_BIGINT) return compileBigUnaryMethod('~', a, ctx);
         if (a.ty !== 'i32') fail('unary ~ currently supports i32 operands only');
         return { code: [...a.code, 0x41, 0x7f, 0x73], ty: 'i32' }; // i32.const -1; i32.xor
       }
@@ -4588,6 +4851,9 @@ function compileExpr(e, ctx) {
       break;
     }
     case 'BinaryExpression': {
+      if (ENABLE_BIGINT && e.operator === '**' && isNegativeBigIntLiteral(e.right)) {
+        fail('BigInt exponent must be non-negative (R-14 literal reject)');
+      }
       let a = compileExpr(e.left, ctx);
       let b = compileExpr(e.right, ctx);
       const eqOps = ['==', '===', '!=', '!=='];
@@ -4634,6 +4900,47 @@ function compileExpr(e, ctx) {
         const opc = map[op];
         if (!opc) fail(`unsupported dyn binary operator ${op}`);
         return { code: [...aa.code, ...bb.code, ...opc], ty: ['<','>','<=','>='].includes(op) ? 'i32' : 'f64' };
+      }
+      if (ENABLE_BIGINT && (a.ty === 'bigint' || b.ty === 'bigint')) {
+        const op = e.operator;
+        if (op === '+' && (a.ty === 'str' || b.ty === 'str')) {
+          let aa = a, bb = b;
+          if (aa.ty === 'bigint') aa = compileBigToDecimalString(aa, ctx);
+          if (bb.ty === 'bigint') bb = compileBigToDecimalString(bb, ctx);
+          if (aa.ty === 'f64') aa = compileNumberToString(aa.code, ctx);
+          else if (aa.ty === 'i32') aa = compileI32BoolToString(aa.code, ctx);
+          if (bb.ty === 'f64') bb = compileNumberToString(bb.code, ctx);
+          else if (bb.ty === 'i32') bb = compileI32BoolToString(bb.code, ctx);
+          if (aa.ty !== 'str' || bb.ty !== 'str') fail(`string concatenation with bigint and ${aa.ty}/${bb.ty}`);
+          return compileStringConcat(aa.code, bb.code, ctx);
+        }
+        if (a.ty === 'bigint' && b.ty === 'bigint') {
+          if (op === '>>>') fail('>>> on a bigint is a compile reject');
+          if (['==', '===', '!=', '!==', '<', '>', '<=', '>='].includes(op)) {
+            return compileBigCompareValues(op, a, b, ctx);
+          }
+          return compileBigBinaryMethod(op, a, b, ctx);
+        }
+        if (op === '>>>') fail('>>> on a bigint is a compile reject');
+        if (['==', '===', '!=', '!==', '<', '>', '<=', '>='].includes(op)) {
+          const other = a.ty === 'bigint' ? b : a;
+          if (op === '===' || op === '!==') {
+            const bit = op === '!==' ? 1 : 0;
+            return { code: [...a.code, 0x1a, ...b.code, 0x1a, 0x41, bit], ty: 'i32' };
+          }
+          if (other.ty === 'f64') return compileBigCompareNumber(op, a, b, ctx);
+          if (other.ty === 'null' || other.ty === 'undef') {
+            const bit = (op === '==' || op === '<=' || op === '>=') ? 0 : 1;
+            return { code: [...a.code, 0x1a, ...b.code, 0x1a, 0x41, bit], ty: 'i32' };
+          }
+          fail(`BigInt comparison with ${other.ty} unsupported`);
+        }
+        // Arithmetic/bitwise mixing (one bigint, one non-bigint) -> R-05.
+        return {
+          code: [...a.code, 0x1a, ...b.code, 0x1a,
+                 ...faultCode(ctx, 'cannot mix BigInt and other types', 0, 'UNCAUGHT')],
+          ty: a.ty === 'bigint' ? 'bigint' : 'f64',
+        };
       }
       if ((a.ty === 'str' || b.ty === 'str') && false) {}
       if (a.ty === 'i32' && b.ty === 'i32') {
@@ -4713,6 +5020,16 @@ function compileExpr(e, ctx) {
       const lidx = ctx.lookup(e.argument.name);
       if (lidx === undefined) fail(`unknown variable ${e.argument.name}`);
       const idx = uleb(lidx);
+      if (ENABLE_BIGINT && ctx.localType(lidx) === 'bigint') {
+        const tOld = ctx.temp('i64');
+        const one = compileBigIntLiteral('1', ctx);
+        const code = [0x20, ...idx, ...wS(tOld)];
+        const lhs = { code: [0x20, ...idx], ty: 'bigint' };
+        const r = compileBigBinaryMethod(e.operator === '++' ? '+' : '-', lhs, one, ctx);
+        code.push(...r.code, ...wS(lidx));
+        if (e.prefix) code.push(...wL(lidx)); else code.push(...wL(tOld));
+        return { code, ty: 'bigint' };
+      }
       const op = e.operator === '++' ? 0xa0 : 0xa1; // f64.add / f64.sub
       const one = [0x44, ...f64bytes(1)];
       if (e.prefix) {
@@ -4782,6 +5099,7 @@ function compileExpr(e, ctx) {
         const a = compileExpr(e.arguments[0], ctx);
         if (a.ty === 'str') return a;
         if (a.ty === 'dyn') return compileDynToString(a.code, ctx);
+        if (a.ty === 'bigint' && ENABLE_BIGINT) return compileBigToDecimalString(a, ctx);
         if (a.ty === 'null') return compileStringLiteral('null', ctx);
         if (a.ty === 'undef') return compileStringLiteral('undefined', ctx);
         if (a.ty === 'f64') return compileNumberToString(a.code, ctx);
@@ -4801,6 +5119,9 @@ function compileExpr(e, ctx) {
           e.callee.property.name === 'fromCodePoint') {
         return compileFromCodePoint(e.arguments, ctx);
       }
+      if (e.callee.type === 'Identifier' && e.callee.name === 'BigInt') {
+        return compileBigIntCtor(e.arguments, ctx);
+      }
       if (e.callee.type === 'Identifier' && (e.callee.name === 'Boolean' || e.callee.name === 'Number')) {
         if (e.arguments.length !== 1) fail(`${e.callee.name} expects one argument`);
         const a = compileExpr(e.arguments[0], ctx);
@@ -4808,7 +5129,12 @@ function compileExpr(e, ctx) {
           if (a.ty === 'f64') return a;
           if (a.ty === 'i32') return { code: [...a.code, 0xb7], ty: 'f64' };
           if (a.ty === 'str') return compileStringToNumber(a, ctx, { kind: 'number' });
-          fail('Number() conversion supports numbers and strings');
+          if (a.ty === 'bigint' && ENABLE_BIGINT) {
+            const idx = importIndex.get('zkrt_big_to_number');
+            if (idx === undefined) fail('BigInt to Number runtime import missing');
+            return { code: [...a.code, 0x10, ...uleb(idx), 0xbf], ty: 'f64' };
+          }
+          fail('Number() conversion supports numbers, strings and bigint');
         }
         if (a.ty === 'i32') return a;
         if (a.ty === 'str') {
@@ -4823,12 +5149,16 @@ function compileExpr(e, ctx) {
       if (e.callee.type === 'MemberExpression' && e.callee.object.type !== 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
         const method = e.callee.property.name;
-        if (method === 'toString' && !ENABLE_NUMBER_FORMATS && e.arguments.length <= 1) {
+        if (method === 'toString' && !ENABLE_NUMBER_FORMATS && !ENABLE_BIGINT && e.arguments.length <= 1) {
           if (e.arguments.length === 1 && !(e.arguments[0].type === 'Literal' && e.arguments[0].value === 10)) fail('Number.toString radix must be 10');
           const cn = constNumber(e.callee.object);
           if (cn !== null) return compileStringLiteral(String(cn), ctx);
         }
         const obj = compileExpr(e.callee.object, ctx);
+        if (obj.ty === 'bigint' && ENABLE_BIGINT) {
+          if (method === 'toString') return compileBigIntToString(obj, e.arguments, ctx);
+          fail(`unsupported BigInt method ${method}`);
+        }
         if (obj.ty === 'map' || obj.ty === 'set') {
           const tm = ctx.temp(obj.ty);
           const base = [...obj.code, ...wS(tm)];
@@ -4901,6 +5231,12 @@ function compileExpr(e, ctx) {
         if (lidx === undefined) fail(`unknown variable ${e.callee.object.name}`);
         const method = e.callee.property.name;
         const lty = ctx.localType(lidx);
+        if (lty === 'bigint' && ENABLE_BIGINT) {
+          if (method === 'toString') {
+            return compileBigIntToString({ code: [0x20, ...uleb(lidx)], ty: 'bigint' }, e.arguments, ctx);
+          }
+          fail(`unsupported BigInt method ${method}`);
+        }
         if (lty === 'str') {
           return compileStringMethod(method, lidx, e.arguments, ctx);
         }
@@ -5041,6 +5377,9 @@ function compileExpr(e, ctx) {
     case 'ArrowFunctionExpression':
       return compileClosureValue(e, ctx);
     case 'NewExpression': {
+      if (ENABLE_BIGINT && e.callee.type === 'Identifier' && e.callee.name === 'BigInt') {
+        fail('new BigInt is a compile reject');
+      }
       if (e.callee.type === 'Identifier' && (e.callee.name === 'Map' || e.callee.name === 'Set')) {
         const kind = e.callee.name === 'Map' ? 'map' : 'set';
         return compileMapConstructor(kind, e.arguments, ctx);
@@ -5128,6 +5467,27 @@ function compileExpr(e, ctx) {
         const v = compileExpr(e.right, ctx);
         if (v.ty !== lty) fail(`assignment type mismatch for ${e.left.name}: ${v.ty} vs ${lty}`);
         return { code: [...v.code, 0x21, ...idx, 0x20, ...idx], ty: lty };
+      }
+      if (ENABLE_BIGINT && lty === 'bigint') {
+        if (e.operator === '>>>=') fail('>>>= on a bigint is a compile reject');
+        const opMap = { '+=': '+', '-=': '-', '*=': '*', '/=': '/', '%=': '%', '**=': '**',
+          '&=': '&', '|=': '|', '^=': '^', '<<=': '<<', '>>=': '>>' };
+        const bop = opMap[e.operator];
+        if (!bop) fail(`unsupported BigInt compound assignment ${e.operator}`);
+        if (bop === '**' && isNegativeBigIntLiteral(e.right)) {
+          fail('BigInt exponent must be non-negative (R-14 literal reject)');
+        }
+        const v = compileExpr(e.right, ctx);
+        if (v.ty !== 'bigint') {
+          return {
+            code: [0x20, ...idx, 0x1a, ...v.code, 0x1a,
+                   ...faultCode(ctx, 'cannot mix BigInt and other types', 0, 'UNCAUGHT')],
+            ty: 'bigint',
+          };
+        }
+        const lhs = { code: [0x20, ...idx], ty: 'bigint' };
+        const r = compileBigBinaryMethod(bop, lhs, v, ctx);
+        return { code: [...r.code, ...wS(lidx), ...wL(lidx)], ty: 'bigint' };
       }
       const fops = { '+=': 0xa0, '-=': 0xa1, '*=': 0xa2, '/=': 0xa3 };
       const iops = { '&=': 0x71, '|=': 0x72, '^=': 0x73, '<<=': 0x74, '>>=': 0x75, '>>>=': 0x76 };
