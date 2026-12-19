@@ -32,6 +32,7 @@ spec wins.
 | [`f22-a24-reproof.md`](./f22-a24-reproof.md) | F-22 cycle measurement and fresh verified A=24 seal for the refreshed production image |
 | [`f21-runtime-startup.md`](./f21-runtime-startup.md) | F-21 optimized RV64I SHA-384, LTO/size ELF reduction, precompile study and fresh A=24 seal |
 | [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md) | F-23 minimal binary attested output, native receipt derivation, VR-B9, new production image and A=24 seal (T=2^16) |
+| [`f24-trace-storage.md`](./f24-trace-storage.md) | F-24 compact 64-byte TraceRecord, shared ROM rows and before/after execution RSS evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

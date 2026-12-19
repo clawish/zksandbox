@@ -1,6 +1,6 @@
 # F-24 — bounded execution memory: compact trace records / trace storage
 
-**Status:** parked (system-level optimization). **Type:** feature.
+**Status:** done (2026-12-20). **Type:** feature.
 
 ## Job
 
@@ -22,16 +22,16 @@ execution semantics, witness generation or proof statements.
 
 ## Deliverables (slices F-24a/b/c, one commit each)
 
-- [ ] **F-24a — measure & design.** Exact `size_of::<TraceRecord>()`/field
+- [x] **F-24a — measure & design.** Exact `size_of::<TraceRecord>()`/field
       contributions; what later phases actually read (`witness`, component
       witnesses, twists) vs what is derivable; pick a compact representation
       (bit-pack/derive/drop redundancies; SoA columns; per-cycle op+operand
       stream) or bounded storage (stream trace to scratch, consume once).
-- [ ] **F-24b — implement.** Apply the representation; keep witness derivation
+- [x] **F-24b — implement.** Apply the representation; keep witness derivation
       and proof statements identical (same proof/receipt bytes for identical
       runs, verified against pre-change fixtures where possible). No change to
       `steps_used`/`T` semantics.
-- [ ] **F-24c — evidence.** Measure bytes/cycle and peak RSS before/after on
+- [x] **F-24c — evidence.** Measure bytes/cycle and peak RSS before/after on
       hello, outbound and a loop-heavy script (A=24); confirm proofs still
       verify (om verify / backend / F-08 wasm) and all strict gates stay
       green; evidence `spec/notes/f24-trace-storage.md`; TASKS/PLAN updates.

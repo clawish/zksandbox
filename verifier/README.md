@@ -87,7 +87,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   33766819d4a7c626a03cf52e22731d489c93d8071844f89c2869ed73e9387599
+#   d0f6ede8dfe5a478e11e1a2ac24bd5fbcdd79e177dafc0560c1eee528549a484
 
 # dependency boundary: no om-prover/om-sdk in the verifier normal tree
 node verifier/dep-check.mjs

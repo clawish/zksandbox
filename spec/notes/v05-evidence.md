@@ -81,15 +81,14 @@ addition changed its bytecode layout; F-12c later refreshed it again after the
 shared `zkvm-runtime` Memory64 external-backing change and the wasm32 Ligerito
 layout offset fix (`om-mosaic::Placement::offset` widened to `u64` so T=2^22 /
 ell=33 proofs verify in wasm). Current sha256
-`33766819d4a7c626a03cf52e22731d489c93d8071844f89c2869ed73e9387599` (wasm bytes
-724,199; sha384 `aa99fc7cc885ddf8b20867fff5a641068a35f0b73613b96cbb3f603da1f4a3d8bff7c1aab703dfbdcb44b612527566bf`; F-23b
-minimal-attested-output/VR-B9 refresh). README/F-08 references were updated and
-`verifier/check-deterministic.sh` passes. F-08e: `verifier/build.sh` now remaps
-the rustc sysroot path in `RUSTFLAGS` too, because rustc embeds it in panic/
-source metadata and different `$HOME`/`RUSTUP_HOME` produced 45 differing bytes
-on another host; rebuilt artifact sha256
-`33766819d4a7c626a03cf52e22731d489c93d8071844f89c2869ed73e9387599` (724,199 B,
-sha384 `aa99fc7cc885ddf8b20867fff5a641068a35f0b73613b96cbb3f603da1f4a3d8bff7c1aab703dfbdcb44b612527566bf`).
+`d0f6ede8dfe5a478e11e1a2ac24bd5fbcdd79e177dafc0560c1eee528549a484` (wasm bytes
+724,215; sha384 `5a4a76d827453d719bab296e7a8d51dbb66e8869c38e967831010dc0c65cea8ec4f53bd2107a52faba931c53715f8c1f`; rebuilt by F-24
+compact-trace change in the shared verifier closure; semantics unchanged, F-08 20/20).
+README/F-08 references were updated and `verifier/check-deterministic.sh` passes.
+F-08e: `verifier/build.sh` remaps the rustc sysroot path in `RUSTFLAGS` too,
+because rustc embeds it in panic/source metadata and different
+`$HOME`/`RUSTUP_HOME` produced 45 differing bytes on another host; rebuilt
+artifact was 724,199 B before F-24's shared-closure rebuild.
 
 ## V-05c — release gate / checklist
 
