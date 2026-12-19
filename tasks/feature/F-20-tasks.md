@@ -1,6 +1,6 @@
 # F-20 — canonical JSON number fast path / outbound argument serialization
 
-**Status:** parked (optimization, owner to prioritize). **Type:** feature.
+**Status:** open — next task (optimization, 0.1.x improvement). **Type:** feature.
 
 ## Job
 
