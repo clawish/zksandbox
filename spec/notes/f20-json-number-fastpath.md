@@ -119,5 +119,7 @@ passes with peak ~3.12 GiB (other limit tests dominate that suite peak).
 - `images/js-v1/README.md` and `manifest.json` updated to the F-20 production
   image hashes; `images/js-v1/test_runtime_integration.py` passes.
 - F-22 subsequently measured this refreshed image at 1,835,420 cycles and
-  re-proved it with the smallest padded trace T=2^21; see
-  [`f22-a24-reproof.md`](./f22-a24-reproof.md).
+  re-proved it with the smallest padded trace T=2^21; F-21 then optimized
+  startup to 1,279,220 cycles and refreshed the manifest again; see
+  [`f22-a24-reproof.md`](./f22-a24-reproof.md) and
+  [`f21-runtime-startup.md`](./f21-runtime-startup.md).

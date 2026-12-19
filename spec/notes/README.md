@@ -30,6 +30,7 @@ spec wins.
 | [`f15-bigint.md`](./f15-bigint.md) | F-15 Annex D.2 `bigint` literals/operators/conversions, 2.0.0 image and registry dispatch evidence |
 | [`f20-json-number-fastpath.md`](./f20-json-number-fastpath.md) | F-20 canonical JSON number fast path, constant outbound lowering and refreshed production image measurements |
 | [`f22-a24-reproof.md`](./f22-a24-reproof.md) | F-22 cycle measurement and fresh verified A=24 seal for the refreshed production image |
+| [`f21-runtime-startup.md`](./f21-runtime-startup.md) | F-21 optimized RV64I SHA-384, LTO/size ELF reduction, precompile study and fresh A=24 seal |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

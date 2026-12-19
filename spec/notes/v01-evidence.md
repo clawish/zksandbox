@@ -59,8 +59,9 @@ Key acceptance points:
 - No A=28 proving was performed; `ram_log_words = 20`.
 
 This V-01 fixture/evidence remains the low-A A=20 release-gate fixture. The
-current production A=24 seal for `images/js-v1/` (`38b817de…bade`, T=2^21) is
-recorded separately in [`f22-a24-reproof.md`](./f22-a24-reproof.md).
+current production A=24 seal for `images/js-v1/` (`7d551e91…a1a8`, T=2^21)
+is recorded separately in [`f21-runtime-startup.md`](./f21-runtime-startup.md)
+(F-22's `38b817de…bade` seal is historical).
 
 ### Metering limitation (important)
 

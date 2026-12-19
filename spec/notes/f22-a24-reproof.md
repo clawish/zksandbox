@@ -1,5 +1,10 @@
 # F-22 evidence — fresh A=24 seal for the F-20 production image
 
+> **Historical image note (F-21):** this seal is for the F-20 image
+> (`38b817de…bade`). F-21 later changed the ELF/vk (`7d551e91…a1a8`); the
+> current production A=24 seal and F-21 evidence are in
+> [`f21-runtime-startup.md`](./f21-runtime-startup.md).
+
 Non-normative acceptance evidence for `tasks/feature/F-22-tasks.md`,
 `spec/zksandbox.md` §3.1–§3.5/§7, `images/js-v1/README.md`, and the refreshed
 production `images/js-v1/` image whose `image_id` moved from F-12's

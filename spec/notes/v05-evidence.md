@@ -121,9 +121,10 @@ and are never included in mandatory pass counts:
   low-A A=20 evidence is accepted here (no A=28 proving).
 
 The V-01 live check above continues to use the low-A A=20 fixture; the
-current production A=24 seal for the refreshed `images/js-v1/` image
-(`38b817de…bade`, T=2^21) is recorded in
-[`f22-a24-reproof.md`](./f22-a24-reproof.md).
+current production A=24 seal for the F-21 `images/js-v1/` image
+(`7d551e91…a1a8`, T=2^21) is recorded in
+[`f21-runtime-startup.md`](./f21-runtime-startup.md) (F-22's seal for
+`38b817de…bade` is historical).
 
 Final gate result line:
 

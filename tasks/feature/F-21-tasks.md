@@ -1,6 +1,6 @@
 # F-21 — runtime startup cost: SHA-384 commitments and ELF size
 
-**Status:** SUPERSEDED by F-23 (2026-12-20 ruling: move hashing out of the guest, not make SHA faster). Kept as fallback only. **Type:** feature.
+**Status:** SUPERSEDED by F-23 (2026-12-20 ruling: move hashing out of the guest, not make SHA faster). Kept as fallback only; fallback F-21a/b software work + F-21c study landed (`spec/notes/f21-runtime-startup.md`) with documented ≥5× gap. **Type:** feature.
 
 ## Job
 
@@ -22,19 +22,30 @@ any commitment semantics or wire format.
 
 ## Deliverables (slices F-21a/b/c, one commit each, pushed)
 
-- [ ] **F-21a — faster SHA-384.** Rewrite `sha384_block` for RV64I: unroll the 80
+- [x] **F-21a — faster SHA-384.** Rewrite `sha384_block` for RV64I: unroll the 80
       rounds, 16-word rolling schedule in registers (no 80-word stack array),
       rotate via shift/or macros, inline. Verify byte-identical digests against
       test vectors + sha384sum; measure cycles/block and hello `max_cycles`
       threshold before/after (profile first to confirm the 8k/block estimate).
-- [ ] **F-21b — ELF size reduction.** Trim the runtime ELF where safe
+      Done via `images/js-v1/sha384_rv64i.S` (five 16-round unrolled blocks over a
+      16-word register ring); exact digests + runtime claim hashes verified;
+      baseline 230 blocks/1,835,420 cycles (~7,980/block) → F-21a
+      259 blocks/1,644,980 cycles (asm code growth offset SHA speedup).
+- [x] **F-21b — ELF size reduction.** Trim the runtime ELF where safe
       (LTO/size flags, dead code/tables, strip) without changing behaviour;
       record the block count / startup cycle drop. (Optional: does the guest
       need to hash the whole artifact, or a spec-ruled smaller binding?)
-- [ ] **F-21c — precompile option study + evidence.** Evaluate a SHA-384/512
+      Done: Rust `opt-level=z`/fat-LTO/`codegen-units=1`/`panic=abort`, clang
+      `-Oz`, lld `--icf=all` → ELF 24,168 B / artifact 24,577 B / 196 SHA
+      blocks / threshold 1,279,220 cycles (1.435× total; still T=2^21).
+- [x] **F-21c — precompile option study + evidence.** Evaluate a SHA-384/512
       compress precompile (Tier-2 family, §9.2.3) vs the optimized software path;
       record the recommendation and, if pursued, the ABI/witness budget sketch.
       Evidence `spec/notes/f21-runtime-startup.md`; update P-04 numbers.
+      Done: new selector a7=6 ABI sketch, witness budget (~46k bits naive vs
+      7,680-bit reserve → layout ruling needed); recommendation separate
+      F-13-family 2.0.x Tier-2 precompile; fresh A=24 seal for F-21 image;
+      **≥5× acceptance not met by pure RV64I software, no false claim made**.
 
 ## Constraints
 

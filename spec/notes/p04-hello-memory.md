@@ -142,3 +142,23 @@ The guess above that "A=24 dense is the likely dominant part of hello's 1.59 GiB
 was wrong for `om run`: the dense RAM/ROM witness is built only in the prove
 path's witness phase. `om run` memory is the trace vector (`Vec<TraceRecord>`,
 ~420–440 B/executed cycle). See `spec/notes/p05-dense-vs-trace.md`.
+
+
+## Addendum 3 — F-21 outcome (optimized SHA-384 + ELF size)
+
+The F-20 production image baseline was ELF 28,640 B / artifact 29,049 B
+(230 SHA blocks), hello `om run` threshold **1,835,420 cycles** (~7,980
+cycles/block avg), padded T=2^21, F-22 proof 3.60 GiB / 105.9 s. F-21 replaced
+the scalar C SHA-384 block with RV64I assembly (16-word register rolling
+schedule, 80 rounds in five 16-round macro blocks, shift/or rotates) and then
+shrank the ELF with Rust fat-LTO/`opt-level=z`/`codegen-units=1`, clang `-Oz`
+and lld `--icf=all`: ELF **24,168 B**, artifact **24,577 B** (196 SHA blocks),
+hello threshold **1,279,220 cycles** (~6,527 avg; marginal 6,198 cycles per
+128-byte artifact block measured by padding), a **1.435×** overall drop.
+Threshold is still above 2^20, so padded T remains 2^21; a fresh A=24 seal for
+the F-21 image (`7d551e91…a1a8`) verified at 3.60 GiB / 95.3 s. Pure RV64I
+software cannot reach the 5× target (SHA-512 compression instruction floor
+~3.8–4.4k instructions/block without a rotate instruction); F-21c recommends a
+spec-ruled Tier-2 SHA-384/512 compress precompile on a 2.0.x image as the
+realistic route to ≥5× and T=2^19/2^20. Full evidence:
+[`f21-runtime-startup.md`](./f21-runtime-startup.md).
