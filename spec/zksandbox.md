@@ -174,8 +174,9 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   hosts; larger A is a profile for hosts with the measured budget. **Integration-test
   exception:** the F-05a seal/verification check exists to prove the recipe, not to find
   max A — it MAY use a lower-A manifest (down to A=16/20, with its own `image_id`) when a
-  constrained host cannot prove A=24; A=24 remains the production default candidate until
-  the A/T sweep measures otherwise.
+  constrained host cannot prove A=24. **RULED 2026-12-19: A=24 is the 0.1.x production
+  default**, supported by the P-02 sweep (`spec/notes/p02-sweep.md`); A=28 remains a
+  high-memory profile for hosts with measured budget.
 - **v1 linear memory is always WASM memory64** (i64 addresses, 64 KiB pages, 64-bit
   size/grow operands) — there is no width field and no memory32 image in v1. The
   theoretical address space is 64-bit; the local Node/V8 reference harness caps memory64
@@ -1060,3 +1061,4 @@ language contract changes.
 | 2026-12-19 (h) | **V-04 accepted; V-05 normative acceptance added.** V-04 delivered deterministic boundary/runtime edge fuzzing (2,700 cases + 14,981 checks, 0 skips; `spec/notes/v04-evidence.md`). V-05 requires cross-verifier agreement over VR-B1…B8 + synthetic INTERNAL_FAULT + malformed receipt mutations, clean js-v1-a20 image reproducibility, and a release gate/checklist with gated items explicitly marked; slices in `tasks/verify/V-05-tasks.md`. |
 | 2026-12-19 (i) | **V-05 accepted; OQ 11 closed.** V-05 delivered cross-verifier matrix, clean image reproducibility, strict release gate (`spec/notes/v05-evidence.md`). Closed OQ 11: pinned esbuild 0.28.2 bundle is deterministic (local repeated bundle byte-identical, sha256 `ee16fc3c…`), alongside F-02.3-ci two-runner hash comparison; no Rust fallback needed. |
 | 2026-12-19 (j) | **Release/package versioning rule (`0.x.y`).** Package version is `0.x.y`: each commit increments patch; 99 patches → minor; 99 minors → major; structural scope change may open a new minor. Current scope is `0.1.x`, deferred backlog `0.2.x`; distinct from wire/format versions (`receipt.v`, `zksandbox/*/v1` labels, `language.spec_version`). PLAN/TASKS/task brief wording updated accordingly. |
+| 2026-12-19 (k) | **A=24 selected as the 0.1.x production default (owner ruling).** P-02 host-limited sweep measured A=16/20/24 at T=2^15..2^20 (A=24: 2.34 GiB/27.5 s at T=2^18, 2.85 GiB/66.3 s at T=2^20), A=26 guard-aborted, A=28 unmeasured on 12 GiB host; A=24 chosen for 128 MiB backend RAM / 96 MiB image ceiling. Production image recipe update is F-11. |

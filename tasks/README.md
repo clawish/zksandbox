@@ -53,5 +53,6 @@ Normative acceptance and formulas stay in `spec/` (e.g. §7 V-01). The ordered
 live checklist is [`../TASKS.md`](../TASKS.md); phases/task references are
 [`PLAN.md`](./PLAN.md).
 
-**Current next task: `P-02`** — [`probe/P-02-tasks.md`](./probe/P-02-tasks.md)
-(prover-memory A/T sweep). All V tasks are DONE; F-05b gated; P-03 parked.
+**Current next task: `F-11`** — [`feature/F-11-tasks.md`](./feature/F-11-tasks.md)
+(production A=24 runtime image, owner-selected 0.1.x default).
+All V tasks and P-02 host-limited probe are DONE; F-05b gated; P-03 parked.
