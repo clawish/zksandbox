@@ -12,7 +12,7 @@ restatements.
 |---|---|---|
 | **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`P-01`, `F-VS`) |
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
-| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`, real verified seal; A=28 separated in `images/js-v1-a28/`); **queued: F-12** real runtime integration + metering; P-02 host-limited sweep done; F-05b gated |
+| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`); F-12 real runtime integration + §4.3 metering/limits DONE (`spec/notes/f12-runtime-integration.md`, real A=24 seal verified; A=28 separated in `images/js-v1-a28/`); P-02 host-limited sweep done; F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
 | **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled; specs pre-written in `spec/zksandbox.md` §9.2 + `spec/language/js.md` §11 for F-13…F-18) | F-06b, F-13…F-18, P-03, A=26/28 adequate-host confirmation |
 
@@ -59,7 +59,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | P-02 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-02-tasks.md` | DONE host-limited (`spec/notes/p02-sweep.md`; A=16/20/24 measured, A=26 guard-aborted, A=28 unmeasurable on 12 GiB host; A=24 recommended; adequate-host A=26/28 pending) |
 | F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
 | F-11 | Production A=24 runtime image (0.1.x default) | `spec/zksandbox.md` §3.1, §3.2, §3.5, §8; `tasks/feature/F-11-tasks.md` | DONE (`spec/notes/f11-a24-image.md`; `images/js-v1/` A=24; A=28 retained `images/js-v1-a28/`) |
-| F-12 | Real runtime-library image integration + §4.3 metering/limits | `spec/zksandbox.md` §3.3–§3.5, §3.8, §4.3; `tasks/feature/F-12-tasks.md` | OPEN (next after F-11) |
+| F-12 | Real runtime-library image integration + §4.3 metering/limits | `spec/zksandbox.md` §3.3–§3.5, §3.8, §4.3; `tasks/feature/F-12-tasks.md` | DONE (`spec/notes/f12-runtime-integration.md`; real runtime-ABI A=24 image + proof/gates) |
 
 ### Phase 3 — verification hardening
 

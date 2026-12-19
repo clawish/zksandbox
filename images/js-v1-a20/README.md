@@ -16,11 +16,11 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
-  `ceea1445e1e8ed03e9f770f661803fbe0e4891021755469400e22c30d9a18f5b20307301af90392ee2e03eeaeb3f1ef5`.
+  `60264144977b6c58182cb4f70164a9de0144407aed84c3b35b505aac534e12be3f10d6a91db608c6ad5c680d5fa0ad25`.
 - `artifact_hash`:
-  `48c6d35e0f832f435b740e44909fbaa468a8766319e5d5992e18608e1cb3f99ba76f996832659718f89b58599fb7969a`.
+  `ad8d33ea1e1a65c5cc83aa1d653645fce11a8e7d935862ae0756e9a74caa670c6983e51ad9b3a95c6b13b364940138d5`.
 - `payload_len = 14656`, `payload_sha384 =
-  0100597f4f394f3f5c5de767d4c4bc1307fc239e22cc2b8d8bb29dba5498f61fa3c47876b02627ef02fc261ade88e156`.
+  8362781acbdd89a3fd56024ab756265ccae8f309d5b8b925b53779d494b0312bc77e4689a6e3a4c2185481831cbf9575`.
 - Package defaults (`package.py`): `step_limit = 10_000_000`,
   `run_memory_limit = 4_194_304`, `max_cycles = 1_048_576`. The claim-emitting
   runtime needs ~1.008M cycles at this profile (SHA-384 dominates), so the

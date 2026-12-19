@@ -156,8 +156,20 @@ async function main() {
     if (claimObj.image_id !== imageId || claimObj.artifact_hash !== artifactHash || claimObj.input_hash !== inputHash) throw new Error('claim commitment mismatch');
     if (claimObj.step_limit !== regionLimits[0] || claimObj.run_memory_limit !== regionLimits[1] || claimObj.max_cycles !== regionLimits[2]) throw new Error('claim limits mismatch');
     // Program output stays separate for output_hash/consumers: capture it from
-    // the same lowered WASM and verify it hashes into the committed claim.
-    const programOutput = programOutputFromLoweredWasm(wasmPath);
+    // the same script's lowered WASM and verify it hashes into the committed
+    // claim. For the F-12 runtime-ABI image the production WASM imports the
+    // real runtime slots; its separate program-output reference is captured
+    // from the default lowering of the same script (V01_CAPTURE_DEFAULT_LOWER=1).
+    let programOutput;
+    if (process.env.V01_CAPTURE_DEFAULT_LOWER === '1') {
+      const refWasm = path.join(tmp, 'output-reference.wasm');
+      run(process.execPath, [path.join(REPO, 'compiler/tools/lower/lower.mjs'), SCRIPT, refWasm], {
+        env: { ...process.env, ZKVM_RUNTIME_ABI: '0' },
+      });
+      programOutput = programOutputFromLoweredWasm(refWasm);
+    } else {
+      programOutput = programOutputFromLoweredWasm(wasmPath);
+    }
     const outputHash = hex(sha384(Buffer.from('zksandbox/output/v1\0', 'latin1'), u64be(programOutput.length), programOutput));
     if (claimObj.output_hash !== outputHash) throw new Error('claim output_hash does not commit to captured program output');
     if (!/^[0-9a-f]{96}$/.test(claimObj.outbound_requests) || claimObj.outbound_requests !== hex(sha384(Buffer.from('[]')))) {
@@ -195,6 +207,20 @@ async function main() {
       steps_used: receiptObj.steps_used, outbound_requests: claimObj.outbound_requests,
     }));
     if (!claimFromReceipt.equals(claimBytes)) throw new Error('receipt claim does not match proof instance output');
+    if (process.env.V01_SAVE_DIR) {
+      // Persist the real proof/fixture before the verifier calls so a failed
+      // check still retains the generated artifacts for diagnosis.
+      const early = process.env.V01_SAVE_DIR;
+      fs.mkdirSync(early, { recursive: true });
+      fs.writeFileSync(path.join(early, 'manifest.json'), manifestBytes);
+      fs.writeFileSync(path.join(early, 'receipt.json'), receiptBytes);
+      fs.writeFileSync(path.join(early, 'artifact.bin'), artifact);
+      fs.writeFileSync(path.join(early, 'output.bin'), programOutput);
+      fs.writeFileSync(path.join(early, 'region.bin'), region);
+      fs.writeFileSync(path.join(early, 'vk.bin'), Buffer.from(manifest.backend.verifying_key, 'hex'));
+      fs.writeFileSync(path.join(early, 'proof.bin'), proof);
+      fs.writeFileSync(path.join(early, 'instance.bin'), fs.readFileSync(instPath));
+    }
 
     // 6. Verify both ways: direct backend `om verify`, `zkvm-backend::verify`,
     // and the shipping F-08 verifier.wasm.

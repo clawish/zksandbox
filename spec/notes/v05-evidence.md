@@ -69,14 +69,17 @@ hashes, and manifest `verifying_key` against rebuilt `vk.bin`.
 Result:
 
 ```text
-V05B PASS builds=2 clean_checkout=true image_id=721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200 artifact_hash=48c6d35e0f832f435b740e44909fbaa468a8766319e5d5992e18608e1cb3f99ba76f996832659718f89b58599fb7969a compiler_image=ceea1445e1e8ed03e9f770f661803fbe0e4891021755469400e22c30d9a18f5b20307301af90392ee2e03eeaeb3f1ef5 payload_len=14656 payload_sha384=0100597f4f394f3f5c5de767d4c4bc1307fc239e22cc2b8d8bb29dba5498f61fa3c47876b02627ef02fc261ade88e156 elf_sha384=0100597f4f394f3f5c5de767d4c4bc1307fc239e22cc2b8d8bb29dba5498f61fa3c47876b02627ef02fc261ade88e156 vk_sha384=5364c8d047f9e1fe1014672352dc7ce5c04198e990a7beaf870ea5cd0c3e48087af10979e59e77a16302df0a2b9dac35
+V05B PASS builds=2 clean_checkout=true image_id=721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200 artifact_hash=ad8d33ea1e1a65c5cc83aa1d653645fce11a8e7d935862ae0756e9a74caa670c6983e51ad9b3a95c6b13b364940138d5 compiler_image=60264144977b6c58182cb4f70164a9de0144407aed84c3b35b505aac534e12be3f10d6a91db608c6ad5c680d5fa0ad25 payload_len=14656 payload_sha384=8362781acbdd89a3fd56024ab756265ccae8f309d5b8b925b53779d494b0312bc77e4689a6e3a4c2185481831cbf9575 elf_sha384=8362781acbdd89a3fd56024ab756265ccae8f309d5b8b925b53779d494b0312bc77e4689a6e3a4c2185481831cbf9575 vk_sha384=5364c8d047f9e1fe1014672352dc7ce5c04198e990a7beaf870ea5cd0c3e48087af10979e59e77a16302df0a2b9dac35
 ```
 
 Stale-reference fix discovered by V-05: the tracked `verifier/verifier.wasm`
 was rebuilt deterministically after the V-04a `zkvm-receipt::artifact` module
-addition changed its bytecode layout; new sha256
-`04f5dab3747ba3f03f3f89cac3b3f7c62dd98a4d3b138751945f205e9c00929d` (wasm bytes
-728,673; sha384 `7dbae73c9110046412e918a1fa7794cf76d7b8394cafefce6acaf3b53af91830d226b2ab27d513bb16b0d6c2a2888e41`). README/F-08 references were updated and
+addition changed its bytecode layout; F-12c later refreshed it again after the
+shared `zkvm-runtime` Memory64 external-backing change and the wasm32 Ligerito
+layout offset fix (`om-mosaic::Placement::offset` widened to `u64` so T=2^22 /
+ell=33 proofs verify in wasm). Current sha256
+`bf514529fb8a53fc11afc7bdff7b43a434ba573eedbaaf45026b660b73680402` (wasm bytes
+729,112; sha384 `a9cb5ec49b7dc0b8f8d91ed0d85f0c9b88e361e2e2bb77e42fef7d2c5a1995c51adcd6e7a56c68ee2ac98a47721a1a61`). README/F-08 references were updated and
 `verifier/check-deterministic.sh` passes.
 
 ## V-05c — release gate / checklist

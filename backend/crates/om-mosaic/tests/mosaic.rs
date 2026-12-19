@@ -75,12 +75,12 @@ fn layout_order_alignment_disjoint() {
     let total: usize = COMPS.iter().map(|&(_, ls)| 1usize << ls).sum(); // 55
     assert_eq!(lay.ell, 6);
     assert!((1usize << lay.ell) >= total);
-    let mut end = 0;
+    let mut end = 0u64;
     for p in &lay.placements {
-        assert_eq!(p.offset % (1usize << p.log_size), 0);
+        assert_eq!(p.offset % (1u64 << p.log_size), 0);
         assert_eq!(p.offset, end);
-        assert_eq!(p.suffix, p.offset >> p.log_size);
-        end += 1usize << p.log_size;
+        assert_eq!(p.suffix as u64, p.offset >> p.log_size);
+        end += 1u64 << p.log_size;
     }
 }
 

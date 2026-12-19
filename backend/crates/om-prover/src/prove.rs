@@ -519,8 +519,9 @@ pub fn prove_execution(
     if std::env::var_os("OM_TRACE_LAYOUT").is_some() {
         eprintln!("ell {} claims {}", di.layout.ell, mclaims.len());
         for pl in &di.layout.placements {
+            let off = usize::try_from(pl.offset).expect("layout offset fits usize on this target");
             let nnz = (0..1usize << pl.log_size)
-                .filter(|&i| g.bit(pl.offset + i))
+                .filter(|&i| g.bit(off + i))
                 .count();
             let nc = mclaims.iter().filter(|c| c.comp_id == pl.comp_id).count();
             eprintln!(

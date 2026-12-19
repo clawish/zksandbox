@@ -40,8 +40,10 @@ pub struct Claim {
 pub struct Placement {
     pub comp_id: i64,
     pub log_size: usize,
-    /// First index of the subcube in `G`.
-    pub offset: usize,
+    /// First index of the subcube in `G` (u64 so wasm32 verifiers can
+    /// represent layouts with `ell > 32`; native/prover casts to usize
+    /// when indexing actual tables).
+    pub offset: u64,
     /// `offset >> log_size`.
     pub suffix: usize,
 }
@@ -98,19 +100,20 @@ pub fn compute_layout(components: &[(i64, usize)], ell_min: usize) -> Layout {
     let mut order: Vec<(i64, usize)> = components.to_vec();
     order.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut placements = Vec::with_capacity(order.len());
-    let mut cur = 0usize;
+    let mut cur = 0u64;
     for (cid, ls) in order {
-        debug_assert_eq!(cur % (1usize << ls), 0);
+        let sz = 1u64 << ls;
+        debug_assert_eq!(cur % sz, 0);
         placements.push(Placement {
             comp_id: cid,
             log_size: ls,
             offset: cur,
-            suffix: cur >> ls,
+            suffix: (cur >> ls) as usize,
         });
-        cur += 1usize << ls;
+        cur += sz;
     }
     let total_log = if cur > 1 {
-        (usize::BITS - (cur - 1).leading_zeros()) as usize
+        (u64::BITS - (cur - 1).leading_zeros()) as usize
     } else {
         0
     };
@@ -140,7 +143,8 @@ pub fn build_g(layout: &Layout, tables: &BTreeMap<i64, Vec<bool>>) -> Vec<bool> 
             1usize << p.log_size,
             "component must be a bit table of 2^log_size entries"
         );
-        g[p.offset..p.offset + t.len()].copy_from_slice(t);
+        let off = usize::try_from(p.offset).expect("layout offset fits usize on this target");
+        g[off..off + t.len()].copy_from_slice(t);
     }
     g
 }
@@ -188,12 +192,12 @@ pub fn place_in_g_packed(g: &mut PackedBits, layout: &Layout, comp_id: i64, tabl
     );
     let g_words = g.words_mut();
     if pl.offset.is_multiple_of(64) && table.len() >= 64 {
-        let dst = pl.offset / 64;
+        let dst = usize::try_from(pl.offset / 64).expect("layout offset fits usize on this target");
         let src = table.words();
         g_words[dst..dst + src.len()].copy_from_slice(src);
     } else {
         for idx in table.iter_ones() {
-            let bit = pl.offset + idx;
+            let bit = usize::try_from(pl.offset).expect("layout offset fits usize on this target") + idx;
             g_words[bit / 64] |= 1u64 << (bit % 64);
         }
     }
@@ -236,8 +240,9 @@ pub fn eq_sum_table(layout: &Layout, claims: &[Claim], alphas: &[K]) -> Vec<K> {
         let p = pl
             .get(&c.comp_id)
             .unwrap_or_else(|| panic!("eq_sum_table: unknown component {}", c.comp_id));
+        let off = usize::try_from(p.offset).expect("layout offset fits usize on this target");
         for (x, e) in eq_table(&c.point).iter().enumerate() {
-            t[p.offset + x] += *a * *e;
+            t[off + x] += *a * *e;
         }
     }
     t
@@ -464,7 +469,7 @@ fn split_batch_prove(
         .map(|(c, &a)| {
             let p = by_id[&c.comp_id];
             BatchTerm {
-                offset: p.offset,
+                offset: usize::try_from(p.offset).expect("layout offset fits usize on this target"),
                 log_size: p.log_size,
                 point: &c.point,
                 lifted: lift_point(layout, c).expect("claims pre-checked by caller"),

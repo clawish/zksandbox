@@ -22,6 +22,7 @@ spec wins.
 | [`v05-evidence.md`](./v05-evidence.md) | V-05 verifier/receipt layer + release acceptance evidence |
 | [`p02-sweep.md`](./p02-sweep.md) | P-02 host-limited A/T prover-memory sweep evidence |
 | [`f11-a24-image.md`](./f11-a24-image.md) | F-11 production A=24 runtime image + seal evidence |
+| [`f12-runtime-integration.md`](./f12-runtime-integration.md) | F-12 real `zkvm-runtime` integration, §4.3 metering/limits and A=24 proof/verification evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).
