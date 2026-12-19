@@ -48,3 +48,40 @@ witness rows need either scratch read-back or deterministic re-execution.
 - Measure the A-dependent dense term vs T-term inside `witness` at A=24 (P-05).
 - Verdict against the 5× RSS / 2× wall rule; decide whether chunked proving
   (F-06b) is needed.
+
+## Feasibility assessment (from phase profile + code reading)
+
+- **The profile is phase-shaped, not uniform.** `execute` holds the trace vector
+  (see P-05: ≈420 B/cycle). `witness` adds dense/component witness tables.
+  `commit` adds its tables (+395 MiB at A=20/T=2^20); `pcs open` adds the largest
+  transient (+646 MiB). The peaks stack because each phase's data stays live in
+  the process while later phases run.
+- **What can move to prover scratch with no circuit change:** anything the
+  prover computes as a table and consumes later (commit table, PCS-opening
+  tables, and — with a write/read pass — the witness rows). Because the trace/
+  RAM data are indexed arrays (address for dense witness; row index for trace),
+  an explicit write-then-read-back (or mmap) replacement of those `Vec`s is
+  implementable in the prover alone. The FS challenges arrive only after the
+  commitment, so opening values must be read back from scratch (or recomputed) —
+  read-back is the cheaper option.
+- **Expected shape of the win (A=20/T=2^20 baseline: 1,818 MiB peak):** keeping
+  only one phase's working set resident would remove the *stacking* (commit and
+  pcs-open contributions over witness) and could pull the peak toward the
+  witness-phase level (~700 MiB) plus block working set. At A=24/T=2^22 the
+  baseline is 6,954 MiB; the dense witness (≈1.7 GiB) and trace (≈1.7 GiB) are
+  the two big items — both chunk/stream-able in principle.
+- **Cost:** disk I/O is small relative to compute: the spilled tables are
+  O(1–4 GiB) over a 290 s proof; sequential NVMe write+read at a few GB/s is
+  seconds, while keeping the bookkeeping cache-friendly matters more.
+- **Verdict:** out-of-core is **feasible in principle and worth a real
+  implementation spike**, but it is a prover-level change (not a flag), and the
+  probe cannot settle the exact peak/wall numbers without it. Recommend a
+  follow-up feature (stream/spill commit + pcs-open first, witness second) with
+  the 8 GB box for measurement. Chunked proving (F-06b) is not required for the
+  short term if spilling works.
+
+## Status
+
+Probe report: phase profile + feasibility assessment done; the actual spill
+experiment (file-backed commit/pcs-open) is **not implemented** in this report-only
+probe and remains the open item / follow-up task.
