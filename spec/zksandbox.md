@@ -6,7 +6,7 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 18, 2026 |
+| **Updated** | December 19, 2026 |
 | **Owns** | Engine layer architecture, runtime images, artifacts, receipts, determinism law, toolchain pipeline contract, language qualification framework, versioning & rotation |
 | **Defers to** | Proof-system math → the module's backend fork (open-magnetar lineage) · JS grammar, numeric law, status semantics → [`language/js.md`](./language/js.md) |
 | **Companion** | [`spec/language/js.md`](./language/js.md) — first language definition · [`TERMS.md`](./TERMS.md) — normative vocabulary · [`WORK-ORDER.md`](./WORK-ORDER.md) — the build order |
@@ -836,6 +836,32 @@ tests (wrong hash/status, malformed case, rule/location mismatch, missing/empty 
 gap refusal) are required. Detailed slices: `docs/F-07-tasks.md`.
 **Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked V-1…V-6).
 
+**V-1 — end-to-end artifact pipeline (normative acceptance).** A release-acceptance
+harness MUST exercise the real publish path from source to verified receipt, with no
+hand-built receipt fields, fake seals, or fixture guests:
+
+1. **Compile path:** real script + bound input + 32-byte seed → shipping
+   `lower.mjs` → canonical WASM → RV64I ELF/runtime → pinned-profile
+   keygen/manifest. Construct the §3.2 artifact and §3.5 bound input region from
+   those bytes and recompute `compiler_image`, `image_id`, `artifact_hash`,
+   `input_hash`; a clean rebuild of `images/js-v1-a20/` MUST reproduce its
+   manifest/`image_id`.
+2. **Claim coverage:** the proved program's backend public output MUST be the
+   canonical ten-field claim tuple (§3.3), not raw program output. The guest
+   runtime MUST commit `image_id`, `artifact_hash`, `input_hash`,
+   `step_limit`, `run_memory_limit`, `max_cycles`, `output_hash`, `status`,
+   `steps_used` (in-guest self-counted), and the outbound-request digest;
+   program output bytes remain separate for `output_hash`/consumers. The
+   receipt MUST be derived from the actual proof instance/seal/run, not copied
+   constants.
+3. **Verify both ways:** the real low-A (`js-v1-a20`, A=20; no A=28) proof and
+   canonical twelve-field receipt MUST verify with the shipping F-08
+   `verifier.wasm` (manifest + artifact + output + bound region) and the
+   direct backend/`om verify` path; at least one tamper case (changed output
+   bytes) MUST reject with `VR-B6`.
+4. One documented deterministic command runs the whole check on a 12 GiB host,
+   with evidence recorded; detailed slices are in `docs/V-tasks.md`.
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -928,3 +954,4 @@ gap refusal) are required. Detailed slices: `docs/F-07-tasks.md`.
 | 2026-12-18 (h) | **Low-A integration-test exception + release-acceptance test list.** F-05a seal/verify test may use a lower-A manifest (down to A=16/20, its own image_id) when a host cannot prove A=24; A=24 remains production default candidate pending A/T sweep. §7 now requires end-to-end artifact tests, full F-07 vector execution, independent runtime oracle/differential, negative/edge fuzzing, verifier/receipt tests, and zero adapter gaps (V-1…V-6). |
 
 | 2026-12-19 | **F-07 vector runner contract added to §7** (one strict deterministic command over all seven classes, expected hash+status assertions, reject rule/location, no silent gaps, standalone+CI, negative tests; slices in `docs/F-07-tasks.md`). |
+| 2026-12-19 (b) | **V-1 end-to-end artifact pipeline: normative acceptance + task split.** §7 now requires a real source→artifact→RV64I ELF→low-A proof→canonical receipt→F-08 wasm/back-end verify command, with the backend public output being the canonical ten-field claim tuple emitted by the guest runtime (program output separate), actual-proof-derived receipt fields, and a tamper rejection (`VR-B6`); no hand-built receipts/fixture guests, no A=28. Slices in `docs/V-tasks.md` (V-1a claim-emitting runtime, V-1b live pipeline harness, V-1c command/CI/evidence). |
