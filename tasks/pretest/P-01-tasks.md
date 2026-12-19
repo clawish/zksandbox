@@ -1,4 +1,4 @@
-# P-1 — prover memory budget and A/T sweep
+# P-01 — prover memory budget and A/T sweep (pretest)
 
 **Status:** partially done; A/T sweep open. **Type:** feature (legacy ID).
 
@@ -14,7 +14,7 @@ do not repeat them.
 - `spec/zksandbox.md` §1.1 (host `prover.max_memory_bytes`), §3.1, §3.3, §4.3
 - `spec/notes/runtime-costs.md`, `spec/notes/v01-evidence.md`
 - `images/js-v1-a20/README.md`, `compiler/crates/zkvm-receipt/src/prover_budget.rs`
-- `TASKS.md` P-1 and F-05a entries
+- `TASKS.md` P-01 and F-05a entries
 
 ## Deliverables
 
@@ -24,7 +24,7 @@ do not repeat them.
 - [ ] Evidence note `spec/notes/p1-sweep.md` recording hardware, memory/swap,
       exact commands, raw numbers, and any skipped points with reason.
 - [ ] Recommendation for production image-profile default (A=24 candidate
-      unless measurements say otherwise) and updated P-1/F-05a task entries.
+      unless measurements say otherwise) and updated P-01/F-05a task entries.
 - [ ] No silent A=28 attempt on a constrained host; record the posture instead.
 
 ## Constraints

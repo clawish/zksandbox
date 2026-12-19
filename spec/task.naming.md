@@ -12,6 +12,7 @@ The task's type is its prefix, and its brief lives in the matching folder:
 |---|---|---|
 | `F-<nn>` | feature / implementation task | `tasks/feature/` |
 | `V-<nn>` | verify / test / acceptance task | `tasks/verify/` |
+| `P-<nn>` | pretest / feasibility probe task (measurement + report/gate; not production feature work) | `tasks/pretest/` |
 | `<X>-<nn>` | a new task type, defined first in `tasks/README.md` | `tasks/<type>/` |
 
 - **`<nn>`** is zero-padded to at least two digits (`F-07`, `V-01`); numbers
@@ -28,8 +29,8 @@ The task's type is its prefix, and its brief lives in the matching folder:
 
 - `TASKS.md` — ordered tickable checklist, exact task IDs. Status: `[ ]` open,
   `[~]` in progress, `[x]` done (done requires pushed commit + evidence).
-- `tasks/PLAN.md` — major phases and task references for `F-` and `V-` tasks;
-  normative acceptance stays in `spec/`.
+- `tasks/PLAN.md` — major phases and task references for `F-`, `V-`, and `P-`
+  tasks; normative acceptance stays in `spec/`.
 - `spec/zksandbox.md` — normative/technical acceptance naming the task ID.
 - `tasks/<type>/<ID>-tasks.md` — short instructions and slices only; link the
   spec sections instead of restating technical detail.
@@ -51,6 +52,7 @@ not work-tracking IDs. Never use them as task identifiers.
 | `F-14` | `V-05` |
 | `F-15` | `V-06` (done) |
 | un-padded `V-1`…`V-6` | `V-01`…`V-06` |
+| `P-1` | `P-01` (pretest) |
 
-Legacy work-order IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`, `F-05c`,
-`P-1`) remain as written in historical rows and are not templates for new IDs.
+Legacy work-order IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`, `F-05c`)
+remain as written in historical rows and are not templates for new IDs.
