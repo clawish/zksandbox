@@ -4,6 +4,7 @@
 // (via the JSON CLI). Vectors/*/*/case.json remain the only expectation format.
 
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,17 @@ export const CLASS_DIRS = [
 
 const CLASS_BY_NAME = new Map(CLASS_DIRS.map((c) => [c.name, c]));
 const CLASS_BY_DIR = new Map(CLASS_DIRS.map((c) => [c.dir, c]));
+export function outputHash(bytes) {
+  const len = Buffer.alloc(8);
+  len.writeBigUInt64BE(BigInt(bytes.length));
+  return crypto
+    .createHash('sha384')
+    .update(Buffer.from('zksandbox/output/v1\0', 'utf8'))
+    .update(len)
+    .update(bytes)
+    .digest('hex');
+}
+
 export const NON_REJECT_STATUSES = new Set([
   'OK', 'ARRAY_BOUNDS', 'SHAPE_MISMATCH', 'STRING_BOUNDARY',
   'UNCAUGHT', 'STEP_LIMIT', 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT',

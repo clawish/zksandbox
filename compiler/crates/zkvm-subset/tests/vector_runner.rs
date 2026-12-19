@@ -31,10 +31,55 @@ fn copy_dir_all(src: &Path, dst: &Path) {
     }
 }
 
+fn class_name(class_dir: &str) -> &'static str {
+    match class_dir {
+        "float" => "float-edge",
+        "string" => "string",
+        "control" => "control",
+        "slot" => "slot",
+        "reject" => "reject",
+        "determinism" => "determinism",
+        "limits" => "limits",
+        other => panic!("unknown class dir {other}"),
+    }
+}
+
+fn set_coverage(root: &Path, entries: &[(&str, &str)]) {
+    let vectors: Vec<serde_json::Value> = entries.iter().map(|(class, name)| serde_json::json!({
+        "class": class,
+        "name": name,
+        "mode": "runtime",
+        "path": "compiler/crates/zkvm-runtime/tests/rt6b.rs::fixture",
+    })).collect();
+    let cov = serde_json::json!({ "v": 1, "vectors": vectors });
+    fs::write(root.join("coverage.json"), serde_json::to_string_pretty(&cov).unwrap()).unwrap();
+}
+
+fn add_coverage(root: &Path, class: &str, name: &str) {
+    let cov_path = root.join("coverage.json");
+    let mut cov: serde_json::Value = if cov_path.exists() {
+        serde_json::from_str(&fs::read_to_string(&cov_path).unwrap()).unwrap()
+    } else {
+        serde_json::json!({ "v": 1, "vectors": [] })
+    };
+    let vectors = cov["vectors"].as_array_mut().unwrap();
+    let exists = vectors.iter().any(|e| e["class"] == class && e["name"] == name);
+    if !exists {
+        vectors.push(serde_json::json!({
+            "class": class,
+            "name": name,
+            "mode": "runtime",
+            "path": "compiler/crates/zkvm-runtime/tests/rt6b.rs::fixture",
+        }));
+    }
+    fs::write(cov_path, serde_json::to_string_pretty(&cov).unwrap()).unwrap();
+}
+
 fn copy_sample_case(dst_root: &Path, sample_dir: &str, class_dir: &str) {
     let src = repo_root().join("vectors").join(sample_dir);
-    let case_name = src.file_name().unwrap();
-    copy_dir_all(&src, &dst_root.join(class_dir).join(case_name));
+    let case_name = src.file_name().unwrap().to_string_lossy().to_string();
+    copy_dir_all(&src, &dst_root.join(class_dir).join(&case_name));
+    add_coverage(dst_root, class_name(class_dir), &case_name);
 }
 
 fn sample_path(dst_root: &Path, class_dir: &str, sample_dir: &str) -> PathBuf {
@@ -241,6 +286,7 @@ fn runner_adapter_gap_exits_nonzero() {
         "oracle": false,
     });
     save_case(&dir, &case);
+    set_coverage(&root, &[("control", "gap-case")]);
     let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
     let so = stdout(&out);
     let _ = fs::remove_dir_all(&root);
@@ -269,6 +315,101 @@ fn runner_compile_only_is_labelled_non_acceptance_and_nonzero() {
     assert!(so.contains("NON-ACCEPTANCE MODE: --compile-only"), "{so}");
     assert!(so.contains("RESULT: NON-ACCEPTANCE"), "{so}");
     assert!(!so.contains("RESULT: PASS"), "{so}");
+}
+
+
+#[test]
+fn runner_rejects_missing_and_stale_coverage_mapping() {
+    // Missing coverage mapping for an existing vector.
+    let root = temp_root("missing_mapping");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    set_coverage(&root, &[]);
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("FAIL control-loop-sum [control]"), "{so}");
+    assert!(so.contains("missing coverage mapping for control/control-loop-sum"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+
+    // Stale mapping for a removed vector.
+    let root = temp_root("stale_mapping");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    add_coverage(&root, "control", "removed-vector");
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("FAIL removed-vector [control]"), "{so}");
+    assert!(so.contains("stale coverage mapping entry for control/removed-vector"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+
+    // Missing coverage.json entirely.
+    let root = temp_root("missing_coverage_file");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    fs::remove_file(root.join("coverage.json")).unwrap();
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("missing coverage mapping file coverage.json"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+}
+
+#[test]
+fn runner_rejects_duplicate_case_and_stale_mapping_after_removal() {
+    // Duplicate case name inside one class.
+    let root = temp_root("duplicate_case");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    let src = sample_path(&root, "control", "control/control-loop-sum");
+    let dup = root.join("control/duplicate-dir");
+    copy_dir_all(&src, &dup);
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("duplicate case name 'control-loop-sum'"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+
+    // Removing a vector directory makes its remaining coverage mapping stale.
+    let root = temp_root("removed_vector_stale");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    fs::remove_dir_all(root.join("control/control-loop-sum")).unwrap();
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("stale coverage mapping entry for control/control-loop-sum"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+}
+
+#[test]
+fn runner_rejects_unreadable_input_and_unaccounted_case() {
+    // Unreadable/missing input file declared by case.json.
+    let root = temp_root("unreadable_input");
+    copy_sample_case(&root, "determinism/determinism-hello", "determinism");
+    let dir = sample_path(&root, "determinism", "determinism/determinism-hello");
+    let mut case = load_case(&dir);
+    case["input"] = serde_json::Value::String("missing.bin".to_string());
+    save_case(&dir, &case);
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "determinism"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("unreadable input file 'missing.bin'"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
+
+    // Unaccounted case.json outside <known-class>/<case>/case.json.
+    let root = temp_root("unaccounted_case");
+    copy_sample_case(&root, "control/control-loop-sum", "control");
+    fs::create_dir_all(root.join("control/nested/deeper")).unwrap();
+    fs::write(root.join("control/nested/deeper/case.json"), "{}").unwrap();
+    let out = run_runner(&["--vectors", root.to_str().unwrap(), "--class", "control"]);
+    let so = stdout(&out);
+    let _ = fs::remove_dir_all(&root);
+    assert!(!out.status.success(), "{so}");
+    assert!(so.contains("unaccounted case.json at 'control/nested/deeper/case.json'"), "{so}");
+    assert!(so.contains("RESULT: FAIL"), "{so}");
 }
 
 #[test]

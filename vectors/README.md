@@ -129,3 +129,40 @@ it can never count as an F-07 or CI pass. Runner negative tests live in
 `.github/workflows/ci.yml` runs the same strict command on push/PR with Node
 pinned to `compiler/tool-versions.json` (26.12.1) and the pinned parser
 installed via `npm ci`.
+
+### Shared loader and conformance coverage (V-02)
+
+`compiler/tools/vector-loader.mjs` is the single loader for the F-07 runner,
+the execution adapter, and the `zkvm-runtime` tests. It reads every
+`vectors/*/*/case.json` across all seven classes, validates the schema (no
+undocumented fields / second expectation format), loads `input` bytes, `seed`,
+limits, `expected_status`, `expected_output_hash`, and reject
+`rule`/`expected_line`/`expected_column`. It fails on missing, malformed,
+unreadable, duplicate, or unaccounted cases and on missing/stale/duplicate
+coverage mappings.
+
+`vectors/coverage.json` maps every loaded `class/name` to either:
+
+- `runtime` — exercised through the actual `zkvm-runtime` API, with the
+  `path` naming the conformance test; expectations/hashes/status come from the
+  shared loader, never copied constants; or
+- `gap` — explicitly not counted as runtime coverage, with a required
+  `reason`. Current gaps are the 19 compile-time reject vectors (covered by
+  `zksandbox check-vectors`) and 5 control-flow vectors executed only by
+  stage-3 lowering.
+
+The adapter's `readInput()`/`__seed()` literal rewrite is disclosed and is
+**not** counted as runtime binding coverage; the runtime tests call
+`Runtime::read_input()`/`Runtime::__seed()` directly with loader inputs/seeds.
+
+Commands (also wired into the CI `vectors` job):
+
+```bash
+node compiler/tools/vector-loader.mjs --json       # loader/coverage gate + JSON view
+node --test compiler/tools/vector-loader.test.mjs  # positive + negative loader tests
+(cd compiler && cargo test --locked -p zkvm-runtime)
+(cd compiler && cargo test --locked -p zkvm-subset --test vector_runner)
+node compiler/tools/vector-runner.mjs               # strict 102/102, coverage shown, exit 0
+```
+
+Evidence: `spec/notes/v02-evidence.md`.

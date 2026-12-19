@@ -17,6 +17,7 @@ import {
   rewriteRuntimeBindings,
   lowerScript,
 } from './vector-adapter.mjs';
+import { loadCorpus } from './vector-loader.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ADAPTER = path.join(__dirname, 'vector-adapter.mjs');
@@ -93,110 +94,17 @@ function checkPrerequisites(selected) {
   }
 }
 
-function preflightCorpus(vectorsRoot, selected) {
-  const errors = [];
-  const classes = [];
-  for (const spec of selected) {
-    const root = path.join(vectorsRoot, spec.dir);
-    const classErrors = [];
-    if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
-      classErrors.push({
-        name: '<class>', class: spec.name, status: 'fail',
-        reason: `missing class directory '${spec.dir}' (class '${spec.name}')`,
-      });
-    } else {
-      let entries;
-      try {
-        entries = fs.readdirSync(root, { withFileTypes: true })
-          .filter((e) => e.isDirectory())
-          .map((e) => e.name)
-          .sort();
-      } catch (e) {
-        entries = [];
-        classErrors.push({
-          name: '<class>', class: spec.name, status: 'fail',
-          reason: `cannot read class directory '${spec.dir}': ${e.message || e}`,
-        });
-      }
-      if (entries.length === 0) {
-        classErrors.push({
-          name: '<class>', class: spec.name, status: 'fail',
-          reason: `empty class '${spec.name}': no vector case directories`,
-        });
-      }
-      const seenNames = new Set();
-      for (const entry of entries) {
-        const dir = path.join(root, entry);
-        const casePath = path.join(dir, 'case.json');
-        const fail = (reason, name = entry) => classErrors.push({
-          name, class: spec.name, status: 'fail', reason,
-        });
-        if (!fs.existsSync(casePath)) {
-          fail('missing case.json');
-          continue;
-        }
-        let caseObj;
-        try {
-          caseObj = JSON.parse(fs.readFileSync(casePath, 'utf8'));
-        } catch (e) {
-          fail(`malformed case.json: ${e.message || e}`);
-          continue;
-        }
-        if (!caseObj || typeof caseObj !== 'object' || Array.isArray(caseObj)) {
-          fail('malformed case.json: top-level value must be an object');
-          continue;
-        }
-        if (typeof caseObj.name !== 'string' || caseObj.name.length === 0) {
-          fail('malformed case.json: missing non-empty string name');
-          continue;
-        }
-        if (seenNames.has(caseObj.name)) {
-          fail(`duplicate case name '${caseObj.name}'`, caseObj.name);
-          continue;
-        }
-        seenNames.add(caseObj.name);
-        if (caseObj.class !== spec.name) {
-          fail(`case.json class '${caseObj.class}' does not match class directory '${spec.name}'`, caseObj.name);
-          continue;
-        }
-        if (typeof caseObj.script !== 'string' || caseObj.script.length === 0) {
-          fail('malformed case.json: missing script path', caseObj.name);
-          continue;
-        }
-        const scriptPath = path.join(dir, caseObj.script);
-        if (!fs.existsSync(scriptPath) || !fs.statSync(scriptPath).isFile()) {
-          fail(`missing script file '${caseObj.script}'`, caseObj.name);
-          continue;
-        }
-        if (typeof caseObj.expected_status !== 'string' || !VALID_STATUSES.has(caseObj.expected_status)) {
-          fail(`malformed case.json: expected_status '${caseObj.expected_status}' is not a defined status`, caseObj.name);
-          continue;
-        }
-        if (spec.name === 'reject') {
-          if (caseObj.expected_status !== 'reject') {
-            fail(`reject case must have expected_status 'reject' (got '${caseObj.expected_status}')`, caseObj.name);
-            continue;
-          }
-          if (typeof caseObj.rule !== 'string' || !/^JS-B([1-9]|1[0-9])$/.test(caseObj.rule)) {
-            fail(`malformed case.json: reject rule '${caseObj.rule}' is not JS-B1..JS-B19`, caseObj.name);
-            continue;
-          }
-        } else {
-          if (caseObj.expected_status === 'reject') {
-            fail('non-reject case has expected_status reject', caseObj.name);
-            continue;
-          }
-          if (typeof caseObj.expected_output_hash !== 'string' || !/^[0-9a-f]{96}$/.test(caseObj.expected_output_hash)) {
-            fail('malformed case.json: expected_output_hash must be 96 lowercase hex characters', caseObj.name);
-            continue;
-          }
-        }
-        classes.push({ spec, dir, name: caseObj.name, caseObj, scriptPath });
-      }
-    }
-    errors.push(...classErrors);
-  }
-  return { errors, classes };
+function preflightCorpus(vectorsRoot, selected, filterClass) {
+  const corpus = loadCorpus(vectorsRoot, { filterClass, requireCoverage: true });
+  const errors = corpus.errors.map((e) => ({ ...e, status: 'fail' }));
+  const classes = corpus.cases.map((c) => ({
+    spec: selected.find((s) => s.name === c.class) || { dir: c._classDir, name: c.class },
+    dir: c.dir,
+    name: c.name,
+    caseObj: c,
+    scriptPath: c.scriptPath,
+  }));
+  return { errors, classes, coverage: corpus.coverage };
 }
 
 function formatFailure(c) {
@@ -259,12 +167,14 @@ function verifyNonRejectVerdict(c, caseObj) {
 function verifyRejectVerdict(c, caseObj, scriptPath) {
   if (c.status !== 'pass') return c;
   const loc = c.location;
+  const expLine = caseObj.expectedLine ?? caseObj.expected_line;
+  const expColumn = caseObj.expectedColumn ?? caseObj.expected_column;
   const locationOk = !!loc && typeof loc.file === 'string' && loc.file.length > 0 &&
     path.resolve(loc.file) === path.resolve(scriptPath) &&
     Number.isInteger(loc.line) && loc.line >= 1 &&
     Number.isInteger(loc.column) && loc.column >= 0 &&
-    (caseObj.expected_line == null || loc.line === caseObj.expected_line) &&
-    (caseObj.expected_column == null || loc.column === caseObj.expected_column);
+    (expLine == null || loc.line === expLine) &&
+    (expColumn == null || loc.column === expColumn);
   const ruleOk = c.expectedRule === caseObj.rule &&
     Array.isArray(c.gotRules) && c.gotRules.includes(caseObj.rule) && c.locationOk === true;
   if (!ruleOk || !locationOk) {
@@ -279,6 +189,9 @@ function verifyRejectVerdict(c, caseObj, scriptPath) {
 
 function runCompileOnly(opts, selected, preflight, errors) {
   console.log('NON-ACCEPTANCE MODE: --compile-only (does not assert expected_status or expected_output_hash)');
+  if (preflight.coverage) {
+    console.log(`COVERAGE: total=${preflight.coverage.total} runtime=${preflight.coverage.runtime} gaps=${preflight.coverage.gaps}`);
+  }
   if (errors.length > 0) {
     const reports = selected.map((spec) => ({
       class: spec.name, total: 0, passed: 0,
@@ -376,7 +289,11 @@ function runCompileOnly(opts, selected, preflight, errors) {
 }
 
 async function runStrict(opts, selected, preflight, errors) {
+  if (preflight.coverage) {
+    console.log(`COVERAGE: total=${preflight.coverage.total} runtime=${preflight.coverage.runtime} gaps=${preflight.coverage.gaps}`);
+  }
   if (errors.length > 0) {
+    const selectedNames = new Set(selected.map((s) => s.name));
     const reports = selected.map((spec) => {
       const classErrors = errors.filter((e) => e.class === spec.name);
       return {
@@ -388,6 +305,17 @@ async function runStrict(opts, selected, preflight, errors) {
         cases: classErrors,
       };
     });
+    const unassigned = errors.filter((e) => !selectedNames.has(e.class));
+    if (unassigned.length > 0) {
+      reports.push({
+        class: unassigned[0].class || '<loader>',
+        total: unassigned.length,
+        passed: 0,
+        failed: unassigned.length,
+        gaps: 0,
+        cases: unassigned,
+      });
+    }
     printSummary(reports);
     console.log('RESULT: FAIL (preflight structural errors)');
     process.exitCode = 1;
@@ -507,7 +435,7 @@ async function main() {
     return;
   }
   const vectorsRoot = path.resolve(opts.vectorsRoot);
-  const preflight = preflightCorpus(vectorsRoot, selected);
+  const preflight = preflightCorpus(vectorsRoot, selected, opts.filterClass);
   if (opts.compileOnly) {
     runCompileOnly(opts, selected, preflight, preflight.errors);
     return;

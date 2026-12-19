@@ -1,6 +1,6 @@
 # V-02 — vector-driven conformance gate
 
-**Status:** open. **Type:** verify. **Slices:** V-02a, V-02b, V-02c.
+**Status:** DONE. **Type:** verify. **Slices:** V-02a, V-02b, V-02c.
 
 ## Job
 
@@ -20,25 +20,25 @@ removed or derived from vectors.
 
 ## Deliverables
 
-- [ ] **V-02a** — shared vector loader + exhaustiveness/coverage gate over every `vectors/*/*/case.json`.
-- [ ] **V-02b** — runtime conformance tests drive expectations from vector files; hand-copied vector expectations removed/derived; uncovered runtime paths listed as explicit gaps.
-- [ ] **V-02c** — F-07 runner enforces the gate (positive + negative coverage), CI wiring, evidence record, `TASKS.md` update.
-- [ ] One commit per slice, each pushed to `origin/develop`.
+- [x] **V-02a** — shared vector loader + exhaustiveness/coverage gate over every `vectors/*/*/case.json`.
+- [x] **V-02b** — runtime conformance tests drive expectations from vector files; hand-copied vector expectations removed/derived; uncovered runtime paths listed as explicit gaps.
+- [x] **V-02c** — F-07 runner enforces the gate (positive + negative coverage), CI wiring, evidence record, `TASKS.md` update.
+- [x] One commit per slice, each pushed to `origin/develop`.
 
 ## Do
 
-- [ ] **V-02a.** Enumerate all seven classes and every `case.json`; fail on a
+- [x] **V-02a.** Enumerate all seven classes and every `case.json`; fail on a
   missing, malformed, unread, duplicate or unaccounted case. Load input bytes,
   seed, limits, `expected_status`, `expected_output_hash` (and reject
   `rule`/location) through one shared loader used by the runner and tests.
-- [ ] **V-02b.** Replace hand-copied vector expectations in
+- [x] **V-02b.** Replace hand-copied vector expectations in
   `zkvm-runtime/tests` with values loaded from the vector case files or a shared
   helper (assert the same hash/status through the actual runtime path). Keep
   API-only unit tests where no vector exists, and explicitly list any vector or
   runtime path not exercised — do not count literals or adapter substitution as
   runtime coverage (`readInput()`/`__seed()` literal rewrites must be disclosed
   or wired).
-- [ ] **V-02c.** Make the F-07 runner enforce exhaustiveness/coverage; add
+- [x] **V-02c.** Make the F-07 runner enforce exhaustiveness/coverage; add
   negative tests (unread/missing vector, stale hash, missing mapping, duplicate
   case) and keep the strict 102/102 path green. Wire CI, record evidence in
   `spec/notes/`, and update `TASKS.md` only after acceptance passes.

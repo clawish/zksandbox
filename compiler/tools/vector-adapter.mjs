@@ -14,23 +14,30 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  CLASS_DIRS,
+  REPO_ROOT,
+  loadCorpus,
+  outputHash,
+} from './vector-loader.mjs';
+
+export { CLASS_DIRS, REPO_ROOT, outputHash } from './vector-loader.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = path.resolve(__dirname, '../..');
-export const LOWER = path.join(__dirname, 'lower/lower.mjs');
+const LOWER = path.join(__dirname, 'lower/lower.mjs');
 const OUTPUT_OFFSET = 0x180000;
 const CFG = { stepLimit: 0x17F000, maxCycles: 0x17F008, memLimit: 0x17F010, maxDepth: 0x17F018,
   stepCount: 0x17F020, cycleCount: 0x17F028, callDepth: 0x17F030, halted: 0x17F038 };
 
 function limitsConfig(caseObj) {
+  const eff = caseObj.effectiveLimits || {};
   return {
-    stepLimit: caseObj.step_limit != null ? BigInt(caseObj.step_limit) : 10000000n,
-    maxCycles: caseObj.max_cycles != null ? BigInt(caseObj.max_cycles) : 1048576n,
-    memLimit: caseObj.run_memory_limit != null ? BigInt(caseObj.run_memory_limit) : 67108864n,
-    maxDepth: caseObj.max_call_depth != null ? BigInt(caseObj.max_call_depth) : 1024n,
+    stepLimit: BigInt(eff.step_limit ?? (caseObj.step_limit != null ? caseObj.step_limit : 10000000)),
+    maxCycles: BigInt(eff.max_cycles ?? (caseObj.max_cycles != null ? caseObj.max_cycles : 1048576)),
+    memLimit: BigInt(eff.run_memory_limit ?? (caseObj.run_memory_limit != null ? caseObj.run_memory_limit : 67108864)),
+    maxDepth: BigInt(eff.max_call_depth ?? (caseObj.max_call_depth != null ? caseObj.max_call_depth : 1024)),
   };
 }
 
@@ -45,39 +52,20 @@ function writeConfig(dv, cfg) {
   dv.setBigUint64(CFG.halted, 0n, true);
 }
 
-export const CLASS_DIRS = [
-  { dir: 'float', name: 'float-edge' },
-  { dir: 'string', name: 'string' },
-  { dir: 'control', name: 'control' },
-  { dir: 'slot', name: 'slot' },
-  { dir: 'reject', name: 'reject' },
-  { dir: 'determinism', name: 'determinism' },
-  { dir: 'limits', name: 'limits' },
-];
-
-export function outputHash(bytes) {
-  const len = Buffer.alloc(8);
-  len.writeBigUInt64BE(BigInt(bytes.length));
-  return crypto
-    .createHash('sha384')
-    .update(Buffer.from('zksandbox/output/v1\0', 'utf8'))
-    .update(len)
-    .update(bytes)
-    .digest('hex');
-}
-
 export function rewriteRuntimeBindings(src, caseObj, dir) {
   let out = src;
   if (/\breadInput\s*\(\s*\)/.test(out)) {
     let input = '';
-    if (caseObj.input) {
-      const p = path.join(dir, caseObj.input);
+    if (caseObj.inputBytes) {
+      input = Buffer.from(caseObj.inputBytes).toString('utf8');
+    } else if (caseObj.input) {
+      const p = path.isAbsolute(caseObj.input) ? caseObj.input : path.join(dir, caseObj.input);
       input = fs.readFileSync(p).toString('utf8');
     }
     out = out.replace(/\breadInput\s*\(\s*\)/g, JSON.stringify(input));
   }
   if (/\b__seed\s*\(\s*\)/.test(out)) {
-    const seed = (caseObj.seed || '00'.repeat(32)).toLowerCase();
+    const seed = (caseObj.seedHex || caseObj.seed || '00'.repeat(32)).toLowerCase();
     out = out.replace(/\b__seed\s*\(\s*\)/g, JSON.stringify(seed));
   }
   return out;
@@ -147,11 +135,10 @@ function classifyGap(cls, caseObj, reason, trap) {
   return reason;
 }
 
-export async function runOneVector(cls, dir) {
-  const casePath = path.join(dir, 'case.json');
-  const caseObj = JSON.parse(fs.readFileSync(casePath, 'utf8'));
-  const scriptName = caseObj.script || 'script.js';
-  const raw = fs.readFileSync(path.join(dir, scriptName), 'utf8');
+export async function runOneVector(cls, loaded) {
+  const caseObj = loaded;
+  const dir = loaded.dir || loaded._absDir;
+  const raw = loaded.scriptText ?? fs.readFileSync(path.join(dir, caseObj.script || 'script.js'), 'utf8');
   const src = rewriteRuntimeBindings(raw, caseObj, dir);
   const lowered = lowerScript(src, caseObj.name);
   const baseDetail = {
@@ -233,6 +220,15 @@ export async function runOneVector(cls, dir) {
   return { ...baseDetail, gotStatus: caseObj.expected_status, gotHash: firstHash, status: 'pass', reason: '' };
 }
 function runRejectClass(vectorsRoot) {
+  const corpus = loadCorpus(vectorsRoot, { filterClass: 'reject', requireCoverage: false });
+  if (corpus.errors.length > 0) {
+    const reason = `reject vector loader errors: ${corpus.errors.map((e) => e.reason).join('; ')}`;
+    return {
+      class: 'reject', total: 1, passed: 0, failed: 1, gaps: 0,
+      cases: [{ name: 'reject-class', class: 'reject', status: 'fail', reason, expectedStatus: 'reject' }],
+    };
+  }
+  const loadedCases = corpus.loadedByClass.get('reject') || [];
   const compilerRoot = path.join(REPO_ROOT, 'compiler');
   const binDebug = path.join(compilerRoot, 'target/debug/zksandbox');
   const binRelease = path.join(compilerRoot, 'target/release/zksandbox');
@@ -269,27 +265,34 @@ function runRejectClass(vectorsRoot) {
     };
   }
   const cases = parsed.cases.map((rec) => {
-    let caseObj = {};
-    const casePath = rec.dir ? path.join(rec.dir, 'case.json') : '';
-    try { caseObj = JSON.parse(fs.readFileSync(casePath, 'utf8')); } catch (_) {}
+    const recDirAbs = rec.dir ? path.resolve(rec.dir) : '';
+    const loaded = loadedCases.find((c) => path.resolve(c._absDir) === recDirAbs || path.basename(c._absDir) === (rec.name || '')) || null;
+    if (!loaded) {
+      return {
+        name: rec.name || path.basename(rec.dir || 'reject-case'),
+        class: 'reject', status: 'fail',
+        reason: 'reject checker reported a case not loaded by the shared vector loader',
+        expectedStatus: 'reject', gotRules: [], locationOk: false,
+      };
+    }
     const loc = rec.location || null;
-    const scriptPath = rec.script || path.join(rec.dir || '', caseObj.script || 'script.js');
+    const scriptPath = loaded.scriptPath;
     let locationOk = !!loc
       && typeof loc.file === 'string' && loc.file.length > 0
       && path.resolve(loc.file) === path.resolve(scriptPath)
       && Number.isInteger(loc.line) && loc.line >= 1
       && Number.isInteger(loc.column) && loc.column >= 0;
-    if (locationOk && caseObj.expected_line != null && loc.line !== caseObj.expected_line) locationOk = false;
-    if (locationOk && caseObj.expected_column != null && loc.column !== caseObj.expected_column) locationOk = false;
-    const expectedRule = rec.expected_rule || caseObj.rule || '';
+    if (locationOk && loaded.expectedLine != null && loc.line !== loaded.expectedLine) locationOk = false;
+    if (locationOk && loaded.expectedColumn != null && loc.column !== loaded.expectedColumn) locationOk = false;
+    const expectedRule = loaded.rule;
     const gotRules = Array.isArray(rec.got_rules) ? rec.got_rules : [];
     const pass = rec.pass === true && locationOk && !rec.error;
     let reason = '';
     if (!pass) {
       if (rec.error) reason = rec.error;
       else if (!locationOk) {
-        const want = caseObj.expected_line != null || caseObj.expected_column != null
-          ? `expected location line=${caseObj.expected_line ?? '*'} column=${caseObj.expected_column ?? '*'}`
+        const want = loaded.expectedLine != null || loaded.expectedColumn != null
+          ? `expected location line=${loaded.expectedLine ?? '*'} column=${loaded.expectedColumn ?? '*'}`
           : 'expected a diagnostic with an exact valid source location';
         reason = `location check failed (${want}; got ${loc ? `${loc.file}:${loc.line}:${loc.column}` : 'no location'})`;
       } else {
@@ -297,21 +300,35 @@ function runRejectClass(vectorsRoot) {
       }
     }
     const detail = {
-      name: rec.name || caseObj.name || path.basename(rec.dir || 'reject-case'),
+      name: loaded.name,
       class: 'reject',
       status: pass ? 'pass' : 'fail',
       reason,
-      expectedStatus: 'reject',
+      expectedStatus: loaded.expected_status,
       gotStatus: pass ? 'reject' : (gotRules.length ? gotRules.join(',') : 'no-diagnostic'),
       expectedRule,
       gotRules,
-      expectedLine: caseObj.expected_line,
-      expectedColumn: caseObj.expected_column,
+      expectedLine: loaded.expectedLine,
+      expectedColumn: loaded.expectedColumn,
       location: loc,
       locationOk,
     };
     return detail;
   });
+  // Every loaded reject vector must be represented exactly once in the checker report.
+  const reported = new Set(cases.map((c) => c.name));
+  for (const loaded of loadedCases) {
+    if (!reported.has(loaded.name)) {
+      cases.push({
+        name: loaded.name, class: 'reject', status: 'fail',
+        reason: 'reject checker omitted a shared-loader reject case',
+        expectedStatus: loaded.expected_status, expectedRule: loaded.rule,
+        gotRules: [], expectedLine: loaded.expectedLine, expectedColumn: loaded.expectedColumn,
+        locationOk: false,
+      });
+    }
+  }
+  cases.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const passed = cases.filter((c) => c.status === 'pass').length;
   const failed = cases.filter((c) => c.status === 'fail').length;
   return {
@@ -326,22 +343,23 @@ function runRejectClass(vectorsRoot) {
 }
 export async function runClass(vectorsRoot, clsDir, clsName) {
   if (clsName === 'reject') return runRejectClass(vectorsRoot);
-  const root = path.join(vectorsRoot, clsDir);
-  if (!fs.existsSync(root)) {
-    return { class: clsName, total: 0, passed: 0, failed: 0, gaps: 0, cases: [], missing: true };
-  }
-  const dirs = fs.readdirSync(root)
-    .map((n) => path.join(root, n))
-    .filter((p) => fs.statSync(p).isDirectory() && fs.existsSync(path.join(p, 'case.json')))
-    .sort();
+  const corpus = loadCorpus(vectorsRoot, { filterClass: clsName, requireCoverage: false });
   const cases = [];
-  for (const d of dirs) {
-    try {
-      cases.push(await runOneVector(clsName, d));
-    } catch (e) {
-      cases.push({ name: path.basename(d), status: 'fail', reason: `adapter exception: ${e.message || e}` });
+  if (corpus.errors.length > 0) {
+    for (const e of corpus.errors) {
+      cases.push({ name: e.name, class: clsName, status: 'fail', reason: e.reason });
+    }
+  } else {
+    const loadedCases = corpus.loadedByClass.get(clsName) || [];
+    for (const loaded of loadedCases) {
+      try {
+        cases.push(await runOneVector(clsName, loaded));
+      } catch (e) {
+        cases.push({ name: loaded.name, status: 'fail', reason: `adapter exception: ${e.message || e}` });
+      }
     }
   }
+  cases.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   return {
     class: clsName,
     total: cases.length,

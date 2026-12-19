@@ -103,6 +103,14 @@ jobs:
       - name: Build zksandbox reject-vector CLI
         working-directory: compiler
         run: cargo build --locked -p zkvm-subset --bin zksandbox
+      - name: Shared vector loader + exhaustive coverage tests
+        run: node --test compiler/tools/vector-loader.test.mjs
+      - name: Runtime vector conformance (shared loader)
+        working-directory: compiler
+        run: cargo test --locked -p zkvm-runtime
+      - name: Vector runner positive/negative gate tests
+        working-directory: compiler
+        run: cargo test --locked -p zkvm-subset --test vector_runner
       - name: Vector runner (strict, all seven classes, 102/102)
         run: node compiler/tools/vector-runner.mjs
 
