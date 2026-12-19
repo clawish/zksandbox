@@ -87,7 +87,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-20 | Canonical JSON number fast path / outbound arg serialization (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-20-tasks.md` | **OPEN (next)** |
 | F-21 | Runtime startup cost: SHA-384 commitments + ELF size (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-21-tasks.md` | PARKED |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
-| P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/f12-runtime-integration.md`, `spec/notes/p02-sweep.md`; `tasks/probe/P-04-tasks.md` | **IN PROGRESS (Arche)** |
+| P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/p04-hello-memory.md`; `tasks/probe/P-04-tasks.md` | DONE (`spec/notes/p04-hello-memory.md`; follow-ups F-20/F-21) |
 
 ## Working rules
 
