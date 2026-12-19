@@ -12,6 +12,7 @@ struct Ctx<'a> {
     ds: Vec<Diagnostic>,
     map_set: bool,
     number_formats: bool,
+    libm: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -143,7 +144,8 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
                         if on == "Math" && prop == "random" {
                             ctx.diag(RuleId::B1, v, "`Math.random` is banned");
                         }
-                        if on == "Math"
+                        let libm_released = ctx.libm && matches!(prop.as_str(), "cbrt" | "hypot");
+                        if on == "Math" && !libm_released
                             && matches!(
                                 prop.as_str(),
                                 "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2"
@@ -476,7 +478,8 @@ pub fn validate_ast(ps: &ParsedScript) -> Vec<Diagnostic> {
 pub fn validate_ast_with_extensions(ps: &ParsedScript, extensions: &[&str]) -> Vec<Diagnostic> {
     let map_set = extensions.contains(&"map-set");
     let number_formats = extensions.contains(&"number-formats");
-    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set, number_formats };
+    let libm = extensions.contains(&"libm");
+    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set, number_formats, libm };
     walk(&ps.ast, None, "", &mut ctx);
     sort_diagnostics(&mut ctx.ds);
     ctx.ds

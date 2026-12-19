@@ -421,6 +421,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zkvm-libm"
+version = "0.1.0"
+
+[[package]]
 name = "zkvm-number-formats"
 version = "0.1.0"
 dependencies = [

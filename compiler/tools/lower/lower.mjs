@@ -13,7 +13,9 @@ let currentLine = 1;
 let usesOutputSlot = false;
 const ENABLE_RUNTIME_LIMITS = process.env.ZKVM_RUNTIME_LIMITS === '1';
 const ENABLE_RUNTIME_ABI = process.env.ZKVM_RUNTIME_ABI === '1';
-const ENABLE_NUMBER_FORMATS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split(',').map(x => x.trim()).includes('number-formats');
+const LANGUAGE_EXTENSIONS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split(',').map(x => x.trim());
+const ENABLE_NUMBER_FORMATS = LANGUAGE_EXTENSIONS.includes('number-formats');
+const ENABLE_LIBM = LANGUAGE_EXTENSIONS.includes('libm');
 const SLOT_IMPORTS = [
   { name: 'zkrt_read_input', params: [], results: ['i64'] },
   { name: 'zkrt_seed', params: [], results: ['i64'] },
@@ -27,8 +29,13 @@ const NUMBER_FORMAT_IMPORTS = [
   { name: 'zkrt_num_exponential', params: ['i64', 'i64'], results: ['i64'] },
   { name: 'zkrt_num_radix', params: ['i64', 'i64'], results: ['i64'] },
 ];
+const LIBM_IMPORTS = [
+  { name: 'zkrt_libm_cbrt', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_libm_hypot', params: ['i64', 'i64'], results: ['i64'] },
+];
 const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
-  ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : [])]
+  ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : []),
+     ...(ENABLE_LIBM ? LIBM_IMPORTS : [])]
   : [];
 const IMPORT_COUNT = RUNTIME_IMPORTS.length;
 const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
@@ -1081,6 +1088,36 @@ const MATH_CONSTS = {
   LOG2E: Math.LOG2E, LOG10E: Math.LOG10E, SQRT2: Math.SQRT2, SQRT1_2: Math.SQRT1_2,
 };
 function compileMathCall(method, args, ctx) {
+  if (ENABLE_LIBM && (method === 'cbrt' || method === 'hypot')) {
+    if (!ENABLE_RUNTIME_ABI) fail(`Math.${method} requires a runtime-ABI 2.0 image`);
+    const lg = (i) => [0x20, ...uleb(i)];
+    const ls = (i) => [0x21, ...uleb(i)];
+    if (method === 'cbrt') {
+      if (args.length !== 1) fail('Math.cbrt expects one argument');
+      const a = compileExpr(args[0], ctx);
+      if (a.ty !== 'f64') fail('Math.cbrt needs a number');
+      const idx = importIndex.get('zkrt_libm_cbrt');
+      if (idx === undefined) fail('Math.cbrt runtime import missing');
+      return { code: [...a.code, 0xbd, 0x10, ...uleb(idx), 0xbf], ty: 'f64' };
+    }
+    // Math.hypot(...args): pack the binary64 argument bits into a stack-like
+    // wasm-memory buffer and let the runtime do the single-rounded exact sum.
+    if (args.length === 0) return { code: [0x44, ...f64bytes(0)], ty: 'f64' };
+    const idx = importIndex.get('zkrt_libm_hypot');
+    if (idx === undefined) fail('Math.hypot runtime import missing');
+    const tPtr = ctx.temp('i64');
+    const code = [];
+    code.push(0x23, 0x00, ...I64(7), I64_ADD, ...I64(-8), 0x83, ...ls(tPtr));
+    code.push(...lg(tPtr), ...I64(args.length * 8), I64_ADD, 0x24, 0x00);
+    for (let i = 0; i < args.length; i++) {
+      const a = compileExpr(args[i], ctx);
+      if (a.ty !== 'f64') fail('Math.hypot needs numbers');
+      code.push(...lg(tPtr), ...I64(i * 8), I64_ADD, ...a.code, 0x39, 0x03, 0x00);
+    }
+    code.push(...lg(tPtr), ...I64(args.length));
+    code.push(0x10, ...uleb(idx), 0xbf);
+    return { code, ty: 'f64' };
+  }
   const oneArg = ['abs', 'floor', 'ceil', 'trunc', 'round', 'sign', 'sqrt'];
   if (oneArg.includes(method)) {
     if (args.length !== 1) fail(`Math.${method} expects one argument`);
