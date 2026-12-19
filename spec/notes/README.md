@@ -26,6 +26,7 @@ spec wins.
 | [`f19-image-registry.md`](./f19-image-registry.md) | F-19 immutable image registry, per-run dispatch/hot switch and evidence |
 | [`f14-map-set.md`](./f14-map-set.md) | F-14 Annex D.1 `map-set` extension, 2.0.0 manifest/image and registry dispatch evidence |
 | [`f18-number-formats.md`](./f18-number-formats.md) | F-18 Annex D.4 `number-formats` exact conversions, 2.0.0 image and registry dispatch evidence |
+| [`f17-libm.md`](./f17-libm.md) | F-17 Annex D.3 `libm` pinned subset (`cbrt`/`hypot`), 2.0.0 image and registry dispatch evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

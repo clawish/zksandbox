@@ -15,6 +15,10 @@
   from-spec oracle + Rust runtime differential calls).
 - `number-formats-reject/` — v1 JS-B17 rejects, extension-only releases, and
   still-banned D.4-adjacent constructs.
+- `libm/` — released Annex D.3 subset (`Math.cbrt`, `Math.hypot`) conformance
+  cases with an independent exact-Fraction oracle and Rust differential calls.
+- `libm-reject/` — v1 JS-B17 rejects and residual unreleased JS-B17 functions
+  (`sin`/`cos`/`tan`/`exp`/`log`/`pow`/`**`) under the `libm` extension.
 
 Run the strict gates:
 
@@ -23,4 +27,6 @@ node compiler/tools/f14-map-set-gate.mjs
 # F14 MAP-SET PASS: conformance=8 oracle=4 reject=5 activation=ok v1_corpus=unchanged
 node compiler/tools/f18-number-formats-gate.mjs
 # F18 NUMBER-FORMATS PASS: conformance=18 oracle_calls=146 rust_diff=ok reject=9 activation=ok v1_corpus=unchanged
+node compiler/tools/f17-libm-gate.mjs
+# F17 LIBM PASS: conformance=7 oracle_calls=74 rust_diff=ok reject=11 activation=ok v1_corpus=unchanged
 ```
