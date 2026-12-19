@@ -887,6 +887,27 @@ is the single source of truth for conformance, and every case is accounted for:
 4. One documented command and recorded evidence carry the above; task slices are in
    `tasks/verify/V-02-tasks.md`.
 
+**V-03 — independent oracle and semantic differential (normative acceptance).**
+Runtime semantics must be checked against sources independent of the runtime and
+lowering:
+
+1. **Vector oracle:** implement the independent vector generator of §5.2 over all
+   `oracle: true` vectors (currently float-edge and the two oracle-true string
+   cases). It derives outputs from the pinned laws with no JS engine, no
+   zkvm-runtime/lowering code, and without using the stored expected hash as
+   input; every `oracle: true` case MUST match `expected_output_hash` exactly.
+   `oracle: false` cases are explicitly out of scope and MUST NOT be counted as
+   oracle passes; any oracle-true family not implemented is an explicit gap.
+2. **Differential beyond bridge ops:** extend the Node/V8-WASM differential
+   beyond F-04.3's raw bridge fixtures to runtime semantics, covering at least
+   softfloat/float-edge behavior, UTF-8 strings, arrays/shapes/canonical JSON,
+   slot/seed/output paths, and fault/limit status mapping. The reference must be
+   independent (Node/V8 for standard-intersection programs, spec oracle for
+   pinned laws) — never the runtime under test. Covered fixtures and any skipped
+   host-dependent cases are listed; skips do not count as passes.
+3. One documented gate command and recorded evidence carry both parts; task
+   slices are in `tasks/verify/V-03-tasks.md`.
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -983,3 +1004,4 @@ is the single source of truth for conformance, and every case is accounted for:
 | 2026-12-19 (c) | **Task-ID standardization (superseded by 19d).** Briefly tried one `F-` prefix for all work (temporary F-09/F-11…F-15). Superseded below. |
 | 2026-12-19 (d) | **Task-type prefixes + task/spec separation.** `F-<nn>` = feature task (`tasks/feature/`), `V-<nn>` = verify/test task (`tasks/verify/`), lowercase suffix = slice (`V-01a`). Current task `V-01` (end-to-end artifact pipeline; V-01a/b/c), remaining V-02…V-05, closed V-06. Task briefs (`tasks/<type>/`) are instructions only; normative technical detail lives in `spec/` (`spec/task.naming.md`). |
 | 2026-12-19 (e) | **V-01 accepted; V-02 normative acceptance added.** V-01 delivered low-A end-to-end claim/runtime pipeline (`spec/notes/v01-evidence.md`; metering caveat recorded: shim `steps_used` not §4.3 runtime metering). V-02 requires exhaustive vector loading, vector-driven runtime test expectations (no hand copies), explicit gaps, and strict F-07 gate; slices in `tasks/verify/V-02-tasks.md`. |
+| 2026-12-19 (f) | **V-02 accepted; V-03 normative acceptance added.** V-02 delivered shared vector loader, 78 runtime-covered vectors + 24 explicit gaps, loader/runner tests, strict 102/102 gate (`spec/notes/v02-evidence.md`). V-03 requires independent vector oracle over all `oracle: true` cases and extended semantic differential beyond bridge ops with independent references; slices in `tasks/verify/V-03-tasks.md`. |
