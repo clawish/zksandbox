@@ -1,6 +1,6 @@
 # V-01 — end-to-end artifact pipeline
 
-**Status:** open. **Type:** verify. **Slices:** V-01a, V-01b, V-01c.
+**Status:** DONE. **Type:** verify. **Slices:** V-01a, V-01b, V-01c.
 
 ## Job
 
@@ -16,21 +16,21 @@ produces a canonical receipt accepted by both verifiers.
 
 ## Deliverables
 
-- [ ] **V-01a** — claim-emitting runtime in the real RV64I path (`images/js-v1-a20/`) with tests.
-- [ ] **V-01b** — live pipeline harness producing a real proof + canonical receipt, verified by both verifiers, including the required tamper rejection.
-- [ ] **V-01c** — one documented command, CI decision/wiring, evidence record, and updated `TASKS.md`.
-- [ ] One commit per slice, each pushed to `origin/develop`.
+- [x] **V-01a** — claim-emitting runtime in the real RV64I path (`images/js-v1-a20/`) with tests.
+- [x] **V-01b** — live pipeline harness producing a real proof + canonical receipt, verified by both verifiers, including the required tamper rejection.
+- [x] **V-01c** — one documented command, CI decision/wiring, evidence record, and updated `TASKS.md`.
+- [x] One commit per slice, each pushed to `origin/develop`.
 
 ## Do
 
-- [ ] **V-01a — claim-emitting runtime.** Make the real runtime emit the
+- [x] **V-01a — claim-emitting runtime.** Make the real runtime emit the
   canonical claim tuple as the backend public output; keep program output
   separate. Add tests for byte-exact tuple output and field sensitivity.
-- [ ] **V-01b — live pipeline harness.** Implement the full
+- [x] **V-01b — live pipeline harness.** Implement the full
   script → lower → WASM → RV64I ELF → artifact/region → prove → receipt →
   verify harness with real values only; verify via `zkvm-backend`/`om verify`
   and F-08 `verifier.wasm`; include the spec-required negative case.
-- [ ] **V-01c — command, gate, evidence.** Document one deterministic command,
+- [x] **V-01c — command, gate, evidence.** Document one deterministic command,
   decide/wire CI feasibility, record required evidence in docs, update
   `TASKS.md` only when acceptance passes.
 

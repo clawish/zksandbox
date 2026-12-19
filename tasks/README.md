@@ -51,5 +51,5 @@ Normative acceptance and formulas stay in `spec/` (e.g. §7 V-01). The ordered
 live checklist is [`../TASKS.md`](../TASKS.md); phases/task references are
 [`PLAN.md`](./PLAN.md).
 
-**Current next task: `V-01`** — [`verify/V-01-tasks.md`](./verify/V-01-tasks.md)
-(end-to-end artifact pipeline, slices V-01a/V-01b/V-01c).
+**`V-01` DONE** — [`verify/V-01-tasks.md`](./verify/V-01-tasks.md)
+(end-to-end artifact pipeline; evidence in `spec/notes/v01-evidence.md`). Next: V-02…V-05 open.

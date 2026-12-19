@@ -15,6 +15,7 @@ spec wins.
 | [`runtime-costs.md`](./runtime-costs.md) | startup/cycles-per-step measurements (F-04.4) |
 | [`differential.md`](./differential.md) | differential-test report (F-04.3) |
 | [`spike-numeric.md`](./spike-numeric.md) | numeric-law spike measurement report (F-00) |
+| [`v01-evidence.md`](./v01-evidence.md) | V-01 end-to-end artifact pipeline acceptance evidence (low-A A=20) |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

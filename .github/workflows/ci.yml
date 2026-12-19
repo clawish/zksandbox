@@ -58,6 +58,34 @@ jobs:
           fi
           node verifier/browser-test.mjs
 
+  v01:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install clang-20/lld-20 (image recipe toolchain)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 lld-20
+          sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
+      - name: Install pinned parser toolchain (npm ci only)
+        run: npm --prefix compiler/tools/parser ci
+      - name: Build backend release om CLI
+        working-directory: backend
+        run: cargo build --locked --release -p om
+      - name: V-01a claim-runtime tests
+        run: python3 images/js-v1-a20/test_claim_runtime.py
+      - name: V-01 end-to-end artifact pipeline (A=20 low-A only)
+        run: node verifier/v01-e2e.mjs
+
   vectors:
     runs-on: ubuntu-latest
     steps:
