@@ -1,0 +1,11 @@
+[package]
+name = "zkvm-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zkvm-receipt = { path = "../zkvm-receipt" }
+
+[dev-dependencies]
+sha2.workspace = true
