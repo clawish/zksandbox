@@ -1,6 +1,6 @@
 # F-19 — image registry + per-run hot switch
 
-**Status:** open (0.1.x, next after F-12). **Type:** feature.
+**Status:** DONE (F-19a `cfbcc7b`, F-19b `3ddc3c5`, F-19c commit adding `spec/notes/f19-image-registry.md`). **Type:** feature.
 
 ## Job
 
@@ -19,15 +19,15 @@ process. In-flight runs keep their snapshot; new runs see added/removed entries.
 
 ## Deliverables
 
-- [ ] **F-19a — registry store + validation.** Keyed by `image_id`; load checks
+- [x] **F-19a — registry store + validation.** Keyed by `image_id`; load checks
       manifest self-hash, pinned profile (`IO-B8`), language profile/spec version,
       limit coherence (`run_memory_limit ≤ max_image_memory_bytes ≤ 2^(A+3)`), artifact
       meta `image_id`; immutable entries; reject reasons are explicit boundary rules.
-- [ ] **F-19b — per-run dispatch + hot add/remove.** Compile, prove, verify paths
+- [x] **F-19b — per-run dispatch + hot add/remove.** Compile, prove, verify paths
       resolve their image only from the registry (no global current image, no default
       fallback); in-flight snapshot held for the run; add/remove affects new runs only;
       concurrent runs across images with caches keyed by `image_id`/`backend.id`.
-- [ ] **F-19c — tests + evidence.** Two placeholder images (e.g. `js-v1` A=24 manifest
+- [x] **F-19c — tests + evidence.** Two placeholder images (e.g. `js-v1` A=24 manifest
       and `js-v1-a20`) registered at once: dispatch each by `image_id`; wrong
       image/artifact pairing rejects (`IO-B7`), unknown verify image rejects `VR-B3`,
       removed image refuses new runs while an in-flight run completes; strict gates
@@ -36,12 +36,12 @@ process. In-flight runs keep their snapshot; new runs see added/removed entries.
 
 ## Do
 
-- [ ] Implement the registry as a small host library (plus a CLI/adapter seam) without
+- [x] Implement the registry as a small host library (plus a CLI/adapter seam) without
       changing receipt, artifact or manifest wire formats.
-- [ ] Route existing prove/verify paths (`om`/`zkvm-backend`, F-08 wasm verifier,
+- [x] Route existing prove/verify paths (`om`/`zkvm-backend`, F-08 wasm verifier,
       `zkvm-receipt`) through the registry lookup; keep current single-image behaviour
       as a one-entry registry.
-- [ ] Prove hot add/remove and concurrency with deterministic tests and record the
+- [x] Prove hot add/remove and concurrency with deterministic tests and record the
       commands/evidence; no network fetching; no A=28 proof on this host.
 
 ## Constraints
@@ -58,3 +58,18 @@ process. In-flight runs keep their snapshot; new runs see added/removed entries.
 A single host process registers at least two images, dispatches compile/prove/verify by
 `image_id`, supports add/remove without restart, keeps in-flight runs consistent and
 produces the §8.1 rejects; evidence and tests are recorded in the repo.
+
+## Completion summary
+
+- **F-19a (`cfbcc7b`):** `compiler/crates/zkvm-registry/` immutable registry keyed by
+  `image_id`, manifest/self-hash/profile/language/limits/artifact-template
+  validation with explicit `IO-B4`/`IO-B5`/`IO-B7`/`IO-B8` rejects; no entry mutation.
+- **F-19b (`3ddc3c5`):** per-run compile/prove/verify dispatch with no default
+  fallback, in-flight `Arc<ImageEntry>` snapshots, hot add/remove semantics,
+  `(image_id, backend_id, namespace)` caches, and `zkvm-backend` prove/verify +
+  `zkvm-receipt` adapter seam; registry core independent of `om`.
+- **F-19c:** two-image (A=24 + A=20) dispatch, wrong pairing `IO-B7`, unknown
+  verify `VR-B3`, F-08 wasm registry-selected manifest verification, removed
+  image refuses new runs while in-flight completes, old receipt verifies via
+  pinned snapshot, concurrent cross-image runs/cache isolation; evidence in
+  `spec/notes/f19-image-registry.md`.
