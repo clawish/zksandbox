@@ -984,7 +984,7 @@ language contract changes.
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
   the factory (including the Node runtime and bundler version); `image_id` pins the runtime
-  image.
+  image. Per-run dispatch across several registered images is §8.1 (hot switch).
 - The receipt carries `v` as its first field; a verifier MUST reject an unsupported `v`
   (`VR-B4`). `v` is a format discriminator and is not part of the seal claim (§3.3).
 - Backends are **added** when: qualified language + vectors green + audited (for
@@ -997,6 +997,71 @@ language contract changes.
 - A change to any hash-pinned component (`softfloat`, `tables.case_mapping`,
   `ecma_edition`, `unicode_version`, `language.floats`) is a **new image**, never a
   rebuild.
+
+### 8.1 Image registry and per-run dispatch (hot switch)
+
+Image and backend swappability is a product feature, so **switching is a first-class
+host capability, not a process restart**: one host can hold several images (A profiles,
+language profiles, backends) at once and dispatch each run to the image it names. This
+section is normative for any host that executes or verifies runs; it adds no wire
+field and changes no receipt.
+
+**Registry.** The host keeps an **image registry**: immutable entries keyed by
+`image_id`, each holding the manifest bytes (the exact bytes whose hash is the key), the
+image's verifying key, its runtime ELF / artifact template, its verifier binding, and its
+`backend.id` + language profile. Entry load MUST verify
+`SHA-384("zksandbox/image/v1\0" || manifest_bytes) == image_id`, the pinned profile set
+(`IO-B8`), the language `spec_version`/profile support, and limit coherence
+(`run_memory_limit ≤ max_image_memory_bytes ≤ 2^(A+3)`); an entry that fails is not
+registered. Registry entries are never mutated in place — a new image is a new key.
+An artifact template compiled against an image carries that image's `image_id` in
+`meta.image_id`; the registry MUST reject an artifact whose meta `image_id` does not
+match the entry it would be run under (`IO-B7`).
+
+**Per-run dispatch.** The image is chosen **per run** from the run/verify input, never
+from a global "current image":
+
+1. compile path (`script + image_id`): look up the registry by `image_id`; unknown →
+   `IO-B7`. The target image supplies the backend selector, language profile, artifact
+   meta and publish limits.
+2. prove path (`artifact + region`): the image is the artifact's `meta.image_id`; the
+   host resolves it in the registry and uses that entry's vk, `ram_log_words`, limits and
+   precompile menu. Mismatch between region/limits and the entry → boundary reject
+   (`IO-B5`/`IO-B7`). There is no fallback to another image.
+3. verify path (`receipt + artifact`): the image is the receipt's `image_id`; lookup
+   resolves that entry's vk/verifier. Unknown/untrusted → `VR-B3`. A verifier MUST NOT
+   verify with a "current" image when the receipt names another.
+
+Because `image_id` is committed in the receipt, in the artifact meta and by manifest
+hash, dispatch cannot silently substitute a profile or key: a wrong pairing fails at the
+boundary or the verifier, never produces an accepted receipt.
+
+**Hot switch semantics.**
+
+- **Add / remove while running.** Registering or removing an image takes effect for
+  subsequent runs without restarting the host or prover process. An in-flight run holds a
+  snapshot of its entry (manifest bytes, vk, limits, backend binding) for its whole
+  lifetime: removing the image lets in-flight runs finish and refuses new dispatches; it
+  never invalidates already-produced receipts (receipts stay verifiable under their
+  pinned image — §8 epochs rule).
+- **Concurrency.** Runs of different images may execute concurrently in one host. Shared
+  caches (key material, compiled runtime artifacts, prover scratch paths) MUST be keyed by
+  `image_id` (and `backend.id` where more than one backend exists); no mutable per-image
+  state may be shared across an image boundary. A run's evidence is always attributed to
+  the image it dispatched on.
+- **Backend implementations.** A second backend implementation is another registry
+  binding: `meta.backend` selects it, the entry's `backend.id` must equal it (`IO-B4`/
+  `IO-B8`), and its verifier is dispatched by the same lookup. Multiple A profiles of one
+  backend implementation are multiple entries of that same backend. Adding or retiring a
+  backend follows the §8 qualification/epochs rules.
+- **Determinism unchanged.** Image choice is an input to a run, like limits: the receipt
+  pins `image_id`, and a re-run under the same entry produces the same result. Dispatch
+  policy (which image a caller asks for, byte budget gates, scheduling) is host-side and
+  never enters a receipt or a seal.
+
+**Out of scope:** network image fetch/upgrade protocols, automatic profile selection by
+host RAM budget (a pre-proof host gate, §1.2), and receipt migration. Those may be built
+on the registry without changing this contract.
 
 ---
 
@@ -1206,3 +1271,4 @@ Rules:
 | 2026-12-19 (k) | **A=24 selected as the 0.1.x production default (owner ruling).** P-02 host-limited sweep measured A=16/20/24 at T=2^15..2^20 (A=24: 2.34 GiB/27.5 s at T=2^18, 2.85 GiB/66.3 s at T=2^20), A=26 guard-aborted, A=28 unmeasured on 12 GiB host; A=24 chosen for 128 MiB backend RAM / 96 MiB image ceiling. Production image recipe update is F-11. |
 | 2026-12-19 (l) | **Roadmap tasks expanded: F-12 runtime integration + 0.2.x backlog F-13…F-18.** Added §3.8 acceptance for full F-RT runtime-library image integration and real §4.3 metering (F-12); added §9.1 parked 0.2.x acceptance for Tier-2 precompiles, Map/Set, BigInt, deterministic GC, correctly-rounded libm, and extended Number conversions; briefs in `tasks/feature/`. |
 | 2026-12-19 (m) | **0.2.x technical requirements pre-written; OQ 8 closed.** Added §9.2: manifest extension fields for a 2.0.0 image (`language.extensions`, `libm`, `allocator.gc`/`gc_threshold_bytes`; `IO-B11`), deterministic-GC framework requirements (roots, allocation-only triggers, single collection site, deterministic order, cycles, `MEMORY_LIMIT`, metering, no `memory_used`), and Tier-2 precompile ABI/selectors `a7=3/4/5`, runtime-internal rule, witness reserve, KAT/cost and no-output-change rules. Language side is `spec/language/js.md` §11 annex D. Closed OQ 8: both images already record `ECMA-262-2024` / `15.0.0`. |
+| 2026-12-19 (n) | **Image/backend hot switch made a design requirement (§8.1).** Added the image registry keyed by `image_id` (self-hash-verified manifest, vk, artifact template, verifier binding, backend/language profile; immutable entries), per-run dispatch for compile/prove/verify paths with explicit rejects (`IO-B7`, `IO-B4`/`IO-B8`, `VR-B3`, no default-image fallback), hot add/remove semantics (in-flight snapshot, new runs only, receipts stay valid), concurrency/cache keying by `image_id`+`backend.id`, second-backend-as-registry-binding, and unchanged determinism/receipt. Backend selector bullet points to §8.1. Task: F-19. |
