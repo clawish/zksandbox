@@ -24,6 +24,7 @@ spec wins.
 | [`f11-a24-image.md`](./f11-a24-image.md) | F-11 production A=24 runtime image + seal evidence |
 | [`f12-runtime-integration.md`](./f12-runtime-integration.md) | F-12 real `zkvm-runtime` integration, §4.3 metering/limits and A=24 proof/verification evidence |
 | [`f19-image-registry.md`](./f19-image-registry.md) | F-19 immutable image registry, per-run dispatch/hot switch and evidence |
+| [`f14-map-set.md`](./f14-map-set.md) | F-14 Annex D.1 `map-set` extension, 2.0.0 manifest/image and registry dispatch evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

@@ -16,9 +16,9 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
-  `60264144977b6c58182cb4f70164a9de0144407aed84c3b35b505aac534e12be3f10d6a91db608c6ad5c680d5fa0ad25`.
+  `1123af4f83bcad3919d5c28ea1b7a42a74ffba31ce40da26e80252c9f7d1b80422b4e844d7e6bdf95344b84623171472`.
 - `artifact_hash`:
-  `ad8d33ea1e1a65c5cc83aa1d653645fce11a8e7d935862ae0756e9a74caa670c6983e51ad9b3a95c6b13b364940138d5`.
+  `6bb70921006ec91533efd5c9993d1c82e0a31aa23fdd9c2f53160c67b59d9a5b1025eea6ea8cb229bbe2c2d7e78e78ee`.
 - `payload_len = 14656`, `payload_sha384 =
   8362781acbdd89a3fd56024ab756265ccae8f309d5b8b925b53779d494b0312bc77e4689a6e3a4c2185481831cbf9575`.
 - Package defaults (`package.py`): `step_limit = 10_000_000`,

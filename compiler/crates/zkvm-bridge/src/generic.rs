@@ -354,7 +354,30 @@ fn max_stack(m: &Module, f: &Func) -> i64 {
     maxd.max(1)
 }
 
-pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), String> {
+fn fits_imm12(v: i64) -> bool { (-2048..=2047).contains(&v) }
+fn emit_ld_sp(out: &mut String, reg: &str, off: i64) {
+    if fits_imm12(off) {
+        out.push_str(&format!("  ld {}, {}(sp)\n", reg, off));
+    } else {
+        out.push_str(&format!("  li t5, {}\n  add t5, sp, t5\n  ld {}, 0(t5)\n", off, reg));
+    }
+}
+fn emit_sd_sp(out: &mut String, reg: &str, off: i64) {
+    if fits_imm12(off) {
+        out.push_str(&format!("  sd {}, {}(sp)\n", reg, off));
+    } else {
+        out.push_str(&format!("  li t5, {}\n  add t5, sp, t5\n  sd {}, 0(t5)\n", off, reg));
+    }
+}
+fn emit_sp_add(out: &mut String, delta: i64) {
+    if fits_imm12(delta) {
+        out.push_str(&format!("  addi sp, sp, {}\n", delta));
+    } else {
+        out.push_str(&format!("  li t5, {}\n  add sp, sp, t5\n", delta));
+    }
+}
+
+pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), String> {
     let m = parse(bytes)?;
     let mut asm = String::new();
     let mut ops_used: Vec<String> = Vec::new();
@@ -381,9 +404,10 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
         let st = |depth: usize| -> i64 { ((nlocals + depth) * 8) as i64 };
         let label = sym(fi, &m);
         asm.push_str(&format!(".globl {label}\n{label}:\n", label = label));
-        asm.push_str(&format!("  addi sp, sp, -{}\n  sd ra, {}(sp)\n", frame, ra_off));
+        emit_sp_add(&mut asm, -(frame as i64));
+        emit_sd_sp(&mut asm, "ra", ra_off);
         for i in 0..nparams {
-            asm.push_str(&format!("  sd a{}, {}(sp)\n", i, slot(i)));
+            emit_sd_sp(&mut asm, &format!("a{}", i), slot(i));
         }
         #[derive(Clone)]
         struct Frame { kind: u8, height: usize, nres: usize, label_start: String, label_end: String, outer_dead: bool, seen_else: bool }
@@ -392,9 +416,9 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
         let mut dead = false;
         let mut lbl_id = 0usize;
         let mut next_label = || { lbl_id += 1; format!(".Lzf_{}_{}", fi, lbl_id) };
-        let load_slot = |out: &mut String, reg: &str, off: i64| { out.push_str(&format!("  ld {}, {}(sp)\n", reg, off)); };
-        let load_stack = |out: &mut String, reg: &str, depth_idx: usize| { out.push_str(&format!("  ld {}, {}(sp)\n", reg, st(depth_idx))); };
-        let store_stack = |out: &mut String, reg: &str, depth_idx: usize| { out.push_str(&format!("  sd {}, {}(sp)\n", reg, st(depth_idx))); };
+        let load_slot = |out: &mut String, reg: &str, off: i64| { emit_ld_sp(out, reg, off); };
+        let load_stack = |out: &mut String, reg: &str, depth_idx: usize| { emit_ld_sp(out, reg, st(depth_idx)); };
+        let store_stack = |out: &mut String, reg: &str, depth_idx: usize| { emit_sd_sp(out, reg, st(depth_idx)); };
         let trap = |out: &mut String, code: i32| {
             out.push_str(&format!("  li a0, {}\n  call wasm_trap\n", code));
         };
@@ -408,10 +432,10 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
             }
             if runtime_abi && !dead {
                 let cost = zkvm_runtime::cycle_cost(op_name(op));
-                asm.push_str(&format!(
-                    "  li a0, {}\n  call zkrt_op\n  bnez a0, 1f\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n1:\n",
-                    cost, ra_off, frame
-                ));
+                asm.push_str(&format!("  li a0, {}\n  call zkrt_op\n  bnez a0, 1f\n  li a0, 0\n", cost));
+                emit_ld_sp(&mut asm, "ra", ra_off);
+                emit_sp_add(&mut asm, frame as i64);
+                asm.push_str("  ret\n1:\n");
             }
             // control instructions are processed even while dead
             match op {
@@ -467,7 +491,9 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                                 asm.push_str("  li a0, 0\n");
                             }
                         }
-                        asm.push_str(&format!("  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n", ra_off, frame));
+                        emit_ld_sp(&mut asm, "ra", ra_off);
+                        emit_sp_add(&mut asm, frame as i64);
+                        asm.push_str("  ret\n");
                     }
                 }
                 0x0c | 0x0d | 0x0e => {
@@ -490,7 +516,7 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                         if arity > 0 {
                             // load top result then store at target height slot
                             load_stack(out, "t4", depth - arity);
-                            out.push_str(&format!("  sd t4, {}(sp)\n", st(tf.height)));
+                            emit_sd_sp(out, "t4", st(tf.height));
                         }
                         if op == 0x0e {
                             // compare chain handled outside; emit jmp to label
@@ -520,7 +546,7 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                         let (lbl, arity) = if tf.kind == 0x03 { (tf.label_start.clone(), 0) } else { (tf.label_end.clone(), tf.nres) };
                         if arity > 0 {
                             load_stack(&mut asm, "t4", depth - arity);
-                            asm.push_str(&format!("  sd t4, {}(sp)\n", st(tf.height)));
+                            emit_sd_sp(&mut asm, "t4", st(tf.height));
                         }
                         asm.push_str(&format!("  j {}\n{}:\n", lbl, skip));
                     } else {
@@ -536,7 +562,9 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                         } else {
                             asm.push_str("  li a0, 0\n");
                         }
-                        asm.push_str(&format!("  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n", ra_off, frame));
+                        emit_ld_sp(&mut asm, "ra", ra_off);
+                        emit_sp_add(&mut asm, frame as i64);
+                        asm.push_str("  ret\n");
                         dead = true;
                     }
                 }
@@ -567,13 +595,13 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                             load_stack(&mut asm, "t0", depth);
                             let idx = ins.u as usize;
                             if idx >= nlocals { return Err("local index out of range".into()); }
-                            asm.push_str(&format!("  sd t0, {}(sp)\n", slot(idx)));
+                            emit_sd_sp(&mut asm, "t0", slot(idx));
                         }
                         0x22 => {
                             let idx = ins.u as usize;
                             if idx >= nlocals { return Err("local index out of range".into()); }
                             load_stack(&mut asm, "t0", depth - 1);
-                            asm.push_str(&format!("  sd t0, {}(sp)\n", slot(idx)));
+                            emit_sd_sp(&mut asm, "t0", slot(idx));
                         }
                         0x23 => {
                             let idx = ins.u as usize;
@@ -629,7 +657,10 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                                 load_stack(&mut asm, &format!("a{}", k), depth + k);
                             }
                             if runtime_abi && !is_import {
-                                asm.push_str(&format!("  call zkrt_enter_call\n  bnez a0, 1f\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n1:\n", ra_off, frame));
+                                asm.push_str("  call zkrt_enter_call\n  bnez a0, 1f\n  li a0, 0\n");
+                                emit_ld_sp(&mut asm, "ra", ra_off);
+                                emit_sp_add(&mut asm, frame as i64);
+                                asm.push_str("  ret\n1:\n");
                             }
                             asm.push_str(&format!("  call {}\n", symname));
                             if runtime_abi && !is_import {
@@ -709,7 +740,10 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                                 };
                                 let fail = format!(".Lzf_memfail_{}_{}", fi, i);
                                 let ok = format!(".Lzf_memok_{}_{}", fi, i);
-                                asm.push_str(&format!("{}  j {}\n{}:\n  call zkrt_memory_limit_fault\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n{}:\n", seq, ok, fail, ra_off, frame, ok));
+                                asm.push_str(&format!("{}  j {}\n{}:\n  call zkrt_memory_limit_fault\n  li a0, 0\n", seq, ok, fail));
+                                emit_ld_sp(&mut asm, "ra", ra_off);
+                                emit_sp_add(&mut asm, frame as i64);
+                                asm.push_str(&format!("  ret\n{}:\n", ok));
                             } else {
                                 let mnem = match op {
                                     0x28 => "lw t0, 0(t0)\n  addiw t0, t0, 0",
@@ -998,7 +1032,10 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
         }
         // if function body ended without 0x0b (malformed) synthesize exit
         if !asm.trim_end().ends_with("ret") {
-            asm.push_str(&format!("  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n", ra_off, frame));
+            asm.push_str("  li a0, 0\n");
+            emit_ld_sp(&mut asm, "ra", ra_off);
+            emit_sp_add(&mut asm, frame as i64);
+            asm.push_str("  ret\n");
         }
     }
     ops_used.sort(); ops_used.dedup();

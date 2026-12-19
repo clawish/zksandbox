@@ -1,6 +1,6 @@
 # F-14 — Map / Set language extension (0.2.x backlog)
 
-**Status:** open — next task (0.2.x first feature). **Type:** feature.
+**Status:** DONE (F-14a `cfaf3db`, F-14b `26c7940`, F-14c commit adding `spec/notes/f14-map-set.md`). **Type:** feature.
 
 ## Job
 
@@ -27,10 +27,10 @@ byte-identical.
 
 ## Deliverables (three slices, one commit each, pushed to origin/develop)
 
-- [ ] **F-14a — 2.0.0 manifest support + activation plumbing.** Manifest parser,
+- [x] **F-14a — 2.0.0 manifest support + activation plumbing.** Manifest parser,
       registry validation and boundary rejects per §9.2.1 (`IO-B11`); 1.0.0 stays
       fully supported.
-- [ ] **F-14b — language implementation per annex D.1.** `Map`/`Set` globals and
+- [x] **F-14b — language implementation per annex D.1.** `Map`/`Set` globals and
       constructors (array of `[k,v]` pairs / array of values; no iterators);
       method table exactly as D.1 (`set/get/has/delete/clear/size/forEach/keys/
       values/entries` returning **arrays**; Set `add/has/delete/clear/size/
@@ -39,7 +39,7 @@ byte-identical.
       iteration (update keeps position, delete+re-add appends); no JSON surface;
       JS-B9 loses **only** `Map`/`Set`. Add conformance + reject + oracle vectors;
       v1 corpus unchanged.
-- [ ] **F-14c — runtime/compiler integration, 2.0.0 image, evidence.** Build a
+- [x] **F-14c — runtime/compiler integration, 2.0.0 image, evidence.** Build a
       2.0.0 image with `map-set` enabled (new `image_id`), execute Map/Set scripts
       end-to-end through the real runtime, verify via the registry-selected path
       (F-19); confirm v1 images and all existing gates unchanged. Evidence note
@@ -47,13 +47,13 @@ byte-identical.
 
 ## Do
 
-- [ ] Take annex D.1 as the spec: activate it through the 2.0.0 manifest
+- [x] Take annex D.1 as the spec: activate it through the 2.0.0 manifest
       extension `map-set`; report contradictions instead of inventing surface or
       silently relaxing JS-B9.
-- [ ] Implement lowering/runtime and tests against the amended contract.
-- [ ] Add vectors for insertion order, SameValueZero edge cases (`NaN`, `-0`),
+- [x] Implement lowering/runtime and tests against the amended contract.
+- [x] Add vectors for insertion order, SameValueZero edge cases (`NaN`, `-0`),
       heavy/deep keys if in scope, limits, and cross-run determinism.
-- [ ] Run strict runner/verifier gates and record evidence.
+- [x] Run strict runner/verifier gates and record evidence.
 
 ## Constraints
 
@@ -68,3 +68,18 @@ byte-identical.
 
 The amended spec is authoritative, all new vectors and reject vectors pass,
 and a clean deterministic build has no oracle/differential divergence.
+
+## Completion summary
+
+- **F-14a (`cfaf3db`):** 2.0.0 manifest support in `zkvm-registry` with sorted
+  `language.extensions`, §9.2.1 libm/gc coherence, and `IO-B11` rejects; 1.0.0
+  manifests supported unchanged.
+- **F-14b (`26c7940`):** Annex D.1 Map/Set lowering (primitive SameValueZero keys,
+  insertion order, array-returning iteration, forEach, R-04, no JSON/slot
+  surface), subset activation (`--extensions map-set`, only Map/Set leave
+  JS-B9), `vectors-v2` (8 conformance, 4 independent Python-oracle, 5
+  reject/activation) and `f14-map-set-gate.mjs`; v1 runner 102/102.
+- **F-14c:** new 2.0.0 `images/js-v1-map-set/` image (`image_id=828af588…d0db`),
+  real-runtime Map/Set execution (`om run` exit 0, steps_used=1382, output_hash
+  matches `1|1`), F-19 registry dispatch verify test alongside v1 A=20 fixture,
+  evidence in `spec/notes/f14-map-set.md`; gates green, no A=26/A=28 proofs.
