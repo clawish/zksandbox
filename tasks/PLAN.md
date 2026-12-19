@@ -85,6 +85,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-17 | Correctly-rounded transcendental libm | `spec/language/js.md` annex A/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-17-tasks.md` | 0.2.x, parked |
 | F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` §11.0/§11.4; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-18-tasks.md` | DONE (`spec/notes/f18-number-formats.md`; 2.0.0 image + oracle vectors + registry dispatch) |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
+| P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/f12-runtime-integration.md`, `spec/notes/p02-sweep.md`; `tasks/probe/P-04-tasks.md` | PARKED |
 
 ## Working rules
 
