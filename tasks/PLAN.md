@@ -87,7 +87,9 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-20 | Canonical JSON number fast path / outbound arg serialization (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-20-tasks.md` | DONE (`spec/notes/f20-json-number-fastpath.md`; 4.00M threshold / ~1.59 GiB outbound, production ELF 28.6 KiB) |
 | F-21 | Runtime startup cost: SHA-384 commitments + ELF size (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-21-tasks.md` | SUPERSEDED by F-23 (fallback implemented: 1,835,420→1,279,220 cycles 1.435×, ELF 24,168 B, study + fresh A=24 seal in `spec/notes/f21-runtime-startup.md`; ≥5× gap documented) |
 | F-22 | Re-prove refreshed production A=24 image (new image_id after F-20) | `spec/notes/f12-runtime-integration.md`; `tasks/feature/F-22-tasks.md` | DONE (`spec/notes/f22-a24-reproof.md`; 1,835,420 cycles, T=2^21 seal 3.60 GiB / 105.9 s) |
-| F-23 | Minimal attested output: commitments out of the guest (receipt v2) | `spec/zksandbox.md` §3.3.1; `tasks/feature/F-23-tasks.md` | **OPEN (next)** |
+| F-23 | Minimal attested output: commitments out of the guest | `spec/zksandbox.md` §3.3.1; `tasks/feature/F-23-tasks.md` | **OPEN (next)** |
+| F-24 | Bounded execution memory: compact trace records / storage | `spec/notes/p05-dense-vs-trace.md`; `tasks/feature/F-24-tasks.md` | PARKED |
+| F-25 | Prover scratch: out-of-core commit / PCS-open / witness | `spec/notes/p03-out-of-core.md`; `tasks/feature/F-25-tasks.md` | PARKED (depends P-03) |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | **IN PROGRESS (Arche)** |
 | P-05 | Dense 2^A vs trace witness isolation (report only) | `spec/notes/p05-dense-vs-trace.md`; `tasks/probe/P-05-tasks.md` | DONE (`spec/notes/p05-dense-vs-trace.md`) |
 | P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/p04-hello-memory.md`; `tasks/probe/P-04-tasks.md` | DONE (`spec/notes/p04-hello-memory.md`; follow-ups F-20/F-21) |
