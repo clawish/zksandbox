@@ -1,6 +1,6 @@
 # F-21 — runtime startup cost: SHA-384 commitments and ELF size
 
-**Status:** parked (optimization; owner to prioritize). **Type:** feature.
+**Status:** SUPERSEDED by F-23 (2026-12-20 ruling: move hashing out of the guest, not make SHA faster). Kept as fallback only. **Type:** feature.
 
 ## Job
 

@@ -1,7 +1,6 @@
 # F-22 — re-prove the refreshed production A=24 image
 
-**Status:** done (2026-12-20). **Type:** feature / evidence refresh.
-
+**Status:** DONE (2026-12-20) — smallest T=2^21 seal recorded; future image changes go through F-23. **Type:** feature / evidence refresh.
 ## Job
 
 F-20 changed the production image (`images/js-v1/`): `image_id` moved

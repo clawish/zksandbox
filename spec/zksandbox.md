@@ -350,6 +350,66 @@ outside implementation**: with host-supplied functions retired (§3.5), the seal
 the complete computation. A verifier needs only the image's verifying key and the artifact
 bytes — nothing the host supplied.
 
+### 3.3.1 Ruling 2026-12-20 — minimal attested output (receipt v2): commitments move out of the guest
+
+**Principle.** The proof traces only **what the script actually runs**. Anything that is
+proof bookkeeping — hashing public bytes, assembling a JSON claim, reading the artifact to
+hash it — is computed **natively** by the host/verifier and is not executed inside the
+vCPU. The backend's own statement already binds `(vk digest, T, bound input, output,
+exit_code)`; hashing the bytes it binds is redundant inside the proof. This supersedes the
+"ten-field claim tuple as the guest's public output" rule of §3.3 for **v2 images**
+(§3.3 history and v1 receipts remain valid under their own rules).
+
+**Attested output (guest → backend public output), binary, exact:**
+
+```
+attested_output = u64be(steps_used)
+               || u64be(outbound_len) || outbound_bytes[outbound_len]
+               || result_bytes                       // the rest
+```
+
+- `steps_used` — the runtime's own step counter (the §4.3 counter; never backend `T`).
+- `outbound_bytes` — canonical JSON array of `outbound.request` declarations, in call
+  order (`[]` when none); `outbound_len` is its byte length.
+- `result_bytes` — `output.write` bytes when `status = OK`; the canonical outcome document
+  otherwise (the same bytes as today).
+- `exit_code` stays the backend's separate exit channel; `status` is derived from it by the
+  fixed ten-value map (§3.3) — not emitted in the envelope.
+
+**The guest no longer computes, and MUST NOT compute:** SHA-384 over the artifact, input/
+seed, output or outbound list; the claim-tuple JSON; the outbound digest; `output_hash`;
+`artifact_hash`; `input_hash`; `image_id`. It does not need to read the artifact bytes from
+the region (the v1 region layout is retained for compatibility; the artifact field is
+ignored by v2 runtimes). The runtime keeps everything that is script semantics and limits:
+reading `input`/`seed`/limits, the closed slot table (canonical JSON of outbound arguments
+is program semantics), output capture, outcome documents, the step/cycle/memory/call-depth/
+output counters and self-halting.
+
+**Native derivation (host and verifier, outside the proof):**
+
+- `steps_used` ← envelope field; `outbound_bytes` ← envelope slice; `result_bytes` ← the rest.
+- `status` ← `exit_code` via the fixed map; a non-`OK` `result_bytes` outcome document's
+  `status` must equal it (`VR-B7`).
+- `outbound_requests` (receipt field) = `SHA-384(outbound_bytes)` (lowercase hex, no domain
+  label, §3.4). `outbound_bytes` MUST be canonical JSON array of objects (`VR-B5`).
+- `output_hash` = §3.4 formula over `result_bytes`; supplied output bytes (`VR-B6`) must be
+  those bytes.
+- `artifact_hash`, `input_hash`, `image_id` from the §3.4 formulas / manifest hash over the
+  bytes the verifier already has; receipt fields must equal them (`VR-B2`).
+- `step_limit`, `run_memory_limit`, `max_cycles` from the bound input region; they are
+  attested because the seal binds the region; receipt fields must equal the region values
+  (`VR-B8`).
+
+**Seal and versions.** For v2 images the backend seal attests `(vk digest, T, bound input,
+attested_output, exit_code)` — no guest-emitted claim tuple exists. `v = 2` receipts use
+this derivation; `v = 1` receipts keep the old claim-tuple rules (`VR-B4` on unsupported
+`v`). New verifier reject `VR-B9`: malformed attested output (truncated header, length
+overrun, non-canonical outbound bytes).
+
+**Effect (measured pre-amendment).** Guest startup SHA-384 on the 28,640 B ELF was ~1.8M
+of hello's ~1.9M cycles; with native commitments hello's traced cycles become script-sized
+(tens of thousands), T/padding and trace memory follow down.
+
 ### 3.4 Canonical encodings & hash domain separation
 
 - **Canonical JSON** — defined once in `language/js.md` §2.8 and used everywhere in this
@@ -867,18 +927,17 @@ hand-built receipt fields, fake seals, or fixture guests:
    those bytes and recompute `compiler_image`, `image_id`, `artifact_hash`,
    `input_hash`; a clean rebuild of `images/js-v1-a20/` MUST reproduce its
    manifest/`image_id`.
-2. **Claim coverage:** the proved program's backend public output MUST be the
-   canonical ten-field claim tuple (§3.3), not raw program output. The guest
-   runtime MUST commit `image_id`, `artifact_hash`, `input_hash`,
-   `step_limit`, `run_memory_limit`, `max_cycles`, `output_hash`, `status`,
-   `steps_used` (in-guest self-counted), and the outbound-request digest;
-   program output bytes remain separate for `output_hash`/consumers. The
-   receipt MUST be derived from the actual proof instance/seal/run, not copied
-   constants. Concretely, the guest reads the §3.5 bound region, obtains
-   `image_id` from the §3.2 artifact meta (artifact bytes sit in the region),
-   hashes with the §3.4 domain labels, takes `output_hash` over the captured
-   program output, takes `status` from the exit code, and takes `steps_used`
-   from the runtime's own step counter (never the backend's `T`).
+2. **Attestation coverage:** the proved program's backend public output MUST be
+   the minimal attested output of §3.3.1 (v2: `steps_used || outbound_len ||
+   outbound_bytes || result_bytes`), not a guest-emitted JSON claim and not raw
+   program output alone. The guest runtime self-counts `steps_used` and emits
+   the raw result bytes and outbound declarations; all SHA-384 commitments
+   (`image_id`, `artifact_hash`, `input_hash`, `output_hash`, outbound digest)
+   are derived **natively** by the host/verifier from the attested bytes and
+   receipt fields (v2 rules; v1 receipts keep the ten-field claim-tuple rule
+   for v1 images). The receipt MUST be derived from the actual proof
+   instance/seal/run, not copied constants; `status` comes from the attested
+   exit code; `steps_used` from the runtime counter (never the backend's `T`).
 3. **Verify both ways:** the real low-A (`js-v1-a20`, A=20; no A=28) proof and
    canonical twelve-field receipt MUST verify with the shipping F-08
    `verifier.wasm` (manifest + artifact + output + bound region) and the
@@ -1272,3 +1331,5 @@ Rules:
 | 2026-12-19 (l) | **Roadmap tasks expanded: F-12 runtime integration + 0.2.x backlog F-13…F-18.** Added §3.8 acceptance for full F-RT runtime-library image integration and real §4.3 metering (F-12); added §9.1 parked 0.2.x acceptance for Tier-2 precompiles, Map/Set, BigInt, deterministic GC, correctly-rounded libm, and extended Number conversions; briefs in `tasks/feature/`. |
 | 2026-12-19 (m) | **0.2.x technical requirements pre-written; OQ 8 closed.** Added §9.2: manifest extension fields for a 2.0.0 image (`language.extensions`, `libm`, `allocator.gc`/`gc_threshold_bytes`; `IO-B11`), deterministic-GC framework requirements (roots, allocation-only triggers, single collection site, deterministic order, cycles, `MEMORY_LIMIT`, metering, no `memory_used`), and Tier-2 precompile ABI/selectors `a7=3/4/5`, runtime-internal rule, witness reserve, KAT/cost and no-output-change rules. Language side is `spec/language/js.md` §11 annex D. Closed OQ 8: both images already record `ECMA-262-2024` / `15.0.0`. |
 | 2026-12-19 (n) | **Image/backend hot switch made a design requirement (§8.1).** Added the image registry keyed by `image_id` (self-hash-verified manifest, vk, artifact template, verifier binding, backend/language profile; immutable entries), per-run dispatch for compile/prove/verify paths with explicit rejects (`IO-B7`, `IO-B4`/`IO-B8`, `VR-B3`, no default-image fallback), hot add/remove semantics (in-flight snapshot, new runs only, receipts stay valid), concurrency/cache keying by `image_id`+`backend.id`, second-backend-as-registry-binding, and unchanged determinism/receipt. Backend selector bullet points to §8.1. Task: F-19. |
+
+| 2026-12-20 (a) | **Ruling: minimal attested output (receipt v2) — commitments leave the guest (§3.3.1).** The proof traces only script execution; the guest emits `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes` and the backend exit code. The guest MUST NOT hash artifact/input/output/outbound or assemble the claim JSON; all SHA-384 commitments, `image_id`, hashes, outbound digest, status map and limit checks are derived natively by host/verifier from attested bytes + supplied bytes; new reject `VR-B9` for malformed attested output; `v=2` receipts use this, `v=1` receipts keep the old claim-tuple rules. V-01 item 2 rewritten. Motivated by P-04/P-05: ~1.8M of hello's ~1.9M cycles were SHA-384 over the 28,640 B ELF in the shim (our own V-01 design, not an om requirement). Task F-23; F-21 superseded by F-23. |
