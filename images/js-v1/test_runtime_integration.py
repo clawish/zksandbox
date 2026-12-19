@@ -6,8 +6,8 @@ runtime-ABI lowering) for several real scripts and checks, through the
 vendored backend:
 
   - input/seed/output/crypto.sha256/outbound.request execute real runtime
-    slots with no adapter literal pre-binding and program output stays
-    separate from the canonical claim tuple;
+    slots with no adapter literal pre-binding and the guest emits the §3.3.1
+    minimal binary attested output (no guest hashing/claim tuple);
   - `steps_used` is the runtime's §4.3 wasm-boundary count (deterministic,
     script-dependent, never the backend cycle ceiling);
   - `step_limit`, `max_cycles`, `run_memory_limit`, call-depth and output
@@ -82,6 +82,18 @@ def region_for(artifact: bytes, *, input_bytes=b"", seed=bytes(32),
     )
 
 
+def decode_attested(raw: bytes):
+    assert len(raw) >= 16, f"attested output too short: {len(raw)}"
+    steps = struct.unpack(">Q", raw[:8])[0]
+    ob_len = struct.unpack(">Q", raw[8:16])[0]
+    assert 16 + ob_len <= len(raw), (16, ob_len, len(raw))
+    outbound = raw[16:16 + ob_len]
+    result = raw[16 + ob_len:]
+    return {"steps_used": steps, "outbound_bytes": outbound, "result_bytes": result,
+            "outbound_requests": hashlib.sha384(outbound).hexdigest(),
+            "output_hash": out_hash(result)}
+
+
 def run_guest(tmp: Path, elf: Path, region: bytes, max_cycles: int):
     rp = tmp / f"region-{hash(region) & 0xffffffff:08x}.bin"
     rp.write_bytes(region)
@@ -101,17 +113,18 @@ def run_guest(tmp: Path, elf: Path, region: bytes, max_cycles: int):
     exit_code = int(next(l.split(":", 1)[1] for l in lines if l.startswith("exit_code:")))
     out_hex = next(l.split(":", 1)[1].strip() for l in lines if l.startswith("output:"))
     raw = bytes.fromhex(out_hex)
-    claim = json.loads(raw)
-    return exit_code, claim, raw
+    return exit_code, decode_attested(raw), raw
 
 
 def assert_fault(tmp, elf, region, max_cycles, *, status, message, code, steps):
-    ec, claim, _ = run_guest(tmp, elf, region, max_cycles)
-    assert ec == code, (ec, code, claim)
-    assert claim["status"] == status, claim["status"]
-    assert claim["steps_used"] == steps, (claim["steps_used"], steps)
-    assert claim["output_hash"] == out_hash(outcome_doc(status, message)), claim["output_hash"]
-    return claim
+    ec, a, raw = run_guest(tmp, elf, region, max_cycles)
+    assert ec == code, (ec, code, a)
+    assert a["result_bytes"] == outcome_doc(status, message), a["result_bytes"]
+    assert a["steps_used"] == steps, (a["steps_used"], steps)
+    assert a["output_hash"] == out_hash(outcome_doc(status, message)), a["output_hash"]
+    assert a["outbound_bytes"] == b"[]"
+    assert a["outbound_requests"] == sha384(b"[]").hex()
+    return a
 
 
 def main():
@@ -134,30 +147,36 @@ def main():
             + hashlib.sha256(inp).hexdigest().encode()
         )
         ec, c1, raw1 = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed), 4_194_304)
-        assert ec == 0 and c1["status"] == "OK"
+        assert ec == 0
+        assert c1["result_bytes"] == expected_out
         assert c1["output_hash"] == out_hash(expected_out)
+        assert c1["outbound_bytes"] == b"[]"
         assert c1["outbound_requests"] == sha384(b"[]").hex()
-        # Program output is committed only through output_hash; not in the claim bytes.
-        assert expected_out not in raw1
+        # Minimal attested envelope: steps || outbound_len || "[]" || result.
+        assert raw1 == (u64be(c1["steps_used"]) + u64be(2) + b"[]" + expected_out)
+        assert b"image_id" not in raw1 and b"artifact_hash" not in raw1
         # Deterministic runtime step count, script-dependent, not backend T.
-        _, c1b, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed), 4_194_304)
-        assert c1 == c1b
+        _, c1b, raw1b = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed), 4_194_304)
+        assert c1 == c1b and raw1 == raw1b
         assert 0 < c1["steps_used"] < 10_000
         assert c1["steps_used"] not in (4_194_304, 2_097_152, 1_048_576)
-        # No literal pre-binding: different bound input and seed change output_hash.
+        # Different bound input/seed feed the runtime; result bytes change while
+        # the guest test count stays the same (no guest-side public hashing).
         _, ci, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=b"other-input", seed=seed), 4_194_304)
-        assert ci["output_hash"] != c1["output_hash"]
+        assert ci["result_bytes"] != expected_out
         assert ci["steps_used"] == c1["steps_used"]
         _, cs, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=bytes([1]) * 32), 4_194_304)
-        assert cs["output_hash"] != c1["output_hash"]
+        assert cs["result_bytes"] != expected_out
         assert cs["steps_used"] == c1["steps_used"]
 
         # 2. outbound.request real slot (call order + canonical JSON digest).
         ob_script = '__call("outbound.request", [{"b": 2, "a": 1}]); __call("output.write", ["ok"]);\n'
         ob_elf, ob_art, _ = build(tmp, "outbound", ob_script)
         ec, cob, _ = run_guest(tmp, ob_elf, region_for(ob_art, max_cycles=20_000_000), 20_000_000)
-        assert ec == 0 and cob["status"] == "OK"
+        assert ec == 0
+        assert cob["result_bytes"] == b"ok"
         assert cob["output_hash"] == out_hash(b"ok")
+        assert cob["outbound_bytes"] == b'[{"b":2,"a":1}]'
         assert cob["outbound_requests"] == hashlib.sha384(b'[{"b":2,"a":1}]').hexdigest()
         assert 0 < cob["steps_used"] < 10_000
 

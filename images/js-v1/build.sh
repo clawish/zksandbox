@@ -115,7 +115,7 @@ clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Oz
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUT_WORD)) \
   -Wl,--defsym=__stack_size=65536 \
-  "$ROOT/backend/guest/rt/start.S" "$IMG/runtime_shim.c" "$IMG/sha384_rv64i.S" \
+  "$ROOT/backend/guest/rt/start.S" "$IMG/runtime_shim.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softint.S" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \

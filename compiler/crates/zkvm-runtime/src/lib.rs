@@ -159,7 +159,6 @@ fn read_u64be(region: &[u8], pos: &mut usize) -> Option<u64> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step0 {
-    artifact: Vec<u8>,
     input: Vec<u8>,
     seed: [u8; 32],
     step_limit: u64,
@@ -168,15 +167,15 @@ pub struct Step0 {
 }
 
 impl Step0 {
-    /// Parse the normative u64be input-region layout at step 0. All bytes are
-    /// copied out of `region`; the runtime never reads the input region again.
+    /// Parse the normative u64be input-region layout at step 0. The artifact
+    /// field is validated by length and ignored (the guest does not hash or
+    /// read artifact bytes, §3.3.1); input/seed/limits are copied out.
     pub fn parse(region: &[u8]) -> Result<Self, EntryError> {
         let mut pos = 0usize;
         let artifact_len = read_u64be(region, &mut pos).ok_or(EntryError::TruncatedArtifactLength)?;
         let remaining = (region.len() - pos) as u64;
         if artifact_len > remaining { return Err(EntryError::TruncatedArtifact); }
         let artifact_len = usize::try_from(artifact_len).map_err(|_| EntryError::SizeOverflow)?;
-        let artifact = region[pos..pos + artifact_len].to_vec();
         pos += artifact_len;
 
         let input_len = read_u64be(region, &mut pos).ok_or(EntryError::TruncatedInputLength)?;
@@ -197,14 +196,13 @@ impl Step0 {
         }
         if pos != region.len() { return Err(EntryError::TrailingBytes); }
         Ok(Step0 {
-            artifact, input, seed,
+            input, seed,
             step_limit: limits[0],
             run_memory_limit: limits[1],
             max_cycles: limits[2],
         })
     }
 
-    pub fn artifact(&self) -> &[u8] { &self.artifact }
     pub fn input(&self) -> &[u8] { &self.input }
     pub fn seed(&self) -> &[u8; 32] { &self.seed }
     pub fn step_limit(&self) -> u64 { self.step_limit }
@@ -393,7 +391,6 @@ impl Runtime {
     pub fn max_call_depth(&self) -> u32 { self.max_call_depth }
     pub fn call_depth(&self) -> u32 { self.call_depth }
     pub fn step0(&self) -> &Step0 { &self.step0 }
-    pub fn artifact(&self) -> &[u8] { self.step0.artifact() }
     pub fn input(&self) -> &[u8] { self.step0.input() }
     pub fn seed(&self) -> &[u8; 32] { self.step0.seed() }
     pub fn seed_hex(&self) -> String { self.step0.seed_hex() }
@@ -490,6 +487,29 @@ impl Runtime {
         } else {
             outcome_document(self.status, &self.message)
         }
+    }
+    /// Canonical JSON array of outbound declarations (`[]` when none), §3.3.1.
+    pub fn outbound_json(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.push(b'[');
+        for (i, item) in self.outbound_requests.iter().enumerate() {
+            if i > 0 { out.push(b','); }
+            out.extend_from_slice(item);
+        }
+        out.push(b']');
+        out
+    }
+    /// Minimal binary attested output (§3.3.1):
+    /// `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes`.
+    pub fn attested_output(&self) -> Vec<u8> {
+        let outbound = self.outbound_json();
+        let result = self.outcome_bytes();
+        let mut out = Vec::with_capacity(16 + outbound.len() + result.len());
+        out.extend_from_slice(&self.steps_used.to_be_bytes());
+        out.extend_from_slice(&(outbound.len() as u64).to_be_bytes());
+        out.extend_from_slice(&outbound);
+        out.extend_from_slice(&result);
+        out
     }
     pub fn finish(&self) -> Outcome {
         Outcome {

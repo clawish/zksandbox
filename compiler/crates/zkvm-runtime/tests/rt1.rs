@@ -17,7 +17,6 @@ fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cy
 fn parses_input_region_and_copies_step0() {
     let mut r = region(b"ARTIFACT", b"hello", [0xab; 32], 100, 4096, 10000);
     let rt = Runtime::enter(&r).expect("entry");
-    assert_eq!(rt.artifact(), b"ARTIFACT");
     assert_eq!(rt.input(), b"hello");
     assert_eq!(rt.seed(), &[0xab; 32]);
     assert_eq!(rt.seed_hex(), "ab".repeat(32));
@@ -29,7 +28,6 @@ fn parses_input_region_and_copies_step0() {
     assert_eq!(rt.memory().heap_ptr(), HEAP_START);
     // Mutating the original input region after step 0 changes nothing in runtime state.
     for b in &mut r { *b = 0; }
-    assert_eq!(rt.artifact(), b"ARTIFACT");
     assert_eq!(rt.input(), b"hello");
     assert_eq!(rt.seed(), &[0xab; 32]);
 }

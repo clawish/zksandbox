@@ -296,9 +296,7 @@ pub extern "C" fn zkrt_output_len() -> u64 {
 }
 
 #[no_mangle]
-pub extern "C" fn zkrt_artifact_ptr() -> *const u8 { rt().map(|r| r.artifact().as_ptr()).unwrap_or(core::ptr::null()) }
 #[no_mangle]
-pub extern "C" fn zkrt_artifact_len() -> u64 { rt().map(|r| r.artifact().len() as u64).unwrap_or(0) }
 #[no_mangle]
 pub extern "C" fn zkrt_input_ptr() -> *const u8 { rt().map(|r| r.input().as_ptr()).unwrap_or(core::ptr::null()) }
 #[no_mangle]

@@ -1,4 +1,4 @@
-# Runtime image `js-v1-a20` — low-A claim-emitting integration image (A=20)
+# Runtime image `js-v1-a20` — low-A minimal-attested integration image (A=20)
 
 Distinct integration-test image allowed by the F-05a low-A exception
 (`spec/zksandbox.md` §3.1), retained as V-01 low-A evidence. The **0.1.x
@@ -11,25 +11,27 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200`
+  `ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8`
   (never `vk.digest()`).
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
   `34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826`.
 - `artifact_hash`:
-  `51cf1416acaa84ce93cdb4a765a8bd341dd8cecde8d2a878bf347c2167ab6fdc9419481a9fcad7d027417028b2b3d9c5`.
-- `payload_len = 14656`, `payload_sha384 =
-  8362781acbdd89a3fd56024ab756265ccae8f309d5b8b925b53779d494b0312bc77e4689a6e3a4c2185481831cbf9575`.
+  `1e7066a5f6b7c546c7cc87529ac9d0cd8cb4183416cd88f1427449da8e08ef00e6240a8f5fbc2e1d9ba9f58c2d516af5`.
+- `payload_len = 9336`, `payload_sha384 =
+  f9b53983e71103ab82ceecabbe243840227d30de3811035c957db6be9eb8d68934da3ef9c09c4f806cdd9624445e9ed0`.
 - Package defaults (`package.py`): `step_limit = 10_000_000`,
-  `run_memory_limit = 4_194_304`, `max_cycles = 1_048_576`. The claim-emitting
-  runtime needs ~1.008M cycles at this profile (SHA-384 dominates), so the
-  padded backend trace is `T = 1_048_576`.
+  `run_memory_limit = 4_194_304`, `max_cycles = 1_048_576` (unchanged V-01
+  harness ceiling; the minimal attested image needs only ~1.25K cycles).
 - **Metering scope:** this minimal shim's `steps_used` is a visible in-guest
-  counter (entry + one per SHA-384 block; 122 for the hello image), **not** the
-  §4.3 per-wasm-op runtime counter. `step_limit` is only checked at shim
-  boundaries and `max_cycles` is not enforced over lowered script execution;
-  real runtime metering/limits remain V-02/V-04 or a real-runtime image.
+  counter (entry only; `1` for the hello image), **not** the §4.3 per-wasm-op
+  runtime counter. `step_limit` is only checked at shim boundaries and
+  `max_cycles` is not enforced over lowered script execution; real runtime
+  metering/limits remain V-02/V-04 or a real-runtime image.
+- **Attested output (§3.3.1):** no hashing or claim JSON in the guest;
+  `u64be(steps_used) || u64be(2) || [] || result_bytes`. Host/verifier derive
+  all commitments natively.
 
 ## Checked-in recipe
 
@@ -37,10 +39,10 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 |---|---|
 | `build.sh` | Deterministic local build: hello vector (or `ZKVM_SCRIPT=<path>` for a temp script/manifest) → `lower.mjs` WASM → RV64I assembler (bridge) → ELF (A=20/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager. |
-| `runtime_shim.c` | Minimal claim-emitting runtime entry: reads the §3.5 bound region once, runs the AOT-lowered script, captures program output separately, hashes artifact/input+seed/output with §3.4 SHA-384 labels, takes `image_id` from §3.2 artifact meta, emits the canonical ten-field claim tuple (§3.3) to the backend output region with status exit code, and records a minimal visibly self-counted `steps_used` (entry + SHA blocks; **not** §4.3 metering; limits not fully enforced over script execution). |
+| `runtime_shim.c` | Minimal attested-output runtime entry: reads the §3.5 bound region once (artifact ignored), runs the AOT-lowered script, captures program output separately, emits the §3.3.1 binary envelope (`steps_used || outbound_len || outbound_bytes || result_bytes`) and status exit code, and records a minimal visibly self-counted `steps_used` (entry only; **not** §4.3 metering; limits not fully enforced over script execution). |
 | `link-a20.ld` | A=20 link layout: C runtime data/rodata/bss are placed above the bridge linear-memory arena (`0x807C0000`) and below the stack/IO window, so the lowered script's memory writes cannot corrupt runtime constants. |
 | `manifest.json` | Canonical manifest for the pinned hello image. |
-| `test_claim_runtime.py` | V-01a tests: clean build, real RV64I runs, byte-exact canonical claim tuple, deterministic repeat, input/seed/limit/output field sensitivity (alternate script through the same recipe). |
+| `test_claim_runtime.py` | V-01a tests: clean build, real RV64I runs, byte-exact minimal attested envelope, deterministic repeat, alternate-script result sensitivity, no guest claims/hashes. |
 
 `build/` is generated and ignored by git.
 
