@@ -1,6 +1,6 @@
 # F-20 — canonical JSON number fast path / outbound argument serialization
 
-**Status:** open — next task (optimization, 0.1.x improvement). **Type:** feature.
+**Status:** DONE (F-20a `09e8b30`, F-20b `4e474bc`, F-20c commit adding `spec/notes/f20-json-number-fastpath.md`). **Type:** feature.
 
 ## Job
 
@@ -23,16 +23,16 @@ lowering. Goal: outbound script cost ~ hello cost (~4.2M cycles, ~1.7 GiB).
 
 ## Deliverables (slices F-20a/b/c, one commit each, pushed)
 
-- [ ] **F-20a — exact JSON number fast path.** In lowering and/or runtime JSON
+- [x] **F-20a — exact JSON number fast path.** In lowering and/or runtime JSON
       serialization: exact fast formatting for integer-valued binary64 in the
       safe range (e.g. `2` → `"2"`, no full shortest-roundtrip search), with the
       exact annex A.3 law for everything else. No approximation; byte-identical
       outputs. Vectors for integers, -0, large ints, fractions, exponent forms.
-- [ ] **F-20b — outbound lowering.** Avoid re-stringifying an argument the
+- [x] **F-20b — outbound lowering.** Avoid re-stringifying an argument the
       lowering already knows statically (emit the canonical JSON string directly
       for a constant record literal), or share one serialization pass; keep the
       runtime `parse_outbound_json` + canonical check and R-17 behavior.
-- [ ] **F-20c — measurement + evidence.** Re-run the two-call outbound script and
+- [x] **F-20c — measurement + evidence.** Re-run the two-call outbound script and
       the F-12b suite: record cycles (`max_cycles` threshold) and peak RSS before/
       after; expect ~4.2M / 1.67 GiB. Keep all strict gates (102/102, V-02..V-05,
       feature gates) green; evidence `spec/notes/f20-json-number-fastpath.md`.
@@ -47,3 +47,9 @@ lowering. Goal: outbound script cost ~ hello cost (~4.2M cycles, ~1.7 GiB).
 
 Outbound script cycles/RSS drop to the hello baseline, all number/JSON vectors
 pass byte-exact, and the F-12b suite passes within far less memory.
+
+## Completion summary
+
+- **F-20a (`09e8b30`):** exact safe-integer JSON number fast path, exact runtime A.3 fallback + conditional helper, JSON.stringify const-fold, runtime `json_number` exactness with `rt2` test, independent Python exact oracle + `vectors-v2/f20-json-number`.
+- **F-20b (`4e474bc`):** constant record literal outbound lowering emits direct canonical JSON (475 B WASM); runtime `outbound_request_canonical` stores lowering canonical bytes after parse/shape/R-17 validation; lightweight checked output/sha helpers; gate `F20 JSON-NUMBER PASS`.
+- **F-20c:** measurements — outbound `max_cycles` threshold 4,000,340 (vs >10.5M), passes 4,194,304; RSS ~1.59 GiB (vs 6.49 GiB); F-12b steps 104 (vs 535); suite peak ~3.12 GiB. Refreshed production image (`image_id=38b817de…ade`, ELF 28,640 B) manifest/README, V-01/V-05b evidence; v1 runner 102/102; V-05 10/10; no A=26/A=28 proofs.

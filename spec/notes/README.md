@@ -28,6 +28,7 @@ spec wins.
 | [`f18-number-formats.md`](./f18-number-formats.md) | F-18 Annex D.4 `number-formats` exact conversions, 2.0.0 image and registry dispatch evidence |
 | [`f17-libm.md`](./f17-libm.md) | F-17 Annex D.3 `libm` pinned subset (`cbrt`/`hypot`), 2.0.0 image and registry dispatch evidence |
 | [`f15-bigint.md`](./f15-bigint.md) | F-15 Annex D.2 `bigint` literals/operators/conversions, 2.0.0 image and registry dispatch evidence |
+| [`f20-json-number-fastpath.md`](./f20-json-number-fastpath.md) | F-20 canonical JSON number fast path, constant outbound lowering and refreshed production image measurements |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

@@ -16,21 +16,21 @@ hosts. The low-A A=20 integration image remains in
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `9521af613e246275c229434cfc5f350e1398a6a3f77c70da955be3488509592eec31b21386f4d55a9980f150407d9b91`
+  `38b817de0309ec2ac38f5b15b75eaa2219c3bfbf76d7f6891dc1e07f653be0405a01a59284f5e395e6e342709388bade`
 - `backend`: `rv64i` v0.1.0, `pcs = ligerito`, `pcs_profile = provable-120`,
   `hash_profile = sha384`, `ram_log_words = 24` (128 MiB backend RAM).
 - `limits.max_image_memory_bytes = 100663296` (96 MiB); default packaged
   `run_memory_limit = 67108864` (64 MiB); `step_limit = 10_000_000`;
-  `max_cycles = 4_194_304` (padded T=2^22; the integrated runtime needs ~3.82M
-  RV64I cycles, dominated by SHA-384 over the 61 KiB artifact ELF).
+  `max_cycles = 4_194_304` (padded T=2^22; F-20 shrunk the runtime ELF to
+  28,640 B, lowering hello startup/cycle/RSS significantly).
 - `compiler_image`:
-  `60264144977b6c58182cb4f70164a9de0144407aed84c3b35b505aac534e12be3f10d6a91db608c6ad5c680d5fa0ad25`.
+  `34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826`.
 - `artifact_hash`:
-  `46a99f88719334d641f2898aaaddac9be8cc341fd877f42cd7faec99c590ff4034b01329b9b1dde1b0ee47896683c6bf`.
-- `payload_len = 61144`, `payload_sha384 =
-  1f188dc3f9be149e4e2093cafea42f679cf29e1a4da195f7980f56d39584600083f02a12d5285e8c5a5830d35bd5a6a6`.
+  `a54e5a72fd7c91c4ff57c7802cf6100f6ef6e7e64573c08be9031d54a72d58ac2861a6b82d24df1fc1f312f7d410d5be`.
+- `payload_len = 28640`, `payload_sha384 =
+  0461cfdb2439df8057b5cf30ebfaa78a6685b1dbbae94df29aec47e860e2c97129b678debe7a721275e901749a3843e8`.
 - `vk.bin` sha384 =
-  `f29600091f21941fcafe39fa9a758b9de28b62b45917c4332b85a4b0fb534fab346d34bbf51f44ba15c711a95dc4010b`.
+  `97a2eea2957f969f2665086aa1c21b0814a1bffe23971521763b8ab663655f9770016e5c38acf97cc6ba1bf0f02fb29d`.
 
 ## Checked-in recipe
 
@@ -60,5 +60,6 @@ V01_IMAGE_DIR=images/js-v1 V01_A=24 V01_CAPTURE_DEFAULT_LOWER=1 \
   node verifier/v01-e2e.mjs
 ```
 
-Evidence: [`spec/notes/f12-runtime-integration.md`](../../spec/notes/f12-runtime-integration.md).
+Evidence: [`spec/notes/f12-runtime-integration.md`](../../spec/notes/f12-runtime-integration.md) (F-12 historical seal) and
+[`spec/notes/f20-json-number-fastpath.md`](../../spec/notes/f20-json-number-fastpath.md) (F-20 refreshed production image).
 High-memory A=28 profile: [`../js-v1-a28/README.md`](../js-v1-a28/README.md).

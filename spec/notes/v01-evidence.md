@@ -23,8 +23,8 @@ It also supplies changed output bytes and asserts `VR-B6`.
 ```json
 {
   "image_id": "721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200",
-  "compiler_image": "dbc2266d0cbde4b84d88c38d05c4243fc3076cda3ca0713d201362fde11799db9067970aa11099dcdf7907958a4e1edb",
-  "artifact_hash": "89f958df702c8a191a8a1ae906aa15b9ee4c3856af02917d00e724cd6bf40a316f7d83319c5de94be9540e33998a3836",
+  "compiler_image": "34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826",
+  "artifact_hash": "51cf1416acaa84ce93cdb4a765a8bd341dd8cecde8d2a878bf347c2167ab6fdc9419481a9fcad7d027417028b2b3d9c5",
   "input_hash": "eee2d140adcda91f5e31ca9615398bbb88d77b04f846efb703f91caeb2799a46e4450c868f14dc8a697f558d9d1d7b5c",
   "output_hash": "f7b380da03a6bcf88bdd66d442589bc535224dd61004f8c598e48ab3722beb9d065063a533301ad8b46345c28970282b",
   "program_output_hex": "68656c6c6f",
@@ -35,11 +35,11 @@ It also supplies changed output bytes and asserts `VR-B6`.
   "max_cycles": 1048576,
   "backend_T": 1048576,
   "exit_code": 0,
-  "proof_bytes": 567846,
-  "proof_sha384": "0f3a67ad6c4b9a5e378204d3ba5af8bff56dc4568062224b381a71bfcde57b6131d8707be7fc4ca9065cb8a13ca8aaba",
-  "instance_sha384": "91aefdaff38e6f93750285af712fa0a0e5c7dd7519ae886c2ba4b1d6a20ee1bb56fa950f6195b5f9d3ba6d77fa74d8a3",
-  "receipt_bytes": 1136283,
-  "receipt_sha384": "4545f2512995b6af39c7aa1fb3c24f8de0d91eb863bf0c72f84e2f56c5379a8d53a6da442916acf3e888d192fbb56d11",
+  "proof_bytes": 570374,
+  "proof_sha384": "3ef18b5b64a7da084cb85c164167f87048e1a9b23f2d055e76e5a65436fbe2a7d50ae6c6ca781499f663c8128b9340e4",
+  "instance_sha384": "6c7146e7c317e774344362cb232e302484872d79b4d76962c77608cbb7084b602a98e48daf3128c17108ac9acc066c30",
+  "receipt_bytes": 1141339,
+  "receipt_sha384": "1946f67dc37e61246a85c8ccb020974736ac9972f9b53f44b431b945b69d832b810565661d14d89b2bf743634b86e695",
   "om_verify": "OK",
   "zkvm_backend_verify": "OK input_len=15147 output_len=671 exit_code=0",
   "f08_verifier": "OK seal verified",
@@ -50,7 +50,7 @@ It also supplies changed output bytes and asserts `VR-B6`.
 Key acceptance points:
 
 - The backend public output is the 10-field canonical claim tuple (671 bytes;
-  receipt seal is the real 567,846-byte `OMPF` proof from `om prove`); raw
+  receipt seal is the real 570,374-byte `OMPF` proof from `om prove`); raw
   program output `hello` is kept separate for `output_hash`/consumers.
 - Receipt field values are derived from the actual claim tuple/instance and
   proof/seal, not copied constants.
