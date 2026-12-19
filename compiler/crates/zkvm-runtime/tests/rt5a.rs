@@ -1,60 +1,26 @@
+mod support;
+
 use zkvm_runtime::math::*;
 use zkvm_runtime::softfloat::*;
+use zkvm_runtime::Status;
 
-fn bits(x: f64) -> u64 { x.to_bits() }
 fn canon(b: u64) -> u64 { if is_nan_bits(b) { NAN_BITS } else { b } }
 
 #[test]
 fn number_to_string_covers_all_float_edge_vectors() {
-    let div13 = f64::from_bits(f64_div_bits(bits(1.0), bits(3.0)));
-    let add01 = f64::from_bits(f64_add_bits(bits(0.1), bits(0.2)));
-    let rem1 = f64::from_bits(f64_rem_bits(bits(7.0), bits(-2.0)));
-    let rem2 = f64::from_bits(f64_rem_bits(bits(-7.0), bits(2.0)));
-    let rem3 = f64::from_bits(f64_rem_bits(bits(-7.0), bits(-2.0)));
-    let one_div_neg0 = f64::from_bits(f64_div_bits(bits(1.0), bits(-0.0)));
-    let nine = f64::from_bits(0x44b52d02c7e14af6);
-
-    let cases: &[(f64, &str)] = &[
-        (0.000001, "0.000001"),
-        (0.1, "0.1"),
-        (add01, "0.30000000000000004"),
-        (0.2, "0.2"),
-        (0.5, "0.5"),
-        (1.0, "1"),
-        (1.5, "1.5"),
-        (div13, "0.3333333333333333"),
-        (100.0, "100"),
-        (123456789012345680000.0, "123456789012345680000"),
-        (1e-5, "0.00001"),
-        (1e-6, "0.000001"),
-        (1e-7, "1e-7"),
-        (1e20, "100000000000000000000"),
-        (1e21, "1e+21"),
-        (1e22, "1e+22"),
-        (4503599627370496.0, "4503599627370496"),
-        (9007199254740992.0, "9007199254740992"),
-        (9007199254740993.0, "9007199254740992"),
-        (9007199254740994.0, "9007199254740994"),
-        (5e-324, "5e-324"),
-        (rem1, "1"),
-        (nine, "1e+23"),
-        (f64::INFINITY, "Infinity"),
-        (2.225073858507201e-308, "2.225073858507201e-308"),
-        (f64::MAX, "1.7976931348623157e+308"),
-        (f64::MIN_POSITIVE, "2.2250738585072014e-308"),
-        (f64::NAN, "NaN"),
-        (-2.5, "-2.5"),
-        (f64::NEG_INFINITY, "-Infinity"),
-        (-0.0, "0"),
-        (rem2, "-1"),
-        (rem3, "-1"),
-        (one_div_neg0, "-Infinity"),
-        (0.0, "0"),
-    ];
-    for (v, want) in cases {
-        assert_eq!(number_to_string(*v), *want, "bits {:#018x}", v.to_bits());
+    let vectors = support::vectors_in_class("float-edge");
+    assert_eq!(vectors.len(), 37);
+    for v in vectors {
+        let value = support::eval_float_vector(v);
+        assert_eq!(Status::Ok.name(), v.expected_status, "status {}", v.name);
+        let out = number_to_string(value);
+        support::assert_output_hash(v, out.as_bytes());
     }
-    // Exact midpoint tie case from the F-00 oracle sweep: oracle picks lower s.
+}
+
+#[test]
+fn number_to_string_midpoint_api_only() {
+    // Exact midpoint tie from the F-00 oracle sweep (not a vector): oracle picks lower s.
     let tie = f64::from_bits(0xc31410b6f15158ab);
     assert_eq!(number_to_string(tie), "-1411969363236394.7");
 }

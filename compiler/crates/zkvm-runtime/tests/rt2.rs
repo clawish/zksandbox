@@ -1,3 +1,5 @@
+mod support;
+
 use zkvm_runtime::*;
 
 fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cycles: u64) -> Vec<u8> {
@@ -14,49 +16,32 @@ fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cy
 }
 
 #[test]
-fn read_input_and_seed_are_runtime_memory_strings_and_idempotent() {
-    let r = region(b"art", b"hello input", [0xab; 32], 100, 4096, 10000);
+fn read_input_and_seed_api_units_with_synthetic_values() {
+    let r = region(b"art", b"api input", [0x5a; 32], 100, 4096, 10000);
     let mut rt = Runtime::enter(&r).unwrap();
     let a = rt.read_input().unwrap();
     let b = rt.read_input().unwrap();
     assert!(a.ptr >= HEAP_START && b.ptr >= HEAP_START);
-    assert_eq!(rt.read_string(a).unwrap(), b"hello input");
-    assert_eq!(rt.read_string(b).unwrap(), b"hello input");
-    // string is also materialized in runtime memory layout [u32 len][bytes]
-    assert_eq!(rt.memory().read_bytes(a.ptr, 4).unwrap(), 11u32.to_le_bytes().to_vec());
-    assert_eq!(rt.memory().read_bytes(a.ptr + 4, 11).unwrap(), b"hello input");
-
+    assert_eq!(rt.read_string(a).unwrap(), b"api input");
+    assert_eq!(rt.read_string(b).unwrap(), b"api input");
+    assert_eq!(rt.memory().read_bytes(a.ptr, 4).unwrap(), 9u32.to_le_bytes().to_vec());
+    assert_eq!(rt.memory().read_bytes(a.ptr + 4, 9).unwrap(), b"api input");
     let s1 = rt.__seed().unwrap();
     let s2 = rt.__seed().unwrap();
-    let want = "ab".repeat(32);
+    let want = "5a".repeat(32);
     assert_eq!(rt.read_string(s1).unwrap(), want.as_bytes());
     assert_eq!(rt.read_string(s2).unwrap(), want.as_bytes());
 }
 
 #[test]
 fn slot_output_order_and_sha256_abc_match_vectors() {
-    let r = region(b"art", b"", [0; 32], 100, 65536, 100000);
-    let mut rt = Runtime::enter(&r).unwrap();
-    // slot-output-order: "first " then "second"
-    let a = rt.alloc_string(b"first ").unwrap();
-    let b = rt.alloc_string(b"second").unwrap();
-    assert_eq!(rt.call_slot_literal("output.write", &[SlotArg::Str(a)]), Ok(SlotReturn::Undefined));
-    assert_eq!(rt.call_slot_literal("output.write", &[SlotArg::Str(b)]), Ok(SlotReturn::Undefined));
-    assert_eq!(rt.output(), b"first second");
-    assert_eq!(rt.status(), Status::Ok);
-
-    // slot-sha256-abc
-    let r = region(b"art", b"", [0; 32], 100, 65536, 100000);
-    let mut rt = Runtime::enter(&r).unwrap();
-    let abc = rt.alloc_string(b"abc").unwrap();
-    let ret = rt.call_slot_literal("crypto.sha256", &[SlotArg::Str(abc)]).unwrap();
-    let SlotReturn::Str(digest) = ret else { panic!("sha returns string") };
-    let hex = String::from_utf8(rt.read_string(digest).unwrap()).unwrap();
-    assert_eq!(hex, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    assert_eq!(rt.call_slot_literal("output.write", &[SlotArg::Str(digest)]), Ok(SlotReturn::Undefined));
-    assert_eq!(rt.output(), hex.as_bytes());
-    // pure slot did not alter output before the explicit write
-    assert!(rt.memory().read_bytes(digest.ptr, 4).unwrap() == 64u32.to_le_bytes().to_vec());
+    for v in [
+        support::vector("slot", "slot-output-order"),
+        support::vector("slot", "slot-sha256-abc"),
+    ] {
+        let rt = support::execute_vector(v);
+        support::assert_runtime(v, &rt);
+    }
 }
 
 #[test]
@@ -97,15 +82,13 @@ fn slot_arg_shape_fault_r17_is_byte_exact_and_unknown_slot_rejected() {
     assert_eq!(rt.call_slot_literal("crypto.sha256", &[SlotArg::Number(f64::NAN)]), Err(SlotError::ArgNotJsonShaped));
     assert_eq!(rt.status(), Status::Uncaught);
     assert_eq!(rt.message(), MSG_R17);
-    assert_eq!(rt.outcome_bytes(),
-        br#"{"status":"UNCAUGHT","error":{"name":"Error","message":"slot argument is not JSON-shaped"}}"#.to_vec());
+    assert_eq!(rt.outcome_bytes(), outcome_document(Status::Uncaught, MSG_R17));
 
     // wrong arg type (undefined/null for output.write) also faults R-17
     let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
     let mut rt = Runtime::enter(&r).unwrap();
     assert_eq!(rt.call_slot_literal("output.write", &[SlotArg::Null]), Err(SlotError::ArgNotJsonShaped));
-    assert_eq!(rt.outcome_bytes(),
-        br#"{"status":"UNCAUGHT","error":{"name":"Error","message":"slot argument is not JSON-shaped"}}"#.to_vec());
+    assert_eq!(rt.outcome_bytes(), outcome_document(Status::Uncaught, MSG_R17));
 
     // outbound.request requires an object argument
     let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
@@ -123,14 +106,14 @@ fn slot_name_literal_table_is_closed_and_seed_vector_concatenation() {
     for other in ["readInput", "__seed", "outbound.request ", "OUTPUT.WRITE", ""] {
         assert_eq!(SlotName::from_literal(other), None);
     }
-    let r = region(b"art", b"", [0xab; 32], 100, 4096, 10000);
+    let r = region(b"art", b"", [0x7c; 32], 100, 4096, 10000);
     let mut rt = Runtime::enter(&r).unwrap();
     let s1 = rt.__seed().unwrap();
     let s2 = rt.__seed().unwrap();
     let a = String::from_utf8(rt.read_string(s1).unwrap()).unwrap();
     let b = String::from_utf8(rt.read_string(s2).unwrap()).unwrap();
     assert_eq!(format!("{a}|{b}"), {
-        let h = "ab".repeat(32);
+        let h = "7c".repeat(32);
         format!("{h}|{h}")
     });
 }

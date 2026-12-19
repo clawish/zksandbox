@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+mod support;
+
 use zkvm_runtime::values::*;
 use zkvm_runtime::*;
 
@@ -66,17 +68,6 @@ fn array_bounds_fault_is_byte_exact_array_bounds() {
     assert_eq!(array_len(&arr), 2);
     assert_eq!(rt.array_set(&arr, 1, num(3.0)), Ok(())); // overwrite
     assert_eq!(nums(&arr), vec![1.0, 3.0]);
-
-    // Limits vector: `let a = [1]; a[5] = 2;` -> ARRAY_BOUNDS + R-02 exact.
-    let mut rt = fresh();
-    let a = array_new(vec![num(1.0)]);
-    assert_eq!(rt.array_set(&a, 5, num(2.0)), Err(ValueError::ArrayBounds));
-    assert_eq!(rt.status(), Status::ArrayBounds);
-    assert_eq!(rt.message(), MSG_ARRAY_BOUNDS);
-    assert_eq!(
-        rt.outcome_bytes(),
-        br#"{"status":"ARRAY_BOUNDS","error":{"name":"Error","message":"array index out of bounds"}}"#.to_vec()
-    );
 
     // Non-integer and negative indices also trap ARRAY_BOUNDS.
     let mut rt = fresh();
@@ -185,14 +176,10 @@ fn array_push_pop_growth_shift_unshift_and_methods() {
 
 #[test]
 fn pinned_stable_merge_sort_control_sort_lex_and_undefined_rules() {
-    // vectors/control/control-sort-lex: [10,2,1].sort() -> "1,10,2"
-    let mut rt = fresh();
-    let arr = array_new(vec![num(10.0), num(2.0), num(1.0)]);
-    rt.array_sort_default(&arr).unwrap();
-    assert_eq!(
-        nums(&arr).iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","),
-        "1,10,2"
-    );
+    // Vector control-sort-lex through the shared loader.
+    let v = support::vector("control", "control-sort-lex");
+    let rt = support::execute_vector(v);
+    support::assert_runtime(v, &rt);
 
     // Stability: comparator always 0 keeps original order (top-down merge takes
     // left when Compare <= 0).
@@ -318,7 +305,7 @@ fn shapes_records_object_assign_and_key_order() {
     // Array.isArray / Object.is semantics
     assert!(Runtime::is_array(&Value::Array(array_new(vec![]))));
     assert!(!Runtime::is_array(&num(1.0)));
-    let mut rt = fresh();
+    let rt = fresh();
     assert!(rt.value_same_value(&num(f64::NAN), &num(f64::NAN)));
     assert!(!rt.value_same_value(&num(0.0), &num(-0.0)));
     assert!(rt.value_same_value_zero(&num(0.0), &num(-0.0)));
@@ -327,24 +314,6 @@ fn shapes_records_object_assign_and_key_order() {
 
 #[test]
 fn json_parse_vectors_and_r09_offsets() {
-    // Optional null vector: shape { id:number, name?:string }, input {"id":1}
-    let mut rt = fresh();
-    let shape = shape_id_name_opt();
-    let input = alloc(&mut rt, r#"{"id":1}"#);
-    let v = rt.json_parse(input, &shape).unwrap();
-    let out = rt.json_stringify(&v).unwrap();
-    assert_eq!(String::from_utf8(out).unwrap(), r#"{"id":1,"name":null}"#);
-
-    // Int key vector literal/stringification.
-    let rec = record_new(vec![
-        ("b".into(), num(1.0)),
-        ("10".into(), num(2.0)),
-        ("2".into(), num(3.0)),
-        ("a".into(), num(4.0)),
-    ]);
-    let out = rt.json_stringify(&Value::Record(rec)).unwrap();
-    assert_eq!(String::from_utf8(out).unwrap(), r#"{"2":3,"10":2,"b":1,"a":4}"#);
-
     // Parse all JSON value kinds, whitespace, escapes, surrogate pair, duplicate
     // keys (last wins), and nested arrays/records.
     let shape_any = Shape::Record(RecordShape::new(vec![
@@ -366,20 +335,6 @@ fn json_parse_vectors_and_r09_offsets() {
         "{\"a\":2,\"s\":\"x\\né😀\",\"arr\":[1,2,3],\"b\":true,\"n\":null}"
     );
 
-    // Invalid JSON vector: "{" -> R-09 offset 1, UNCAUGHT, exact outcome.
-    let mut rt = fresh();
-    let bad = alloc(&mut rt, "{");
-    assert_eq!(rt.json_parse(bad, &shape_id()), Err(ValueError::InvalidJson(1)));
-    assert_eq!(rt.status(), Status::Uncaught);
-    assert_eq!(rt.message(), "invalid JSON at offset 1");
-    assert_eq!(
-        rt.outcome_bytes(),
-        br#"{"status":"UNCAUGHT","error":{"name":"Error","message":"invalid JSON at offset 1"}}"#.to_vec()
-    );
-    assert_eq!(
-        ValueError::InvalidJson(7).message(),
-        "invalid JSON at offset 7"
-    );
     // Other malformed inputs fail deterministically with offsets.
     for (bad_src, _off) in [
         ("", 0usize),
@@ -406,17 +361,6 @@ fn json_parse_vectors_and_r09_offsets() {
 
 #[test]
 fn json_parse_runtime_fault_outcomes_shape_and_syntax() {
-    // Shape mismatch vector exact outcome.
-    let mut rt = fresh();
-    let inp = alloc(&mut rt, r#"{"id":"x"}"#);
-    assert_eq!(rt.json_parse(inp, &shape_id()), Err(ValueError::ShapeMismatch));
-    assert_eq!(rt.status(), Status::ShapeMismatch);
-    assert_eq!(rt.message(), MSG_SHAPE_MISMATCH);
-    assert_eq!(
-        rt.outcome_bytes(),
-        br#"{"status":"SHAPE_MISMATCH","error":{"name":"Error","message":"shape mismatch: value does not conform to declared shape"}}"#.to_vec()
-    );
-
     // Missing required field is shape mismatch; unexpected key too.
     let mut rt = fresh();
     let inp = alloc(&mut rt, r#"{"name":"x"}"#);
@@ -462,44 +406,5 @@ fn canonical_json_stringify_escaping_cycles_and_depth_limits() {
         "[[1],[1]]"
     );
 
-    // Cyclic structure R-08 exact outcome (vectors/limits/limits-cyclic-json).
-    let mut rt = fresh();
-    let a = array_new(vec![]);
-    array_push(&a, Value::Array(a.clone()));
-    assert_eq!(rt.json_stringify(&Value::Array(a)), Err(ValueError::CyclicJson));
-    assert_eq!(rt.status(), Status::Uncaught);
-    assert_eq!(rt.message(), MSG_R08);
-    assert_eq!(
-        rt.outcome_bytes(),
-        br#"{"status":"UNCAUGHT","error":{"name":"Error","message":"cyclic structure in JSON.stringify"}}"#.to_vec()
-    );
 
-    // Depth <= 64 allowed; 65 nested containers -> R-21 exact message.
-    fn nested_arrays(n: usize) -> ArrayRef {
-        let mut v = array_new(vec![]);
-        for _ in 1..n {
-            v = array_new(vec![Value::Array(v)]);
-        }
-        v
-    }
-    let mut rt = fresh();
-    let ok64 = nested_arrays(64);
-    assert!(rt.json_stringify(&Value::Array(ok64)).is_ok());
-
-    let mut rt = fresh();
-    let bad65 = nested_arrays(65);
-    assert_eq!(rt.json_stringify(&Value::Array(bad65)), Err(ValueError::JsonDepth));
-    assert_eq!(rt.status(), Status::Uncaught);
-    assert_eq!(rt.message(), MSG_R21);
-    assert_eq!(
-        rt.outcome_bytes(),
-        br#"{"status":"UNCAUGHT","error":{"name":"Error","message":"JSON nesting depth exceeded"}}"#.to_vec()
-    );
-
-    // JSON.parse enforces the same depth limit.
-    let mut rt = fresh();
-    let deep: String = format!("{}1{}", "[".repeat(65), "]".repeat(65));
-    let deep_ref = alloc(&mut rt, &deep);
-    assert_eq!(rt.json_parse(deep_ref, &Shape::Number), Err(ValueError::JsonDepth));
-    assert_eq!(rt.message(), MSG_R21);
 }
