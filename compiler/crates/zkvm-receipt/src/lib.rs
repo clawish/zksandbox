@@ -13,6 +13,7 @@
 //! `outbound_requests` is the lowercase-hex SHA-384 digest of
 //! `canonical_json(outbound_requests)`. `v` is not part of the claim.
 
+pub mod artifact;
 pub mod canonical;
 pub mod hash;
 pub mod prover_budget;
