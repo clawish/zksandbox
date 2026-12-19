@@ -1,6 +1,6 @@
 # F-22 — re-prove the refreshed production A=24 image
 
-**Status:** open — next task. **Type:** feature / evidence refresh.
+**Status:** done (2026-12-20). **Type:** feature / evidence refresh.
 
 ## Job
 
@@ -19,17 +19,17 @@ release evidence so the shipped image has a current seal.
 
 ## Deliverables
 
-- [ ] Measure the new production hello image's actual cycle need and pick the
+- [x] Measure the new production hello image's actual cycle need and pick the
       smallest admissible padded T (it may be < 2^22 now: the ELF/startup are
       ~half). Record the chosen `max_cycles`/T and why.
-- [ ] Real A=24 `om prove` on `images/js-v1/` (new manifest): record
+- [x] Real A=24 `om prove` on `images/js-v1/` (new manifest): record
       image_id/artifact_hash/steps_used/proof size/peak RSS/wall; verify with
       `om verify`, `zkvm-backend::verify`, F-08 `verifier.wasm`; tampered output
       rejects `VR-B6`.
-- [ ] Update `spec/notes/v01-evidence.md` / `v05-evidence.md` where they name
+- [x] Update `spec/notes/v01-evidence.md` / `v05-evidence.md` where they name
       A=24 proof hashes; evidence note `spec/notes/f22-a24-reproof.md`;
       TASKS/PLAN/brief.
-- [ ] No wire changes; no A=26/A=28 proofs.
+- [x] No wire changes; no A=26/A=28 proofs.
 
 ## Constraints
 
