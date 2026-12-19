@@ -112,7 +112,7 @@
 - [ ] **F-15** — `BigInt` language extension — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.2; brief in `tasks/feature/F-15-tasks.md`
 - [ ] **F-16** — deterministic GC — 0.2.x parked; spec pre-written in `spec/zksandbox.md` §9.2.2 + `spec/language/js.md` §11.5; brief in `tasks/feature/F-16-tasks.md`
 - [ ] **F-17** — correctly-rounded transcendental libm — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.3; brief in `tasks/feature/F-17-tasks.md`
-- [ ] **F-18** — extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.4; brief in `tasks/feature/F-18-tasks.md`
+- [ ] **F-18** — extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) — **OPEN (next)**; spec pre-written in `spec/language/js.md` §11.4; brief in `tasks/feature/F-18-tasks.md`
 - [ ] **P-03** — Q10 out-of-core proving feasibility — report only: peak RSS vs T,
       wall clock, scratch size — brief in `tasks/probe/P-03-tasks.md`
 - Open questions in `spec/zksandbox.md` §9: closed except **OQ 5** (F-05b gated), **OQ 12** (P-03), **OQ 13 Tier-2** (F-13). OQ 8 and OQ 11 closed 2026-12-19.

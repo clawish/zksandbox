@@ -1,6 +1,6 @@
 # F-18 — extended Number conversions (0.2.x backlog)
 
-**Status:** parked 0.2.x. **Type:** feature.
+**Status:** open — next task (0.2.x). **Type:** feature.
 
 ## Job
 

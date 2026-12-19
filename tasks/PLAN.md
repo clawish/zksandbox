@@ -83,7 +83,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-15 | `BigInt` language extension | `spec/language/js.md` §2.1/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-15-tasks.md` | 0.2.x, parked |
 | F-16 | Deterministic GC | `spec/zksandbox.md` §4.1/§9.1; `tasks/feature/F-16-tasks.md` | 0.2.x, parked |
 | F-17 | Correctly-rounded transcendental libm | `spec/language/js.md` annex A/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-17-tasks.md` | 0.2.x, parked |
-| F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` annex A.4/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-18-tasks.md` | 0.2.x, parked |
+| F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` §11.0/§11.4; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-18-tasks.md` | **OPEN (next)** |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
 
 ## Working rules
