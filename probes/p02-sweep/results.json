@@ -395,7 +395,7 @@
       "model_estimate_bytes": 68853694464,
       "model_estimate_gib": 64.125,
       "prover_gate_7gib": "REFUSED",
-      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
+      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
       "outcome": "NOT_ATTEMPTED_CONSTRAINED_HOST",
       "proof_bytes": null,
       "instance_T": null,
@@ -413,7 +413,7 @@
       "model_estimate_bytes": 69323456512,
       "model_estimate_gib": 64.562,
       "prover_gate_7gib": "REFUSED",
-      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
+      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
       "outcome": "NOT_ATTEMPTED_CONSTRAINED_HOST",
       "proof_bytes": null,
       "instance_T": null,
@@ -431,7 +431,7 @@
       "model_estimate_bytes": 69860327424,
       "model_estimate_gib": 65.062,
       "prover_gate_7gib": "REFUSED",
-      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
+      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
       "outcome": "NOT_ATTEMPTED_CONSTRAINED_HOST",
       "proof_bytes": null,
       "instance_T": null,
@@ -449,7 +449,7 @@
       "model_estimate_bytes": 70934069248,
       "model_estimate_gib": 66.062,
       "prover_gate_7gib": "REFUSED",
-      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
+      "prover_gate_log": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). No silent A=28 attempt; recorded as unmeasurable on this host.",
       "outcome": "NOT_ATTEMPTED_CONSTRAINED_HOST",
       "proof_bytes": null,
       "instance_T": null,
@@ -460,5 +460,5 @@
       "proof_sha256": null
     }
   ],
-  "a28_posture": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). No silent A=28 attempt; recorded as unmeasurable on this host."
+  "a28_posture": "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). No silent A=28 attempt; recorded as unmeasurable on this host."
 }

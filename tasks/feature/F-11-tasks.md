@@ -1,6 +1,6 @@
 # F-11 — production A=24 runtime image (0.1.x default)
 
-**Status:** open. **Type:** feature.
+**Status:** DONE. **Type:** feature.
 
 ## Job
 
@@ -18,28 +18,28 @@ A=24 recipe/manifest and produce a real, verified A=24 hello seal.
 
 ## Deliverables
 
-- [ ] A=24 production build recipe and canonical manifest (`ram_log_words=24`,
+- [x] A=24 production build recipe and canonical manifest (`ram_log_words=24`,
       `max_image_memory_bytes=100663296`, default `run_memory_limit=67108864`,
       pinned `ligerito/provable-120/sha384`), producing ELF/vk/artifact/region.
-- [ ] A real A=24 proof + canonical receipt/verification (claim-emitting path per
+- [x] A real A=24 proof + canonical receipt/verification (claim-emitting path per
       §3.3, verified by `om`/`zkvm-backend`/F-08 wasm like V-01); no A=28 proof.
-- [ ] High-memory A=28 recipe clearly separated/retained as a non-default
+- [x] High-memory A=28 recipe clearly separated/retained as a non-default
       profile, not silently deleted.
-- [ ] Evidence note (`spec/notes/f11-a24-image.md`) with commands, hashes,
+- [x] Evidence note (`spec/notes/f11-a24-image.md`) with commands, hashes,
       peak RSS/wall, `image_id`, artifact hash, seal/verify proof.
-- [ ] README/TASKS/PLAN updates; clean reproducible rebuild.
+- [x] README/TASKS/PLAN updates; clean reproducible rebuild.
 
 ## Do
 
-- [ ] Update `images/js-v1/` (or add an explicitly named A=24 directory if that
+- [x] Update `images/js-v1/` (or add an explicitly named A=24 directory if that
       is the cleaner layout) for A=24: linker layout, runtime shim/claim
       emission, build script, manifest, package/region.
-- [ ] Run the A=24 build and a real seal under the pinned profile; record
+- [x] Run the A=24 build and a real seal under the pinned profile; record
       measured peak RSS/wall (P-02 predicts ~2.3 GiB at T=2^18) and verify the
       executable/receipt.
-- [ ] Keep A=28 recipe documented as high-memory-only (no local proof attempt);
+- [x] Keep A=28 recipe documented as high-memory-only (no local proof attempt);
       update stale A=28-as-default references.
-- [ ] Record evidence and tick `TASKS.md`/PLAN only after a clean rebuild and
+- [x] Record evidence and tick `TASKS.md`/PLAN only after a clean rebuild and
       verification pass.
 
 ## Constraints

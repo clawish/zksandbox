@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# High-memory A=28 runtime image recipe (non-default; retained separately from
+# production A=24 images/js-v1; no A=28 proving on a constrained host).
+# Builds the pinned minimal runtime image ELF from the hello vector through the
+# AOT pipeline, keygen under the pinned backend profile, and verifies/emits the
+# canonical manifest.json + image_id.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+IMG="$ROOT/images/js-v1-a28"
+OUT="${1:-$IMG/build}"
+WRITE_MANIFEST=0
+if [ "${1:-}" = "--write-manifest" ]; then OUT="$IMG/build"; WRITE_MANIFEST=1; fi
+mkdir -p "$OUT"
+
+# Pinned ABI/profile parameters (spec §3.1).
+A=28; I=12; O=8
+RAM_BASE=2147483648
+M=$(( I > O ? I : O ))
+IN_WORD=$(( (1 << A) - (1 << (M + 1)) ))
+OUT_WORD=$(( IN_WORD + (1 << M) ))
+
+SCRIPT="$ROOT/vectors/string/string-ascii-hello/script.js"
+WASM="$OUT/hello.wasm"
+ASM="$OUT/hello.s"
+ELF="$OUT/runtime.elf"
+node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
+(cd "$ROOT/compiler" && cargo run -q -p zkvm-bridge --example emit_asm -- "$WASM" "$ASM")
+
+# Resolve the lowered _start export's bridge symbol (zf_f<idx>).
+ENTRY_SYM=$(python3 - "$WASM" <<'PY'
+import sys
+def main():
+    b=open(sys.argv[1],'rb').read(); p=8
+    def uleb():
+        nonlocal p
+        r=s=0
+        while True:
+            x=b[p]; p+=1; r|=(x&0x7f)<<s
+            if not x&0x80: return r
+            s+=7
+    while p<len(b):
+        sid=b[p]; p+=1; ln=uleb(); sec=b[p:p+ln]; p+=ln
+        if sid==7:
+            q=0
+            def u2():
+                nonlocal q
+                r=s=0
+                while True:
+                    x=sec[q]; q+=1; r|=(x&0x7f)<<s
+                    if not x&0x80: return r
+                    s+=7
+            n=u2()
+            for _ in range(n):
+                nl=u2(); name=sec[q:q+nl].decode(); q+=nl
+                kind=sec[q]; q+=1; idx=u2()
+                if name=='_start' and kind==0:
+                    print(f'zf_f{idx}'); return
+    raise SystemExit('no _start export')
+main()
+PY
+)
+
+clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
+  -DZKVM_ENTRY="$ENTRY_SYM" \
+  -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \
+  -Wl,-T,"$IMG/link-a28.ld" -Wl,-e,_start \
+  -Wl,--defsym=__stack_top=$((RAM_BASE + 8*IN_WORD)) \
+  -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
+  -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUT_WORD)) \
+  -Wl,--defsym=__stack_size=65536 \
+  "$ROOT/backend/guest/rt/start.S" "$IMG/runtime_shim.c" \
+  "$ROOT/compiler/crates/zkvm-bridge/runtime/softint.S" \
+  "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
+  "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \
+  "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S" \
+  "$ASM" -o "$ELF"
+
+OM="${OM:-$ROOT/backend/target/release/om}"
+VK="$OUT/vk.bin"
+"$OM" keygen --elf "$ELF" --out "$VK" --hash sha384 \
+  --ram-log-words "$A" --input-log-words "$I" --output-log-words "$O" \
+  --pcs ligerito --profile provable-120 >/dev/null
+VK_HEX="$OUT/vk.hex"
+python3 - "$VK" "$VK_HEX" <<'PY'
+import sys
+open(sys.argv[2],'w').write(open(sys.argv[1],'rb').read().hex()+'\n')
+PY
+
+python3 - "$ROOT" "$OUT" "$VK_HEX" "$WRITE_MANIFEST" <<'PY'
+import hashlib, json, os, sys
+root, out, vk_hex_path, write_manifest = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == '1'
+vk_hex = open(vk_hex_path).read().strip()
+sf = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manifest.softfloat.json')))
+un = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manifest.unicode.json')))
+manifest = {
+  "v": 1,
+  "backend": {
+    "id": "rv64i",
+    "version": "0.1.0",
+    "verifying_key": vk_hex,
+    "pcs": "ligerito",
+    "pcs_profile": "provable-120",
+    "hash_profile": "sha384",
+    "ram_log_words": 28
+  },
+  "language": {
+    "id": "js",
+    "spec_version": "1.0.0",
+    "ecma_edition": "ECMA-262-2024",
+    "unicode_version": un["language"]["unicode_version"],
+    "floats": True
+  },
+  "limits": {
+    "max_image_memory_bytes": 1073741824,
+    "max_call_depth": 1024,
+    "max_output_bytes": 16777216,
+    "max_script_bytes": 1048576,
+    "max_artifact_bytes": 16777216,
+    "max_input_bytes": 16777216
+  },
+  "slots": ["output.write", "crypto.sha256", "outbound.request"],
+  "precompiles": ["mul64", "divrem64"],
+  "allocator": {"id": "zkvm-runtime-memory64-bump-v1"},
+  "softfloat": {"id": sf["softfloat"]["id"], "hash": sf["softfloat"]["hash"]},
+  "tables": {"case_mapping": un["tables"]["case_mapping"]}
+}
+manifest_bytes = json.dumps(manifest, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+image_id = hashlib.sha384(b'zksandbox/image/v1\0' + manifest_bytes).hexdigest()
+mpath = os.path.join(root, 'images/js-v1-a28/manifest.json')
+if write_manifest:
+    open(mpath, 'wb').write(manifest_bytes)
+else:
+    existing = open(mpath, 'rb').read()
+    if existing != manifest_bytes:
+        print('manifest mismatch: run build.sh --write-manifest', file=sys.stderr)
+        raise SystemExit(1)
+open(os.path.join(out, 'image_id.txt'), 'w').write(image_id + '\n')
+print('image_id:', image_id)
+print('vk_digest_sha384:', hashlib.sha384(open(os.path.join(out,'vk.bin'),'rb').read()).hexdigest())
+PY
+# Package the hello runtime payload into the §3.2 artifact and the §3.5 bound
+# input region (deterministic pure-Python; no timestamps).
+python3 "$IMG/package.py" "$ELF" "$IMG/manifest.json" "$OUT"
+echo "built $ELF and $VK (A=$A I=$I O=$O)"

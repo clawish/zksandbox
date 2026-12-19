@@ -34,7 +34,7 @@ TARGET_T = [32768, 262144, 524288, 1048576]
 AS = [16, 20, 24, 26]
 A28_NOTE = (
     "NOT ATTEMPTED: host is the constrained ~12 GiB WSL host (11.68 GiB RAM + 8 GiB swap); "
-    "documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1/README.md). "
+    "documented prior A=28 hello `om prove` OOM-kill at ~10.7 GiB anon RSS (images/js-v1-a28/README.md). "
     "No silent A=28 attempt; recorded as unmeasurable on this host."
 )
 GATE_BUDGET = 7 * 1024 * 1024 * 1024  # 7 GiB conservative sweep gate budget

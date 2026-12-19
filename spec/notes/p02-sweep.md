@@ -48,7 +48,7 @@ respectively. No A=28 process is ever started on this host.
 | Conservative gate budget used in report | 7,516,192,768 bytes (7 GiB) |
 
 Host posture is **constrained for high-A dense proving**: existing evidence in
-`images/js-v1/README.md` records A=28 hello `om prove` OOM-killed on this same
+`images/js-v1-a28/README.md` records A=28 hello `om prove` OOM-killed on this same
 12 GiB WSL host (~10.7 GiB anon RSS at kill), and the conservative
 `zkvm_receipt::prover_budget` model estimates A=26 at ≥16 GiB even at T=64.
 Therefore A=28 is explicitly **not attempted**; A=26 was attempted only under

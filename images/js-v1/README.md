@@ -1,132 +1,52 @@
-# Runtime image `js-v1` (A=28 high-memory recipe; low-A seal in `../js-v1-a20/`)
+# Runtime image `js-v1` — production A=24 profile (0.1.x default)
 
-> **A=28 profile note (2026-12-19):** this directory is the high-A recipe; its
-> A=28 dense prover does not fit this 12 GiB WSL host (OOM evidence below).
-> The real F-05a integration seal is produced by the distinct low-A image
-> [`../js-v1-a20/`](../js-v1-a20/) (A=20, own `image_id`). Production A=24/
-> A/T profile sweep remains a later task.
+`images/js-v1/` is the **0.1.x reference production runtime image**: A=24
+(`ram_log_words = 24`), selected by the owner ruling after the P-02 A/T sweep
+(`spec/notes/p02-sweep.md`). It uses the claim-emitting runtime shim and the
+pinned `ligerito` / `provable-120` / `sha384` backend profile.
 
-Source-of-truth manifest: [`manifest.json`](manifest.json). It is canonical JSON and
-`image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
+The former A=28 recipe is retained as the non-default high-memory profile in
+[`../js-v1-a28/`](../js-v1-a28/README.md); A=28 is not proved on constrained
+hosts.
 
-```
-744ef4a0303ba01e95e6a4658e3e7a89b6751f557eeca48770d9476ef4a837d2d7be24b9c4750d4db9bea030f8e671f8
-```
+## Pinned image
 
-The manifest pins `backend.pcs = ligerito`, `backend.pcs_profile = provable-120`,
-`backend.hash_profile = sha384`, `backend.ram_log_words = 28`,
-`limits.max_image_memory_bytes = 1073741824`, `limits.max_call_depth = 1024`,
-`language.floats = true`, the closed slot table, the `mul64`/`divrem64` precompile
-menu, the softfloat hash, and the Unicode case-mapping table hash. `image_id` is
-always the manifest hash — never `vk.digest()`.
+- Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
+- `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
+  `7bc8fc46245ea76ace1881db30e44e4d8f9c13042d7ac19ebb53e87163930554780979b46dbdbc7eeafc2c83677aa174`
+- `backend`: `rv64i` v0.1.0, `pcs = ligerito`, `pcs_profile = provable-120`,
+  `hash_profile = sha384`, `ram_log_words = 24` (128 MiB backend RAM).
+- `limits.max_image_memory_bytes = 100663296` (96 MiB); default packaged
+  `run_memory_limit = 67108864` (64 MiB); `step_limit = 10_000_000`;
+  `max_cycles = 1_048_576`.
+- `compiler_image`:
+  `ceea1445e1e8ed03e9f770f661803fbe0e4891021755469400e22c30d9a18f5b20307301af90392ee2e03eeaeb3f1ef5`.
+- `artifact_hash`:
+  `a501f7651611af5390cfaf9b119e7790fdff1c0e33d8e2b991332dbdc9c5596180e91311457b2c0b55cf9d3eb80966e1`.
+- `payload_len = 14656`, `payload_sha384 =
+  3ccae34fc1f3d858be1a8668680aaef1886403a5661a0ae1f61323eebff69b586f73f71a721da901cdfba5f08d4aa62b`.
 
 ## Checked-in recipe
 
 | File | Role |
 |---|---|
-| `build.sh` | Deterministic local image build: lower the hello vector → RV64I assembler → ELF (A=28/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → artifact/input-region packaging. |
-| `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager (`hashes.json` records all commitments). |
-| `runtime_shim.c` | Minimal F-05a local runtime entry shim: reads the bound input at step 0, invokes the AOT-lowered `_start`, appends captured `output.write` bytes to the `om` output region. |
-| `link-a28.ld` | A=28 link layout (code below `RAM_BASE` within `auipc` range; stack/input/output in the high A=28 RAM window). |
-| `manifest.json` | Canonical image manifest (`image_id` pinned above). |
+| `build.sh` | Deterministic build: hello script → `lower.mjs` → canonical WASM → RV64I assembler → ELF (A=24/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
+| `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager (`step_limit=10M`, `run_memory_limit=min(64MiB, image ceiling)`, `max_cycles=1,048,576`). |
+| `runtime_shim.c` | Claim-emitting production runtime entry (same §3.3 claim-tuple path as V-01): reads the bound region once, runs the AOT script, hashes artifact/input+seed/output with §3.4 labels, takes `image_id` from artifact meta, commits the ten-field claim tuple, returns status exit code. Metering caveat: `steps_used` is the minimal shim counter (entry + SHA-384 blocks), not §4.3 per-wasm-op metering; real metering remains a separate runtime task. |
+| `link-a24.ld` | A=24 link layout: code at `0x10000000`, runtime data at `0x87FC0000` above the bridge arena and below the stack/IO window. |
+| `manifest.json` | Canonical A=24 production manifest. |
+| A=20 low-A test suite | Preserved unchanged at `../js-v1-a20/test_claim_runtime.py`; A=24 live proof evidence is in `spec/notes/f11-a24-image.md`. |
 
-`build/` is generated and ignored by git; running the recipe reproduces it
-byte-for-byte.
-
-## Local reproduction
-
-Requirements: the vendored backend release binary
-(`backend/target/release/om`; built from `backend/`), `clang-20`/`lld` for
-`riscv64`, Rust `1.100.1`, Node (see `compiler/tool-versions.json`), Python 3.
+## Commands
 
 ```bash
-# From repository root.
-bash images/js-v1/build.sh
-# -> images/js-v1/build/{hello.wasm,hello.s,runtime.elf,vk.bin,vk.hex,
-#    manifest-checked image_id.txt, artifact.bin,meta.json,region.bin,hashes.json}
+# clean rebuild (verifies tracked manifest bytes/image_id)
+bash images/js-v1/build.sh /tmp/js-v1-a24
 
-# Deterministic check (two clean output dirs):
-bash images/js-v1/build.sh /tmp/js-v1-a >/tmp/a.log
-bash images/js-v1/build.sh /tmp/js-v1-b >/tmp/b.log
-for f in hello.wasm hello.s runtime.elf vk.bin vk.hex image_id.txt \
-         artifact.bin meta.json region.bin hashes.json; do
-  cmp "/tmp/js-v1-a/$f" "/tmp/js-v1-b/$f"
-done
-
-# Execute the pinned A=28 image against its bound input region (no proof):
-backend/target/release/om run \
-  --elf images/js-v1/build/runtime.elf \
-  --input images/js-v1/build/region.bin \
-  --ram-log-words 28 --input-log-words 12 --output-log-words 8 \
-  --max-cycles 262144
-# exit_code: 0
-# output_len: 5
-# output: 68656c6c6f          ("hello")
-
-# Prove + verify (requires a machine with enough RAM; see the limitation below):
-OM_TRACE=1 backend/target/release/om prove \
-  --vk images/js-v1/build/vk.bin \
-  --elf images/js-v1/build/runtime.elf \
-  --input images/js-v1/build/region.bin \
-  --out images/js-v1/build/proof.bin \
-  --instance images/js-v1/build/instance.bin \
-  --max-cycles 262144
-backend/target/release/om verify \
-  --vk images/js-v1/build/vk.bin \
-  --instance images/js-v1/build/instance.bin \
-  --proof images/js-v1/build/proof.bin
-# expected: OK (exit 0)
-
-# Package artifacts/hashes:
-python3 images/js-v1/package.py images/js-v1/build/runtime.elf \
-  images/js-v1/manifest.json images/js-v1/build
-cat images/js-v1/build/hashes.json
+# real A=24 claim-emitting proof + canonical receipt, verified by
+# om verify + zkvm-backend::verify + F-08 verifier.wasm (VR-B6 tamper check)
+V01_IMAGE_DIR=images/js-v1 V01_A=24 node verifier/v01-e2e.mjs
 ```
 
-The checked-in `manifest.json` is rebuilt by `build.sh`; if it differs from the
-generated manifest, the script fails with `manifest mismatch: run build.sh
---write-manifest` (use that only when intentionally rotating the image).
-
-## Verified local evidence (2026-12-19)
-
-Deterministic rebuild: two clean `build.sh` runs produced byte-identical
-`runtime.elf`, `vk.bin`, `vk.hex`, `image_id.txt`, `artifact.bin`, `meta.json`,
-`region.bin`, and `hashes.json`. The pinned `hashes.json` values:
-
-```
-image_id       744ef4a0303ba01e95e6a4658e3e7a89b6751f557eeca48770d9476ef4a837d2d7be24b9c4750d4db9bea030f8e671f8
-artifact_hash  786b0018b92f444540d64ba3e40a61d29be424262a8743028b17bcc1c3b48e051c16412b4dce76ef6f7660b62c80ea37
-input_hash     8f9da60273095a113e5e15d60787680952f1014b98813b088064bde766817fd677219cb60d06554d9cd9d5435f3b1c17
-artifact_bytes 9336   region_bytes 9408   payload_len 8928
-step_limit 10000000   run_memory_limit 67108864   max_cycles 262144
-```
-
-`om run` with the pinned A=28/I=12/O=8 ABI returns `exit_code: 0`,
-`output_len: 5`, `output: 68656c6c6f` (the hello vector's `hello`).
-
-### Prover-residency limitation (F-05a seal NOT produced on this WSL machine)
-
-The pinned A=28 image requirements are not a local WSL memory fit. `om prove`
-materializes the full `2^28`-entry RAM witness/domain (dense prover, unmodified
-vendored backend), so even at the minimal T=64 hello trace it exceeds this
-machine's 12 GiB WSL limit + 8 GiB swap. The 2026-12-19 02:51:30 previous-boot
-kernel log confirms the OOM kill:
-
-```
-kernel: om invoked oom-killer ...
-kernel: Free swap  = 0kB
-kernel: Out of memory: Killed process 454001 (om) total-vm:19753288kB,
-        anon-rss:10728428kB, file-rss:384kB ... UID:1000
-```
-
-`OM_TRACE=1` on the same run also shows the growth path before the OOM:
-`execute` 61.6 MiB → `witness` 61.6 MiB → `component witnesses` 4,148 MiB
-→ `register twist` (and then the `2^28` RAM twist domain exhausts swap).
-The host has 16 GiB physical RAM, so raising the WSL cap is not possible here.
-Per the F-05a/F-05b rule we do **not** substitute an unsound profile or fake a
-seal: the `om prove`/`om verify` commands above are the exact reproduction
-procedure to run on a machine with enough RAM (≥32 GiB recommended), and
-`OM_TRACE=1` is mandatory so residency stays measurable. The local build,
-`image_id`, deterministic recipe, and `om run` integration are green; the
-single real A=28 seal + verifier transcript remain the only F-05a item blocked
-by this machine, and are not claimed done in `TASKS.md`.
+Evidence: [`spec/notes/f11-a24-image.md`](../../spec/notes/f11-a24-image.md).
+High-memory A=28 profile: [`../js-v1-a28/README.md`](../js-v1-a28/README.md).

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# F-05a runtime image local build recipe (F-05b CI hardening remains gated).
+# F-11 production A=24 runtime image local build recipe (0.1.x default;
+# F-05b CI hardening remains gated).
 # Builds the pinned minimal runtime image ELF from the hello vector through the
 # AOT pipeline, keygen under the pinned backend profile, and verifies/emits the
 # canonical manifest.json + image_id.
@@ -10,15 +11,24 @@ OUT="${1:-$IMG/build}"
 WRITE_MANIFEST=0
 if [ "${1:-}" = "--write-manifest" ]; then OUT="$IMG/build"; WRITE_MANIFEST=1; fi
 mkdir -p "$OUT"
+MANIFEST_PATH="$IMG/manifest.json"
+if [ -n "${ZKVM_SCRIPT:-}" ]; then
+  # Temp/publish pipeline use: compile an alternate real script and emit its
+  # script-specific manifest under OUT without touching the pinned hello image.
+  SCRIPT="$ZKVM_SCRIPT"
+  MANIFEST_PATH="$OUT/manifest.json"
+  WRITE_MANIFEST=1
+else
+  SCRIPT="$ROOT/vectors/string/string-ascii-hello/script.js"
+fi
 
 # Pinned ABI/profile parameters (spec §3.1).
-A=28; I=12; O=8
+A=24; I=12; O=8
 RAM_BASE=2147483648
 M=$(( I > O ? I : O ))
 IN_WORD=$(( (1 << A) - (1 << (M + 1)) ))
 OUT_WORD=$(( IN_WORD + (1 << M) ))
 
-SCRIPT="$ROOT/vectors/string/string-ascii-hello/script.js"
 WASM="$OUT/hello.wasm"
 ASM="$OUT/hello.s"
 ELF="$OUT/runtime.elf"
@@ -59,11 +69,11 @@ main()
 PY
 )
 
-clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \
-  -Wl,-T,"$IMG/link-a28.ld" -Wl,-e,_start \
+  -Wl,-T,"$IMG/link-a24.ld" -Wl,-e,_start \
   -Wl,--defsym=__stack_top=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUT_WORD)) \
@@ -86,9 +96,9 @@ import sys
 open(sys.argv[2],'w').write(open(sys.argv[1],'rb').read().hex()+'\n')
 PY
 
-python3 - "$ROOT" "$OUT" "$VK_HEX" "$WRITE_MANIFEST" <<'PY'
+python3 - "$ROOT" "$OUT" "$VK_HEX" "$WRITE_MANIFEST" "$MANIFEST_PATH" <<'PY'
 import hashlib, json, os, sys
-root, out, vk_hex_path, write_manifest = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == '1'
+root, out, vk_hex_path, write_manifest, manifest_path = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == '1', sys.argv[5]
 vk_hex = open(vk_hex_path).read().strip()
 sf = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manifest.softfloat.json')))
 un = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manifest.unicode.json')))
@@ -101,7 +111,7 @@ manifest = {
     "pcs": "ligerito",
     "pcs_profile": "provable-120",
     "hash_profile": "sha384",
-    "ram_log_words": 28
+    "ram_log_words": 24
   },
   "language": {
     "id": "js",
@@ -111,7 +121,7 @@ manifest = {
     "floats": True
   },
   "limits": {
-    "max_image_memory_bytes": 1073741824,
+    "max_image_memory_bytes": 100663296,
     "max_call_depth": 1024,
     "max_output_bytes": 16777216,
     "max_script_bytes": 1048576,
@@ -126,7 +136,7 @@ manifest = {
 }
 manifest_bytes = json.dumps(manifest, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 image_id = hashlib.sha384(b'zksandbox/image/v1\0' + manifest_bytes).hexdigest()
-mpath = os.path.join(root, 'images/js-v1/manifest.json')
+mpath = manifest_path
 if write_manifest:
     open(mpath, 'wb').write(manifest_bytes)
 else:
@@ -140,5 +150,5 @@ print('vk_digest_sha384:', hashlib.sha384(open(os.path.join(out,'vk.bin'),'rb').
 PY
 # Package the hello runtime payload into the §3.2 artifact and the §3.5 bound
 # input region (deterministic pure-Python; no timestamps).
-python3 "$IMG/package.py" "$ELF" "$IMG/manifest.json" "$OUT"
+python3 "$IMG/package.py" "$ELF" "$MANIFEST_PATH" "$OUT"
 echo "built $ELF and $VK (A=$A I=$I O=$O)"

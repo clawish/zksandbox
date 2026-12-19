@@ -16,12 +16,12 @@ import { instantiateVerifier } from './verifier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '..');
-const IMG = path.join(REPO, 'images/js-v1-a20');
+const IMG = process.env.V01_IMAGE_DIR ? path.resolve(REPO, process.env.V01_IMAGE_DIR) : path.join(REPO, 'images/js-v1-a20');
 const OM = process.env.OM || path.join(REPO, 'backend/target/release/om');
 const SCRIPT = process.env.V01_SCRIPT || path.join(REPO, 'vectors/string/string-ascii-hello/script.js');
 const INPUT = Buffer.from(process.env.V01_INPUT || 'V-01 input');
 const SEED = process.env.V01_SEED ? Buffer.from(process.env.V01_SEED, 'hex') : Buffer.from(Array.from({ length: 32 }, (_, i) => i));
-const A = 20, I = 12, O = 8;
+const A = Number(process.env.V01_A || 20), I = 12, O = 8;
 
 function sha384(...parts) {
   const h = crypto.createHash('sha384');
@@ -125,10 +125,22 @@ async function main() {
     const proofPath = path.join(tmp, 'proof.bin');
     const instPath = path.join(tmp, 'instance.bin');
     fs.writeFileSync(vkPath, vkBlob);
-    const prove = run(OM, [
+    const proveTimeFile = path.join(tmp, 'prove.time');
+    const haveGnuTime = fs.existsSync('/usr/bin/time');
+    const proveArgs = [
       'prove', '--vk', vkPath, '--elf', elfPath, '--input', path.join(build, 'region.bin'),
       '--out', proofPath, '--instance', instPath, '--max-cycles', String(regionLimits[2]),
-    ]);
+    ];
+    const proveStart = Date.now();
+    const prove = haveGnuTime
+      ? run('/usr/bin/time', ['-v', '-o', proveTimeFile, OM, ...proveArgs])
+      : run(OM, proveArgs);
+    const proveWallSeconds = (Date.now() - proveStart) / 1000;
+    let provePeakRssKib = null;
+    if (haveGnuTime && fs.existsSync(proveTimeFile)) {
+      const tm = /Maximum resident set size \(kbytes\):\s*(\d+)/.exec(fs.readFileSync(proveTimeFile, 'utf8'));
+      if (tm) provePeakRssKib = Number(tm[1]);
+    }
     const proof = fs.readFileSync(proofPath);
     const instance = parseInstance(fs.readFileSync(instPath));
     if (!instance.input.equals(region)) throw new Error('instance input differs from bound region');
@@ -230,6 +242,9 @@ async function main() {
       backend_T: instance.t,
       exit_code: instance.exitCode,
       proof_bytes: proof.length,
+      prove_peak_rss_kib: provePeakRssKib,
+      prove_peak_rss_mib: provePeakRssKib ? Number((provePeakRssKib / 1024).toFixed(1)) : null,
+      prove_wall_seconds: Number(proveWallSeconds.toFixed(3)),
       proof_sha384: hex(sha384(proof)),
       instance_sha384: hex(sha384(fs.readFileSync(instPath))),
       receipt_bytes: receiptBytes.length,

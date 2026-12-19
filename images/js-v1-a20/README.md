@@ -1,9 +1,11 @@
 # Runtime image `js-v1-a20` — low-A claim-emitting integration image (A=20)
 
 Distinct integration-test image allowed by the F-05a low-A exception
-(`spec/zksandbox.md` §3.1). It does **not** change the production profile
-default; the A=24 / A/T sweep remains a later task. This image is the real
-RV64I path used by V-01a/b (see `spec/notes/v01-evidence.md`).
+(`spec/zksandbox.md` §3.1), retained as V-01 low-A evidence. The **0.1.x
+production default is now A=24** in [`../js-v1/`](../js-v1/README.md) per the
+owner ruling after the P-02 sweep (F-11, `spec/notes/f11-a24-image.md`); this
+A=20 image remains the real RV64I low-A integration path used by V-01a/b
+(see `spec/notes/v01-evidence.md`).
 
 ## Pinned image
 

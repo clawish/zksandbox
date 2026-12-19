@@ -21,6 +21,7 @@ spec wins.
 | [`v04-evidence.md`](./v04-evidence.md) | V-04 negative/edge fuzzing evidence |
 | [`v05-evidence.md`](./v05-evidence.md) | V-05 verifier/receipt layer + release acceptance evidence |
 | [`p02-sweep.md`](./p02-sweep.md) | P-02 host-limited A/T prover-memory sweep evidence |
+| [`f11-a24-image.md`](./f11-a24-image.md) | F-11 production A=24 runtime image + seal evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).
