@@ -38,7 +38,7 @@ def main():
         raise SystemExit("seed must be 32 bytes (64 hex)")
     step_limit = 10_000_000
     run_memory_limit = min(67_108_864, int(manifest["limits"]["max_image_memory_bytes"]))
-    max_cycles = 262_144
+    max_cycles = 1_048_576
     region = (struct.pack(">Q", len(artifact)) + artifact
               + struct.pack(">Q", len(input_bytes)) + input_bytes
               + seed
