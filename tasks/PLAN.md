@@ -79,7 +79,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 |---|---|---|---|
 | F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | 0.2.x, not scheduled |
 | F-13 | Tier-2 precompiles (`sha256_compress`, `sha256_extend`, `keccak_permute` on demand) | `spec/zksandbox.md` §3.6, §9.1; `tasks/feature/F-13-tasks.md` | 0.2.x, parked |
-| F-14 | `Map`/`Set` language extension | `spec/language/js.md` §2/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-14-tasks.md` | 0.2.x, parked |
+| F-14 | `Map`/`Set` language extension | `spec/language/js.md` §11.0–§11.1; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-14-tasks.md` | **OPEN (next)** |
 | F-15 | `BigInt` language extension | `spec/language/js.md` §2.1/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-15-tasks.md` | 0.2.x, parked |
 | F-16 | Deterministic GC | `spec/zksandbox.md` §4.1/§9.1; `tasks/feature/F-16-tasks.md` | 0.2.x, parked |
 | F-17 | Correctly-rounded transcendental libm | `spec/language/js.md` annex A/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-17-tasks.md` | 0.2.x, parked |

@@ -108,7 +108,7 @@
 
 - [ ] **F-06b** — chained receipts / recursive backend — 0.2.x, not scheduled — brief in `tasks/feature/F-06b-tasks.md`
 - [ ] **F-13** — Tier-2 precompiles (`sha256_compress`, `sha256_extend`, `keccak_permute` on demand) — 0.2.x parked; ABI pre-written in `spec/zksandbox.md` §9.2.3; brief in `tasks/feature/F-13-tasks.md`
-- [ ] **F-14** — `Map`/`Set` language extension — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.1; brief in `tasks/feature/F-14-tasks.md`
+- [ ] **F-14** — `Map`/`Set` language extension — **OPEN (next)**; spec pre-written in `spec/language/js.md` §11.1; brief in `tasks/feature/F-14-tasks.md`
 - [ ] **F-15** — `BigInt` language extension — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.2; brief in `tasks/feature/F-15-tasks.md`
 - [ ] **F-16** — deterministic GC — 0.2.x parked; spec pre-written in `spec/zksandbox.md` §9.2.2 + `spec/language/js.md` §11.5; brief in `tasks/feature/F-16-tasks.md`
 - [ ] **F-17** — correctly-rounded transcendental libm — 0.2.x parked; spec pre-written in `spec/language/js.md` §11.3; brief in `tasks/feature/F-17-tasks.md`
