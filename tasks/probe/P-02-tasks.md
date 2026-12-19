@@ -21,7 +21,7 @@ do not repeat them.
 - [ ] Sweep table on an adequate machine: A = 16/20/24/26/28 across relevant
       padded T values, with peak RSS, wall time, proof bytes, and outcome
       (success/OOM/refused).
-- [ ] Evidence note `spec/notes/p1-sweep.md` recording hardware, memory/swap,
+- [ ] Evidence note `spec/notes/p02-sweep.md` recording hardware, memory/swap,
       exact commands, raw numbers, and any skipped points with reason.
 - [ ] Recommendation for production image-profile default (A=24 candidate
       unless measurements say otherwise) and updated P-02/F-05a task entries.
