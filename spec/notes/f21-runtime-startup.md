@@ -4,7 +4,8 @@
 > commitments/hashing out of the guest entirely (§3.3.1), so the production
 > direction becomes script-sized cycles with native derivation. This F-21
 > software/ELF optimization and precompile study remain the exact fallback
-> evidence; F-23 is the next task and will rebuild the production image.
+> evidence; F-23 has now rebuilt the production image with guest hashing
+> removed (see [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md)).
 
 Non-normative acceptance evidence for `tasks/feature/F-21-tasks.md`,
 `spec/zksandbox.md` §3.3–§3.4/§4.3/§9.2.3, and the P-04 startup levers in

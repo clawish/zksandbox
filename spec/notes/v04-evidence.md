@@ -18,10 +18,10 @@ seed, count, or required category is missing.
 Local result:
 
 ```text
-V04A: PASS seed=0x5630344100000001 cases=2700 categories=artifact_header_meta_len=5,artifact_malformed_meta=25,artifact_seeded_mutation=300,artifact_trailing=4,artifact_truncation=427,artifact_valid=1,manifest_seeded_mutation=120,manifest_trailing=1,manifest_truncation=732,manifest_valid=1,receipt_malformed=10,receipt_seeded_mutation=300,receipt_trailing=1,receipt_truncation=582,receipt_valid=1,region_boundary_offsets=6,region_huge_lengths=16,region_trailing=8,region_truncation=160
+V04A: PASS seed=0x5630344100000001 cases=2528 categories=artifact_header_meta_len=5,artifact_malformed_meta=25,artifact_seeded_mutation=300,artifact_trailing=4,artifact_truncation=427,artifact_valid=1,manifest_seeded_mutation=120,manifest_trailing=1,manifest_truncation=464,manifest_valid=1,receipt_malformed=10,receipt_seeded_mutation=300,receipt_trailing=1,receipt_truncation=678,receipt_valid=1,region_boundary_offsets=6,region_huge_lengths=16,region_trailing=8,region_truncation=160
 V04B: PASS seed=0x5630344200000002 checks=14981 categories=arrays_bounds=1301,arrays_model=960,fault_catchability=8,fault_messages=6,i64_divrem_boundaries=288,json_bad_offsets=8,json_cycles=12,json_depth_64_65=7,limit_call_depth=6,limit_cycles=6,limit_internal_fault=1,limit_memory=5,limit_output=5,limit_step=6,number_to_string_oracle_sweep=246,shapes_conformance=120,softfloat_edges=7480,softfloat_seeded_random=4240,utf8_byte_boundaries=76,utf8_codepoint_limits=200
 EXPLICIT SKIPS: none (0 categories skipped; skipped categories never counted as passed)
-RESULT: PASS (V-04a 2700 cases, V-04b 14981 checks)
+RESULT: PASS (V-04a 2528 cases, V-04b 14981 checks)
 ```
 
 No categories are skipped. Existing strict gates were re-run unchanged:
@@ -32,7 +32,7 @@ covered, 4 explicit V-03 skips).
 ## V-04a — boundary fuzz suite
 
 Harness: `compiler/crates/zkvm-receipt/tests/v04_boundary_fuzz.rs`
-(seed `0x5630344100000001`, 2,700 cases). Every failure path reports the fixed
+(seed `0x5630344100000001`, 2,528 cases). Every failure path reports the fixed
 seed + offending bytes hex (`V04A FAIL context=... seed=... bytes_hex=...`).
 Parsers exercised:
 

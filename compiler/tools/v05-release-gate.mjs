@@ -120,12 +120,12 @@ async function main() {
   // V-04 strict fuzz gate.
   step('V-04-negative-edge-fuzzing', () => {
     const out = run('V-04', 'node', ['compiler/tools/v04-gate.mjs'], { timeout: 180000 });
-    if (!out.includes('RESULT: PASS (V-04a 2700 cases, V-04b 14981 checks)')) {
+    if (!out.includes('RESULT: PASS (V-04a 2528 cases, V-04b 14981 checks)')) {
       throw new Error('V-04 gate summary mismatch');
     }
     requireTokens(path.join(REPO, 'spec/notes/v04-evidence.md'),
-      ['node compiler/tools/v04-gate.mjs', '2,700', '14,981', '0x5630344100000001', '0x5630344200000002'], 'V-04');
-    return 'V-04a 2700 cases; V-04b 14981 checks; 0 skips';
+      ['node compiler/tools/v04-gate.mjs', '2,528', '14,981', '0x5630344100000001', '0x5630344200000002'], 'V-04');
+    return 'V-04a 2528 cases; V-04b 14981 checks; 0 skips';
   });
 
   // V-05a cross-verifier matrix.
@@ -139,7 +139,7 @@ async function main() {
       if (!line.includes(token)) throw new Error(`V05A live output missing ${token}`);
     }
     requireTokens(path.join(REPO, 'spec/notes/v05-evidence.md'),
-      ['node compiler/tools/v05-verifier-matrix.mjs', line, '8626cee57daf6fe15fee4919652ad970b678b6ad46adaca05ea3c0e6abb114b89cfe7ebe4ec31038e75e9688bf6aa789'], 'V-05a');
+      ['node compiler/tools/v05-verifier-matrix.mjs', line, '31111faa003b1df2e2a69e00cff2034b9edc67dbf3797884ee7a1e23b2f7dc81637fb8cf4fa796a1dbbf666f94c51186'], 'V-05a');
     return line;
   });
 
@@ -175,7 +175,7 @@ async function main() {
     if (!nodeOut.includes('RESULT [node]: PASS (20/20, all VR-B1..B9 covered)')) throw new Error('node harness failed');
     const browserOut = run('F-08-browser', 'node', ['verifier/browser-test.mjs']);
     if (!browserOut.includes('RESULT [browser]: PASS (20/20, all VR-B1..B9 covered)')) throw new Error('browser harness failed');
-    return 'Node 17/17 + browser 17/17';
+    return 'Node 20/20 + browser 20/20';
   });
   step('F-08-deterministic-verifier-build', () => {
     const out = run('F-08-deterministic', 'bash', ['verifier/check-deterministic.sh'], { timeout: 300000 });

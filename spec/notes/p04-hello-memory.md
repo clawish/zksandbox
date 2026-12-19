@@ -162,3 +162,15 @@ software cannot reach the 5× target (SHA-512 compression instruction floor
 spec-ruled Tier-2 SHA-384/512 compress precompile on a 2.0.x image as the
 realistic route to ≥5× and T=2^19/2^20. Full evidence:
 [`f21-runtime-startup.md`](./f21-runtime-startup.md).
+
+
+## Addendum 4 — F-23 outcome (minimal attested output)
+
+The 2026-12-20 ruling (§3.3.1) moved module commitments out of the guest
+entirely: the runtime emits only `u64be(steps_used) || u64be(outbound_len) ||
+outbound_bytes || result_bytes`, and the host/verifier derive all SHA-384
+commitments/claim fields natively. On the refreshed A=24 image
+(`e0d715b5…f0c4`), hello needs **39,171 cycles** (fail 39,170) and ~79 MiB
+`om run` RSS; the two-call outbound script needs **78,246 cycles** (fail
+78,245) and ~105 MiB RSS. Padded hello proof T=65,536 (2^16), proof 385,774 B,
+2.11 GiB, 12.7 s. See [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md).

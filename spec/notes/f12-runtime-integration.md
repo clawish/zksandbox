@@ -8,8 +8,9 @@ verification, evidence and gate refreshes).
 
 > **Historical image note (F-22):** the A=24 seal below is for the original
 > 61 KiB production image (`9521af61…9b91`). F-20 refreshed the production
-> image to `38b817de…bade` (F-22 seal) and F-21 to `7d551e91…a1a8` (current
-> F-21 seal, T=2^21). See [`f21-runtime-startup.md`](./f21-runtime-startup.md).
+> image to `38b817de…bade` (F-22 seal), F-21 to `7d551e91…a1a8`, and F-23 to
+> `e0d715b5…f0c4` (current minimal-attested image, T=2^16). See
+> [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md).
 
 ## F-12a — production image linkage (`images/js-v1/`)
 

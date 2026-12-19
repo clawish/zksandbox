@@ -1,6 +1,6 @@
 # F-23 — minimal attested output: move commitments out of the guest
 
-**Status:** open — next task. **Type:** feature.
+**Status:** done (2026-12-20). **Type:** feature.
 
 ## Job
 
@@ -21,14 +21,14 @@ ELF (of ~1.9M total) must disappear; aim for script-sized cycles and a much smal
 
 ## Deliverables (three slices, one commit each, pushed)
 
-- [ ] **F-23a — guest minimal attested output.** Runtime/shim emits exactly
+- [x] **F-23a — guest minimal attested output.** Runtime/shim emits exactly
       `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes`
       (result_bytes = output bytes on OK / outcome document otherwise), exit code as
       today. Remove SHA-384 (all of it), claim-tuple assembly, outbound digest and
       artifact reading from the guest. Region layout unchanged; artifact field ignored.
       Runtime keeps counters/limits, slot semantics (canonical outbound JSON), output
       capture, outcome documents.
-- [ ] **F-23b — native derivation + verifier v2.** Host derives receipt fields FROM the
+- [x] **F-23b — native derivation + verifier v2.** Host derives receipt fields FROM the
       attested output + supplied bytes: steps_used (header), outbound digest
       SHA-384(outbound_bytes) with canonical-array check (VR-B5), output_hash §3.4 over
       result_bytes (VR-B6 supplied-output equality), artifact_hash/input_hash/image_id
@@ -37,7 +37,7 @@ ELF (of ~1.9M total) must disappear; aim for script-sized cycles and a much smal
       definitions per §3.4. Update `zkvm-receipt`, `zkvm-backend` adapter, `verifier.wasm`,
       harnesses and vectors as required; no other wire changes. No legacy claim-tuple path
       is kept.
-- [ ] **F-23c — new production image + real proof + evidence.** Rebuild `images/js-v1/`
+- [x] **F-23c — new production image + real proof + evidence.** Rebuild `images/js-v1/`
       (new ELF/image_id), measure hello/outbound cycles & RSS and pick the minimal
       admissible padded T (expect far below 2^22); real A=24 proof verified by
       `om verify`, `zkvm-backend::verify`, F-08 wasm, tamper `VR-B6`; refresh

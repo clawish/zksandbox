@@ -63,4 +63,6 @@ bash images/js-v1-a20/build.sh
 The live pipeline requires `clang-20` (Ubuntu clang 20.1.2), Node per
 `compiler/tool-versions.json`, Rust pinned by root `rust-toolchain.toml`, and
 `backend/target/release/om` (`cargo build --locked --release -p om` in
-`backend/`). Evidence is recorded in [`spec/notes/v01-evidence.md`](../../spec/notes/v01-evidence.md).
+`backend/`). Evidence is recorded in [`spec/notes/v01-evidence.md`](../../spec/notes/v01-evidence.md)
+(F-23c minimal-attested refresh; production image evidence in
+[`spec/notes/f23-minimal-attested-output.md`](../../spec/notes/f23-minimal-attested-output.md)).
