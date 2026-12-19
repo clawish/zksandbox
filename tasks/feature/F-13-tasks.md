@@ -15,15 +15,29 @@ current product path.
 - `spec/zksandbox.md` §3.6, §9.2.1, §9.2.3, §8; `spec/notes/mul64-design.md`, `spec/notes/oq13-gadget-decode.md`
 - `tasks/feature/F-04p-tasks.md`; backend fork/precompile code
 
-## Deliverables
+## Activation note
 
-- [ ] Implement against the pre-written requirements (`spec/zksandbox.md`
-      §9.2.3): selectors `a7=3/4/5`, buffer ABI, runtime-internal rule and witness
-      reserve are fixed there; report a contradiction instead of changing them.
-- [ ] Each entry implemented independently: gadget/opcode/selector semantics,
-      KAT vectors, measured cycles per call, proof smoke, manifest menu update.
-- [ ] Evidence/tests and TASKS/PLAN updates; no manifest mutation for an entry
-      not fully qualified.
+Precompiles do not use a `language.extensions` id: an image exposes them by listing
+qualified entries in the manifest `precompiles` array (closed, image-pinned,
+§3.6). The image is a new 0.2.x image (`image_id` changes); v1 (`1.0.0`) images and
+their menus stay untouched. Tier-1 selectors `a7=1/2` and HALT `a7=0` stay as
+ruled in `spec/notes/mul64-design.md`; §9.2.3 fixes Tier-2 selectors/ABI.
+Requires the 2.0.0 manifest support from F-14a if the image activates any language
+extension; a precompile-only image can remain a 1.0.0 manifest with an extended
+`precompiles` list.
+
+## Deliverables (three slices, one commit each, pushed to origin/develop)
+
+- [ ] **F-13a — `sha256_compress` (a7=3).** Circuit gadget + selector dispatch +
+      buffer ABI per §9.2.3; FIPS 180-4 KAT vectors; measured cycles/call; witness
+      within the 7,680 bits/instance reserve; proof smoke.
+- [ ] **F-13b — `sha256_extend` (a7=4).** Message-schedule expansion gadget/ABI
+      per §9.2.3; KATs vs host SHA-256 schedule; measured cycles/call; proof smoke.
+- [ ] **F-13c — runtime wiring + manifest + evidence.** `crypto.sha256` uses the
+      qualified pair internally with byte-identical output; add qualified names to
+      `precompiles` in a new image manifest; soft-vs-precompile identity tests;
+      evidence note `spec/notes/f13-tier2-precompiles.md`; TASKS/PLAN updates.
+      `keccak_permute` (a7=5) only if a workload/slot rule asks for it.
 
 ## Do
 

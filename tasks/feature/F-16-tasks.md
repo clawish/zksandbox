@@ -15,17 +15,28 @@ allocator internals are not observable in receipts.
 - `spec/language/js.md` §2.4/§4; `compiler/crates/zkvm-runtime` allocator code
 - `spec/notes/runtime-costs.md`
 
-## Deliverables
+## Activation note
 
-- [ ] Implement the §9.2.2 contract: pinned `zkvm-runtime-ms-v1` mark-sweep,
-      allocation-only triggers at `gc_threshold_bytes`, single collection site,
-      fixed roots/traversal order, cyclic collectability, `MEMORY_LIMIT` behavior
-      and metered collector work.
-- [ ] Pinned deterministic GC implementation with bounded memory and predictable
-      cost accounting; no timing/identity observability.
-- [ ] Stress vectors for allocation pressure, reachability/cycles, limits, and
-      cross-run byte identity; all existing gates green.
-- [ ] Evidence/TASKS/PLAN updates.
+A 2.0.0 manifest with `language.extensions` containing `gc` (§9.2.1), plus
+`allocator.gc: "zkvm-runtime-ms-v1"` and `allocator.gc_threshold_bytes: n`
+(`0 < n ≤ max_image_memory_bytes`); both absent when `gc` is not active. Requires
+the generic 2.0.0 manifest plumbing from F-14a if not yet landed.
+
+## Deliverables (three slices, one commit each, pushed to origin/develop)
+
+- [ ] **F-16a — manifest/allocator fields + roots contract.** 2.0.0 manifest
+      `allocator.gc`/`gc_threshold_bytes` validation; root set exactly as §9.2.2
+      (frames/operand stack/globals/live temporaries/in-flight builtin args);
+      no stale-slot roots.
+- [ ] **F-16b — pinned collector.** `zkvm-runtime-ms-v1` mark-sweep: allocation-only
+      triggers at the threshold, second attempt before `MEMORY_LIMIT`, single
+      collection site, fixed allocation-order traversal, cyclic collectability,
+      metered worst-case cost in `steps_used`/cycles, no `memory_used` in receipt.
+- [ ] **F-16c — stress vectors + image + evidence.** Allocation pressure,
+      reachable cycles, live-set-over-limit determinism (same allocation as no-GC
+      reference), `output_hash`/`status` identity vs no-GC, byte-identical repeated
+      runs, RSS/wall measurement; 2.0.0 `gc` image run via registry path; evidence
+      note `spec/notes/f16-gc.md`; TASKS/PLAN updates.
 
 ## Do
 

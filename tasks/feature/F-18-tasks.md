@@ -15,15 +15,26 @@ from annex A.4 and the pinned numeric contract (currently JS-B17).
 - `spec/zksandbox.md` §4; runtime number-to-string implementation
 - Existing oracle/vector conventions (`compiler/tools/vector-oracle.py`)
 
-## Deliverables
+## Activation note
 
-- [ ] Implement the D.4 contract: `toFixed`/`toPrecision`/`toExponential`/radix
-      `toString` exact decimal/rational algorithms, R-19/R-11/R-10 faults, and the
-      remaining JS-B17 reject vectors.
-- [ ] Exact deterministic in-runtime implementation + conservative cycle costs.
-- [ ] Independent oracle vectors for all fixed/precision/exponential/radix
-      edges, plus differential checks; strict gates green.
-- [ ] Evidence note + TASKS/PLAN updates.
+A 2.0.0 manifest with sorted `language.extensions: ["number-formats"]` (§9.2.1);
+v1 (`1.0.0`) manifests/vectors stay byte-identical. Requires the generic 2.0.0
+manifest plumbing (F-14a). The transcendental list and `**` stay banned unless
+`libm` is also active.
+
+## Deliverables (three slices, one commit each, pushed to origin/develop)
+
+- [ ] **F-18a — exact `toFixed`.** Annex A.4 algorithm on the exact binary64
+      value with ECMAScript digit argument handling and rounding ties (larger
+      integer), special values (`NaN`/`±Infinity`/`-0`), R-19 range fault.
+- [ ] **F-18b — `toPrecision`, `toExponential`, radix `toString`.** Exact decimal
+      forms per annex D.4 + ECMAScript edition; radix 2..36 exact shortest
+      round-trip; R-11/R-10 faults; conservative digit/limb metering.
+- [ ] **F-18c — oracle vectors + image + evidence.** Independent oracle vectors
+      over ties, ±0/NaN/Infinity, large/small magnitudes, radix boundaries, fault
+      boundaries; differential checks; 2.0.0 image end-to-end via registry path;
+      v1 vectors unchanged; evidence note `spec/notes/f18-number-formats.md`;
+      TASKS/PLAN updates.
 
 ## Do
 

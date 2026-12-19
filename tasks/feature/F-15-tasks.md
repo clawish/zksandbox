@@ -17,15 +17,29 @@ support and vectors.
 - `spec/zksandbox.md` §4 (determinism/memory), §8 (versioning)
 - Existing number conversion/softfloat implementation and oracle tools
 
-## Deliverables
+## Activation note
 
-- [ ] Implement the D.2 contract: literal grammar, operators/`**` exponent rule,
-      `typeof "bigint"`, bigint/number comparison law, R-05/R-06/R-07/R-10/R-12/
-      R-14 faults and conversions/JSON policy, with updated JS-B vectors;
-- [ ] Lowering/runtime support with deterministic arithmetic bounds/costs and
-      no host-only implementation behavior.
-- [ ] New oracle/differential vectors plus reject updates; strict gates green.
-- [ ] Evidence note + TASKS/PLAN updates.
+A 2.0.0 manifest with sorted `language.extensions: ["bigint"]` (§9.2.1). Requires
+the generic 2.0.0 manifest plumbing from F-14a (if not yet landed, implement the
+generic plumbing first or share it); v1 (`1.0.0`) manifests, images and the
+existing vector corpus stay byte-identical.
+
+## Deliverables (three slices, one commit each, pushed to origin/develop)
+
+- [ ] **F-15a — literal/type surface.** `bigint` primitive, `n`-suffixed decimal/
+      `0x`/`0o`/`0b` literals (fractional/exponent literal reject), `typeof`
+      gains `"bigint"` (seven results), `BigInt(x)` conversion, compile rejects
+      for `new BigInt`/unary `+`/`>>>`/literal negative exponent.
+- [ ] **F-15b — operators + faults.** `+ - * / % **`, unary `-`/`~`, bitwise,
+      `<< >>`, `++`/`--` and compound forms; truncating `/`, sign of `%`;
+      bigint/number comparison law; faults R-05 (mixing), R-06 (div zero), R-07
+      (parse), R-10 (radix), R-12 (JSON.stringify), R-14 (negative exponent) with
+      pinned messages; `Number(bigint)` rounding.
+- [ ] **F-15c — conversions, vectors, image, evidence.** `toString(radix)` 2..36
+      exact; string concatenation; JSON policy; conformance/reject/oracle vectors;
+      runtime/compiler support with deterministic limb-cost metering; a 2.0.0
+      `bigint` image executed end-to-end through the registry path; evidence note
+      `spec/notes/f15-bigint.md`; TASKS/PLAN updates.
 
 ## Do
 

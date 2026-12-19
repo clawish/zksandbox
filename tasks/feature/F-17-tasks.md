@@ -15,16 +15,28 @@ independent oracle coverage.
 - `spec/zksandbox.md` §4.3; runtime softfloat/math implementation
 - `spec/notes/spike-numeric.md` for oracle/measurement style
 
-## Deliverables
+## Activation note
 
-- [ ] Implement the D.3 contract: correctly-rounded release of the listed Math
-      functions + `**`, pinned `libm: {id, hash}` manifest field, worst-case-path
-      metering, and the residual JS-B17 reject vectors.
-- [ ] In-runtime deterministic implementation (no host libm/FPU dependency),
-      with conservative cycle accounting.
-- [ ] Independent oracle vectors for released functions, boundary/NaN cases,
-      and differential checks; all strict gates green.
-- [ ] Evidence note + TASKS/PLAN updates.
+A 2.0.0 manifest with sorted `language.extensions: ["libm"]` plus
+`libm: {"id": "<id>", "hash": "<sha384 of implementation source>"}` (§9.2.1);
+the field is forbidden when `libm` is absent. Requires the generic 2.0.0 manifest
+plumbing (F-14a). Release only functions whose correct rounding the pinned
+implementation establishes; others stay in JS-B17.
+
+## Deliverables (three slices, one commit each, pushed to origin/develop)
+
+- [ ] **F-17a — pinned implementation.** In-runtime exact algorithm family
+      (integer/table reduction + ≥122-bit fixed-point polynomial, one rounding)
+      for the listed `Math` functions and `**`; no host libm/FPU; manifest
+      `{id, hash}` wiring; worst-case-path cycle accounting.
+- [ ] **F-17b — independent oracle + vectors.** Arbitrary-precision oracle
+      (integer/rational, not the runtime implementation) generating hard-to-round,
+      special-value, signed-zero and boundary vectors; released-function vectors +
+      residual JS-B17 reject vectors; differential checks.
+- [ ] **F-17c — image + gates + evidence.** 2.0.0 `libm` image runs end-to-end
+      via the registry path; byte determinism across repeated runs; cycles/RSS
+      recorded; evidence note `spec/notes/f17-libm.md`; TASKS/PLAN updates.
+      Report any function left unreleased and why.
 
 ## Do
 
