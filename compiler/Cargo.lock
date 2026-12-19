@@ -421,6 +421,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zkvm-number-formats"
+version = "0.1.0"
+dependencies = [
+ "zkvm-runtime",
+]
+
+[[package]]
 name = "zkvm-receipt"
 version = "0.1.0"
 dependencies = [

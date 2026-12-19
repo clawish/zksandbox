@@ -1,0 +1,8 @@
+[package]
+name = "zkvm-number-formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zkvm-runtime = { path = "../zkvm-runtime" }
