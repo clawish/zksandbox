@@ -408,6 +408,7 @@ name = "zkvm-backend"
 version = "0.1.0"
 dependencies = [
  "om-sdk",
+ "zkvm-receipt",
 ]
 
 [[package]]

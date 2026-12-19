@@ -203,6 +203,18 @@ async function main() {
     const tampered = verifier.verify({ manifest: manifestBytes, receipt: receiptBytes, artifact, output: tamperedOutput, region });
     if (tampered.ok || tampered.code !== 'VR-B6') throw new Error(`tampered output must reject VR-B6, got ${tampered.code} ${tampered.message}`);
 
+    if (process.env.V01_SAVE_DIR) {
+      const save = process.env.V01_SAVE_DIR;
+      fs.mkdirSync(save, { recursive: true });
+      fs.writeFileSync(path.join(save, 'manifest.json'), manifestBytes);
+      fs.writeFileSync(path.join(save, 'receipt.json'), receiptBytes);
+      fs.writeFileSync(path.join(save, 'artifact.bin'), artifact);
+      fs.writeFileSync(path.join(save, 'output.bin'), programOutput);
+      fs.writeFileSync(path.join(save, 'region.bin'), region);
+      fs.writeFileSync(path.join(save, 'vk.bin'), Buffer.from(manifest.backend.verifying_key, 'hex'));
+      fs.writeFileSync(path.join(save, 'proof.bin'), proof);
+      fs.writeFileSync(path.join(save, 'instance.bin'), fs.readFileSync(instPath));
+    }
     const evidence = {
       image_id: imageId,
       compiler_image: compilerImage,

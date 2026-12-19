@@ -1,0 +1,9 @@
+{
+  "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 proof/receipt)",
+  "image_id": "721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200",
+  "artifact_hash": "48c6d35e0f832f435b740e44909fbaa468a8766319e5d5992e18608e1cb3f99ba76f996832659718f89b58599fb7969a",
+  "proof_bytes": 572022,
+  "receipt_bytes": 1144635,
+  "status": "OK",
+  "exit_code": 0
+}
