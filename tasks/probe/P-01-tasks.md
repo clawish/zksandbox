@@ -4,7 +4,7 @@
 
 ## Job
 
-Time-boxed feasibility probe of the v1 numeric law: implement and measure
+Time-boxed feasibility probe of the 0.1.x numeric law: implement and measure
 `numberToString(x, 10)` and correctly-rounded softfloat under RV64I (no M),
 then report a go/no-go recommendation for `floats: true` versus a restricted
 profile. Output is evidence/decision + promoted vectors, not a new product

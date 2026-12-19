@@ -197,7 +197,7 @@ Every field is normative. The reference v1 backend identity is `backend.id = "rv
   (b) lands **as a manifest change, not a spec fork** — the language spec does not fork,
   the image profile does. A program compiled against a `floats: false` image is a
   different artifact and produces receipts under a different `image_id`.
-  **Ruling 2026-12-14: v1 ships `floats: true` — f64 stays.** Reason: keeping
+  **Ruling 2026-12-14: 0.1.x ships `floats: true` — f64 stays.** Reason: keeping
   the language natural JS is worth more than the cycle saving, and a workload that genuinely
   wants integers belongs in a language that has them natively rather than in a restricted JS.
   This closes P-01's outcome question in favour of **(a)**: (b1) and (b2) are **not adopted**,
@@ -612,7 +612,7 @@ cap). `limits.max_image_memory_bytes` MUST fit inside backend RAM minus runtime 
 **GC.** None in v1. Records, arrays and strings live for the whole run; freeing is the
 allocator's business and is unobservable. Rationale: GC timing is a classic
 nondeterminism source, and v1 has no long-running programs where it matters. A pinned
-deterministic collector is a v2 item (§9.6).
+deterministic collector is a 0.2.x item (§9.6).
 
 **Ceiling.** The module fails **deterministically** at the memory limit: `status =
 MEMORY_LIMIT`, with the same failure shape across every host — a defined outcome with a
@@ -634,7 +634,7 @@ describes code v1 writes anyway — and violating any one of them forces a rewri
 2. **A slot call is atomic with respect to a step boundary.** A boundary must never fall
    inside a slot-call sequence, or pending slot state becomes part of the snapshot. The v1
    ABI makes this free — declarations are one-way and no response re-enters the runtime
-   (§3.5). **Keep it that way:** a v2 slot that returns a value into the runtime would
+   (§3.5). **Keep it that way:** a 0.2.x slot that returns a value into the runtime would
    break this rule.
 3. **The artifact is read into RAM once, at step 0, and never re-read from `input`.**
    Otherwise every block's input would have to carry the full artifact, making per-block
@@ -952,6 +952,15 @@ lowering:
 
 ## 8. Versioning & Rotation
 
+**Release/package versioning (`0.x.y`).** Release/package versions use `0.x.y`:
+each commit bumps the patch; 99 patches roll to the next minor; 99 minors roll to
+the next major; a structural scope change may open a new minor. The current first
+release scope is **0.1.x** and the deferred post-MVP scope is **0.2.x** (earlier
+notes called these v1/v2). This axis is distinct from wire/language/format
+versions — the receipt `v: 1`, `zksandbox/*/v1\0` hash labels, artifact/image
+versions, and `language.spec_version` bump only when their own wire/format or
+language contract changes.
+
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
   the factory (including the Node runtime and bundler version); `image_id` pins the runtime
   image.
@@ -974,13 +983,13 @@ lowering:
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 canonical number-to-string conversion under RV64I soft-float — cost | **CLOSED 2026-12-14 (ruling): v1 ships `floats: true`; outcome (a).** (b1) and (b2) are **not adopted** — no integer type is added and `number` stays the one and only numeric type. Cost is measured, not gating: arithmetic 107–1,688 cycles/op (oracle-verified 30/30 + 315/315), and an anchored conversion design fits at ~0.14× the 2²² ceiling (`spec/notes/spike-numeric.md` §5). The (b2) column was measured too (~10k cycles for a scaled-integer conversion, ~60× cheaper, §5b) and was **declined on language grounds, not cost grounds**: natural JS is worth more than the saving. A working f64 `numberToString` is still required (P-01's acceptance) — the cost no longer decides the outcome, but the implementation is still owed |
-| 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in v1** (`language/js.md` JS-B5) |
-| 3 | BigInt / `Map` / `Set` | deferred to v2 (JS-B9) |
-| 4 | Async / slot-call cancellation semantics | **closed for v1**: no async, no responses, no cancellation |
+| 1 | f64 canonical number-to-string conversion under RV64I soft-float — cost | **CLOSED 2026-12-14 (ruling): 0.1.x ships `floats: true`; outcome (a).** (b1) and (b2) are **not adopted** — no integer type is added and `number` stays the one and only numeric type. Cost is measured, not gating: arithmetic 107–1,688 cycles/op (oracle-verified 30/30 + 315/315), and an anchored conversion design fits at ~0.14× the 2²² ceiling (`spec/notes/spike-numeric.md` §5). The (b2) column was measured too (~10k cycles for a scaled-integer conversion, ~60× cheaper, §5b) and was **declined on language grounds, not cost grounds**: natural JS is worth more than the saving. A working f64 `numberToString` is still required (P-01's acceptance) — the cost no longer decides the outcome, but the implementation is still owed |
+| 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in 0.1.x** (`language/js.md` JS-B5) |
+| 3 | BigInt / `Map` / `Set` | deferred to 0.2.x (JS-B9) |
+| 4 | Async / slot-call cancellation semantics | **closed for 0.1.x**: no async, no responses, no cancellation |
 | 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
-| 6 | Deterministic GC | v1 has none (§4.1); a pinned collector is a v2 item |
-| 7 | Correctly-rounded transcendental libm | v2 path for `language/js.md` JS-B17 |
+| 6 | Deterministic GC | 0.1.x has none (§4.1); a pinned collector is a 0.2.x item |
+| 7 | Correctly-rounded transcendental libm | 0.2.x path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first runtime build |
 | 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
@@ -1007,7 +1016,7 @@ lowering:
 | 2026-12-13 (f) | **Ruling: we build our own precompiles, and only what the language needs**. New **§3.6**: the menu (Tier 1 `mul64` + `divrem64`; Tier 2 `sha256_compress` / `sha256_extend`, `keccak_permute` on demand; Tier 3 asymmetric crypto / 256-bit arith deferred until a workload asks), four design rules (one `ecall`/selector invocation mechanism modelled on zkDTVM's; **no per-cycle widening** — the zero-headroom gate; one separately-accepted feature each with KATs; closed, image-pinned menu), and explicit exclusions (private-input `HINT_*`, debug, EVM helpers). Manifest gains `precompiles` next to `slots`. Open question 13 points at §3.6; the blocking decode question is unchanged. |
 | 2026-12-13 (g) | **Review items closed** (code agent's 12-13 review, Q1/Q5/Q6). §3.3 gains the field→authority table (which receipt field is bound by the backend statement, which the interpreter commits, which the verifier recomputes) and the normative `status` ↔ `exit_code` mapping — total and injective, with new reject **`VR-B7`** for an out-of-image exit code or an outcome document that disagrees. New **§4.2 State discipline**: the four snapshot rules (all state in interpreter memory · slot calls atomic vs step boundaries · artifact read once at step 0 · fixed-size snapshot) — free in Phase 1, each one a rewrite if violated later. Manifest names the verifying key as the full vk blob, not a digest. tasks/PLAN.md: F-RT and F-04 acceptance name the rules; F-05b's reproduction procedure requires `memtrace` (the only instrument that makes the residency claims checkable); **F-06b** and **Q10** registered as v2/out-of-scope rows. |
 | 2026-12-14 (a) | **Terminology: printing → number-to-string conversion**. Nothing is printed — no screen, no stream — so the word named something the module never does. `printing` / `printer` / `the printing law` → **`numberToString`** and "number-to-string conversion"; annex A.3's heading keeps the ECMAScript identity (`Number::toString(x, 10)`) with an explicit note that no output occurs. Applied across zksandbox.md §3.1, §6, §3.2 vector table, §9 open-question 1; js.md §1 profile switch, §2.9 heading, float-edge row, §6 oracle scope, annex A.3 heading + step 2 + vector list; tasks/PLAN.md P-01 and its vector list. **Wire unchanged** — no field, ID or vector name moves; this is prose only. `spec/notes/spike-numeric.md` keeps the old word in its body as the historical measurement record, with a terminology note at the top. Rejected: `numConvert` (names a family, not this function — parsing is the opposite direction and is annex A.1), bare `toString` (collides with the script-visible method, which is what made the old name read as an output call). |
-| 2026-12-14 (b) | **Ruling: v1 ships `floats: true` — f64 stays**. Closes P-01's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `spec/notes/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but P-01's acceptance still requires the implementation. |
+| 2026-12-14 (b) | **Ruling: 0.1.x ships `floats: true` — f64 stays**. Closes P-01's outcome question in favour of **(a)**; **(b1) and (b2) are NOT adopted** and no integer type is added — `language/js.md` §2.1 keeps `number` as "IEEE-754 binary64, one and only one numeric type". Rationale is **language, not cost**: natural JS is worth more than the cycle saving, and a workload that genuinely wants integers belongs in a language that has them natively rather than a restricted JS. The cost question was settled by measurement first — arithmetic 107–1,688 cycles/op (oracle-verified), anchored conversion ~0.14× the 2²² ceiling, and the measured (b2) alternative at ~10k cycles (~60× cheaper, `spec/notes/spike-numeric.md` §5b) — so the decision was made with both columns on the table. `floats: false` stays a **legal** image profile (receipts must verify forever, and it is inside the manifest hash), but it is not the v1 default and no v1 work targets it. §3.1 and both open-question-1 rows updated. **Still owed:** a working f64 `numberToString` — the cost no longer decides the outcome, but P-01's acceptance still requires the implementation. |
 | 2026-12-15 | **Ruling: rename `gas_limit` → `step_limit`, `gas_used` → `steps_used`, `GAS_LIMIT` → `STEP_LIMIT`**. `gas` survives only as the host/chain's economic wrapper — a price, never a receipt field. Swept normative text in zksandbox.md, js.md, tasks/PLAN.md (incl. `--steps` on the CLI examples), vectors/README.md and architecture.svg; historical rows keep the names in force at their dates. Added **§4.3 Execution and metering model** — the compile/run/prove pipeline, where the step counter sits, why the guest has no cycle counter, and what the seal covers. Glossary `interpreter` corrected to match the AOT pipeline: the artifact's compiled script plus the image's runtime library, not a fixed program that executes artifact bytes. |
 | 2026-12-16 | **§3.7 Verification paths and evidence retention** (from the 2026-12-15/16 review). Two ways to check a result: *verify by proof* (seal + public instance, no re-execution — for a verifier who will not or cannot re-run) and *verify by re-execution* (rerun and compare `output_hash`/`status`/`steps_used`, no seal). The seal is recomputable (deterministic prover, Fiat–Shamir, no RNG). New `docs/zk-primer.md`: plain-language primer on trace → columns → polynomials → commitments → opening proof → folding → the two verification paths (built from the 2026-12-15/16 questions). |
 | 2026-12-16 (b) | **Ruling: claim tuple 7 → 9 fields — `step_limit` and `memory_limit` join the claim.** §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit, memory_limit)`; without both limits the receipt committed only 2 of the 4 arguments (the A3 review finding). Added to the receipt listing, the claim-tuple block (`image_id, artifact_hash, input_hash, step_limit, memory_limit, output_hash, status, steps_used, outbound SHA-384`), the field-authority table, and the §3.3 rationale (`memory_limit` is a ceiling, not an observation — `memory_used` stays out). §2 receipt shape line, tasks/PLAN.md F-06 / F-VS tuple, architecture.svg updated. |
@@ -1050,3 +1059,4 @@ lowering:
 | 2026-12-19 (g) | **V-03 accepted; V-04 normative acceptance added.** V-03 delivered from-spec oracle 39/39 and semantic differential 79/83 non-reject (4 explicit skips) (`spec/notes/v03-evidence.md`). V-04 requires deterministic seeded negative/edge fuzzing over boundary inputs (region/artifact/limits/UTF-8) and runtime semantics (NaN/softfloat, UTF-8, JSON depth/cycles, limits, byte-exact faults) with minimal reproducers and explicit skips; slices in `tasks/verify/V-04-tasks.md`. |
 | 2026-12-19 (h) | **V-04 accepted; V-05 normative acceptance added.** V-04 delivered deterministic boundary/runtime edge fuzzing (2,700 cases + 14,981 checks, 0 skips; `spec/notes/v04-evidence.md`). V-05 requires cross-verifier agreement over VR-B1…B8 + synthetic INTERNAL_FAULT + malformed receipt mutations, clean js-v1-a20 image reproducibility, and a release gate/checklist with gated items explicitly marked; slices in `tasks/verify/V-05-tasks.md`. |
 | 2026-12-19 (i) | **V-05 accepted; OQ 11 closed.** V-05 delivered cross-verifier matrix, clean image reproducibility, strict release gate (`spec/notes/v05-evidence.md`). Closed OQ 11: pinned esbuild 0.28.2 bundle is deterministic (local repeated bundle byte-identical, sha256 `ee16fc3c…`), alongside F-02.3-ci two-runner hash comparison; no Rust fallback needed. |
+| 2026-12-19 (j) | **Release/package versioning rule (`0.x.y`).** Package version is `0.x.y`: each commit increments patch; 99 patches → minor; 99 minors → major; structural scope change may open a new minor. Current scope is `0.1.x`, deferred backlog `0.2.x`; distinct from wire/format versions (`receipt.v`, `zksandbox/*/v1` labels, `language.spec_version`). PLAN/TASKS/task brief wording updated accordingly. |

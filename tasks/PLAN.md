@@ -14,7 +14,9 @@ restatements.
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **mostly DONE** (F-RT, F-05a); P-02 host-limited A/T sweep done (A=24 recommended; adequate-host A=26/28 PENDING); F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
-| **Later / parked** | Recursive receipts, out-of-core proving, high-A profile confirmation | F-06b (v2), P-03 (report), F-05b (gated), A=26/28 adequate-host confirmation |
+| **Later / parked** | Recursive receipts, out-of-core proving, high-A profile confirmation | F-06b (0.2.x), P-03 (report), F-05b (gated), A=26/28 adequate-host confirmation |
+
+**Release scope:** Phases 0–3 are the `0.1.x` release series; Later/parked items are `0.2.x` backlog. Package versions are `0.x.y` (patch per commit; 99 patches → minor; 99 minors → major; a structural scope change may open a new minor). Wire-format versions (`receipt.v = 1`, `zksandbox/*/v1` labels, artifact/image versions) are separate and bump only on wire changes.
 
 ## Task references
 
@@ -72,7 +74,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 
 | ID | Instruction | Spec | State |
 |---|---|---|---|
-| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | v2, not scheduled |
+| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | 0.2.x, not scheduled |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
 
 ## Working rules

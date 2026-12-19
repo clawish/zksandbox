@@ -24,7 +24,7 @@
 
 ## Phase 1 — the compiler (opens after P-01 green + the GO)
 
-- [~] **F-04p — `mul64`/`divrem64` precompiles (mandatory v1, first priority)** — Tier-1 `mul64` + `divrem64` + cleanup DONE in vendored `backend/`; Tier-2 SHA/Keccak remain backlog — full
+- [~] **F-04p — `mul64`/`divrem64` precompiles (mandatory 0.1.x, first priority)** — Tier-1 `mul64` + `divrem64` + cleanup DONE in vendored `backend/`; Tier-2 SHA/Keccak remain backlog — full
       agent-facing breakdown in **`tasks/feature/F-04p-tasks.md`**. Design `spec/notes/mul64-design.md`;
       layout c=6 `NW=131,072`, 7,680 bits/instance `pw` reserve, memory neutral.
       Subtasks (each one commit + tests):
@@ -103,7 +103,7 @@
 
 ## Out of Phase 1 / later
 
-- [ ] **F-06b** — chained receipts / recursive backend — v2, not scheduled — brief in `tasks/feature/F-06b-tasks.md`
+- [ ] **F-06b** — chained receipts / recursive backend — 0.2.x, not scheduled — brief in `tasks/feature/F-06b-tasks.md`
 - [ ] **P-03** — Q10 out-of-core proving feasibility — report only: peak RSS vs T,
       wall clock, scratch size — brief in `tasks/probe/P-03-tasks.md`
 - [ ] open questions in `spec/zksandbox.md` §9 (OQ 12 tracked as P-03; OQ 11 bundler byte-stability closed 2026-12-19)

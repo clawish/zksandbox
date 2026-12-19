@@ -22,7 +22,7 @@ implementation.
       operation (if any); peak RSS vs T with spilling; wall clock vs in-memory
       baseline; peak scratch size and ordinary-machine feasibility.
 - [ ] Verdict against the spec rule: ≥5× RAM reduction for <2× wall clock ⇒
-      out-of-core beats F-06b for v1, with raw commands/measurements.
+      out-of-core beats F-06b for 0.1.x, with raw commands/measurements.
 - [ ] Update `TASKS.md`/PLAN only with the report and verdict; no feature code
       or production manifest changes unless separately requested.
 

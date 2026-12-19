@@ -1,10 +1,10 @@
-# F-06b — chained receipts / recursive backend (v2, NOT SCHEDULED)
+# F-06b — chained receipts / recursive backend (0.2.x, NOT SCHEDULED)
 
-**Status:** parked v2 — not scheduled. **Type:** feature.
+**Status:** parked 0.2.x — not scheduled. **Type:** feature.
 
 ## Job
 
-Only when the owner opens v2: design (and if approved implement) chained
+Only when the owner opens 0.2.x: design (and if approved implement) chained
 receipts / recursive backend for long runs. Until then this brief records the
 gates and expected deliverable; do not start implementation from an unrelated
 task.
