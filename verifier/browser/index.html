@@ -56,7 +56,7 @@ async function main() {
     if (!seen.has(code)) { failed++; lines.push(`FAIL [browser] VR matrix missing ${code}`); }
   }
   if (failed) lines.push(`RESULT [browser]: FAIL (${cases.length - failed}/${cases.length})`);
-  else lines.push(`RESULT [browser]: PASS (${cases.length}/${cases.length}, all VR-B1..B8 covered)`);
+  else lines.push(`RESULT [browser]: PASS (${cases.length}/${cases.length}, all VR-B1..B9 covered)`);
   const result = { label: 'browser', total: cases.length, failed, lines };
   const json = JSON.stringify(result);
   const bytes = new TextEncoder().encode(json);

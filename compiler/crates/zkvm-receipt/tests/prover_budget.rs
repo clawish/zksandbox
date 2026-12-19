@@ -36,7 +36,7 @@ fn low_a_hello_proof_fits_host_budget_and_a28_is_refused_pre_proof() {
         output_hash: "x".into(),
         steps_used: 0,
         status: zkvm_runtime::Status::Ok,
-        outbound_requests: b"[]".to_vec(),
+        outbound_requests: "00".repeat(48),
     };
     let json = String::from_utf8(receipt_fields.to_canonical_json().unwrap()).unwrap();
     assert!(!json.contains("max_memory_bytes"));

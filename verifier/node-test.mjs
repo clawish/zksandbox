@@ -49,7 +49,7 @@ export async function runHarness(wasmPath, fixturesRoot, label) {
     console.log(`RESULT [${label}]: FAIL (${total - failed}/${total})`);
     process.exitCode = 1;
   } else {
-    console.log(`RESULT [${label}]: PASS (${total}/${total}, all VR-B1..B8 covered)`);
+    console.log(`RESULT [${label}]: PASS (${total}/${total}, all VR-B1..B9 covered)`);
   }
   return { total, failed };
 }

@@ -1,7 +1,7 @@
 // Shared positive + VR-B1..B8 negative fixtures for Node and browser harnesses.
 // Pure ECMAScript (TextEncoder/TextDecoder only); no Node-specific APIs.
 
-export const REQUIRED_VR = ['VR-B1', 'VR-B2', 'VR-B3', 'VR-B4', 'VR-B5', 'VR-B6', 'VR-B7', 'VR-B8'];
+export const REQUIRED_VR = ['VR-B1', 'VR-B2', 'VR-B3', 'VR-B4', 'VR-B5', 'VR-B6', 'VR-B7', 'VR-B8', 'VR-B9'];
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -62,10 +62,14 @@ export function buildCases(ok, fault) {
   // VR-B4: unsupported receipt version.
   add('VR-B4 unknown receipt v', 'VR-B4', withReceipt(ok, (r) => { r.v = 2; }));
 
-  // VR-B5: malformed outbound_requests canonical JSON.
+  // VR-B5: malformed outbound_requests / outbound_bytes canonical JSON.
   add('VR-B5 malformed outbound_requests', 'VR-B5', withReceipt(ok, (r) => {
     r.outbound_requests = {};
   }));
+  add('VR-B5 malformed outbound_bytes', 'VR-B5', {
+    ...ok,
+    output: encodeAttested(42, enc.encode('{}'), attestedResult(ok.output)),
+  });
 
   // VR-B6: supplied output bytes do not hash to output_hash.
   add('VR-B6 output hash mismatch', 'VR-B6', {
@@ -81,6 +85,21 @@ export function buildCases(ok, fault) {
     r.status = 'UNCAUGHT';
   }));
 
+  // VR-B9: malformed attested output (truncated header / length overrun).
+  add('VR-B9 truncated attested output', 'VR-B9', {
+    ...ok,
+    output: ok.output.slice(0, 15),
+  });
+  add('VR-B9 attested outbound length overrun', 'VR-B9', {
+    ...ok,
+    output: (() => {
+      const b = new Uint8Array(ok.output);
+      const over = b.length + 10;
+      for (let i = 0; i < 8; i++) b[8 + i] = Number((BigInt(over) >> BigInt(8 * (7 - i))) & 0xffn);
+      return b;
+    })(),
+  });
+
   // VR-B8: bound input-region limit disagreement (both sides).
   add('VR-B8 receipt limit disagrees with bound region', 'VR-B8', withReceipt(ok, (r) => {
     r.step_limit = r.step_limit + 1;
@@ -93,6 +112,18 @@ export function buildCases(ok, fault) {
   return cases;
 }
 
+function encodeAttested(steps, outbound, result) {
+  const hdr = new Uint8Array(16);
+  const dv = new DataView(hdr.buffer);
+  dv.setBigUint64(0, BigInt(steps), false);
+  dv.setBigUint64(8, BigInt(outbound.length), false);
+  return concat(concat(hdr, outbound), result);
+}
+function attestedResult(output) {
+  const dv = new DataView(output.buffer, output.byteOffset, output.byteLength);
+  const obLen = Number(dv.getBigUint64(8, false));
+  return output.slice(16 + obLen);
+}
 function concat(a, b) {
   const out = new Uint8Array(a.length + b.length);
   out.set(a); out.set(b, a.length);

@@ -67,8 +67,8 @@ fn registers_both_production_manifests_and_immutable_entries() {
     let reg = ImageRegistry::new();
     let a24 = reg.register(register_input("js-v1")).unwrap();
     let a20 = reg.register(register_input("js-v1-a20")).unwrap();
-    assert_eq!(a24.image_id, "9521af613e246275c229434cfc5f350e1398a6a3f77c70da955be3488509592eec31b21386f4d55a9980f150407d9b91");
-    assert_eq!(a20.image_id, "721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200");
+    assert_eq!(a24.image_id, "e0d715b56304ad0d24648d9c026d6dc4a824570141a8280cefe4e70f156aa1a058b0342599d7476f987cc47b8bc4f0c4");
+    assert_eq!(a20.image_id, "ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8");
     assert_eq!(a24.ram_log_words(), 24);
     assert_eq!(a20.ram_log_words(), 20);
     assert_eq!(a24.limits().max_image_memory_bytes, 100663296);

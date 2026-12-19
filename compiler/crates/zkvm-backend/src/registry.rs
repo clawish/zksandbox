@@ -79,12 +79,13 @@ fn verify_error(e: VerifyError) -> VerifyReject {
 }
 
 /// Verify a receipt using the dispatched entry's manifest bytes and verifying
-/// key, then apply the shared zkvm-receipt rules.
+/// key, then apply the shared zkvm-receipt rules. `attested_output` is the
+/// supplied §3.3.1 minimal binary envelope.
 pub fn verify_entry(
     entry: &ImageEntry,
     receipt_bytes: &[u8],
     artifact: &[u8],
-    output: &[u8],
+    attested_output: &[u8],
     region: &[u8],
 ) -> Result<Receipt, VerifyReject> {
     let receipt = Receipt::parse_canonical(receipt_bytes).map_err(parse_failure)?;
@@ -94,10 +95,8 @@ pub fn verify_entry(
             format!("unsupported receipt v={}", receipt.v),
         ));
     }
-    let claim = receipt
-        .claim_tuple()
-        .map_err(|e| VerifyReject::new("VR-B2", e.to_string()))?;
-    let expected_claim = claim.canonical_json();
+    zkvm_receipt::check_attested_fields(&receipt, attested_output)
+        .map_err(verify_error)?;
     let proof_blob = zkvm_receipt::hash::hex_decode(&receipt.seal)
         .ok_or_else(|| VerifyReject::new("VR-B1", "seal is not lowercase hex"))?;
     if proof_blob.len() < 92 || &proof_blob[..4] != b"OMPF" || proof_blob[4] != 1 {
@@ -114,7 +113,7 @@ pub fn verify_entry(
     let instance = om_sdk::PublicInstance {
         t,
         input: region.to_vec(),
-        output: expected_claim,
+        output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
     let instance_blob = om_sdk::encode_instance(&instance);
@@ -133,7 +132,7 @@ pub fn verify_entry(
         receipt_bytes,
         entry.manifest_bytes(),
         artifact,
-        output,
+        attested_output,
         region,
         &statement,
         true,

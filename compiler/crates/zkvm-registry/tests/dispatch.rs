@@ -93,7 +93,7 @@ fn make_receipt(image_id: &str) -> Vec<u8> {
         output_hash: "2".repeat(96),
         steps_used: 1,
         status: zkvm_runtime::Status::Ok,
-        outbound_requests: b"[]".to_vec(),
+        outbound_requests: hash::hex_encode(&hash::outbound_requests_digest(b"[]")),
     };
     r.to_canonical_json().unwrap()
 }

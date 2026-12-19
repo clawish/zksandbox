@@ -81,7 +81,7 @@ fn valid_artifact() -> Vec<u8> {
 fn valid_receipt() -> Vec<u8> {
     let d = "00".repeat(48);
     format!(
-        "{{\"v\":1,\"image_id\":\"{d}\",\"artifact_hash\":\"{d}\",\"seal\":\"c0ffee\",\"input_hash\":\"{d}\",\"step_limit\":100,\"run_memory_limit\":200,\"max_cycles\":300,\"output_hash\":\"{d}\",\"steps_used\":1,\"status\":\"OK\",\"outbound_requests\":[]}}"
+        "{{\"v\":1,\"image_id\":\"{d}\",\"artifact_hash\":\"{d}\",\"seal\":\"c0ffee\",\"input_hash\":\"{d}\",\"step_limit\":100,\"run_memory_limit\":200,\"max_cycles\":300,\"output_hash\":\"{d}\",\"steps_used\":1,\"status\":\"OK\",\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"}}"
     )
     .into_bytes()
 }
@@ -309,8 +309,8 @@ fn v04a_boundary_fuzz() {
         ("extra_field", text.replacen("\"v\":1", "\"v\":1,\"extra\":1", 1).into_bytes()),
         ("missing_status", text.replacen(",\"status\":\"OK\"", "", 1).into_bytes()),
         ("bad_status", text.replacen("\"OK\"", "\"NOT_A_STATUS\"", 1).into_bytes()),
-        ("outbound_object", text.replacen("\"outbound_requests\":[]", "\"outbound_requests\":{}", 1).into_bytes()),
-        ("outbound_nonobj_elem", text.replacen("\"outbound_requests\":[]", "\"outbound_requests\":[1]", 1).into_bytes()),
+        ("outbound_object", text.replacen("\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"", "\"outbound_requests\":{}", 1).into_bytes()),
+        ("outbound_nonobj_elem", text.replacen("\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"", "\"outbound_requests\":[1]", 1).into_bytes()),
         ("huge_steps", text.replacen("\"steps_used\":1", &format!("\"steps_used\":{}", "9".repeat(200)), 1).into_bytes()),
         ("overflow_steps", text.replacen("\"steps_used\":1", "\"steps_used\":18446744073709551616", 1).into_bytes()),
     ];

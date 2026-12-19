@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     let manifest = read(&args[0]);
     let receipt_bytes = read(&args[1]);
     let artifact = read(&args[2]);
-    let output = read(&args[3]);
+    let attested_output = read(&args[3]);
     let region_bytes = read(&args[4]);
 
     let receipt = match Receipt::parse_canonical(&receipt_bytes) {
@@ -72,12 +72,17 @@ fn main() -> ExitCode {
         println!("REJECT VR-B2");
         return ExitCode::from(1);
     }
-    if receipt.output_hash != hash::hex_encode(&hash::output_hash(&output)) {
-        println!("REJECT VR-B6");
-        return ExitCode::from(1);
-    }
+    let attested = match zkvm_receipt::check_attested_fields(&receipt, &attested_output) {
+        Ok(a) => a,
+        Err(e) => {
+            println!("REJECT {}", e.rule());
+            return ExitCode::from(1);
+        }
+    };
     let status_name = receipt.status.name();
-    if status_name != "OK" && outcome_document_status(&output).as_deref() != Some(status_name) {
+    if status_name != "OK"
+        && outcome_document_status(&attested.result_bytes).as_deref() != Some(status_name)
+    {
         println!("REJECT VR-B7");
         return ExitCode::from(1);
     }
@@ -88,10 +93,6 @@ fn main() -> ExitCode {
     let Some(vk_blob) = vk_hex.and_then(hash::hex_decode) else {
         println!("REJECT MANIFEST");
         return ExitCode::from(1);
-    };
-    let claim = match receipt.claim_tuple() {
-        Ok(c) => c,
-        Err(_) => { println!("REJECT VR-B2"); return ExitCode::from(1); }
     };
     let proof_blob = match hash::hex_decode(&receipt.seal) {
         Some(p) => p,
@@ -107,11 +108,10 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     let t = 1u64 << log_t;
-    let expected_claim = claim.canonical_json();
     let instance = om_sdk::PublicInstance {
         t,
         input: region_bytes.clone(),
-        output: expected_claim.clone(),
+        output: attested_output.clone(),
         exit_code: receipt.status.exit_code(),
     };
     let instance_blob = om_sdk::encode_instance(&instance);
@@ -131,7 +131,7 @@ fn main() -> ExitCode {
         &receipt_bytes,
         &manifest,
         &artifact,
-        &output,
+        &attested_output,
         &region_bytes,
         &statement,
         true,

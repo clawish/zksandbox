@@ -14,26 +14,25 @@ The verifier wasm export `zks_verify` takes five byte buffers:
 | `manifest` | canonical runtime-image manifest; supplies the trusted `verifying_key` and pins `ligerito` / `provable-120` / `sha384` |
 | `receipt.json` | canonical §3.3 receipt bytes including hex-encoded `seal` (`OMPF` proof blob) |
 | `artifact.bin` | supplied artifact bytes |
-| `output.bin` | supplied output bytes (program output, or outcome document when non-`OK`) |
+| `output.bin` | supplied §3.3.1 minimal attested output envelope (`u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes`) |
 | `region.bin` | §3.5 bound input region (`artifact`, `input_bytes`, `seed`, limits) |
 
 `verify_seal` (`src/lib.rs`):
 
 1. parses the receipt strictly and checks `v == 1` (`VR-B4`), `outbound_requests`
-   canonical array (`VR-B5`), unknown status (`VR-B7`), and schema/claim shape
-   (`VR-B2`);
+   digest shape (`VR-B5`), unknown status (`VR-B7`), and schema shape (`VR-B2`);
 2. checks `image_id == SHA-384("zksandbox/image/v1\0" || manifest)` (`VR-B3`) and
    decodes the trusted pinned-profile verifying key;
 3. parses the bound region and checks limit agreement (`VR-B8`), artifact bytes
-   vs bound region / `artifact_hash` / `input_hash` (`VR-B2`), supplied output
-   bytes vs `output_hash` (`VR-B6`), and non-`OK` outcome-document status
-   agreement (`VR-B7`);
-4. reconstructs the canonical ten-field claim tuple from the receipt, feeds the
-   public instance `(T_from_seal_header, bound_input_region, claim_tuple,
-   status.exit_code())` to the strict Open Magnetar verifier
-   (`om_verifier::verify_bytes_strict`), and rejects seal/key/proof failures as
-   **`VR-B1`**;
-5. re-runs the shared `zkvm_receipt::verify_receipt` rules as defense-in-depth.
+   vs bound region / `artifact_hash` / `input_hash` (`VR-B2`);
+4. parses the supplied minimal attested output envelope (`VR-B9`), validates
+   canonical outbound bytes (`VR-B5`), derives `outbound_requests` digest,
+   `output_hash` over result bytes (`VR-B6`), `steps_used`, and non-`OK`
+   outcome-document status (`VR-B7`) natively;
+5. feeds the public instance `(T_from_seal_header, bound_input_region, attested
+   output envelope, status.exit_code())` to the strict Open Magnetar verifier
+   (`om_verifier::verify_bytes_strict`), rejects seal/key/proof failures as
+   **`VR-B1`**, and re-runs the shared `zkvm_receipt::verify_receipt` rules.
 
 `verifier.wasm` imports **nothing** and exports only `memory`, `zks_alloc`,
 `zks_free`, `zks_verify`, `zks_result_ptr`, `zks_result_len`. The verifier
@@ -53,14 +52,15 @@ each contain `manifest.json`, `artifact.bin`, `receipt.json` (canonical receipt
 whose `seal` is the hex `OMPF` proof blob), `output.bin`, `region.bin`,
 `guest.elf`, and `meta.json`.
 
-The fixture guest is a minimal RV64I program with a freestanding SHA-384
-implementation; it computes the canonical claim tuple in-guest from the bound
-region. The pinned profile is `ligerito` / `provable-120` / `sha384`,
-`A=11,I=8,O=8`, `step_limit=10_000_000`, `run_memory_limit=8192`,
-`max_cycles=4_194_304`, `steps_used=42`, `T=131072` (`ok` proof 447,454 bytes;
-`internal_fault` proof 445,406 bytes). Fixture regeneration is documented in
-`fixtures/gen_fixtures.py` (requires `clang-20` and the backend release `om`
-CLI; fixtures are checked in so tests need neither prover nor `clang`).
+The fixture guest is a minimal RV64I program emitting only the §3.3.1 minimal
+binary attested output envelope (no guest hashing/claim work). The pinned
+profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
+`step_limit=10_000_000`, `run_memory_limit=8192`, `max_cycles=4_194_304`,
+`steps_used=42`, `outbound_requests` = SHA-384("[]") digest; `ok` has T=256 and
+95,734 B proof, `internal_fault` T=1024 and 146,838 B proof. Fixture
+regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
+and the backend release `om` CLI; fixtures are checked in so tests need neither
+prover nor `clang`).
 
 ## Reproducible build (checkout-path independent)
 
@@ -87,7 +87,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   bf514529fb8a53fc11afc7bdff7b43a434ba573eedbaaf45026b660b73680402
+#   01d1534f7dcb88183f4ce121107cb6e3574c53497653b08c3aecae1fbc953d23
 
 # dependency boundary: no om-prover/om-sdk in the verifier normal tree
 node verifier/dep-check.mjs
@@ -108,8 +108,8 @@ node verifier/browser-test.mjs
 
 Expected harness tail in both environments:
 ```text
-RESULT [node]: PASS (17/17, all VR-B1..B8 covered)
-RESULT [browser]: PASS (17/17, all VR-B1..B8 covered)
+RESULT [node]: PASS (20/20, all VR-B1..B9 covered)
+RESULT [browser]: PASS (20/20, all VR-B1..B9 covered)
 ```
 
 The Node and browser harnesses both import the same `verifier.mjs` wrapper and
@@ -119,7 +119,7 @@ dependency). Covered: real `OK` seal, synthetic `INTERNAL_FAULT` seal, malformed
 seal, seal from a different image key, tampered proof byte, artifact mismatch,
 receipt hash/field tampering, extra receipt field, image_id mismatch, unknown
 `v`, malformed `outbound_requests`, output hash mismatch, unknown status,
-status/outcome disagreement, and bound-region limit disagreement.
+status/outcome disagreement, malformed attested output (`VR-B9`), and bound-region limit disagreement.
 
 CI: `.github/workflows/ci.yml` `verifier` job pins Rust `1.100.1` + Node
 `26.12.1`, runs `check-deterministic.sh` (clean repo default target + separate

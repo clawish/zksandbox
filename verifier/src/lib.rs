@@ -30,6 +30,7 @@ pub enum VerifyCode {
     VrB6,
     VrB7,
     VrB8,
+    VrB9,
     Malformed,
     IoB8,
 }
@@ -46,6 +47,7 @@ impl VerifyCode {
             VerifyCode::VrB6 => "VR-B6",
             VerifyCode::VrB7 => "VR-B7",
             VerifyCode::VrB8 => "VR-B8",
+            VerifyCode::VrB9 => "VR-B9",
             VerifyCode::Malformed => "MALFORMED",
             VerifyCode::IoB8 => "IO-B8",
         }
@@ -62,8 +64,9 @@ impl VerifyCode {
             VerifyCode::VrB6 => 6,
             VerifyCode::VrB7 => 7,
             VerifyCode::VrB8 => 8,
-            VerifyCode::Malformed => 9,
-            VerifyCode::IoB8 => 10,
+            VerifyCode::VrB9 => 9,
+            VerifyCode::Malformed => 10,
+            VerifyCode::IoB8 => 11,
         }
     }
 
@@ -78,7 +81,9 @@ impl VerifyCode {
             6 => VerifyCode::VrB6,
             7 => VerifyCode::VrB7,
             8 => VerifyCode::VrB8,
-            10 => VerifyCode::IoB8,
+            9 => VerifyCode::VrB9,
+            10 => VerifyCode::Malformed,
+            11 => VerifyCode::IoB8,
             _ => VerifyCode::Malformed,
         }
     }
@@ -131,6 +136,7 @@ fn verify_error_failure(e: VerifyError) -> VerifyFailure {
         "VR-B6" => VerifyCode::VrB6,
         "VR-B7" => VerifyCode::VrB7,
         "VR-B8" => VerifyCode::VrB8,
+        "VR-B9" => VerifyCode::VrB9,
         _ => VerifyCode::Malformed,
     };
     VerifyFailure::new(code, e.to_string())
@@ -191,31 +197,21 @@ fn proof_t_from_seal(receipt: &Receipt) -> Result<(Vec<u8>, u64), VerifyFailure>
 }
 
 /// Verify a receipt/seal with the trusted image manifest, artifact bytes,
-/// supplied program output bytes, and the bound input region.
-///
-/// The public instance is reconstructed from the receipt claim tuple, the bound
-/// input region, and the receipt status exit code. The proof is verified by the
-/// strict Open Magnetar verifier (`om_verifier::verify_bytes_strict`).
+/// supplied minimal attested output (§3.3.1), and the bound input region.
 pub fn verify_seal(
     manifest: &[u8],
     receipt_bytes: &[u8],
     artifact_bytes: &[u8],
-    output_bytes: &[u8],
+    attested_output: &[u8],
     bound_input_region: &[u8],
 ) -> Result<Receipt, VerifyFailure> {
-    // Parse receipt and enforce canonical schema (VR-B5 outbound, unknown
-    // status -> VR-B7, other schema/claim corruption -> VR-B2).
     let receipt = Receipt::parse_canonical(receipt_bytes).map_err(parse_failure)?;
-
-    // VR-B4: unsupported receipt format version.
     if receipt.v != zkvm_receipt::RECEIPT_VERSION {
         return Err(VerifyFailure::new(
             VerifyCode::VrB4,
             format!("unsupported receipt v={}", receipt.v),
         ));
     }
-
-    // Trusted manifest key + VR-B3 image_id check.
     let expected_image = hex_encode(&hash::image_id(manifest));
     if receipt.image_id != expected_image {
         return Err(VerifyFailure::new(
@@ -227,8 +223,6 @@ pub fn verify_seal(
         ));
     }
     let vk = extract_vk(manifest)?;
-
-    // Bound region checks (VR-B8 limits, VR-B2 artifact commitment, hash checks).
     let region = InputRegion::parse(bound_input_region).map_err(|e| {
         VerifyFailure::new(
             VerifyCode::VrB8,
@@ -262,16 +256,11 @@ pub fn verify_seal(
             "receipt input_hash mismatch",
         ));
     }
-    // VR-B6 output bytes commitment.
-    if receipt.output_hash != hex_encode(&hash::output_hash(output_bytes)) {
-        return Err(VerifyFailure::new(
-            VerifyCode::VrB6,
-            "supplied output bytes do not hash to output_hash",
-        ));
-    }
-    // VR-B7 outcome document status agreement for non-OK receipts.
+    let attested = zkvm_receipt::check_attested_fields(&receipt, attested_output)
+        .map_err(verify_error_failure)?;
     let status_name = receipt.status.name();
-    if status_name != "OK" && outcome_document_status(output_bytes).as_deref() != Some(status_name)
+    if status_name != "OK"
+        && outcome_document_status(&attested.result_bytes).as_deref() != Some(status_name)
     {
         return Err(VerifyFailure::new(
             VerifyCode::VrB7,
@@ -281,36 +270,26 @@ pub fn verify_seal(
             ),
         ));
     }
-
-    // Reconstruct the canonical claim tuple and seal statement.
-    let claim = receipt
-        .claim_tuple()
-        .map_err(|e| VerifyFailure::new(VerifyCode::VrB2, e.to_string()))?;
-    let expected_claim = claim.canonical_json();
     let (proof_blob, t) = proof_t_from_seal(&receipt)?;
     let instance = PublicInstance {
         t,
         input: bound_input_region.to_vec(),
-        output: expected_claim.clone(),
+        output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
-    // VR-B1: strict seal verification against the trusted image key.
     om_verifier::verify_bytes_strict(&vk, &instance, &proof_blob).map_err(|e| {
         VerifyFailure::new(VerifyCode::VrB1, format!("seal does not validate: {e}"))
     })?;
-
-    // Defense-in-depth: run the shared receipt rules with the verified seal
-    // statement (should agree with every precheck above).
     let statement = SealStatement {
         input: bound_input_region.to_vec(),
-        output: expected_claim,
+        output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
     verify_receipt(
         receipt_bytes,
         manifest,
         artifact_bytes,
-        output_bytes,
+        attested_output,
         bound_input_region,
         &statement,
         true,

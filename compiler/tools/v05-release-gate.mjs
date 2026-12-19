@@ -135,7 +135,7 @@ async function main() {
     const line = out.split('\n').find((l) => l.startsWith('V05A PASS '));
     if (!line) throw new Error('missing V05A PASS line');
     liveV05a = line;
-    for (const token of ['seed=0x5630354100000001', 'total=115', 'matrix=35', 'malformed=20', 'fuzz=60', 'cross_verifier=wasm+host+backend', 'fixtures=ok,internal_fault,v01']) {
+    for (const token of ['seed=0x5630354100000001', 'total=121', 'matrix=41', 'malformed=20', 'fuzz=60', 'cross_verifier=wasm+host+backend', 'fixtures=ok,internal_fault,v01']) {
       if (!line.includes(token)) throw new Error(`V05A live output missing ${token}`);
     }
     requireTokens(path.join(REPO, 'spec/notes/v05-evidence.md'),
@@ -172,9 +172,9 @@ async function main() {
   });
   step('F-08-node-and-browser-harnesses', () => {
     const nodeOut = run('F-08-node', 'node', ['verifier/node-test.mjs']);
-    if (!nodeOut.includes('RESULT [node]: PASS (17/17, all VR-B1..B8 covered)')) throw new Error('node harness failed');
+    if (!nodeOut.includes('RESULT [node]: PASS (20/20, all VR-B1..B9 covered)')) throw new Error('node harness failed');
     const browserOut = run('F-08-browser', 'node', ['verifier/browser-test.mjs']);
-    if (!browserOut.includes('RESULT [browser]: PASS (17/17, all VR-B1..B8 covered)')) throw new Error('browser harness failed');
+    if (!browserOut.includes('RESULT [browser]: PASS (20/20, all VR-B1..B9 covered)')) throw new Error('browser harness failed');
     return 'Node 17/17 + browser 17/17';
   });
   step('F-08-deterministic-verifier-build', () => {

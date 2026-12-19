@@ -146,20 +146,20 @@ async function main() {
     if (!instance.input.equals(region)) throw new Error('instance input differs from bound region');
     if (instance.exitCode !== 0) throw new Error(`unexpected exit code ${instance.exitCode}`);
 
-    // 4. The backend public output MUST be the canonical ten-field claim tuple.
-    const claimBytes = instance.output;
-    const claimObj = JSON.parse(claimBytes.toString('utf8'));
-    const claimKeys = ['image_id', 'artifact_hash', 'input_hash', 'step_limit', 'run_memory_limit', 'max_cycles', 'output_hash', 'status', 'steps_used', 'outbound_requests'];
-    if (JSON.stringify(Object.keys(claimObj)) !== JSON.stringify(claimKeys)) throw new Error('claim tuple key order mismatch');
+    // 4. The backend public output MUST be the §3.3.1 minimal binary attested
+    // envelope: u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes.
+    const attestedBytes = instance.output;
+    if (attestedBytes.length < 16) throw new Error('attested output truncated header');
+    const stepsUsed = Number(attestedBytes.readBigUInt64BE(0));
+    const outboundLen = Number(attestedBytes.readBigUInt64BE(8));
+    if (16 + outboundLen > attestedBytes.length) throw new Error('attested output outbound length overrun');
+    const outboundBytes = attestedBytes.subarray(16, 16 + outboundLen);
+    const resultBytes = attestedBytes.subarray(16 + outboundLen);
     const statusByExit = ['OK', 'ARRAY_BOUNDS', 'SHAPE_MISMATCH', 'STRING_BOUNDARY', 'UNCAUGHT', 'STEP_LIMIT', 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT', 'OUTPUT_LIMIT', 'INTERNAL_FAULT'];
-    if (statusByExit[instance.exitCode] !== claimObj.status) throw new Error('status does not match exit_code');
-    if (claimObj.image_id !== imageId || claimObj.artifact_hash !== artifactHash || claimObj.input_hash !== inputHash) throw new Error('claim commitment mismatch');
-    if (claimObj.step_limit !== regionLimits[0] || claimObj.run_memory_limit !== regionLimits[1] || claimObj.max_cycles !== regionLimits[2]) throw new Error('claim limits mismatch');
-    // Program output stays separate for output_hash/consumers: capture it from
-    // the same script's lowered WASM and verify it hashes into the committed
-    // claim. For the F-12 runtime-ABI image the production WASM imports the
-    // real runtime slots; its separate program-output reference is captured
-    // from the default lowering of the same script (V01_CAPTURE_DEFAULT_LOWER=1).
+    const derivedStatus = statusByExit[instance.exitCode];
+    if (!derivedStatus) throw new Error(`exit_code ${instance.exitCode} outside status image`);
+    const outboundDigest = hex(sha384(outboundBytes));
+    const outputHash = hex(sha384(Buffer.from('zksandbox/output/v1\0', 'latin1'), u64be(resultBytes.length), resultBytes));
     let programOutput;
     if (process.env.V01_CAPTURE_DEFAULT_LOWER === '1') {
       const refWasm = path.join(tmp, 'output-reference.wasm');
@@ -170,43 +170,37 @@ async function main() {
     } else {
       programOutput = programOutputFromLoweredWasm(wasmPath);
     }
-    const outputHash = hex(sha384(Buffer.from('zksandbox/output/v1\0', 'latin1'), u64be(programOutput.length), programOutput));
-    if (claimObj.output_hash !== outputHash) throw new Error('claim output_hash does not commit to captured program output');
-    if (!/^[0-9a-f]{96}$/.test(claimObj.outbound_requests) || claimObj.outbound_requests !== hex(sha384(Buffer.from('[]')))) {
+    if (derivedStatus !== 'OK') throw new Error(`unexpected non-OK status ${derivedStatus}`);
+    if (!Buffer.from(resultBytes).equals(programOutput)) {
+      throw new Error('attested result_bytes differ from captured program output');
+    }
+    if (!/^[0-9a-f]{96}$/.test(outboundDigest) || outboundDigest !== hex(sha384(Buffer.from('[]')))) {
       throw new Error('unexpected outbound_requests digest');
     }
-    if (!Number.isSafeInteger(claimObj.steps_used) || claimObj.steps_used <= 0) throw new Error('bad steps_used');
-    if (claimObj.steps_used === instance.t) throw new Error('steps_used must not equal backend T');
+    if (!Number.isSafeInteger(stepsUsed) || stepsUsed <= 0) throw new Error('bad steps_used');
+    if (stepsUsed === instance.t) throw new Error('steps_used must not equal backend T');
+    if (!Array.isArray(JSON.parse(outboundBytes.toString('utf8')))) throw new Error('outbound_bytes is not a canonical array');
 
-    // 5. Canonical receipt derived from the actual claim/proof (not constants).
-    const outbound = Buffer.from('[]');
+    // 5. Canonical receipt derived natively from attested output + supplied bytes.
     const receiptObj = {
       v: 1,
-      image_id: claimObj.image_id,
-      artifact_hash: claimObj.artifact_hash,
+      image_id: imageId,
+      artifact_hash: artifactHash,
       seal: hex(proof),
-      input_hash: claimObj.input_hash,
-      step_limit: claimObj.step_limit,
-      run_memory_limit: claimObj.run_memory_limit,
-      max_cycles: claimObj.max_cycles,
-      output_hash: claimObj.output_hash,
-      steps_used: claimObj.steps_used,
-      status: claimObj.status,
-      outbound_requests: JSON.parse(outbound.toString('utf8')),
+      input_hash: inputHash,
+      step_limit: regionLimits[0],
+      run_memory_limit: regionLimits[1],
+      max_cycles: regionLimits[2],
+      output_hash: outputHash,
+      steps_used: stepsUsed,
+      status: derivedStatus,
+      outbound_requests: outboundDigest,
     };
     const receiptBytes = Buffer.from(JSON.stringify(receiptObj));
     const receiptPath = path.join(tmp, 'receipt.json');
     fs.writeFileSync(receiptPath, receiptBytes);
-    // Reconstruct canonical claim tuple from receipt fields; must equal the
-    // proof's actual public output byte-for-byte.
-    const claimFromReceipt = Buffer.from(JSON.stringify({
-      image_id: receiptObj.image_id, artifact_hash: receiptObj.artifact_hash,
-      input_hash: receiptObj.input_hash, step_limit: receiptObj.step_limit,
-      run_memory_limit: receiptObj.run_memory_limit, max_cycles: receiptObj.max_cycles,
-      output_hash: receiptObj.output_hash, status: receiptObj.status,
-      steps_used: receiptObj.steps_used, outbound_requests: claimObj.outbound_requests,
-    }));
-    if (!claimFromReceipt.equals(claimBytes)) throw new Error('receipt claim does not match proof instance output');
+    const expectedAttested = Buffer.concat([u64be(receiptObj.steps_used), u64be(outboundBytes.length), outboundBytes, resultBytes]);
+    if (!expectedAttested.equals(attestedBytes)) throw new Error('receipt fields/attested output mismatch');
     if (process.env.V01_SAVE_DIR) {
       // Persist the real proof/fixture before the verifier calls so a failed
       // check still retains the generated artifacts for diagnosis.
@@ -215,7 +209,7 @@ async function main() {
       fs.writeFileSync(path.join(early, 'manifest.json'), manifestBytes);
       fs.writeFileSync(path.join(early, 'receipt.json'), receiptBytes);
       fs.writeFileSync(path.join(early, 'artifact.bin'), artifact);
-      fs.writeFileSync(path.join(early, 'output.bin'), programOutput);
+      fs.writeFileSync(path.join(early, 'output.bin'), attestedBytes);
       fs.writeFileSync(path.join(early, 'region.bin'), region);
       fs.writeFileSync(path.join(early, 'vk.bin'), Buffer.from(manifest.backend.verifying_key, 'hex'));
       fs.writeFileSync(path.join(early, 'proof.bin'), proof);
@@ -234,10 +228,9 @@ async function main() {
 
     const wasm = fs.readFileSync(path.join(__dirname, 'verifier.wasm'));
     const verifier = await instantiateVerifier(new Uint8Array(wasm));
-    const f08 = verifier.verify({ manifest: manifestBytes, receipt: receiptBytes, artifact, output: programOutput, region });
+    const f08 = verifier.verify({ manifest: manifestBytes, receipt: receiptBytes, artifact, output: attestedBytes, region });
     if (!f08.ok || f08.code !== 'OK') throw new Error(`F-08 verifier rejected valid receipt: ${f08.code} ${f08.message}`);
-    // Required negative case: changed output bytes must reject with VR-B6.
-    const tamperedOutput = Buffer.concat([programOutput, Buffer.from('!')]);
+    const tamperedOutput = Buffer.concat([attestedBytes, Buffer.from('!')]);
     const tampered = verifier.verify({ manifest: manifestBytes, receipt: receiptBytes, artifact, output: tamperedOutput, region });
     if (tampered.ok || tampered.code !== 'VR-B6') throw new Error(`tampered output must reject VR-B6, got ${tampered.code} ${tampered.message}`);
 
@@ -247,7 +240,7 @@ async function main() {
       fs.writeFileSync(path.join(save, 'manifest.json'), manifestBytes);
       fs.writeFileSync(path.join(save, 'receipt.json'), receiptBytes);
       fs.writeFileSync(path.join(save, 'artifact.bin'), artifact);
-      fs.writeFileSync(path.join(save, 'output.bin'), programOutput);
+      fs.writeFileSync(path.join(save, 'output.bin'), attestedBytes);
       fs.writeFileSync(path.join(save, 'region.bin'), region);
       fs.writeFileSync(path.join(save, 'vk.bin'), Buffer.from(manifest.backend.verifying_key, 'hex'));
       fs.writeFileSync(path.join(save, 'proof.bin'), proof);
@@ -260,11 +253,12 @@ async function main() {
       input_hash: inputHash,
       output_hash: outputHash,
       program_output_hex: hex(programOutput),
-      status: claimObj.status,
-      steps_used: claimObj.steps_used,
-      step_limit: claimObj.step_limit,
-      run_memory_limit: claimObj.run_memory_limit,
-      max_cycles: claimObj.max_cycles,
+      attested_output_sha384: hex(sha384(attestedBytes)),
+      status: derivedStatus,
+      steps_used: stepsUsed,
+      step_limit: regionLimits[0],
+      run_memory_limit: regionLimits[1],
+      max_cycles: regionLimits[2],
       backend_T: instance.t,
       exit_code: instance.exitCode,
       proof_bytes: proof.length,

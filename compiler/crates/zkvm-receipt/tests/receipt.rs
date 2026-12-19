@@ -47,13 +47,12 @@ fn fixture_ok_with_outbound() -> Fixture {
     rt.call_slot_literal("outbound.request", &[obj]).unwrap();
     let out = rt.alloc_string(b"out").unwrap();
     rt.output_write(out).unwrap();
-    let receipt = Receipt::from_runtime(&rt, MANIFEST, SEAL).unwrap();
+    let receipt = Receipt::from_runtime(&rt, MANIFEST, b"artifact", SEAL).unwrap();
     let receipt_bytes = receipt.to_canonical_json().unwrap();
-    let output_bytes = rt.outcome_bytes();
-    let claim = receipt.claim_tuple().unwrap();
+    let output_bytes = rt.attested_output();
     let statement = SealStatement {
         input: region.clone(),
-        output: claim.canonical_json(),
+        output: output_bytes.clone(),
         exit_code: 0,
     };
     Fixture { region, receipt, receipt_bytes, output_bytes, statement }
@@ -130,7 +129,10 @@ fn receipt_fields_serialize_in_creation_order_and_roundtrip() {
         assert!(at >= last, "key {key} out of creation order");
         last = at;
     }
-    assert!(text.contains("\"outbound_requests\":[{\"b\":2,\"a\":\"x\"}]"));
+    let expected_digest = hash::hex_encode(&hash::outbound_requests_digest(
+        br#"[{"b":2,"a":"x"}]"#,
+    ));
+    assert!(text.contains(&format!("\"outbound_requests\":\"{expected_digest}\"")));
     let parsed = Receipt::parse_canonical(&fx.receipt_bytes).unwrap();
     assert_eq!(parsed, fx.receipt);
     assert_eq!(parsed.to_canonical_json().unwrap(), fx.receipt_bytes);
@@ -141,15 +143,11 @@ fn receipt_fields_serialize_in_creation_order_and_roundtrip() {
         parsed.image_id,
         hash::hex_encode(&hash::image_id(MANIFEST))
     );
-    // outbound_requests digest commits to the canonical array bytes.
-    let claim = parsed.claim_tuple().unwrap();
-    assert_eq!(
-        claim.outbound_requests_digest,
-        hash::hex_encode(&hash::outbound_requests_digest(
-            br#"[{"b":2,"a":"x"}]"#
-        ))
-    );
-    assert_eq!(claim.canonical_json(), fx.statement.output);
+    assert_eq!(parsed.outbound_requests, expected_digest);
+    let att = parse_attested_output(&fx.statement.output).unwrap();
+    assert_eq!(att.steps_used, fx.receipt.steps_used);
+    assert_eq!(att.outbound_bytes, br#"[{"b":2,"a":"x"}]"#);
+    assert_eq!(att.result_bytes, b"out");
 }
 
 #[test]
@@ -179,12 +177,17 @@ fn canonical_receipt_parser_rejects_noncanonical_and_bad_schema() {
     // Upper-case seal hex is non-canonical.
     let uppercase = text.replacen("\"c0ffee\"", "\"C0FFEE\"", 1);
     assert!(Receipt::parse_canonical(uppercase.as_bytes()).is_err());
-    // outbound_requests must be the canonical array of objects (VR-B5 class).
     let mut r = fx.receipt.clone();
-    r.outbound_requests = b"{}".to_vec();
+    r.outbound_requests = "zz".to_string();
+    assert!(r.validate().is_err());
+    let bad_ob = String::from_utf8(fx.receipt_bytes.clone()).unwrap().replacen(
+        &format!("\"outbound_requests\":\"{}\"", fx.receipt.outbound_requests),
+        "\"outbound_requests\":{}",
+        1,
+    );
     assert!(matches!(
-        r.to_canonical_json(),
-        Err(ReceiptError::Parse(ParseError::Outbound(_)))
+        Receipt::parse_canonical(bad_ob.as_bytes()),
+        Err(ParseError::Outbound(_))
     ));
     let mut changed = fx.receipt_bytes.clone();
     let needle = format!("\"steps_used\":{}", fx.receipt.steps_used);
@@ -211,22 +214,22 @@ fn every_status_produces_a_verifiable_receipt_including_internal_fault() {
         }
         let outcome = rt.finish();
         assert_eq!(outcome.exit_code, status.exit_code());
-        let receipt = Receipt::from_runtime(&rt, MANIFEST, SEAL).unwrap();
+        let receipt = Receipt::from_runtime(&rt, MANIFEST, b"artifact", SEAL).unwrap();
         assert_eq!(receipt.status, status);
         let bytes = receipt.to_canonical_json().unwrap();
         let parsed = Receipt::parse_canonical(&bytes).unwrap();
         assert_eq!(parsed, receipt);
-        let claim = receipt.claim_tuple().unwrap();
+        let attested = rt.attested_output();
         let statement = SealStatement {
             input: region.clone(),
-            output: claim.canonical_json(),
+            output: attested.clone(),
             exit_code: outcome.exit_code,
         };
         let verified = verify_receipt(
             &bytes,
             MANIFEST,
             b"artifact",
-            &outcome.output,
+            &attested,
             &region_bytes(b"artifact", b"in", [0xab; 32], 1000, 65536, 100_000),
             &statement,
             true,
@@ -324,11 +327,11 @@ fn verifier_rejects_each_vr_rule() {
     .unwrap_err();
     assert_eq!(e.rule(), "VR-B4");
 
-    // VR-B5 outbound_requests not a canonical array of objects.
+    // VR-B5 malformed outbound_requests / outbound_bytes canonical JSON.
     let v5_bytes = String::from_utf8(fx.receipt_bytes.clone())
         .unwrap()
         .replacen(
-            "\"outbound_requests\":[{\"b\":2,\"a\":\"x\"}]",
+            &format!("\"outbound_requests\":\"{}\"", fx.receipt.outbound_requests),
             "\"outbound_requests\":{}",
             1,
         )
@@ -345,18 +348,62 @@ fn verifier_rejects_each_vr_rule() {
     .unwrap_err();
     assert_eq!(e.rule(), "VR-B5");
 
-    // VR-B6 supplied output bytes do not hash to output_hash.
+    // VR-B6 supplied attested-output result bytes do not hash to output_hash.
+    let att = parse_attested_output(&fx.output_bytes).unwrap();
+    let wrong_att = encode_attested_output(att.steps_used, &att.outbound_bytes, b"wrong-output");
     let e = verify_receipt(
         &fx.receipt_bytes,
         MANIFEST,
         b"artifact",
-        b"wrong-output",
+        &wrong_att,
         &fx.region,
         &fx.statement,
         true,
     )
     .unwrap_err();
     assert_eq!(e.rule(), "VR-B6");
+
+    // VR-B5 non-canonical outbound bytes inside the attested envelope.
+    let bad_att = encode_attested_output(att.steps_used, b"{}", b"out");
+    let mut bad_ob_receipt = fx.receipt.clone();
+    bad_ob_receipt.outbound_requests =
+        hash::hex_encode(&hash::outbound_requests_digest(b"{}"));
+    let bad_ob_receipt_bytes = bad_ob_receipt.to_canonical_json().unwrap();
+    let bad_ob_statement = SealStatement {
+        input: fx.region.clone(),
+        output: bad_att.clone(),
+        exit_code: 0,
+    };
+    let e = verify_receipt(
+        &bad_ob_receipt_bytes,
+        MANIFEST,
+        b"artifact",
+        &bad_att,
+        &fx.region,
+        &bad_ob_statement,
+        true,
+    )
+    .unwrap_err();
+    assert_eq!(e.rule(), "VR-B5");
+
+    // VR-B9 malformed attested output (truncated header / overrun).
+    for bad in [vec![], vec![0u8; 15], {
+        let mut b = encode_attested_output(1, b"[]", b"out");
+        b[8..16].copy_from_slice(&99u64.to_be_bytes());
+        b
+    }] {
+        let e = verify_receipt(
+            &fx.receipt_bytes,
+            MANIFEST,
+            b"artifact",
+            &bad,
+            &fx.region,
+            &fx.statement,
+            true,
+        )
+        .unwrap_err();
+        assert_eq!(e.rule(), "VR-B9");
+    }
 
     // VR-B7 exit_code outside the status image.
     let mut bad_exit = fx.statement.clone();
@@ -377,21 +424,25 @@ fn verifier_rejects_each_vr_rule() {
     // VR-B7 non-OK outcome document status disagrees with receipt status.
     let (mut rt, region) = fresh_rt(1000, 65536, 100_000);
     rt.halt(Status::Uncaught, "boom");
-    let mut mismatch = Receipt::from_runtime(&rt, MANIFEST, SEAL).unwrap();
+    let attested = rt.attested_output();
+    let att = parse_attested_output(&attested).unwrap();
     let fake_outcome = br#"{"status":"ARRAY_BOUNDS","error":{"name":"Error","message":"array index out of bounds"}}"#;
-    mismatch.output_hash = hash::hex_encode(&hash::output_hash(fake_outcome));
+    let fake_att = encode_attested_output(att.steps_used, &att.outbound_bytes, fake_outcome);
+    let mismatch = Receipt::from_attested(
+        MANIFEST, b"artifact", b"in", &[0xab; 32], 1000, 65536, 100_000, 4, &fake_att, SEAL,
+    )
+    .unwrap();
     let mismatch_bytes = mismatch.to_canonical_json().unwrap();
-    let claim = mismatch.claim_tuple().unwrap();
     let statement = SealStatement {
         input: region.clone(),
-        output: claim.canonical_json(),
+        output: fake_att.clone(),
         exit_code: 4,
     };
     let e = verify_receipt(
         &mismatch_bytes,
         MANIFEST,
         b"artifact",
-        fake_outcome,
+        &fake_att,
         &region,
         &statement,
         true,

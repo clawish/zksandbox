@@ -76,6 +76,7 @@ fn static_code(code: &str) -> &'static str {
         "VR-B6" => "VR-B6",
         "VR-B7" => "VR-B7",
         "VR-B8" => "VR-B8",
+        "VR-B9" => "VR-B9",
         "IO-B8" => "IO-B8",
         _ => "MALFORMED",
     }
@@ -164,8 +165,8 @@ fn two_images_dispatch_f08_verify_hot_remove_and_pairing_rejects() {
     let region = fs::read(fixture("v01/region.bin")).unwrap();
     let a24_id = image_id(&a24_manifest);
     let a20_id = image_id(&a20_manifest);
-    assert_eq!(a24_id, "9521af613e246275c229434cfc5f350e1398a6a3f77c70da955be3488509592eec31b21386f4d55a9980f150407d9b91");
-    assert_eq!(a20_id, "721817240212adf4e2ad230173a1a95d9268791d79f0aba2117ca589b84c93bf798a0bbb8fa69695756e9d65e976b200");
+    assert_eq!(a24_id, "e0d715b56304ad0d24648d9c026d6dc4a824570141a8280cefe4e70f156aa1a058b0342599d7476f987cc47b8bc4f0c4");
+    assert_eq!(a20_id, "ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8");
 
     let reg = Arc::new(ImageRegistry::new());
     let a24_template = make_artifact_template(&a24_manifest);
@@ -252,7 +253,7 @@ fn two_images_dispatch_f08_verify_hot_remove_and_pairing_rejects() {
     assert_eq!(reg.resolve_compile(&a20_id, 1).unwrap_err().rule_id(), "IO-B7");
     let executed = zkvm_backend::registry::execute_plan(&inflight).unwrap();
     assert_eq!(executed.exit_code, 0);
-    assert_eq!(executed.output.len(), 671);
+    assert_eq!(executed.output.len(), 23);
     let e = reg.verify(&receipt, &a20_artifact, &output, &region, &verifier).unwrap_err();
     assert_eq!(e.rule_id(), "VR-B3");
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 2, "removed image must not invoke verifier");

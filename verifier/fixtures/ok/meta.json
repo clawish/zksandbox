@@ -1,7 +1,7 @@
 {
-  "t": 131072,
-  "proof_bytes": 447454,
-  "receipt_bytes": 895495,
+  "t": 256,
+  "proof_bytes": 95734,
+  "receipt_bytes": 192151,
   "status": "OK",
   "exit_code": 0
 }

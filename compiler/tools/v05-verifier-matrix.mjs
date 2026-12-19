@@ -187,7 +187,7 @@ async function main() {
       ['receipt_whitespace', Buffer.from(ok.receipt.toString('utf8').replace(':', ': ')), 'VR-B2'],
       ['receipt_upper_hex_digest', Buffer.from(ok.receipt.toString('utf8').replace(/"artifact_hash":"[0-9a-f]/, '"artifact_hash":"A')), 'VR-B2'],
       ['receipt_steps_overflow_raw', Buffer.from(ok.receipt.toString('utf8').replace(/"steps_used":\d+/, '"steps_used":184467440737095516160')), 'VR-B2'],
-      ['outbound_whitespace_raw', Buffer.from(ok.receipt.toString('utf8').replace('"outbound_requests":[]', '"outbound_requests":[ ]')), 'VR-B2'],
+      ['outbound_whitespace_raw', Buffer.from(ok.receipt.toString('utf8').replace(',"outbound_requests":', ', "outbound_requests":')), 'VR-B2'],
     ];
     for (const [name, receipt, expected] of rawMalformed) {
       assertCase({ caseName: name, expected, inputs: { ...cloneFixture(ok), receipt }, fixtureName: 'ok', wasm, tmp, counts });

@@ -7,11 +7,10 @@
 //! `v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit,
 //!  max_cycles, output_hash, steps_used, status, outbound_requests`.
 //!
-//! The ten-field claim tuple attested by the seal is the canonical JSON object
-//! `{image_id, artifact_hash, input_hash, step_limit, run_memory_limit,
-//! max_cycles, output_hash, status, steps_used, outbound_requests}` where
-//! `outbound_requests` is the lowercase-hex SHA-384 digest of
-//! `canonical_json(outbound_requests)`. `v` is not part of the claim.
+//! The guest's backend public output is the §3.3.1 minimal binary attested
+//! envelope `u64be(steps_used) || u64be(outbound_len) || outbound_bytes ||
+//! result_bytes`. All receipt commitments/hashes are derived natively by the
+//! host/verifier from the attested bytes, supplied bytes, manifest and region.
 
 pub mod artifact;
 pub mod canonical;
@@ -99,6 +98,8 @@ pub enum VerifyError {
     OutcomeStatusMismatch { receipt: String, outcome: Option<String> },
     /// VR-B8
     LimitsMismatch(&'static str),
+    /// VR-B9
+    MalformedAttested(String),
     MalformedReceipt(String),
 }
 
@@ -115,6 +116,7 @@ impl VerifyError {
                 "VR-B7"
             }
             VerifyError::LimitsMismatch(_) => "VR-B8",
+            VerifyError::MalformedAttested(_) => "VR-B9",
             VerifyError::MalformedReceipt(_) => "CLI-MALFORMED",
         }
     }
@@ -144,6 +146,9 @@ impl fmt::Display for VerifyError {
             VerifyError::LimitsMismatch(s) => {
                 write!(f, "VR-B8: {s} disagrees with the bound input region")
             }
+            VerifyError::MalformedAttested(s) => {
+                write!(f, "VR-B9: malformed attested output: {s}")
+            }
             VerifyError::MalformedReceipt(s) => write!(f, "malformed receipt: {s}"),
         }
     }
@@ -152,65 +157,104 @@ impl fmt::Display for VerifyError {
 impl std::error::Error for VerifyError {}
 
 // ---------------------------------------------------------------------------
-// Claim tuple
+// Minimal attested output (§3.3.1)
 // ---------------------------------------------------------------------------
 
-/// The ten-field claim tuple committed by the runtime and attested by the seal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ClaimTuple {
-    pub image_id: String,
-    pub artifact_hash: String,
-    pub input_hash: String,
-    pub step_limit: u64,
-    pub run_memory_limit: u64,
-    pub max_cycles: u64,
-    pub output_hash: String,
-    pub status: Status,
-    pub steps_used: u64,
-    /// Lowercase-hex SHA-384(canonical_json(outbound_requests)).
-    pub outbound_requests_digest: String,
+pub enum AttestedError {
+    TruncatedHeader,
+    LengthOverrun,
 }
 
-impl ClaimTuple {
-    /// Canonical JSON encoding used as the runtime's public output/claim.
-    pub fn canonical_json(&self) -> Vec<u8> {
-        let mut s = String::new();
-        s.push_str("{\"image_id\":");
-        canonical::push_json_string(&mut s, &self.image_id);
-        s.push_str(",\"artifact_hash\":");
-        canonical::push_json_string(&mut s, &self.artifact_hash);
-        s.push_str(",\"input_hash\":");
-        canonical::push_json_string(&mut s, &self.input_hash);
-        s.push_str(&format!(",\"step_limit\":{}", self.step_limit));
-        s.push_str(&format!(",\"run_memory_limit\":{}", self.run_memory_limit));
-        s.push_str(&format!(",\"max_cycles\":{}", self.max_cycles));
-        s.push_str(",\"output_hash\":");
-        canonical::push_json_string(&mut s, &self.output_hash);
-        s.push_str(",\"status\":");
-        canonical::push_json_string(&mut s, self.status.name());
-        s.push_str(&format!(",\"steps_used\":{}", self.steps_used));
-        s.push_str(",\"outbound_requests\":");
-        canonical::push_json_string(&mut s, &self.outbound_requests_digest);
-        s.push('}');
-        s.into_bytes()
+impl fmt::Display for AttestedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AttestedError::TruncatedHeader => f.write_str("attested output truncated header"),
+            AttestedError::LengthOverrun => f.write_str("attested outbound length overrun"),
+        }
     }
+}
+impl std::error::Error for AttestedError {}
 
-    pub fn from_receipt(receipt: &Receipt) -> Result<Self, ReceiptError> {
-        let outbound = receipt.validate_outbound()?;
-        let digest = hash::outbound_requests_digest(&outbound);
-        Ok(ClaimTuple {
-            image_id: receipt.image_id.clone(),
-            artifact_hash: receipt.artifact_hash.clone(),
-            input_hash: receipt.input_hash.clone(),
-            step_limit: receipt.step_limit,
-            run_memory_limit: receipt.run_memory_limit,
-            max_cycles: receipt.max_cycles,
-            output_hash: receipt.output_hash.clone(),
-            status: receipt.status,
-            steps_used: receipt.steps_used,
-            outbound_requests_digest: hash::hex_encode(&digest),
-        })
+/// Parsed §3.3.1 minimal attested output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttestedOutput {
+    pub steps_used: u64,
+    pub outbound_bytes: Vec<u8>,
+    pub result_bytes: Vec<u8>,
+}
+
+/// Split `u64be(steps_used) || u64be(outbound_len) || outbound_bytes ||
+/// result_bytes`. Header/length errors are VR-B9; canonical-JSON validation of
+/// the outbound slice is separate (VR-B5).
+pub fn parse_attested_output(bytes: &[u8]) -> Result<AttestedOutput, AttestedError> {
+    if bytes.len() < 16 {
+        return Err(AttestedError::TruncatedHeader);
     }
+    let steps_used = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
+    let outbound_len_u64 = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
+    let outbound_len = usize::try_from(outbound_len_u64).map_err(|_| AttestedError::LengthOverrun)?;
+    let end = 16usize
+        .checked_add(outbound_len)
+        .filter(|e| *e <= bytes.len())
+        .ok_or(AttestedError::LengthOverrun)?;
+    Ok(AttestedOutput {
+        steps_used,
+        outbound_bytes: bytes[16..end].to_vec(),
+        result_bytes: bytes[end..].to_vec(),
+    })
+}
+
+pub fn encode_attested_output(steps_used: u64, outbound_bytes: &[u8], result_bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + outbound_bytes.len() + result_bytes.len());
+    out.extend_from_slice(&steps_used.to_be_bytes());
+    out.extend_from_slice(&(outbound_bytes.len() as u64).to_be_bytes());
+    out.extend_from_slice(outbound_bytes);
+    out.extend_from_slice(result_bytes);
+    out
+}
+
+/// Validate canonical JSON array-of-objects bytes for `outbound_bytes` (VR-B5).
+pub fn validate_outbound_bytes(bytes: &[u8]) -> Result<(), ParseError> {
+    let json = canonical::parse_canonical(bytes)
+        .map_err(|e| ParseError::Outbound(e.to_string()))?;
+    let Some(items) = json.as_array() else {
+        return Err(ParseError::Outbound("outbound_bytes is not an array".into()));
+    };
+    for item in items {
+        if item.as_object().is_none() {
+            return Err(ParseError::Outbound(
+                "outbound_bytes element is not an object".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Native check of a supplied attested output against receipt-derived fields:
+/// header/overrun (VR-B9), canonical outbound bytes (VR-B5), output_hash (VR-B6),
+/// steps_used/outbound digest (VR-B2). Returns the parsed slices.
+pub fn check_attested_fields(
+    receipt: &Receipt,
+    attested_output: &[u8],
+) -> Result<AttestedOutput, VerifyError> {
+    let attested = parse_attested_output(attested_output)
+        .map_err(|e| VerifyError::MalformedAttested(e.to_string()))?;
+    validate_outbound_bytes(&attested.outbound_bytes).map_err(|e| match e {
+        ParseError::Outbound(s) => VerifyError::MalformedOutbound(s),
+        other => VerifyError::MalformedOutbound(other.to_string()),
+    })?;
+    if receipt.output_hash != hash::hex_encode(&hash::output_hash(&attested.result_bytes)) {
+        return Err(VerifyError::OutputHashMismatch);
+    }
+    if receipt.steps_used != attested.steps_used {
+        return Err(VerifyError::ClaimMismatch("steps_used".into()));
+    }
+    let digest = hash::hex_encode(&hash::outbound_requests_digest(&attested.outbound_bytes));
+    if receipt.outbound_requests != digest {
+        return Err(VerifyError::ClaimMismatch("outbound_requests".into()));
+    }
+    Ok(attested)
 }
 
 // ---------------------------------------------------------------------------
@@ -232,8 +276,8 @@ pub struct Receipt {
     pub output_hash: String,
     pub steps_used: u64,
     pub status: Status,
-    /// Canonical JSON array bytes, in call order.
-    pub outbound_requests: Vec<u8>,
+    /// Lowercase-hex SHA-384(outbound_bytes) (no domain label).
+    pub outbound_requests: String,
 }
 
 const RECEIPT_KEYS: [&str; 12] = [
@@ -259,48 +303,70 @@ fn is_lower_hex_even(s: &str) -> bool {
 
 impl Receipt {
     /// Assemble a receipt from a completed runtime run plus the trusted manifest
-    /// bytes and the backend seal hex. `image_id` is always the manifest hash,
-    /// never a verifying-key digest.
+    /// bytes, supplied artifact bytes and the backend seal hex. All fields are
+    /// derived natively from the runtime outcome / attested output, never from a
+    /// guest claim tuple.
     pub fn from_runtime(
         rt: &Runtime,
         manifest_bytes: &[u8],
+        artifact_bytes: &[u8],
         seal_hex: &str,
     ) -> Result<Self, ReceiptError> {
-        let Outcome { status, exit_code, steps_used, output, .. } = rt.finish();
+        let Outcome { status, exit_code, .. } = rt.finish();
         if status.exit_code() != exit_code {
             return Err(ReceiptError::OutcomeMismatch);
         }
-        let mut outbound = Vec::new();
-        outbound.push(b'[');
-        for (i, item) in rt.outbound_requests().iter().enumerate() {
-            if i > 0 {
-                outbound.push(b',');
-            }
-            // Runtime stores each declaration as canonical JSON object bytes;
-            // validate them so the assembled array is canonical.
-            let parsed = canonical::parse_canonical(item)
-                .map_err(|e| ReceiptError::Parse(ParseError::Outbound(e.to_string())))?;
-            if parsed.as_object().is_none() {
-                return Err(ReceiptError::Parse(ParseError::Outbound(
-                    "outbound declaration is not an object".into(),
-                )));
-            }
-            outbound.extend_from_slice(item);
-        }
-        outbound.push(b']');
+        let attested = rt.attested_output();
+        Self::from_attested(
+            manifest_bytes,
+            artifact_bytes,
+            rt.input(),
+            rt.seed(),
+            rt.step_limit(),
+            rt.run_memory_limit(),
+            rt.max_cycles(),
+            exit_code,
+            &attested,
+            seal_hex,
+        )
+    }
+
+    /// Native receipt derivation from the §3.3.1 attested output envelope and
+    /// supplied run bytes/limits. `v` stays 1; the entire attestation scheme is
+    /// the single minimal attested output (no legacy claim tuple).
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_attested(
+        manifest_bytes: &[u8],
+        artifact_bytes: &[u8],
+        input_bytes: &[u8],
+        seed: &[u8; 32],
+        step_limit: u64,
+        run_memory_limit: u64,
+        max_cycles: u64,
+        exit_code: u64,
+        attested_output: &[u8],
+        seal_hex: &str,
+    ) -> Result<Self, ReceiptError> {
+        let attested = parse_attested_output(attested_output)
+            .map_err(|e| ReceiptError::Parse(ParseError::Schema(e.to_string())))?;
+        validate_outbound_bytes(&attested.outbound_bytes)?;
+        let status = Status::from_exit_code(exit_code)
+            .ok_or(ReceiptError::InvalidField("exit_code"))?;
         let receipt = Receipt {
             v: RECEIPT_VERSION,
             image_id: hash::hex_encode(&hash::image_id(manifest_bytes)),
-            artifact_hash: hash::hex_encode(&hash::artifact_hash(rt.artifact())),
+            artifact_hash: hash::hex_encode(&hash::artifact_hash(artifact_bytes)),
             seal: seal_hex.to_string(),
-            input_hash: hash::hex_encode(&hash::input_hash(rt.input(), rt.seed())),
-            step_limit: rt.step_limit(),
-            run_memory_limit: rt.run_memory_limit(),
-            max_cycles: rt.max_cycles(),
-            output_hash: hash::hex_encode(&hash::output_hash(&output)),
-            steps_used,
+            input_hash: hash::hex_encode(&hash::input_hash(input_bytes, seed)),
+            step_limit,
+            run_memory_limit,
+            max_cycles,
+            output_hash: hash::hex_encode(&hash::output_hash(&attested.result_bytes)),
+            steps_used: attested.steps_used,
             status,
-            outbound_requests: outbound,
+            outbound_requests: hash::hex_encode(&hash::outbound_requests_digest(
+                &attested.outbound_bytes,
+            )),
         };
         receipt.validate()?;
         Ok(receipt)
@@ -312,6 +378,7 @@ impl Receipt {
             ("artifact_hash", &self.artifact_hash),
             ("input_hash", &self.input_hash),
             ("output_hash", &self.output_hash),
+            ("outbound_requests", &self.outbound_requests),
         ] {
             if !is_digest_hex(value) {
                 return Err(ReceiptError::InvalidField(name));
@@ -320,33 +387,10 @@ impl Receipt {
         if !is_lower_hex_even(&self.seal) {
             return Err(ReceiptError::InvalidField("seal"));
         }
-        self.validate_outbound().map_err(ReceiptError::Parse)?;
         Ok(())
     }
 
-    /// Validate that `outbound_requests` is a canonical JSON array of objects.
-    pub fn validate_outbound(&self) -> Result<Vec<u8>, ParseError> {
-        let json = canonical::parse_canonical(&self.outbound_requests)
-            .map_err(|e| ParseError::Outbound(e.to_string()))?;
-        let Some(items) = json.as_array() else {
-            return Err(ParseError::Outbound("outbound_requests is not an array".into()));
-        };
-        for item in items {
-            if item.as_object().is_none() {
-                return Err(ParseError::Outbound(
-                    "outbound_requests element is not an object".into(),
-                ));
-            }
-        }
-        Ok(canonical::to_canonical(&json))
-    }
-
-    pub fn claim_tuple(&self) -> Result<ClaimTuple, ReceiptError> {
-        ClaimTuple::from_receipt(self)
-    }
-
     pub fn to_canonical_json(&self) -> Result<Vec<u8>, ReceiptError> {
-        let outbound = self.validate_outbound().map_err(ReceiptError::Parse)?;
         let mut s = String::new();
         s.push_str(&format!("{{\"v\":{}", self.v));
         s.push_str(",\"image_id\":");
@@ -366,10 +410,7 @@ impl Receipt {
         s.push_str(",\"status\":");
         canonical::push_json_string(&mut s, self.status.name());
         s.push_str(",\"outbound_requests\":");
-        // `outbound` is valid UTF-8 canonical JSON.
-        s.push_str(std::str::from_utf8(&outbound).map_err(|_| {
-            ReceiptError::Parse(ParseError::Outbound("outbound_requests is not UTF-8".into()))
-        })?);
+        canonical::push_json_string(&mut s, &self.outbound_requests);
         s.push('}');
         Ok(s.into_bytes())
     }
@@ -444,17 +485,13 @@ impl Receipt {
             .copied()
             .find(|s| s.name() == status_name)
             .ok_or_else(|| schema("status is not one of the ten pinned values"))?;
-        let Some(items) = field(11).as_array() else {
-            return Err(ParseError::Outbound("outbound_requests is not an array".into()));
-        };
-        for item in items {
-            if item.as_object().is_none() {
-                return Err(ParseError::Outbound(
-                    "outbound_requests element is not an object".into(),
-                ));
-            }
-        }
-        let outbound = canonical::to_canonical(field(11));
+        let outbound_requests = field(11)
+            .as_str()
+            .filter(|s| is_digest_hex(s))
+            .ok_or_else(|| ParseError::Outbound(
+                "outbound_requests must be 96 lowercase hex digits".into(),
+            ))?
+            .to_string();
         Ok(Receipt {
             v,
             image_id,
@@ -467,7 +504,7 @@ impl Receipt {
             output_hash,
             steps_used,
             status,
-            outbound_requests: outbound,
+            outbound_requests,
         })
     }
 }
@@ -504,14 +541,16 @@ pub fn outcome_document_status(bytes: &[u8]) -> Option<String> {
     Some(status)
 }
 
-/// Verify a receipt under the §3.4 rules. The caller verifies the seal against
-/// the trusted verifying key/manifest and supplies the resulting statement via
-/// `statement` + `seal_valid` (F-05c backend boundary).
+/// Verify a receipt under the §3.3.1/§3.4 rules. The caller verifies the seal
+/// against the trusted verifying key/manifest and supplies the resulting
+/// statement via `statement` + `seal_valid` (F-05c backend boundary).
+/// `attested_output` is the supplied minimal attested envelope; receipt fields
+/// are checked natively against it and the bound bytes.
 pub fn verify_receipt(
     receipt_bytes: &[u8],
     manifest_bytes: &[u8],
     artifact_bytes: &[u8],
-    output_bytes: &[u8],
+    attested_output: &[u8],
     bound_input_region: &[u8],
     statement: &SealStatement,
     seal_valid: bool,
@@ -548,27 +587,21 @@ pub fn verify_receipt(
             "supplied artifact bytes differ from the bound input region".into(),
         ));
     }
-    let claim = receipt
-        .claim_tuple()
-        .map_err(|e| VerifyError::ClaimMismatch(e.to_string()))?;
     if receipt.artifact_hash != hash::hex_encode(&hash::artifact_hash(&region.artifact)) {
         return Err(VerifyError::ClaimMismatch("artifact_hash".into()));
     }
     if receipt.input_hash != hash::hex_encode(&hash::input_hash(&region.input, &region.seed)) {
         return Err(VerifyError::ClaimMismatch("input_hash".into()));
     }
-    if receipt.output_hash != hash::hex_encode(&hash::output_hash(output_bytes)) {
-        return Err(VerifyError::OutputHashMismatch);
-    }
+    let attested = check_attested_fields(&receipt, attested_output)?;
     if statement.input != bound_input_region {
         return Err(VerifyError::ClaimMismatch(
             "seal statement input differs from bound input region".into(),
         ));
     }
-    let expected_claim = claim.canonical_json();
-    if statement.output != expected_claim {
+    if statement.output != attested_output {
         return Err(VerifyError::ClaimMismatch(
-            "seal statement output differs from canonical claim tuple".into(),
+            "seal statement output differs from supplied attested output".into(),
         ));
     }
     let Some(exit_status) = Status::from_exit_code(statement.exit_code) else {
@@ -582,7 +615,7 @@ pub fn verify_receipt(
         )));
     }
     if receipt.status != Status::Ok {
-        let outcome_status = outcome_document_status(output_bytes);
+        let outcome_status = outcome_document_status(&attested.result_bytes);
         if outcome_status.as_deref() != Some(receipt.status.name()) {
             return Err(VerifyError::OutcomeStatusMismatch {
                 receipt: receipt.status.name().to_string(),

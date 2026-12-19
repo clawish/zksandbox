@@ -127,19 +127,8 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     assert got_exit == exit_code, (got_exit, exit_code)
     output_hash = h(b"zksandbox/output/v1\0", u64be(len(output_bytes)), output_bytes)
     outbound_digest = sha384([b"[]"])
-    expected_claim = (
-        '{"image_id":' + json.dumps(image_id) +
-        ',"artifact_hash":' + json.dumps(artifact_hash.hex()) +
-        ',"input_hash":' + json.dumps(input_hash.hex()) +
-        ',"step_limit":' + str(STEP_LIMIT) +
-        ',"run_memory_limit":' + str(RUN_MEMORY_LIMIT) +
-        ',"max_cycles":' + str(MAX_CYCLES) +
-        ',"output_hash":' + json.dumps(output_hash.hex()) +
-        ',"status":' + json.dumps(status_name) +
-        ',"steps_used":' + str(STEPS_USED) +
-        ',"outbound_requests":' + json.dumps(outbound_digest.hex()) + '}'
-    ).encode()
-    assert got_out == expected_claim, (got_out[:200], expected_claim[:200])
+    attested = (u64be(STEPS_USED) + u64be(2) + b"[]" + output_bytes)
+    assert got_out == attested, (got_out[:200], attested[:200])
     receipt = (
         '{"v":1,"image_id":' + json.dumps(image_id) +
         ',"artifact_hash":' + json.dumps(artifact_hash.hex()) +
@@ -151,10 +140,10 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
         ',"output_hash":' + json.dumps(output_hash.hex()) +
         ',"steps_used":' + str(STEPS_USED) +
         ',"status":' + json.dumps(status_name) +
-        ',"outbound_requests":[]}'
+        ',"outbound_requests":' + json.dumps(outbound_digest.hex()) + '}'
     ).encode()
     (out / "receipt.json").write_bytes(receipt)
-    (out / "output.bin").write_bytes(output_bytes)
+    (out / "output.bin").write_bytes(attested)
     proof_size = proof.stat().st_size
     (out / "meta.json").write_text(json.dumps({
         "t": t, "proof_bytes": proof_size,
