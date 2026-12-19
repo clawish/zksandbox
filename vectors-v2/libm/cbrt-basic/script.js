@@ -1,0 +1,10 @@
+let a = Math.cbrt(0);
+let b = Math.cbrt(-0);
+let c = Math.cbrt(1);
+let d = Math.cbrt(-1);
+let e = Math.cbrt(8);
+let f = Math.cbrt(-8);
+let g = Math.cbrt(27);
+let h = Math.cbrt(0.125);
+let i = Math.cbrt(-0.125);
+__call("output.write", [String(a) + "|" + String(b) + "|" + String(c) + "|" + String(d) + "|" + String(e) + "|" + String(f) + "|" + String(g) + "|" + String(h) + "|" + String(i)]);

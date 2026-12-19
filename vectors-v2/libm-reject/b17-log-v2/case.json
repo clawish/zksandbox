@@ -1,0 +1,11 @@
+{
+  "name": "b17-log-v2",
+  "class": "reject",
+  "rule": "JS-B17",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "validator",
+  "validator_extensions": [
+    "libm"
+  ]
+}

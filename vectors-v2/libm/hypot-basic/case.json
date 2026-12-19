@@ -1,0 +1,9 @@
+{
+  "name": "hypot-basic",
+  "class": "libm",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "95bf8ba4480900c052f9319a04336ef394595089348a46cc877b310d9171a91a23f4e95e70597c801bd408aa6dd73ce7",
+  "oracle": true,
+  "oracle_output": "0|5|13|13|3.7416573867739413|5|0|1.3"
+}

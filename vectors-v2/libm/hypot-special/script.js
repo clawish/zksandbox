@@ -1,0 +1,10 @@
+let a = Math.hypot(Infinity, NaN);
+let b = Math.hypot(NaN, Infinity);
+let c = Math.hypot(-Infinity, 3);
+let d = Math.hypot(NaN);
+let e = Math.hypot(5e-324);
+let f = Math.hypot(5e-324, 5e-324);
+let g = Math.hypot(1e308, 1e308);
+let h = Math.hypot(1e300, 1e-300);
+let i = Math.hypot(1.7976931348623157e308, 1.7976931348623157e308);
+__call("output.write", [String(a) + "|" + String(b) + "|" + String(c) + "|" + String(d) + "|" + String(e) + "|" + String(f) + "|" + String(g) + "|" + String(h) + "|" + String(i)]);

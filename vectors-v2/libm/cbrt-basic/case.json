@@ -1,0 +1,9 @@
+{
+  "name": "cbrt-basic",
+  "class": "libm",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "01abbe3d3483da6374f5b6b994bacc9cf170a9d23491fef1d8e936e64111266f3c2b9ca0cb7235365ad85d99361a33c8",
+  "oracle": true,
+  "oracle_output": "0|0|1|-1|2|-2|3|0.5|-0.5"
+}

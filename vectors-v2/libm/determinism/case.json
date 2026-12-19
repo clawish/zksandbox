@@ -1,0 +1,9 @@
+{
+  "name": "determinism",
+  "class": "libm",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "394d017e2f20b43b89d5769343f954f97e1486a7f55740e3fb0ccc2d5c0ab3f5936924a0b62624f4e1d4e18490e0aa29",
+  "oracle": true,
+  "oracle_output": "4.979327984674048|4.979327984674048|0.3741657386773941|0.3741657386773941"
+}
