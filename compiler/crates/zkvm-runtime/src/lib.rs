@@ -702,6 +702,19 @@ impl Runtime {
         true
     }
 
+    /// F-20 lightweight slot helpers (same JSON-shape/R-17 checks as the
+    /// literal slot table) so the production ABI need not retain the generic
+    /// canonical-JSON serializer machinery.
+    pub fn output_write_checked(&mut self, s: StringRef) -> Result<(), SlotError> {
+        if !self.json_shape_ok(&SlotArg::Str(s), 0) { return self.arg_not_shaped(); }
+        self.output_write(s)
+    }
+
+    pub fn crypto_sha256_checked(&mut self, s: StringRef) -> Result<StringRef, SlotError> {
+        if !self.json_shape_ok(&SlotArg::Str(s), 0) { return self.arg_not_shaped(); }
+        self.crypto_sha256(s)
+    }
+
     /// Declaration slot: validate JSON-shaped arg (object per slot table),
     /// serialize canonically, and append in call order.
     pub fn outbound_request(&mut self, arg: &SlotArg) -> Result<(), SlotError> {
@@ -710,6 +723,16 @@ impl Runtime {
         let mut s = String::new();
         if !self.json_write(arg, &mut s, 0) { return self.arg_not_shaped(); }
         self.outbound_requests.push(s.into_bytes());
+        Ok(())
+    }
+
+    /// F-20b: validate a parsed outbound argument and store the already
+    /// canonical JSON bytes from lowering (one serialization pass).  Shape,
+    /// size/depth and R-17 behavior are unchanged.
+    pub fn outbound_request_canonical(&mut self, arg: &SlotArg, canonical: &[u8]) -> Result<(), SlotError> {
+        if !self.json_shape_ok(arg, 0) { return self.arg_not_shaped(); }
+        if !matches!(arg, SlotArg::Object(_)) { return self.arg_not_shaped(); }
+        self.outbound_requests.push(canonical.to_vec());
         Ok(())
     }
 

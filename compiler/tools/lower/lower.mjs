@@ -3687,6 +3687,11 @@ function compileCallSlot(nameNode, args, ctx) {
       fail('outbound.request argument must be a record');
     }
     if (ENABLE_RUNTIME_ABI) {
+      const cj = tryConstOutboundJson(elems[0]);
+      if (cj !== null) {
+        const lit = compileStringLiteral(cj, ctx);
+        return { code: [...lit.code, 0x10, ...uleb(importIndex.get('zkrt_outbound_request')), 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+      }
       const js = compileJsonStringify(v, ctx);
       if (js.ty !== 'str') fail('outbound.request canonical JSON must be a string');
       return { code: [...js.code, 0x10, ...uleb(importIndex.get('zkrt_outbound_request')), 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };

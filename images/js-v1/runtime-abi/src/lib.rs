@@ -120,7 +120,7 @@ pub extern "C" fn zkrt_seed() -> u64 {
 pub extern "C" fn zkrt_output_write(ptr: u64) -> i32 {
     let Some(r) = rt() else { return 0; };
     let s = sref_from_guest(ptr);
-    match r.call_slot_literal("output.write", &[SlotArg::Str(s)]) {
+    match r.output_write_checked(s) {
         Ok(_) if !r.is_halted() => 1,
         _ => 0,
     }
@@ -130,8 +130,8 @@ pub extern "C" fn zkrt_output_write(ptr: u64) -> i32 {
 pub extern "C" fn zkrt_sha256(ptr: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
     let s = sref_from_guest(ptr);
-    match r.call_slot_literal("crypto.sha256", &[SlotArg::Str(s)]) {
-        Ok(SlotReturn::Str(s)) => s.ptr,
+    match r.crypto_sha256_checked(s) {
+        Ok(sr) => sr.ptr,
         _ => 0,
     }
 }
@@ -255,7 +255,7 @@ pub extern "C" fn zkrt_outbound_request(ptr: u64) -> i32 {
         core::slice::from_raw_parts((GUEST_MEM_BASE + ptr + 4) as *const u8, len as usize)
     };
     let Some(arg) = parse_outbound_json(bytes, r) else { return 0; };
-    match r.call_slot_literal("outbound.request", &[arg]) {
+    match r.outbound_request_canonical(&arg, bytes) {
         Ok(_) if !r.is_halted() => 1,
         _ => 0,
     }
