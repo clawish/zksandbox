@@ -1,6 +1,6 @@
 # P-05 — dense 2^A witness vs trace witness isolation (probe, report only)
 
-**Status:** in progress (Arche). **Type:** probe.
+**Status:** DONE — report-only. **Type:** probe.
 
 ## Job
 
