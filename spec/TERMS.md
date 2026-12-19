@@ -22,3 +22,4 @@
 | **Run limits** | Per-run deterministic caps supplied at the boundary and committed in the receipt/claim: `step_limit` (runtime steps), `run_memory_limit` (≤ `max_image_memory_bytes`), `max_cycles` (host-derived prover-capacity cycle ceiling). Enforced inside the runtime. |
 | **Host watchdog** | Operational-only timeout/config (e.g. `max_runout_time`). Stops a run/prover externally; never a language status or receipt field; reported out-of-band. |
 | **Prover memory** | Host RAM used by the prover (≈1.6–1.85 KiB per padded cycle T). Operational measurement, not a protocol field. |
+| **Prover scratch** | The prover's explicit disk-backed working store for out-of-core proving (witness rows, commitment tables, PCS openings), measured by peak size and wall-clock cost. The plain name; "disk" is only its location. **OS swap is not this**: kernel paging is outside the model and is never a mechanism the module relies on. |
