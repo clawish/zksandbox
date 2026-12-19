@@ -867,6 +867,26 @@ hand-built receipt fields, fake seals, or fixture guests:
    with evidence recorded; task instructions and slices are in
    `tasks/verify/V-01-tasks.md`.
 
+**V-02 — vector-driven conformance gate (normative acceptance).** The vector corpus
+is the single source of truth for conformance, and every case is accounted for:
+
+1. **Exhaustive loading:** the F-07 gate reads every `vectors/*/*/case.json` across
+   all seven classes and fails on any missing, malformed, duplicate, unread, or
+   unaccounted case. Case inputs (`input`, `seed`, limits), `expected_status`,
+   `expected_output_hash`, and reject `rule`/location come through one shared
+   loader, with no second expectation format.
+2. **Vector-driven runtime tests:** runtime conformance tests load their vector
+   inputs and expectations from the same case files (or shared loader) instead of
+   hand-copied hashes/status/messages. API-only tests without a vector may remain
+   unit tests. Any vector or runtime path not exercised must be listed explicitly
+   as a gap and must not count as passed; literal substitution of
+   `readInput()`/`__seed()` does not count as exercising runtime bindings.
+3. **Gate behavior:** adding/removing/changing a vector changes coverage or fails;
+   negative tests prove rejection of missing/unread/malformed cases and stale
+   expectations. The strict F-07 command remains gap-free and is wired to CI.
+4. One documented command and recorded evidence carry the above; task slices are in
+   `tasks/verify/V-02-tasks.md`.
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -962,3 +982,4 @@ hand-built receipt fields, fake seals, or fixture guests:
 | 2026-12-19 (b) | **V-01 end-to-end artifact pipeline: normative acceptance + task split.** §7 requires a real source→artifact→RV64I ELF→low-A proof→canonical receipt→F-08 wasm/back-end verify command, with the backend public output being the canonical ten-field claim tuple emitted by the guest runtime (program output separate), actual-proof-derived receipt fields, and a tamper rejection (`VR-B6`); no hand-built receipts/fixture guests, no A=28. Slices V-01a claim-emitting runtime, V-01b live pipeline harness, V-01c command/CI/evidence. |
 | 2026-12-19 (c) | **Task-ID standardization (superseded by 19d).** Briefly tried one `F-` prefix for all work (temporary F-09/F-11…F-15). Superseded below. |
 | 2026-12-19 (d) | **Task-type prefixes + task/spec separation.** `F-<nn>` = feature task (`tasks/feature/`), `V-<nn>` = verify/test task (`tasks/verify/`), lowercase suffix = slice (`V-01a`). Current task `V-01` (end-to-end artifact pipeline; V-01a/b/c), remaining V-02…V-05, closed V-06. Task briefs (`tasks/<type>/`) are instructions only; normative technical detail lives in `spec/` (`spec/task.naming.md`). |
+| 2026-12-19 (e) | **V-01 accepted; V-02 normative acceptance added.** V-01 delivered low-A end-to-end claim/runtime pipeline (`spec/notes/v01-evidence.md`; metering caveat recorded: shim `steps_used` not §4.3 runtime metering). V-02 requires exhaustive vector loading, vector-driven runtime test expectations (no hand copies), explicit gaps, and strict F-07 gate; slices in `tasks/verify/V-02-tasks.md`. |

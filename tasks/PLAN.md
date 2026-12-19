@@ -13,7 +13,7 @@ restatements.
 | **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`F-00`, `F-VS`) |
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **mostly DONE** (F-RT, F-05a); P-1 A/T sweep and F-05b pending/gated |
-| **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **ACTIVE: V-02…V-05**; V-01/V-06 done |
+| **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **ACTIVE: V-02**; V-01/V-06 done; V-03…V-05 open |
 | **Later / parked** | Recursive receipts, out-of-core proving, production profile sweep | F-06b (v2), F-10 (report), F-05b (gated) |
 
 ## Task references
@@ -62,7 +62,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | V-01 | End-to-end artifact pipeline: script → ELF/artifact/region → real proof → canonical receipt → both verifiers | `spec/zksandbox.md` §3.2–§3.5, §7 V-01; `tasks/verify/V-01-tasks.md` | DONE (`spec/notes/v01-evidence.md`) |
-| V-02 | Vector-driven conformance gate | `spec/zksandbox.md` §7 | OPEN |
+| V-02 | Vector-driven conformance gate | `spec/zksandbox.md` §7 V-02; `tasks/verify/V-02-tasks.md` | **ACTIVE** |
 | V-03 | Independent runtime oracle/differential | `spec/zksandbox.md` §7 | OPEN |
 | V-04 | Negative/edge fuzzing | `spec/zksandbox.md` §7 | OPEN |
 | V-05 | Verifier/receipt layer tests beyond F-08 | `spec/zksandbox.md` §7 | OPEN |
