@@ -130,6 +130,21 @@ jobs:
       - name: V-03 independent oracle + semantic differential gate
         run: node compiler/tools/v03-gate.mjs
 
+  v04:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: V-04 negative/edge fuzz gate
+        run: node compiler/tools/v04-gate.mjs
+
   # F-02.3 — bundle determinism across two independent runners.
   bundle-hash:
     runs-on: ubuntu-latest

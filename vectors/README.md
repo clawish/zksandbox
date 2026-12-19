@@ -197,3 +197,32 @@ It runs two independent checks:
   compile-time reject vectors are out of scope for runtime differential.
 
 Evidence: `spec/notes/v03-evidence.md`.
+
+
+### Negative and edge-case fuzzing (V-04)
+
+One deterministic strict gate (fixed seeds, bounded iterations, no
+`--allow-gaps`):
+
+```bash
+node compiler/tools/v04-gate.mjs
+```
+
+- **V-04a — `compiler/crates/zkvm-receipt/tests/v04_boundary_fuzz.rs`:** seeded
+  boundary fuzzing of the bound input region (`InputRegion::parse` and runtime
+  `Step0::parse`), §3.2 artifact envelope/meta (`zkvm_receipt::artifact::
+  Artifact::parse`), canonical receipt bytes and shipped manifest bytes:
+  truncations/trailing bytes, huge/overflow length fields, boundary offsets,
+  invalid UTF-8/non-canonical/absent/extra/wrong-type fields, oversized meta,
+  seeded mutations. **2,700 cases**, seed `0x5630344100000001`, 0 failures;
+  failures print seed + reproducer hex.
+- **V-04b — `compiler/crates/zkvm-runtime/tests/v04_runtime_fuzz.rs`:** seeded
+  runtime semantic edges against independent references: softfloat/NaN/±Inf/±0/
+  subnormal edges + 246-value annex A.3 oracle sweep, i64/mul64/divrem64
+  boundaries, UTF-8 1–4 byte codepoints and byte-boundary slice matrix, array/
+  shape models, canonical JSON depth 64/65 + cycles + bad offsets, step/cycle/
+  memory/call-depth/output/internal-fault limits, and every reachable annex C.2
+  fault message byte-exactly. **14,981 checks**, seed `0x5630344200000002`, 0
+  failures; no skipped categories.
+
+Evidence: `spec/notes/v04-evidence.md`.

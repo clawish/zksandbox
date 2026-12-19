@@ -1,6 +1,6 @@
 # V-04 — negative and edge-case fuzzing
 
-**Status:** open. **Type:** verify. **Slices:** V-04a, V-04b, V-04c.
+**Status:** DONE. **Type:** verify. **Slices:** V-04a, V-04b, V-04c.
 
 ## Job
 
@@ -22,25 +22,25 @@ silently pass.
 
 ## Deliverables
 
-- [ ] **V-04a** — boundary fuzz suite: bound input region + artifact bytes/metadata (truncation, trailing, huge/overflow lengths, boundary offsets, invalid UTF-8, malformed fields, limit bounds).
-- [ ] **V-04b** — runtime semantic edge fuzz suite: NaN/±Inf/±0/subnormal/rounding, integer/division boundaries, UTF-8 boundaries, arrays/shapes/JSON depth/cycles, limits and byte-exact fault messages.
-- [ ] **V-04c** — one deterministic gate command, CI wiring, evidence record, `TASKS.md` update.
-- [ ] One commit per slice, each pushed to `origin/develop`.
+- [x] **V-04a** — boundary fuzz suite: bound input region + artifact bytes/metadata (truncation, trailing, huge/overflow lengths, boundary offsets, invalid UTF-8, malformed fields, limit bounds).
+- [x] **V-04b** — runtime semantic edge fuzz suite: NaN/±Inf/±0/subnormal/rounding, integer/division boundaries, UTF-8 boundaries, arrays/shapes/JSON depth/cycles, limits and byte-exact fault messages.
+- [x] **V-04c** — one deterministic gate command, CI wiring, evidence record, `TASKS.md` update.
+- [x] One commit per slice, each pushed to `origin/develop`.
 
 ## Do
 
-- [ ] **V-04a.** Build a seeded mutation/edge-case harness for the public
+- [x] **V-04a.** Build a seeded mutation/edge-case harness for the public
   boundary parsers/loaders (input region, artifact, manifest/receipt-facing
   byte shapes) that covers every listed class; on failure, print the minimal
   reproducer (seed + bytes/hex); assert deterministic reject/error without
   panics, OOM, or hangs.
-- [ ] **V-04b.** Exercise runtime semantic edges: softfloat/number edges,
+- [x] **V-04b.** Exercise runtime semantic edges: softfloat/number edges,
   i64/division boundaries, UTF-8 1–4-byte/codepoint limits, arrays/shapes,
   canonical JSON depth 64/65 + cycles + bad offsets, step/cycle/memory/
   call-depth/output limits, and every reachable fault message byte-exactly
   against annex C.2. Compare against independent spec/expected statuses, not
   the runtime itself.
-- [ ] **V-04c.** Provide one deterministic gate command; wire CI if feasible
+- [x] **V-04c.** Provide one deterministic gate command; wire CI if feasible
   within a bounded time budget; record counts, seeds, coverage categories, and
   explicit skips in `spec/notes/`; update `TASKS.md` only after passes.
 

@@ -16,6 +16,9 @@ spec wins.
 | [`differential.md`](./differential.md) | differential-test report (F-04.3) |
 | [`spike-numeric.md`](./spike-numeric.md) | numeric-law spike measurement report (F-00) |
 | [`v01-evidence.md`](./v01-evidence.md) | V-01 end-to-end artifact pipeline acceptance evidence (low-A A=20) |
+| [`v02-evidence.md`](./v02-evidence.md) | V-02 vector-driven conformance gate evidence |
+| [`v03-evidence.md`](./v03-evidence.md) | V-03 independent oracle + semantic differential evidence |
+| [`v04-evidence.md`](./v04-evidence.md) | V-04 negative/edge fuzzing evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).
