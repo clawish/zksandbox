@@ -10,14 +10,17 @@ allocator internals are not observable in receipts.
 
 ## Read first
 
-- `spec/zksandbox.md` §4.1 (memory model), §4.2 (state discipline), §3.3 (`memory_used` rule)
+- `spec/zksandbox.md` §9.2.1–§9.2.2 (pre-written GC requirements), §4.1, §4.2, §3.3
+  (`memory_used` rule); `spec/language/js.md` §11.5 (annex D `gc`)
 - `spec/language/js.md` §2.4/§4; `compiler/crates/zkvm-runtime` allocator code
 - `spec/notes/runtime-costs.md`
 
 ## Deliverables
 
-- [ ] Spec amendment defining the collector's observable semantics,
-      collection triggers, `MEMORY_LIMIT` behavior, and determinism guarantees.
+- [ ] Implement the §9.2.2 contract: pinned `zkvm-runtime-ms-v1` mark-sweep,
+      allocation-only triggers at `gc_threshold_bytes`, single collection site,
+      fixed roots/traversal order, cyclic collectability, `MEMORY_LIMIT` behavior
+      and metered collector work.
 - [ ] Pinned deterministic GC implementation with bounded memory and predictable
       cost accounting; no timing/identity observability.
 - [ ] Stress vectors for allocation pressure, reachability/cycles, limits, and
@@ -26,8 +29,8 @@ allocator internals are not observable in receipts.
 
 ## Do
 
-- [ ] Write the spec amendment and decide collection policy/limit contract
-      before implementation; report if it conflicts with waiver rules.
+- [ ] Take §9.2.2 / annex D.5 as the spec: activate through the 2.0.0 manifest
+      `allocator.gc` + `gc_threshold_bytes` fields; report conflicts.
 - [ ] Implement deterministic root discovery/collection and memory accounting.
 - [ ] Add stress/edge vectors and verify no receipt/claim changes from collector
       internals.

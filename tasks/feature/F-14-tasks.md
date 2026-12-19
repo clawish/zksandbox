@@ -5,20 +5,22 @@
 ## Job
 
 Add deterministic in-runtime `Map` and `Set` as a 0.2.x JavaScript language
-extension, with pinned iteration order and SameValueZero semantics. This
-requires a language-spec amendment (currently JS-B9), compiler/runtime work,
-vectors, and updated reject coverage.
+extension, with pinned iteration order and SameValueZero semantics. The
+amendment is pre-written in `spec/language/js.md` §11.1 and activates for a
+2.0.0 manifest carrying the `map-set` extension; the work is compiler/runtime,
+vectors and updated reject coverage.
 
 ## Read first
 
-- `spec/language/js.md` §2, §3 (JS-B9), §5, §6; `spec/zksandbox.md` §4, §6, §8
+- `spec/language/js.md` §11.0–§11.1 (annex D `map-set`), §2, §3 (JS-B9), §5, §6;
+  `spec/zksandbox.md` §4, §6, §8, §9.2.1
 - Existing serializer/runtime/value-model code and canonical JSON rules
 
 ## Deliverables
 
-- [ ] Language-spec amendment: `Map`/`Set` surface, constructors, methods,
-      insertion-order iteration, key equality (SameValueZero), error/limit
-      behavior, and updated JS-B rule/vectors.
+- [ ] Implement the D.1 contract: `Map`/`Set` surface, constructors, methods,
+      insertion-order iteration, primitive-only keys / SameValueZero, R-04,
+      array-returning `keys/values/entries`, and the reduced JS-B9 reject vectors;
 - [ ] Compiler/lowering/runtime support; deterministic canonical behavior and
       no identity leaks.
 - [ ] Reject/vector corpus additions plus oracle/differential coverage; all
@@ -27,8 +29,9 @@ vectors, and updated reject coverage.
 
 ## Do
 
-- [ ] Write the spec amendment + reject-vector plan first; do not implement an
-      unruled surface or silently relax JS-B9.
+- [ ] Take annex D.1 as the spec: activate it through the 2.0.0 manifest
+      extension `map-set`; report contradictions instead of inventing surface or
+      silently relaxing JS-B9.
 - [ ] Implement lowering/runtime and tests against the amended contract.
 - [ ] Add vectors for insertion order, SameValueZero edge cases (`NaN`, `-0`),
       heavy/deep keys if in scope, limits, and cross-run determinism.

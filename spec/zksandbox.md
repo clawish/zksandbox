@@ -1011,7 +1011,7 @@ language contract changes.
 | 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
 | 6 | Deterministic GC | 0.1.x has none (§4.1); a pinned collector is a 0.2.x item |
 | 7 | Correctly-rounded transcendental libm | 0.2.x path for `language/js.md` JS-B17 |
-| 8 | `ecma_edition` / `unicode_version` values for the first image | must be chosen and recorded in the manifest before the first runtime build |
+| 8 | `ecma_edition` / `unicode_version` values for the first image | **closed 2026-12-19:** both built images record `ECMA-262-2024` / `15.0.0` in `language` (`images/js-v1/`, `images/js-v1-a20/`); recorded per image constitutively (§3.1) |
 | 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | **closed 2026-12-19: pinned esbuild 0.28.2 is byte-stable** — repeated local bundle of the fixture entry is byte-identical (sha256 `ee16fc3c22d1adac1ab141fcce9f555622f7cfd5e4a2f1c7b1d7ed3d5d3644dd`), and F-02.3-ci runs the two-runner hash-comparison job; Rust in-crate fallback not needed. |
@@ -1043,6 +1043,104 @@ its own vectors before implementation. Task briefs live in `tasks/feature/`.
 - **F-18 extended Number conversions:** `toFixed`, `toPrecision`,
   `toExponential`, and non-10 radix `toString` from annex A.4; exact rounding,
   faults and oracle vectors.
+
+### 9.2 0.2.x technical requirements (pre-written; active only under a 2.0.0 manifest)
+
+Status: written 2026-12-19 for the parked `0.2.x` backlog. Like `spec/language/js.md`
+annex D, these requirements are **inactive for v1 images** (`language.spec_version`
+`1.0.0`). They bind an image whose manifest declares `language.spec_version` `2.0.0` and
+the matching `language.extensions` entries; v1 manifests, v1 vectors and all v1 gates are
+unchanged. Task briefs: F-13 (Tier-2 precompiles), F-16 (GC); the language-side
+requirements are in `spec/language/js.md` §11 (annex D).
+
+#### 9.2.1 Manifest extension fields (2.0.0 only)
+
+A 2.0.0 manifest adds, as canonical JSON bytes that feed `image_id`:
+
+- `language.extensions` — sorted array of extension ids from `map-set`, `bigint`, `libm`,
+  `number-formats`, `gc`. Omitting the key means "no extension". The key is **illegal on a
+  1.0.0 manifest**; an unknown id, a duplicate, or a non-sorted list is the boundary
+  reject `IO-B11`.
+- `libm` — `{ "id": "<string>", "hash": "<hex>" }`, required iff `libm` is active and
+  forbidden otherwise (its absence and presence both change `image_id`).
+- `allocator` — when `gc` is active the existing object gains `"gc": "<id>"` and
+  `"gc_threshold_bytes": n` with `0 < n ≤ max_image_memory_bytes`; both keys are
+  forbidden when `gc` is absent. The pinned collector id is `zkvm-runtime-ms-v1`
+  (deterministic mark-sweep, below).
+
+Everything else in §3.1 is unchanged: a 2.0.0 image is a new `image_id` and cannot be
+mixed with 1.0.0 artifacts.
+
+#### 9.2.2 Deterministic GC (F-16)
+
+Activating `gc` replaces §4.1's "records/arrays/strings live for the whole run" with a
+pinned deterministic mark-sweep collector that preserves every other §4 rule:
+
+- **Roots** are exactly the runtime's frame slots, operand stack, globals, live
+  temporaries and in-flight builtin arguments, as fixed by the lowering. Stale or
+  uninitialized slots MUST NOT be treated as roots in an observable way.
+- **Trigger is allocation-only.** A collection is attempted when the requested allocation
+  would make `live_bytes + requested > gc_threshold_bytes`, and again before `MEMORY_LIMIT`
+  is declared when an allocation would exceed `run_memory_limit`. No wall-clock, host
+  memory-pressure, or backend input may trigger it.
+- **Single collection site.** The collector runs only from the runtime's allocation helper
+  at a call boundary where no un-rooted temporary exists. Inside the collector memory
+  cannot itself be collected (the collector's own working set is outside the counted
+  heap).
+- **Deterministic order.** Mark and sweep order is fixed by the heap layout (allocation
+  order), never by hash, address randomization, or pointer comparison. No finalizers, no
+  weak references (`WeakRef`/`FinalizationRegistry` stay banned, js.md JS-B9), no
+  observable compaction or move (object identity is unobservable; arrays/records are
+  values).
+- **Cycles.** Cyclic structures (an array/record containing itself) are collectable; the
+  collector's handling of a cycle is not observable.
+- **Ceiling.** `run_memory_limit` bounds live bytes plus collector overhead; an allocation
+  or a mark that cannot complete inside `max_image_memory_bytes` ends `MEMORY_LIMIT` with
+  the pinned reason — never a host OOM and never a backend trap.
+- **Metering.** Collector work is charged to `steps_used` and to the cycle counter at
+  worst-case fixed cost, so both stay deterministic and the cycle budget stays
+  conservative (§4.3).
+- **Receipts are unchanged.** `memory_used` is still **not** a receipt field (§3.3); a
+  receipt does not reveal whether a collection happened.
+- **Acceptance.** Repeated runs byte-identical; `output_hash` and `status` identical to a
+  no-GC reference run for allocation-heavy scripts whose live data fits; a
+  live-set-exceeds-limit run ends `MEMORY_LIMIT` at the same allocation as the no-GC
+  reference; stress vectors cover high allocation, reachable cycles, and limit trips.
+
+#### 9.2.3 Tier-2 precompiles (F-13)
+
+Adds the §3.6 Tier-2 menu entries as separate, image-pinned precompiles under the same
+invocation mechanism (`ecall`, selector in `a7`, selector 0 is HALT):
+
+| Selector | Precompile | Arguments (`a0`, `a1`) | Effect / return |
+|---|---|---|---|
+| `a7=3` | `sha256_compress` | `a0` = pointer to a 64-byte block; `a1` = pointer to a 32-byte state (`H0..H7`, big-endian words) | replaces the state at `a1` with the compressed state; `a7` = 0 |
+| `a7=4` | `sha256_extend` | `a0` = pointer to a 256-byte buffer whose first 64 bytes hold the 16 message-schedule words | expands to the full 64-word schedule in place; `a7` = 0 |
+| `a7=5` | `keccak_permute` | `a0` = pointer to a 200-byte state buffer; `a1` = 0 | applies Keccak-f[1600] in place; `a7` = 0 |
+
+Rules:
+
+- **Runtime-internal only.** These entries are called by the runtime's own crypto
+  wrappers (`crypto.sha256` uses the SHA-256 pair). No new script-visible builtin or slot
+  is created in 0.2.x; a script cannot name a precompile.
+- **Preconditions are the runtime's.** The pointers must be 8-byte aligned, in-bounds in
+  linear memory with the stated buffer size. Because no script supplies them, a violation
+  is a runtime invariant break (INTERNAL_FAULT), not a catchable fault; the runtime checks
+  bounds before the `ecall`.
+- **Closed menu.** The manifest `precompiles` list names only implemented, accepted
+  entries; an image without an entry cannot execute it. `keccak_permute` is implemented
+  only when a workload/slot rule asks for it (then added to the manifest); no other Tier-2
+  entry is added speculatively.
+- **Witness budget.** Each call's gadget rows draw from the §3.6 precompile witness
+  reserve (7,680 bits per 64-cycle instance = 120 bits/cycle). A call must stay inside
+  that reserve; if a gadget needs more, that is a layout ruling (raise `c`, re-measure),
+  not a silent widening.
+- **KATs and cost.** Each entry ships KAT vectors (FIPS 180-4 for SHA-256 compress/extend;
+  Keccak-f[1600] known-answer for `keccak_permute`), a soft-implementation byte-identity
+  check, and a measured cycles-per-call value recorded in the evidence note; the measured
+  value is the meter cost used by the runtime wrapper.
+- **No output change.** Adding a precompile MUST NOT change `output_hash` or `status` for
+  any existing script: soft and precompiled paths are byte-identical.
 
 ---
 
@@ -1107,3 +1205,4 @@ its own vectors before implementation. Task briefs live in `tasks/feature/`.
 | 2026-12-19 (j) | **Release/package versioning rule (`0.x.y`).** Package version is `0.x.y`: each commit increments patch; 99 patches → minor; 99 minors → major; structural scope change may open a new minor. Current scope is `0.1.x`, deferred backlog `0.2.x`; distinct from wire/format versions (`receipt.v`, `zksandbox/*/v1` labels, `language.spec_version`). PLAN/TASKS/task brief wording updated accordingly. |
 | 2026-12-19 (k) | **A=24 selected as the 0.1.x production default (owner ruling).** P-02 host-limited sweep measured A=16/20/24 at T=2^15..2^20 (A=24: 2.34 GiB/27.5 s at T=2^18, 2.85 GiB/66.3 s at T=2^20), A=26 guard-aborted, A=28 unmeasured on 12 GiB host; A=24 chosen for 128 MiB backend RAM / 96 MiB image ceiling. Production image recipe update is F-11. |
 | 2026-12-19 (l) | **Roadmap tasks expanded: F-12 runtime integration + 0.2.x backlog F-13…F-18.** Added §3.8 acceptance for full F-RT runtime-library image integration and real §4.3 metering (F-12); added §9.1 parked 0.2.x acceptance for Tier-2 precompiles, Map/Set, BigInt, deterministic GC, correctly-rounded libm, and extended Number conversions; briefs in `tasks/feature/`. |
+| 2026-12-19 (m) | **0.2.x technical requirements pre-written; OQ 8 closed.** Added §9.2: manifest extension fields for a 2.0.0 image (`language.extensions`, `libm`, `allocator.gc`/`gc_threshold_bytes`; `IO-B11`), deterministic-GC framework requirements (roots, allocation-only triggers, single collection site, deterministic order, cycles, `MEMORY_LIMIT`, metering, no `memory_used`), and Tier-2 precompile ABI/selectors `a7=3/4/5`, runtime-internal rule, witness reserve, KAT/cost and no-output-change rules. Language side is `spec/language/js.md` §11 annex D. Closed OQ 8: both images already record `ECMA-262-2024` / `15.0.0`. |

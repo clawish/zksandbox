@@ -10,15 +10,16 @@ from annex A.4 and the pinned numeric contract (currently JS-B17).
 
 ## Read first
 
-- `spec/language/js.md` §2.1/§2.4, §3 (JS-B17), annex A.4, §5.2
+- `spec/language/js.md` §11.0/§11.4 (annex D `number-formats`), §2.1/§2.4,
+  §3 (JS-B17), annex A.4, §5.2
 - `spec/zksandbox.md` §4; runtime number-to-string implementation
 - Existing oracle/vector conventions (`compiler/tools/vector-oracle.py`)
 
 ## Deliverables
 
-- [ ] Spec amendment for the released conversions, exact rounding/edge/fault
-      behavior (including `toFixed` range fault if enabled), and reject-vector
-      updates.
+- [ ] Implement the D.4 contract: `toFixed`/`toPrecision`/`toExponential`/radix
+      `toString` exact decimal/rational algorithms, R-19/R-11/R-10 faults, and the
+      remaining JS-B17 reject vectors.
 - [ ] Exact deterministic in-runtime implementation + conservative cycle costs.
 - [ ] Independent oracle vectors for all fixed/precision/exponential/radix
       edges, plus differential checks; strict gates green.
@@ -26,7 +27,8 @@ from annex A.4 and the pinned numeric contract (currently JS-B17).
 
 ## Do
 
-- [ ] Write the spec amendment and extend oracle/vector plan before code.
+- [ ] Take annex D.4 as the spec: activate through the 2.0.0 manifest extension
+      `number-formats`; report contradictions instead of approximating.
 - [ ] Implement exact conversions; no host formatting/host float shortcuts.
 - [ ] Add vectors for rounding ties, ±0/NaN/Infinity, large/small magnitudes,
       radix boundaries, faults, and determinism.

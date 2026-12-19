@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | ✏️ Draft |
 | **Created** | December 11, 2026 |
-| **Updated** | December 18, 2026 |
+| **Updated** | December 19, 2026 |
 | **Framework** | [`../zksandbox.md`](../zksandbox.md) §6 — this file is the first language to qualify · [`../TERMS.md`](../TERMS.md) — normative vocabulary |
 | **Differential oracle** | an independent vector generator, not a JS runtime (§5.2) |
 | **Annexes** | [A — numeric law](#7-annex-a--numeric-law) · [B — pinned algorithms](#8-annex-b--pinned-algorithms) · [C — pinned tables](#9-annex-c--pinned-tables) |
@@ -482,7 +482,7 @@ or `outbound.request`.
 | 5 | Deterministic GC | v1 has none (framework §4.1); a pinned deterministic collector is a v2 item |
 | 6 | Transcendental `Math` functions | v1 ban (JS-B17); v2 path is a **correctly-rounded** libm pinned by hash plus vectors |
 | 7 | `toFixed` / `toPrecision` / `toExponential`, non-10 radix `toString` | deferred to v2 on **cost** grounds; the algorithms are pinned (annex A.4) and need no new law |
-| 8 | Which Unicode version the chosen `ecma_edition` pins | must be recorded in the runtime image manifest (`language.unicode_version`); confirm before the first image is built |
+| 8 | Which Unicode version the chosen `ecma_edition` pins | **closed 2026-12-19:** both built images record `ecma_edition: "ECMA-262-2024"`, `unicode_version: "15.0.0"` in the manifest (`images/js-v1/`, `images/js-v1-a20/`); §1 already requires it to be recorded per image and immutable within one |
 | 9 | Async / slot-call cancellation | **closed for v1**: no async (JS-B3), no responses (§2.5), no cancellation |
 | 10 | Whether an error type vocabulary beyond one `Error` is needed | v1 has one builtin `Error`; catch-site discrimination is by `message`. Revisit if the app corpus needs typed catches |
 | 11 | Whether `throw` should accept a variable rather than only `new Error(...)` | closed for v1 as the latter (statically decidable `name`/`message`); revisit if it proves too restrictive |
@@ -689,6 +689,202 @@ ship with a `limits` vector in the same commit.
 
 ---
 
+## 11. Annex D — 0.2.x extensions (pre-written; normative only when activated)
+
+**Status:** written 2026-12-19 for the `0.2.x` backlog (framework §9.2). **None of this is
+in force for v1 images.** Activation is by the runtime image manifest, not by an edit to
+this file: an image whose manifest declares `language.spec_version` `2.0.0` and the
+matching `language.extensions` entries is governed by the annex sections named below; an
+image at `1.0.0` keeps every v1 ban (JS-B9, JS-B17) and every v1 table verbatim.
+
+**Activation rule (all extensions).**
+
+- `language.extensions` is a manifest array of extension ids — `map-set`, `bigint`,
+  `libm`, `number-formats`, `gc` — canonical JSON, sorted, no duplicates. The key is
+  **legal only when `language.spec_version` is not `1.0.0`**; a 1.0.0 manifest carrying
+  the key, an unknown id, a duplicate, or an unsorted list is the boundary reject `IO-B11`.
+- Each extension is a **new image** (new `image_id`): an image with an extension is never
+  byte-identical to a v1 image, and a script compiled against it is a different artifact.
+- Each extension activates **only** the changes listed in its subsection; everything else
+  in this spec, including all other bans, applies unchanged.
+- Each extension MUST ship its own vectors and reject vectors (`vectors/README.md`) in the
+  same commit that first builds an image with it; the v1 vector corpus stays byte-identical.
+
+**Faults added by Annex D.** These use IDs already reserved in annex C.2 (no new R-number
+reused from a live row). All are **catchable**; `name` is always `Error`; each message
+string is byte-exact and carries no location.
+
+| ID | Situation | Pinned message | Extension |
+|---|---|---|---|
+| R-04 | non-primitive key/value passed to `Map`/`Set` | `map key must be a primitive` | `map-set` |
+| R-05 | arithmetic or bitwise operation mixing bigint and number | `cannot mix BigInt and other types` | `bigint` |
+| R-06 | bigint division or remainder by `0n` | `division by zero` | `bigint` |
+| R-07 | `BigInt(...)` conversion from an invalid string or non-integer number | `invalid BigInt string` | `bigint` |
+| R-10 | radix argument not an integer in 2…36 | `radix out of range` | `bigint`, `number-formats` |
+| R-11 | `toPrecision` p outside 1…100 or `toExponential` digits outside 0…100 | `precision out of range` | `number-formats` |
+| R-12 | `JSON.stringify` of a bigint | `cannot serialize a BigInt` | `bigint` |
+| R-14 | `**` with a negative bigint exponent (computed operand) | `exponent must be non-negative` | `bigint` |
+| R-19 | `toFixed` digits outside 0…100 (reserved for this in annex C.2) | `toFixed digits out of range` | `number-formats` |
+
+### D.1 `map-set` — `Map` and `Set`
+
+**Surface.** `Map` and `Set` join the global bindings. Constructors: `new Map()`,
+`new Map(entries)` where `entries` is an **array of `[key, value]` two-element arrays**
+(iterators do not exist; arrays are the only iterable, §2.2), `new Set()`, `new Set(values)`
+with `values` an array. No other constructor form.
+
+**Key law.** Keys and Set values are **primitives only**: string, number, boolean, `null`,
+`undefined` (and bigint when `bigint` is also active). A record, array, function or `Error`
+used as a key is a compile reject when statically evident (a literal operand), otherwise
+the run-time fault R-04. Key equality is **SameValueZero**: `NaN` equals `NaN`; `+0` and
+`-0` are the same key; no coercion (`1` and `"1"` differ).
+
+**Ordering.** Iteration, `keys`/`values`/`entries` and `forEach` order is **insertion
+order**. Updating an existing key leaves its position; `delete` removes it; re-adding a
+deleted key appends it at the end. `size` is the entry count; `clear()` empties the
+structure.
+
+**Methods.**
+
+| Receiver | Method | Result |
+|---|---|---|
+| `Map` | `set(k, v)` | `this` (chainable); insert or update |
+| `Map` | `get(k)` | value or `undefined` |
+| `Map` | `has(k)` | boolean |
+| `Map` | `delete(k)` | boolean (true iff the key was present) |
+| `Map` | `clear()` | `undefined` |
+| `Map` | `size` | number (read-only property) |
+| `Map` | `forEach(cb)` | `undefined`; `cb(value, key, map)` in insertion order |
+| `Map` | `keys()` / `values()` / `entries()` | **arrays** (not iterators): keys; values; `[key, value]` pairs — all in insertion order |
+| `Set` | `add(v)` | `this` (chainable) |
+| `Set` | `has(v)` | boolean |
+| `Set` | `delete(v)` | boolean |
+| `Set` | `clear()` | `undefined` |
+| `Set` | `size` | number (read-only) |
+| `Set` | `forEach(cb)` | `undefined`; `cb(value, value, set)` in insertion order |
+| `Set` | `values()` | array in insertion order |
+
+**Ban change.** JS-B9 loses `Map` and `Set` only; its remaining entries stay banned. The
+`map-set` reject vector mirrors JS-B9's reduced scope.
+
+**No JSON surface.** `JSON.parse` never produces them; a `Map`/`Set` in a position where
+JSON is required (including `JSON.stringify` and a slot argument) is the existing
+shape/JSON fault — it is not silently turned into `{}` or `[]`.
+
+**Cost/model.** Entries live in runtime linear memory under the §4.1 model and count
+against `run_memory_limit`. Hashing and growth strategy are implementation-defined and
+unobservable; iteration order is insertion order, never bucket order, so the hash function
+cannot leak. Adversarial keys may be slow but are metered and end at `STEP_LIMIT`.
+
+### D.2 `bigint` — `BigInt`
+
+**Values.** A new primitive type `bigint`: an arbitrary-precision signed integer, size
+bounded only by the memory ceiling. `typeof` gains the string `"bigint"` (seven pinned
+results). `BigInt` joins the globals as a conversion function (`BigInt(x)`); `new BigInt`
+is a compile reject (no constructor and no prototype methods on it other than `toString`).
+
+**Literals & syntax.** Decimal, `0x`, `0o`, `0b` integer literals with the `n` suffix;
+fractional or exponent BigInt literals are a compile reject. `0n` is the only zero form.
+
+**Operators.** `+ - * / % **`, unary `-`, `~`, bitwise `& | ^`, shifts `<< >>` (arithmetic
+right shift; `>>>` on a bigint is a compile reject), `++`/`--`, and the compound
+assignments of those. `/` truncates toward zero; `%` takes the dividend's sign. `**`
+requires a non-negative bigint exponent: a literal negative exponent is a compile reject,
+a computed negative exponent is the run-time fault R-14 (`exponent must be non-negative`).
+- **No arithmetic mixing:** an arithmetic or bitwise operation with one bigint and one
+  number operand is the run-time fault R-05. Comparisons (`== != === !== < > <= >=`) between
+  bigint and number follow ECMAScript numeric comparison exactly (mathematical, no
+  rounding); `===`/`!==` are false/true across types. Unary `+` on a bigint is a compile
+  reject (ECMAScript).
+- **Failures:** division/remainder by `0n` → R-06. `BigInt(x)` on a string not matching
+  ECMAScript's `StringIntegerLiteral` (optional `+`/`-`, ASCII whitespace trimmed, decimal
+  digits only, no `n`), or on a number that is not an integer or not finite → R-07.
+- `Number(bigint)` is allowed and rounds to nearest-even binary64 (`±Infinity` when out
+  of range).
+
+**Conversions.** `BigInt.prototype.toString(radix)`: radix absent means 10; radix must be
+an integer 2…36 else R-10; output is exact, lowercase digits, `-` prefix for negatives.
+String concatenation with a string is allowed (`"x" + 1n` = `"x1"`, via the exact decimal
+form); no other implicit coercion exists. `JSON.stringify` of a bigint → R-12;
+`JSON.parse` never yields one.
+
+**Cost/model.** Values live in runtime linear memory (limb arrays), count against
+`run_memory_limit`, and every operation is charged in steps/cycles as a function of limb
+counts (worst case, not the value's data pattern beyond its size). No host big-integer
+library result may enter the proof: arithmetic is in-runtime and proven.
+
+### D.3 `libm` — correctly-rounded `Math` transcendentals and `**`
+
+**Released surface.** `Math.sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh
+atanh exp expm1 log log1p log2 log10 pow cbrt hypot`, the `**` and `**=` operators
+(`a ** b` is exactly `Math.pow(a, b)`), and the already-present constants. These are
+released from JS-B17; everything else in JS-B17 stays banned unless another extension
+releases it.
+
+**The law.** Each released function returns the **correctly rounded** (ties to even)
+binary64 value of the exact real mathematical function applied to its IEEE-754 inputs read
+as exact values — not an approximation, not a host `libm` result, not a double-rounded
+polynomial. Special values and signs follow ECMAScript exactly (`NaN` canonicalization;
+`Math.pow(±1, ±Infinity)` = `NaN`; `Math.pow(NaN, 0)` = `1`; `Math.hypot` sums squares
+without intermediate overflow/underflow and rounds once; `Math.log2`/`log10` are the exact
+logarithms, not `log(x)/log(2)`).
+
+**Pinned implementation.** The runtime carries one exact algorithm family (integer/table
+argument reduction + high-precision fixed-point polynomial, at least 122 bits of working
+precision, one final rounding), identified in the manifest as
+`libm: {"id": "<id>", "hash": "<sha384 of the implementation source>"}` and listed in the
+image manifest. A function whose correct rounding cannot be established stays banned.
+
+**Oracle.** Activation requires an **independent** arbitrary-precision oracle (integer/
+rational arithmetic, not the runtime implementation) generating vectors for hard-to-round
+cases, special values, signed zeros and boundaries, plus reject vectors for the still-banned
+functions. A released function without full vector coverage stays in JS-B17.
+
+**Cost.** Calls are charged conservatively at the worst-case path (not data-dependent) so
+step and cycle metering stay deterministic.
+
+### D.4 `number-formats` — exact `Number` conversions
+
+**Released surface.** `Number.prototype.toFixed(f)`, `toPrecision(p)`, `toExponential(f)`,
+and `toString(radix)` for radix 2…36 (radix 10 is unchanged). Released from JS-B17; the
+transcendental list and `**` remain banned unless `libm` is active.
+
+**Law.** Exactly ECMAScript's algorithms on the exact binary64 value: `toFixed` per annex
+A.4; `toPrecision` and `toExponential` as placed in ECMAScript by the manifest's
+`ecma_edition`. Decimal rounding is on the exact rational value (never through a decimal
+approximation), tie rule: choose the integer nearest `x·10^f`; on a tie choose the larger
+integer. Radix `toString` is the exact shortest representation whose digits round-trip to
+the same binary64 value (ECMAScript's radix step), generated by exact rational arithmetic,
+lowercase digits. `-0` prints as `0` in decimal forms (`(-0).toFixed(2)` = `"0.00"`);
+`NaN`/`±Infinity` print as `"NaN"`/`"Infinity"`/`"-Infinity"`. Arguments go through
+`ToIntegerOrInfinity` first; an undefined digits argument means `0` for `toFixed`/
+`toExponential`, and the shortest form for `toPrecision`.
+
+**Faults.** `toFixed` digits outside 0…100 → R-19; `toExponential` digits outside 0…100 or
+`toPrecision` p outside 1…100 → R-11; radix not an integer in 2…36 → R-10. All catchable.
+
+**Cost.** Conversion work is charged in steps/cycles by digit/limb count (worst case).
+No host formatting may enter the proof.
+
+### D.5 `gc` — deterministic collection, language-visible consequences
+
+The collector is a runtime property (framework §9.2.2); the language surfaces only these
+consequences:
+
+- No new observable: `memory_used` is still not a receipt field (§3.3); no finalizers, no
+  weak references (`WeakRef`/`FinalizationRegistry` stay in JS-B9), no identity-derived or
+  address-derived values.
+- A run whose live data fits `run_memory_limit` completes regardless of total allocation;
+  a run whose live data does not fit ends `MEMORY_LIMIT` at the pinned reason,
+  deterministically at the **same allocation** for the same input (the collection schedule
+  is a function of allocation history, never wall-clock or host memory pressure).
+- `output_hash` and `status` are identical to a no-GC reference run given the same
+  limits. `steps_used` and the cycle counter include the collector's metered work (the
+  no-GC build and the GC build are different images and may report different `steps_used`,
+  but each is deterministic for its own image).
+- Cyclic structures (an array or record that contains itself) are collectable; the
+  collector's handling of a cycle is not observable.
+
 ## 10. Revision Log
 
 | Date | Change |
@@ -709,3 +905,5 @@ ship with a `limits` vector in the same commit.
 | 2026-12-18 (b) | Terminology + memory64 review: `memory_limit` → `run_memory_limit`, references to interpreter → runtime per `spec/TERMS.md`; memory64 widths pinned (addresses i64; lengths/indices/branch conditions i32); explicit failure reasons and limit names unchanged. |
 
 | 2026-12-18 (c) | Naming cleanup: `max_image_memory` → `max_image_memory_bytes`, `max_frames` → `max_call_depth`, status `FRAME_LIMIT` → `CALL_DEPTH_LIMIT` (exit code 7 unchanged). |
+
+| 2026-12-19 | **Annex D added: 0.2.x deferred extensions pre-written, inactive for v1.** Activation via manifest `language.spec_version` 2.0.0 + sorted `language.extensions` (`map-set`, `bigint`, `libm`, `number-formats`, `gc`); D.1 `Map`/`Set` surface, primitive-key law, insertion order, array-returning iteration; D.2 `BigInt` literals/operators/`typeof "bigint"`/faults; D.3 correctly-rounded `Math` transcendentals + `**` with a pinned high-precision implementation and independent oracle; D.4 exact `toFixed`/`toPrecision`/`toExponential`/radix `toString`; D.5 GC language consequences. Fault rows R-04/05/06/07/10/11/12/14/19 declared for Annex D only. OQ 8 closed (manifest already records ECMA-262-2024 / 15.0.0). |

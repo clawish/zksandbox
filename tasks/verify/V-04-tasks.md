@@ -53,3 +53,11 @@ silently pass.
 - Use low-A/A=20 only if real proving is needed; no A=28.
 - If a bug in the spec/implementation is found, report it with a minimal
   reproducer rather than changing a wire format or silently excluding it.
+
+## Acceptance
+
+The V-04 normative acceptance in `spec/zksandbox.md` §7 holds: deterministic seeded
+boundary fuzzing (input region, artifact/manifest bytes) and runtime semantic-edge
+fuzzing (softfloat/NaN, UTF-8, JSON depth/cycles, limits, byte-exact fault messages)
+run from fixed seeds, print minimal seed+reproducer on failure, list explicit skips,
+and the strict gate passes. Evidence is in `spec/notes/v04-evidence.md`.

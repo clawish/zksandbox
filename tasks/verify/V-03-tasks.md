@@ -50,3 +50,11 @@ testing beyond the F-04.3 bridge-only fixtures to runtime semantics.
   hand expected outputs.
 - Use low-A/A=20 only if real proving is needed; no A=28.
 - Clean temp dirs, deterministic results, no `--allow-gaps` in acceptance.
+
+## Acceptance
+
+The V-03 normative acceptance in `spec/zksandbox.md` §7 holds: an independent from-spec
+oracle covers every `oracle: true` vector without using expected hashes as input, the
+semantic differential compares actual lowered-artifact behavior to independent
+references beyond bridge ops, explicit skips are listed and not counted, and the strict
+gate passes with no `--allow-gaps`. Evidence is in `spec/notes/v03-evidence.md`.

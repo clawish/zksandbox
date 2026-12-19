@@ -14,7 +14,7 @@ restatements.
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`, real verified seal; A=28 separated in `images/js-v1-a28/`); **queued: F-12** real runtime integration + metering; P-02 host-limited sweep done; F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
-| **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled) | F-06b, F-13…F-18, P-03, A=26/28 adequate-host confirmation |
+| **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled; specs pre-written in `spec/zksandbox.md` §9.2 + `spec/language/js.md` §11 for F-13…F-18) | F-06b, F-13…F-18, P-03, A=26/28 adequate-host confirmation |
 
 **Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog. Package versions are `0.x.y` (patch per commit; 99 patches → minor; 99 minors → major; a structural scope change may open a new minor). Wire-format versions (`receipt.v = 1`, `zksandbox/*/v1` labels, artifact/image versions) are separate and bump only on wire changes.
 

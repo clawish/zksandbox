@@ -42,3 +42,14 @@ produces a canonical receipt accepted by both verifiers.
   V-02…V-06).
 - If spec and implementation disagree, report the contradiction rather than
   improvising.
+
+## Acceptance
+
+The four points of the V-01 normative acceptance in `spec/zksandbox.md` §7 hold: the
+shipping compile path produces the artifact/region from a real script, the proof's
+public output is the canonical ten-field claim tuple (no hand-built fields, no fake
+seal, no fixture runtime), the real A=20 proof/receipt verify through `om verify`,
+`zkvm-backend` and the F-08 `verifier.wasm`, a changed-output tamper rejects `VR-B6`,
+and one documented deterministic command runs it on a clean temp dir. Evidence is
+recorded in `spec/notes/v01-evidence.md`; the metering caveat recorded there (shim
+`steps_used` is not §4.3 runtime metering) stays flagged until F-12.

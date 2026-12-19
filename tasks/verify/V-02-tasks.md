@@ -51,3 +51,12 @@ removed or derived from vectors.
 - Use low-A/A=20 only if real proving is needed; no A=28.
 - If a vector cannot yet be executed through the real runtime path, report the
   gap explicitly rather than asserting a copied expected value.
+
+## Acceptance
+
+The V-02 normative acceptance in `spec/zksandbox.md` §7 holds: the shared loader reads
+every `vectors/*/*/case.json` exhaustively and fails missing/malformed/duplicate/
+unaccounted cases; runtime conformance is driven from loaded inputs and expectations
+(no hand copies); every uncovered case is explicitly listed as a gap and not counted;
+the strict F-07 runner stays 102/102 gap-free exit 0 with its negative tests green.
+Evidence is in `spec/notes/v02-evidence.md`.

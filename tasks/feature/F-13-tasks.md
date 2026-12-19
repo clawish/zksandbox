@@ -5,19 +5,21 @@
 ## Job
 
 Add the Tier-2 precompile menu entries from spec §3.6 — `sha256_compress`,
-`sha256_extend`, and `keccak_permute` on demand — as closed, image-pinned
-precompiles with KATs, measured cycle costs and proof coverage. Tier-1
-`mul64`/`divrem64` remain the current product path.
+`sha256_extend`, and `keccak_permute` on demand — per the pre-written ABI in
+§9.2.3 as closed, image-pinned, runtime-internal precompiles with KATs,
+measured cycle costs and proof coverage. Tier-1 `mul64`/`divrem64` remain the
+current product path.
 
 ## Read first
 
-- `spec/zksandbox.md` §3.6, §8; `spec/notes/mul64-design.md`, `spec/notes/oq13-gadget-decode.md`
+- `spec/zksandbox.md` §3.6, §9.2.1, §9.2.3, §8; `spec/notes/mul64-design.md`, `spec/notes/oq13-gadget-decode.md`
 - `tasks/feature/F-04p-tasks.md`; backend fork/precompile code
 
 ## Deliverables
 
-- [ ] Spec/fork design amendment if the Tier-2 gadget shape or layout reserve
-      needs a ruling (no new per-cycle width without an explicit design rule).
+- [ ] Implement against the pre-written requirements (`spec/zksandbox.md`
+      §9.2.3): selectors `a7=3/4/5`, buffer ABI, runtime-internal rule and witness
+      reserve are fixed there; report a contradiction instead of changing them.
 - [ ] Each entry implemented independently: gadget/opcode/selector semantics,
       KAT vectors, measured cycles per call, proof smoke, manifest menu update.
 - [ ] Evidence/tests and TASKS/PLAN updates; no manifest mutation for an entry

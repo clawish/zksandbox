@@ -48,3 +48,11 @@ mandatory gate without counting gated items as passed.
 - Existing V-01–V-04 and F-08 gates must remain green and strict.
 - Gated/pending release items are reported, not silently passed or removed.
 - Use low-A/A=20 only; no A=28. Clean temp dirs and deterministic outputs.
+
+## Acceptance
+
+The V-05 normative acceptance in `spec/zksandbox.md` §7 holds: cross-verifier agreement
+over real + synthetic fixtures and malformed/mutated receipts (`VR-B1…B8`, synthetic
+`INTERNAL_FAULT`), clean byte-identical `js-v1-a20` image reproducibility, and one
+strict release gate that reports gated/pending items (`F-05b`, P-02 A/T sweep) as not
+counted. Evidence is in `spec/notes/v05-evidence.md`.
