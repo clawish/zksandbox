@@ -1,6 +1,6 @@
 # P-03 — Q10 out-of-core proving feasibility (report only)
 
-**Status:** parked; report-only. **Type:** probe.
+**Status:** in progress (Arche); report-only. **Type:** probe.
 
 ## Job
 

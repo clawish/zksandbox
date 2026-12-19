@@ -86,7 +86,8 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` §11.0/§11.4; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-18-tasks.md` | DONE (`spec/notes/f18-number-formats.md`; 2.0.0 image + oracle vectors + registry dispatch) |
 | F-20 | Canonical JSON number fast path / outbound arg serialization (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-20-tasks.md` | **OPEN (next)** |
 | F-21 | Runtime startup cost: SHA-384 commitments + ELF size (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-21-tasks.md` | PARKED |
-| P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
+| P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | **IN PROGRESS (Arche)** |
+| P-05 | Dense 2^A vs trace witness isolation (report only) | `spec/notes/p04-hello-memory.md`; `tasks/probe/P-05-tasks.md` | **IN PROGRESS (Arche)** |
 | P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/p04-hello-memory.md`; `tasks/probe/P-04-tasks.md` | DONE (`spec/notes/p04-hello-memory.md`; follow-ups F-20/F-21) |
 
 ## Working rules

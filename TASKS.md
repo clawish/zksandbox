@@ -116,6 +116,6 @@
 - [x] **P-04** — hello-world memory cost breakdown + optimization levers (report only) — **DONE** (`spec/notes/p04-hello-memory.md`; attribution: outbound exact numberToString, startup SHA-384 478 blocks; follow-ups F-20, F-21); brief in `tasks/probe/P-04-tasks.md`
 - [ ] **F-20** — canonical JSON number fast path / outbound argument serialization (optimization) — **OPEN (next)**; brief in `tasks/feature/F-20-tasks.md`
 - [ ] **F-21** — runtime startup cost (SHA-384 commitments + ELF size) (optimization) — parked; brief in `tasks/feature/F-21-tasks.md`
-- [ ] **P-03** — Q10 out-of-core proving feasibility — report only: peak RSS vs T,
-      wall clock, scratch size — brief in `tasks/probe/P-03-tasks.md`
+- [~] **P-03** — Q10 out-of-core proving feasibility — report only — **IN PROGRESS (Arche)**: OM_TRACE phase profile captured (A=20/T=2^20 peak 1,818 MiB: pcs-open +646, commit +395; note `spec/notes/p03-out-of-core.md`); spilling experiments pending; brief in `tasks/probe/P-03-tasks.md`
+- [~] **P-05** — dense 2^A vs trace witness isolation (report only) — **IN PROGRESS (Arche)**; brief in `tasks/probe/P-05-tasks.md`
 - Open questions in `spec/zksandbox.md` §9: closed except **OQ 5** (F-05b gated), **OQ 12** (P-03), **OQ 13 Tier-2** (F-13). OQ 8 and OQ 11 closed 2026-12-19.
