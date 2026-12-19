@@ -11,6 +11,7 @@ struct Ctx<'a> {
     file: &'a str,
     ds: Vec<Diagnostic>,
     map_set: bool,
+    number_formats: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -219,6 +220,27 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
                 }
                 // B10 thisArg arguments to array methods
                 if let Some(p) = prop_name_from_call(callee) {
+                    if !ctx.number_formats {
+                        if matches!(p.as_str(), "toFixed" | "toPrecision" | "toExponential") {
+                            ctx.diag(RuleId::B17, v, format!("`Number.prototype.{p}` is banned in v1 (JS-B17)"));
+                        }
+                        if p == "toString" {
+                            let args = v.get("arguments").and_then(Value::as_array);
+                            let ok_radix = match args {
+                                None => true,
+                                Some(a) if a.is_empty() => true,
+                                Some(a) if a.len() == 1 => a[0].get("type").and_then(Value::as_str) == Some("Literal")
+                                    && a[0].get("value").and_then(Value::as_f64) == Some(10.0),
+                                _ => false,
+                            };
+                            if !ok_radix {
+                                ctx.diag(RuleId::B17, v, "`Number.prototype.toString` radix other than 10 is banned in v1 (JS-B17)");
+                            }
+                        }
+                    }
+                    if p == "toLocaleString" {
+                        ctx.diag(RuleId::B17, v, "`Number.prototype.toLocaleString` is banned (JS-B17)");
+                    }
                     let nargs = v.get("arguments").and_then(Value::as_array).map_or(0, Vec::len);
                     let has_this = match p.as_str() {
                         "map" | "filter" | "forEach" | "some" | "every" | "find" | "findIndex" => nargs > 1,
@@ -453,7 +475,8 @@ pub fn validate_ast(ps: &ParsedScript) -> Vec<Diagnostic> {
 /// Rule checks under an explicit Annex D extension profile (e.g. `["map-set"]`).
 pub fn validate_ast_with_extensions(ps: &ParsedScript, extensions: &[&str]) -> Vec<Diagnostic> {
     let map_set = extensions.contains(&"map-set");
-    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set };
+    let number_formats = extensions.contains(&"number-formats");
+    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set, number_formats };
     walk(&ps.ast, None, "", &mut ctx);
     sort_diagnostics(&mut ctx.ds);
     ctx.ds

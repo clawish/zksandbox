@@ -434,3 +434,343 @@ pub fn to_fixed_bits(bits: u64, arg_bits: u64) -> Result<String, NumFormatError>
     }
 }
 
+/// Annex D.4 `Number.prototype.toExponential(fractionDigits)`.
+pub fn to_exponential_bits(bits: u64, arg_bits: u64) -> Result<String, NumFormatError> {
+    if let Some(s) = special_string(bits) { return Ok(s); }
+    let f = match arg_int(arg_bits) {
+        ArgInt::Int(v) if (0..=100).contains(&v) => v as usize,
+        _ => return Err(NumFormatError::PrecisionOutOfRange),
+    };
+    if is_zero_bits(bits) { return Ok(zero_exp(f)); }
+    let p = parts(bits).unwrap();
+    let mut e = floor_log10(p);
+    let n = round_scaled(p, f as i32 - e);
+    let mut digits = n.to_dec_string();
+    if digits.len() > f + 1 {
+        // Rounding carried to 10^(f+1): normalize to 1 followed by f zeros.
+        e += 1;
+        digits = String::from("1");
+        for _ in 0..f { digits.push('0'); }
+    } else if digits.len() < f + 1 {
+        let mut padded = String::new();
+        for _ in 0..(f + 1 - digits.len()) { padded.push('0'); }
+        padded.push_str(&digits);
+        digits = padded;
+    }
+    let mut out = String::new();
+    if p.neg { out.push('-'); }
+    out.push(digits.as_bytes()[0] as char);
+    if f > 0 {
+        out.push('.');
+        out.push_str(&digits[1..]);
+    }
+    out.push('e');
+    if e >= 0 { out.push('+'); } else { out.push('-'); }
+    let ae = if e >= 0 { e } else { -e };
+    out.push_str(&format!("{}", ae));
+    Ok(out)
+}
+
+/// Annex D.4 `Number.prototype.toPrecision(precision)`; the sentinel argument
+/// means `undefined` and yields the shortest A.3 representation.
+pub fn to_precision_bits(bits: u64, arg_bits: u64) -> Result<String, NumFormatError> {
+    if arg_bits == UNDEF_SENTINEL {
+        return Ok(number_to_string_bits(bits));
+    }
+    if let Some(s) = special_string(bits) { return Ok(s); }
+    let p = match arg_int(arg_bits) {
+        ArgInt::Int(v) if (1..=100).contains(&v) => v as usize,
+        _ => return Err(NumFormatError::PrecisionOutOfRange),
+    };
+    if is_zero_bits(bits) {
+        let mut out = String::from("0");
+        if p > 1 {
+            out.push('.');
+            for _ in 1..p { out.push('0'); }
+        }
+        return Ok(out);
+    }
+    let parts_v = parts(bits).unwrap();
+    let mut e = floor_log10(parts_v);
+    let n = round_scaled(parts_v, p as i32 - 1 - e);
+    let mut digits = n.to_dec_string();
+    if digits.len() > p {
+        // Carry to next exponent: truncate the trailing zero (n = 10^p).
+        digits.truncate(p);
+        e += 1;
+    } else if digits.len() < p {
+        let mut padded = String::new();
+        for _ in 0..(p - digits.len()) { padded.push('0'); }
+        padded.push_str(&digits);
+        digits = padded;
+    }
+    let mut out = String::new();
+    if parts_v.neg { out.push('-'); }
+    if e < -6 || e >= p as i32 {
+        out.push(digits.as_bytes()[0] as char);
+        if p > 1 {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+        out.push('e');
+        if e >= 0 { out.push('+'); } else { out.push('-'); }
+        let ae = if e >= 0 { e } else { -e };
+        out.push_str(&format!("{}", ae));
+    } else if e == p as i32 - 1 {
+        out.push_str(&digits);
+    } else if e >= 0 {
+        let split = (e + 1) as usize;
+        out.push_str(&digits[..split]);
+        out.push('.');
+        out.push_str(&digits[split..]);
+    } else {
+        out.push_str("0.");
+        for _ in 0..(-e - 1) { out.push('0'); }
+        out.push_str(&digits);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Exact shortest radix representation (ECMAScript Number::toString(x, radix))
+// ---------------------------------------------------------------------------
+
+fn scaled_value(mag_bits: u64) -> Big {
+    let ex = ((mag_bits >> 52) & 0x7FF) as i64;
+    let frac = mag_bits & 0x000F_FFFF_FFFF_FFFF;
+    let (mant, e) = if ex == 0 {
+        (frac, -1074i64)
+    } else {
+        (frac | (1u64 << 52), ex - 1075)
+    };
+    let mut b = Big::from_u64(mant);
+    b.shl((e + SCALE_Q as i64) as usize);
+    b
+}
+
+fn div2(mut v: Big) -> Big {
+    v.shr_bits(1);
+    v
+}
+
+/// Exact rounding interval for a positive finite magnitude `mag_bits`.
+/// Bounds are scaled by 2^SCALE_Q; ties are accepted iff `mag_bits` is even.
+fn rounding_interval(mag_bits: u64) -> (Big, Big, bool) {
+    let x = scaled_value(mag_bits);
+    let prev = if mag_bits == 1 { Big::default() } else { scaled_value(mag_bits - 1) };
+    let mut lo_sum = x.clone();
+    lo_sum.add_assign(&prev);
+    let lower = div2(lo_sum);
+    let next_mag = mag_bits + 1;
+    let next_ex = (next_mag >> 52) & 0x7FF;
+    let upper = if next_ex == 0x7FF {
+        // Max finite: upper overflow midpoint x + ulp/2, strict boundary.
+        let ex = ((mag_bits >> 52) & 0x7FF) as i64;
+        let mut u = x;
+        let bit = (ex - 1075 + SCALE_Q as i64 - 1) as usize;
+        u.add_pow2(bit);
+        u
+    } else {
+        let next = scaled_value(next_mag);
+        let mut hi_sum = x;
+        hi_sum.add_assign(&next);
+        div2(hi_sum)
+    };
+    let even = (mag_bits & 1) == 0;
+    (lower, upper, even)
+}
+
+fn cmp_x_pow_r(p: Parts, r: u64, pw: i64) -> Ordering {
+    let mant = Big::from_u64(p.mant);
+    if p.exp2 >= 0 {
+        if pw < 0 { return Ordering::Greater; }
+        let mut lhs = mant;
+        lhs.shl(p.exp2 as usize);
+        let rhs = pow_u64(r, pw as usize);
+        lhs.cmp_big(&rhs)
+    } else {
+        let e = (-p.exp2) as usize;
+        if pw >= 0 {
+            let mut rhs = pow_u64(r, pw as usize);
+            rhs.shl(e);
+            mant.cmp_big(&rhs)
+        } else {
+            let mut lhs = mant;
+            let ra = pow_u64(r, (-pw) as usize);
+            lhs = lhs.mul_big(&ra);
+            let mut rhs = Big::from_u64(1);
+            rhs.shl(e);
+            lhs.cmp_big(&rhs)
+        }
+    }
+}
+
+fn n_radix(p: Parts, radix: u64) -> i64 {
+    const LOG2_Q8: [i64; 35] = [
+        256, 406, 512, 594, 662, 719, 768, 812, 850, 886, 918, 947, 975,
+        1000, 1024, 1046, 1068, 1087, 1106, 1124, 1142, 1158, 1174, 1189,
+        1203, 1217, 1231, 1244, 1256, 1268, 1280, 1291, 1302, 1313, 1324,
+    ];
+    let bits = 64 - p.mant.leading_zeros() as i64;
+    let e2 = p.exp2 + bits - 1;
+    let l2 = LOG2_Q8[(radix - 2) as usize];
+    let mut n = (e2 * 256).div_euclid(l2) + 1;
+    while cmp_x_pow_r(p, radix, n - 1) == Ordering::Less { n -= 1; }
+    while cmp_x_pow_r(p, radix, n) != Ordering::Less { n += 1; }
+    n
+}
+
+fn in_interval(s: u128, p_exp: i64, pow_pos: Option<&Big>, pow_neg: Option<&Big>,
+               lower: &Big, upper: &Big, even: bool) -> bool {
+    let sb = Big::from_u128(s);
+    let (cl, cu) = if p_exp >= 0 {
+        let mut v = sb.mul_big(pow_pos.unwrap());
+        v.shl(SCALE_Q);
+        (v.cmp_big(lower), v.cmp_big(upper))
+    } else {
+        let mut lhs = sb;
+        lhs.shl(SCALE_Q);
+        let pn = pow_neg.unwrap();
+        let mut rl = lower.clone();
+        rl = rl.mul_big(pn);
+        let mut ru = upper.clone();
+        ru = ru.mul_big(pn);
+        (lhs.cmp_big(&rl), lhs.cmp_big(&ru))
+    };
+    let lo_ok = if even { cl != Ordering::Less } else { cl == Ordering::Greater };
+    let hi_ok = if even { cu != Ordering::Greater } else { cu == Ordering::Less };
+    lo_ok && hi_ok
+}
+
+fn digit_char(d: u64) -> u8 {
+    if d < 10 { b'0' + d as u8 } else { b'a' + (d - 10) as u8 }
+}
+
+fn format_digits_u128(mut v: u128, radix: u128, k: usize) -> Vec<u8> {
+    let mut buf = vec![b'0'; k];
+    for i in (0..k).rev() {
+        buf[i] = digit_char((v % radix) as u64);
+        v /= radix;
+    }
+    buf
+}
+
+fn format_radix_magnitude(mag_bits: u64, p: Parts, radix: u64) -> String {
+    let n = n_radix(p, radix);
+    let (lower, upper, even) = rounding_interval(mag_bits);
+    // y = x * radix^(1-n) in [1, radix), represented exactly as y_num/y_den.
+    let mut y_num = Big::from_u64(p.mant);
+    let mut y_den = Big::from_u64(1);
+    if p.exp2 >= 0 { y_num.shl(p.exp2 as usize); } else { y_den.shl((-p.exp2) as usize); }
+    if n <= 0 {
+        let pr = pow_u64(radix, (1 - n) as usize);
+        y_num = y_num.mul_big(&pr);
+    } else {
+        let pr = pow_u64(radix, (n - 1) as usize);
+        y_den = y_den.mul_big(&pr);
+    }
+    // Leading base-radix digit (1..radix-1) and exact fractional remainder.
+    let mut rem = y_num;
+    let mut d0 = 0u64;
+    while rem.cmp_big(&y_den) != Ordering::Less {
+        rem.sub_assign(&y_den);
+        d0 += 1;
+    }
+    let mut s: u128 = d0 as u128;
+    let mut rem_frac = rem;
+    let r128 = radix as u128;
+    let mut rpow_k: u128 = r128; // radix^k at current k
+    // The exact scaled candidate value is s * radix^(n-k).
+    let mut p_exp: i64 = n - 1;
+    let mut pow_pos = if p_exp >= 0 { Some(pow_u64(radix, p_exp as usize)) } else { None };
+    let mut pow_neg = if p_exp < 0 { Some(pow_u64(radix, (-p_exp) as usize)) } else { None };
+    let max_k = 128usize;
+    let mut k = 1usize;
+    loop {
+        let valid_s = in_interval(s, p_exp, pow_pos.as_ref(), pow_neg.as_ref(), &lower, &upper, even);
+        let can_inc = s + 1 < rpow_k;
+        let valid_inc = if can_inc {
+            in_interval(s + 1, p_exp, pow_pos.as_ref(), pow_neg.as_ref(), &lower, &upper, even)
+        } else { false };
+        let chosen: Option<u128> = if valid_s && valid_inc {
+            let mut twice = rem_frac.clone();
+            twice.shl1();
+            match twice.cmp_big(&y_den) {
+                Ordering::Less => Some(s),
+                Ordering::Greater => Some(s + 1),
+                Ordering::Equal => if s % 2 == 0 { Some(s) } else { Some(s + 1) },
+            }
+        } else if valid_s {
+            Some(s)
+        } else if valid_inc {
+            Some(s + 1)
+        } else {
+            None
+        };
+        if let Some(chosen) = chosen {
+            let digits = format_digits_u128(chosen, r128, k);
+            let mut out = Vec::<u8>::new();
+            if n <= 0 {
+                out.extend_from_slice(b"0.");
+                for _ in 0..(-n) { out.push(b'0'); }
+                out.extend_from_slice(&digits);
+            } else if n >= k as i64 {
+                out.extend_from_slice(&digits);
+                for _ in 0..(n - k as i64) { out.push(b'0'); }
+            } else {
+                let split = n as usize;
+                out.extend_from_slice(&digits[..split]);
+                out.push(b'.');
+                out.extend_from_slice(&digits[split..]);
+            }
+            return String::from_utf8(out).unwrap_or_else(|_| String::from("0"));
+        }
+        if k >= max_k { break; }
+        // Next base-radix digit of y.
+        rem_frac.mul_u64(radix);
+        let mut d = 0u64;
+        while rem_frac.cmp_big(&y_den) != Ordering::Less {
+            rem_frac.sub_assign(&y_den);
+            d += 1;
+        }
+        s = s * r128 + d as u128;
+        k += 1;
+        rpow_k = match rpow_k.checked_mul(r128) { Some(v) => v, None => break };
+        p_exp -= 1;
+        if p_exp == 0 {
+            pow_pos = Some(Big::from_u64(1));
+            pow_neg = None;
+        } else if p_exp > 0 {
+            if let Some(ref mut pp) = pow_pos { let _ = pp.div_rem_u64(radix); }
+            else { pow_pos = Some(pow_u64(radix, p_exp as usize)); }
+            pow_neg = None;
+        } else {
+            if let Some(ref mut pn) = pow_neg { pn.mul_u64(radix); }
+            else { pow_neg = Some(Big::from_u64(radix)); }
+            pow_pos = None;
+        }
+    }
+    // Unreachable for finite binary64 with max_k=128; deterministic fallback.
+    String::from("0")
+}
+
+/// Annex D.4 `Number.prototype.toString(radix)` for radix 2..36.
+pub fn to_radix_bits(bits: u64, radix_bits: u64) -> Result<String, NumFormatError> {
+    let radix = if radix_bits == UNDEF_SENTINEL {
+        10u64
+    } else {
+        match arg_int(radix_bits) {
+            ArgInt::Int(v) if (2..=36).contains(&v) => v as u64,
+            _ => return Err(NumFormatError::RadixOutOfRange),
+        }
+    };
+    if radix == 10 {
+        return Ok(number_to_string_bits(bits));
+    }
+    if let Some(s) = special_string(bits) { return Ok(s); }
+    if is_zero_bits(bits) { return Ok(String::from("0")); }
+    let p = parts(bits).unwrap();
+    let mag_bits = bits & 0x7FFF_FFFF_FFFF_FFFF;
+    let body = format_radix_magnitude(mag_bits, p, radix);
+    Ok(if p.neg { format!("-{}", body) } else { body })
+}

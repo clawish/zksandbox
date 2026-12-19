@@ -23,6 +23,9 @@ const SLOT_IMPORTS = [
 ];
 const NUMBER_FORMAT_IMPORTS = [
   { name: 'zkrt_num_fixed', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_num_precision', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_num_exponential', params: ['i64', 'i64'], results: ['i64'] },
+  { name: 'zkrt_num_radix', params: ['i64', 'i64'], results: ['i64'] },
 ];
 const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
   ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : [])]
@@ -4272,9 +4275,11 @@ function compileNumberFormatCall(method, thisVal, args, ctx) {
     if (argv.ty === 'undef') av = { code: [...argv.code, 0x1a, 0x44, ...UNDEF_ARG_BITS], ty: 'f64' };
     else av = compileCompiledToNumberF64(argv, ctx);
   }
-  const importName = method === 'toFixed' ? 'zkrt_num_fixed' : null;
-  if (!importName) fail(`${method} requires the F-18b number-formats slice`);
-  const errMsg = 'toFixed digits out of range';
+  const importName = method === 'toFixed' ? 'zkrt_num_fixed'
+    : method === 'toPrecision' ? 'zkrt_num_precision'
+    : method === 'toExponential' ? 'zkrt_num_exponential' : 'zkrt_num_radix';
+  const errMsg = method === 'toFixed' ? 'toFixed digits out of range'
+    : method === 'toString' ? 'radix out of range' : 'precision out of range';
   const idx = importIndex.get(importName);
   if (idx === undefined) fail(`${method} runtime import missing`);
   const code = [];
@@ -4781,7 +4786,7 @@ function compileExpr(e, ctx) {
       if (e.callee.type === 'MemberExpression' && e.callee.object.type !== 'Identifier' &&
           !e.callee.computed && e.callee.property.type === 'Identifier') {
         const method = e.callee.property.name;
-        if (method === 'toString' && e.arguments.length <= 1) {
+        if (method === 'toString' && !ENABLE_NUMBER_FORMATS && e.arguments.length <= 1) {
           if (e.arguments.length === 1 && !(e.arguments[0].type === 'Literal' && e.arguments[0].value === 10)) fail('Number.toString radix must be 10');
           const cn = constNumber(e.callee.object);
           if (cn !== null) return compileStringLiteral(String(cn), ctx);
@@ -4800,7 +4805,9 @@ function compileExpr(e, ctx) {
           const r = compileDynArrForEach(ta, e.arguments[0], ctx);
           return { code: [...base, ...r.code], ty: r.ty };
         }
-        if (ENABLE_NUMBER_FORMATS && (obj.ty === 'f64' || obj.ty === 'i32') && method === 'toFixed') {
+        if (ENABLE_NUMBER_FORMATS && (obj.ty === 'f64' || obj.ty === 'i32') &&
+            (method === 'toFixed' || method === 'toPrecision' ||
+             method === 'toExponential' || method === 'toString')) {
           return compileNumberFormatCall(method, obj, e.arguments, ctx);
         }
         if (obj.ty === 'str') {
@@ -4868,7 +4875,8 @@ function compileExpr(e, ctx) {
           return compileDynArrForEach(lidx, e.arguments[0], ctx);
         }
         if (lty === 'f64') {
-          if (ENABLE_NUMBER_FORMATS && method === 'toFixed') {
+          if (ENABLE_NUMBER_FORMATS && (method === 'toFixed' || method === 'toPrecision' ||
+              method === 'toExponential' || method === 'toString')) {
             return compileNumberFormatCall(method, { code: [0x20, ...uleb(lidx)], ty: 'f64' }, e.arguments, ctx);
           }
           if (method === 'toString') {
