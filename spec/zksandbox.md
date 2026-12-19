@@ -252,15 +252,15 @@ receipt = {
   artifact_hash,      // which program ran  ← binds output to program
   seal,               // the proof-system's attestation (opaque, lowercase hex)
   input_hash,         // canonical input commitment (§3.4)
-  step_limit,         // the run's step budget (§1.1) — committed in the bound claim tuple
-  run_memory_limit,       // the run's memory ceiling (§1.1) — committed in the bound claim tuple
-  max_cycles,         // the run's prover-capacity cycle ceiling (§1.1) — committed in the claim tuple
-  output_hash,        // canonical output commitment (§3.4)
-  steps_used,           // runtime steps, self-counted and committed in the bound claim tuple
+  step_limit,         // the run's step budget (§1.1) — from the bound input region
+  run_memory_limit,       // the run's memory ceiling (§1.1) — from the bound input region
+  max_cycles,         // the run's prover-capacity cycle ceiling (§1.1) — from the bound input region
+  output_hash,        // canonical output commitment (§3.4) — derived natively (§3.3.1)
+  steps_used,           // attested envelope field (runtime's own counter, §3.3.1)
   status,             // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
                       // | STEP_LIMIT | MEMORY_LIMIT | CALL_DEPTH_LIMIT | OUTPUT_LIMIT
                       // | INTERNAL_FAULT
-  outbound_requests   // declared external calls, in call order (canonical JSON array)
+  outbound_requests   // lowercase-hex SHA-384 of canonical outbound declarations (§3.3.1)
 }
 ```
 
@@ -268,35 +268,25 @@ Field order in this listing is **creation order**. Canonical serialization still
 the pinned key-order law (`language/js.md` annex B.3); `v` serializes first because it
 is created first, not by special rule. The receipt contains no integer-like keys.
 
-**What the seal covers.** The seal attests to the complete ten-field claim tuple:
+**What the seal covers.** The backend seal attests `(vk digest, T, bound input,
+attested_output, exit_code)`. `v` is a format discriminator and is not part of the
+statement. The guest's `attested_output` is the minimal binary envelope of §3.3.1
+(`steps_used || outbound_len || outbound_bytes || result_bytes`); **no claim tuple is
+emitted by the guest**, and no hashing of public bytes happens inside the proof.
 
-```
-( image_id, artifact_hash, input_hash, step_limit, run_memory_limit, max_cycles,
-  output_hash, status, steps_used,
-  SHA-384(canonical_json(outbound_requests)) )
-```
-
-`v` is a format discriminator and is **not** part of the claim. A backend whose seal
-attests to a different tuple is **not conformant**. (The backend's own statement shape may
-differ from this tuple — it must *attest to* these ten values, not necessarily carry them
-in this layout.)
-
-**How each field gets its authority** (the backend's statement binds exactly
-`(vk digest, T, input, output, exit_code)`; everything else is committed by the
-runtime into the bound output — review ruling 2026-12-13):
+**How each receipt field gets its authority** (all deducible natively by the verifier
+from the seal's statement plus supplied bytes):
 
 | Receipt field | Authority | Note |
 |---|---|---|
 | `image_id` | the manifest hash, **not** `vk.digest()` (§3.1) | the manifest names the verifying key, so the seal validates under it |
-| `artifact_hash` | runtime commits; also recomputable from the bound `input` | the artifact bytes sit inside the bound input region |
-| `input_hash` | recomputable from the bound `input` (+ `seed`) | the verifier hashes it itself (§3.4) |
-| `step_limit` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | one of the four arguments of the determinism law (§4) — without it a receipt cannot reproduce its own run |
-| `run_memory_limit` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | a ceiling, never an observation — see the `memory_used` rule below |
-| `max_cycles` | run input; sits in the bound `input` region (§3.5), read from there; runtime commits it in the claim tuple | prover-capacity ceiling derived from host memory config; committed so a receipt reproduces its own halt point across provers |
-| `output_hash` | **read out of** the bound claim tuple | the runtime's public output IS the canonical claim-tuple encoding, no extra bytes — so `output_hash` is a field inside `output`, not a hash of it |
-| `status` | the `exit_code` channel (§3.5) | authoritative; the outcome document repeats it for the consumer |
-| `steps_used` | runtime self-counts and commits (ruling ①) | the backend's `T` is a **ceiling, never a measurement** — it is never reported as `steps_used` |
-| `outbound_requests` | digest committed in the bound claim tuple | append-only, in call order |
+| `artifact_hash` | native §3.4 formula over the supplied artifact bytes; receipt must equal it (`VR-B2`) | the artifact bytes are in the bound input region; the guest does not read them for hashing |
+| `input_hash` | native §3.4 formula over `input_bytes` + `seed` (bound region) | verifier computes it |
+| `step_limit`, `run_memory_limit`, `max_cycles` | bound input region (§3.5); receipt must equal the region's fields (`VR-B8`) | determinism-law arguments; ceiling only |
+| `output_hash` | native §3.4 formula over `result_bytes` from `attested_output`; supplied output bytes compared (`VR-B6`) | derived, not attested as hash |
+| `status` | derived from the attested `exit_code` via the fixed map; outcome document must agree (`VR-B7`) | authoritative |
+| `steps_used` | `attested_output` header field (runtime's own counter, ruling ①) | backend `T` is a ceiling, never a measurement — never `steps_used` |
+| `outbound_requests` | `SHA-384(outbound_bytes)` from `attested_output`, canonical JSON validated (`VR-B5`) | append-only, in call order |
 
 **`status` ↔ `exit_code` mapping (normative).** The map from the status enum to `exit_code`
 MUST be **total and injective**, and `exit_code` is a free `u64` on the wire — so a prover
@@ -350,7 +340,7 @@ outside implementation**: with host-supplied functions retired (§3.5), the seal
 the complete computation. A verifier needs only the image's verifying key and the artifact
 bytes — nothing the host supplied.
 
-### 3.3.1 Ruling 2026-12-20 — minimal attested output (receipt v2): commitments move out of the guest
+### 3.3.1 Ruling 2026-12-20 — minimal attested output: commitments leave the guest
 
 **Principle.** The proof traces only **what the script actually runs**. Anything that is
 proof bookkeeping — hashing public bytes, assembling a JSON claim, reading the artifact to
@@ -404,13 +394,11 @@ output counters and self-halting.
   attested because the seal binds the region; receipt fields must equal the region values
   (`VR-B8`).
 
-**Seal and versions.** For v2 images the backend seal attests `(vk digest, T, bound input,
-attested_output, exit_code)` — no guest-emitted claim tuple exists. `v = 2` receipts use
-this derivation; `v = 1` receipts keep the old claim-tuple rules (`VR-B4` on unsupported
-`v`). New verifier reject `VR-B9`: malformed attested output (truncated header, length
-overrun, non-canonical outbound bytes).
+**Seal.** The backend seal attests `(vk digest, T, bound input, attested_output,
+exit_code)`; no guest-emitted claim tuple exists. Verifier reject `VR-B9`: malformed
+attested output (truncated header, length overrun, non-canonical outbound bytes).
 
-**Effect (measured pre-amendment).** Guest startup SHA-384 on the 28,640 B ELF was ~1.8M
+**Effect (measured).** Guest startup SHA-384 on the 28,640 B ELF was ~1.8M
 of hello's ~1.9M cycles; with native commitments hello's traced cycles become script-sized
 (tens of thousands), T/padding and trace memory follow down.
 
@@ -451,14 +439,16 @@ key, the seal's public claim equals the receipt fields, and the receipt's `image
 one the verifier trusts. Any verifier checks the same bytes.
 
 **Verify-stage rejects:** `VR-B1` seal does not validate against the image's verifying
-key · `VR-B2` seal claim disagrees with a receipt field · `VR-B3` unknown or untrusted
-`image_id` · `VR-B4` unsupported receipt `v` · `VR-B5` malformed canonical JSON in
+key · `VR-B2` a receipt field disagrees with the value derived natively from the attested
+output / supplied bytes / manifest (§3.3.1) · `VR-B3` unknown or untrusted `image_id` ·
+`VR-B4` unsupported receipt `v` · `VR-B5` malformed canonical JSON in `outbound_bytes` /
 `outbound_requests` · `VR-B6` supplied output bytes do not hash to `output_hash` (the
 supplied bytes are the program's output, or the outcome document when `status ≠ OK`) ·
 `VR-B7` `exit_code` outside the status image, or a non-`OK` receipt whose outcome document
-`status` disagrees with it (§3.3) · `VR-B8` the claim tuple's `step_limit` or
-`run_memory_limit` disagrees with the corresponding `u64be` field of the bound input region
-(§3.5).
+`status` disagrees with it (§3.3) · `VR-B8` a receipt limit (`step_limit` /
+`run_memory_limit` / `max_cycles`) disagrees with the corresponding `u64be` field of the
+bound input region (§3.5) · `VR-B9` malformed attested output (truncated header, length
+overrun, non-canonical outbound bytes).
 
 ### 3.5 I/O slot ABI — all inside the runtime
 
@@ -1337,3 +1327,5 @@ Rules:
 | 2026-12-19 (n) | **Image/backend hot switch made a design requirement (§8.1).** Added the image registry keyed by `image_id` (self-hash-verified manifest, vk, artifact template, verifier binding, backend/language profile; immutable entries), per-run dispatch for compile/prove/verify paths with explicit rejects (`IO-B7`, `IO-B4`/`IO-B8`, `VR-B3`, no default-image fallback), hot add/remove semantics (in-flight snapshot, new runs only, receipts stay valid), concurrency/cache keying by `image_id`+`backend.id`, second-backend-as-registry-binding, and unchanged determinism/receipt. Backend selector bullet points to §8.1. Task: F-19. |
 
 | 2026-12-20 (a) | **Ruling: minimal attested output (receipt v2) — commitments leave the guest (§3.3.1).** The proof traces only script execution; the guest emits `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes` and the backend exit code. The guest MUST NOT hash artifact/input/output/outbound or assemble the claim JSON; all SHA-384 commitments, `image_id`, hashes, outbound digest, status map and limit checks are derived natively by host/verifier from attested bytes + supplied bytes; new reject `VR-B9` for malformed attested output; `v=2` receipts use this, `v=1` receipts keep the old claim-tuple rules. V-01 item 2 rewritten. Motivated by P-04/P-05: ~1.8M of hello's ~1.9M cycles were SHA-384 over the 28,640 B ELF in the shim (our own V-01 design, not an om requirement). Task F-23; F-21 superseded by F-23. |
+
+| 2026-12-20 (b) | **Clean spec: no legacy attestation format.** §3.3.1 is the single scheme — the interim v2/v1 dual versioning is dropped (no released history); receipt `v` stays `1` as format discriminator. §3.3 receipt field comments, the seal-coverage block and the field-authority table rewritten to the native-derivation rule; §3.4 `VR-B2`/`VR-B5`/`VR-B8` reworded, `VR-B9` added. Clarified scope: module-bookkeeping hashing leaves the guest; script-requested hashing (`crypto.sha256` etc.) remains traced and proven. F-23 brief updated. |

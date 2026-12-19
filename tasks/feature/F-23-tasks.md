@@ -1,4 +1,4 @@
-# F-23 — minimal attested output: move commitments out of the guest (receipt v2)
+# F-23 — minimal attested output: move commitments out of the guest
 
 **Status:** open — next task. **Type:** feature.
 
@@ -33,9 +33,10 @@ ELF (of ~1.9M total) must disappear; aim for script-sized cycles and a much smal
       SHA-384(outbound_bytes) with canonical-array check (VR-B5), output_hash §3.4 over
       result_bytes (VR-B6 supplied-output equality), artifact_hash/input_hash/image_id
       (§3.4/manifest), status from exit_code (VR-B7), limits from region (VR-B8).
-      `v = 2` receipts; keep `v = 1` verification for old fixtures; new **VR-B9**
-      malformed attested output. Update `zkvm-receipt`, `zkvm-backend` adapter,
-      `verifier.wasm`, harnesses and vectors as required; no other wire changes.
+      Receipt `v` stays `1`; **VR-B9** malformed attested output; update `VR-B2`/`B5`/`B8`
+      definitions per §3.4. Update `zkvm-receipt`, `zkvm-backend` adapter, `verifier.wasm`,
+      harnesses and vectors as required; no other wire changes. No legacy claim-tuple path
+      is kept.
 - [ ] **F-23c — new production image + real proof + evidence.** Rebuild `images/js-v1/`
       (new ELF/image_id), measure hello/outbound cycles & RSS and pick the minimal
       admissible padded T (expect far below 2^22); real A=24 proof verified by
@@ -47,7 +48,7 @@ ELF (of ~1.9M total) must disappear; aim for script-sized cycles and a much smal
 
 - No hashing/claim work in the guest; no host-side input dependency beyond what §3.3.1
   names; determinism law (§4) unchanged; step counters still runtime-internal.
-- Keep both receipt versions valid (v1 historical fixtures; v2 new); strict gates
+- Single attestation scheme only (no legacy claim-tuple path); strict gates
   (102/102, V-02..V-05) stay green; no A=26/A=28 proofs.
 - If measurement contradicts the §3.3.1 expectations (e.g. remaining cycles not
   script-sized), report the breakdown rather than papering over it.
