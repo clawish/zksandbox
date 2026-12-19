@@ -347,9 +347,9 @@ bytes — nothing the host supplied.
 proof bookkeeping — hashing public bytes, assembling a JSON claim, reading the artifact to
 hash it — is computed **natively** by the host/verifier and is not executed inside the
 vCPU. The backend's own statement already binds `(vk digest, T, bound input, output,
-exit_code)`; hashing the bytes it binds is redundant inside the proof. This supersedes the
-"ten-field claim tuple as the guest's public output" rule of §3.3 for **v2 images**
-(§3.3 history and v1 receipts remain valid under their own rules).
+exit_code)`; hashing the bytes it binds is redundant inside the proof. This is the single
+attestation scheme of this spec and replaces the older ten-field claim-tuple rule of §3.3
+(no released receipt format predates this ruling).
 
 **Attested output (guest → backend public output), binary, exact:**
 
@@ -370,8 +370,8 @@ attested_output = u64be(steps_used)
 **The guest no longer computes, and MUST NOT compute:** the module-level bookkeeping
 commitments — SHA-384 over the artifact, input/seed, output or outbound list; the
 claim-tuple JSON; the outbound digest; `output_hash`; `artifact_hash`; `input_hash`;
-`image_id`. It does not need to read the artifact bytes from the region (the v1 region
-layout is retained for compatibility; the artifact field is ignored by v2 runtimes).
+`image_id`. It does not need to read the artifact bytes from the region (the region layout
+is unchanged; the artifact field is ignored by the runtime).
 **Scope note:** this removes *the module's own* commitments from the proof, not hashing
 from the language. A script that calls `crypto.sha256` (or otherwise hashes inside its own
 logic) still executes and is traced/proven in the guest exactly as before — that is script
