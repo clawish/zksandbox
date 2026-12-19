@@ -41,7 +41,7 @@ The compile path has **no seed** — compilation is seed-independent by construc
 | `seed` | run in | **exactly 32 bytes**, required (`IO-B2`). The module's only entropy source (§4) |
 | `step_limit` | run in | positive integer, **runtime steps** (§3.3; ruling ①, 2026-12-13). The runtime counts its own steps and halts at the limit. `steps_used` is a deterministic runtime result, not an economic meter. Renamed from `gas_limit` 2026-12-15 |
 | `run_memory_limit` | run in | positive integer ≤ manifest `max_image_memory_bytes`; MAY lower the ceiling, MUST NOT raise it (`IO-B5`) |
-| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget **after** accounting for both the T-linear trace footprint (≈1.6–1.85 KiB/padded cycle) and the A-dependent dense circuit RAM/ROM witness footprint; not a language limit. The runtime self-counts and halts cleanly before exceeding it; it is bound in the input region and committed in the claim tuple so the outcome is reproducible (`IO-B5`) |
+| `max_cycles` | run in | positive integer prover-capacity ceiling for this run (backend cycles). Derived by the host from its configured prover memory budget **after** accounting for both the T-linear trace footprint (≈1.6–1.85 KiB/padded cycle) and the A-dependent dense circuit RAM/ROM witness footprint; not a language limit. The runtime self-counts and halts cleanly before exceeding it; it is bound in the input region and echoed in the receipt so the outcome is reproducible (`IO-B5`) |
 | `receipt` | run out | §3.3 — the stable contract, including `outbound_requests` and `status` |
 
 **Reference SDK defaults (host-filled; visible in the receipt).** End users do not pick
@@ -320,8 +320,9 @@ deliberately coupled pair of decisions:
   re-execution. The memory ceiling is an input only — with `memory_used` absent (§4.1),
   nobody can check memory usage from the receipt.
 - `steps_used` is **provable** (ruling ①, 2026-12-13): the runtime counts its own steps
-  and commits the count into the bound claim tuple, so the seal covers it. The backend's
-  own cycle count `T` is a **ceiling, not a measurement**, and is never reported as `steps_used`.
+  and commits the count into the attested output (§3.3.1), so the seal covers it. The
+  backend's own cycle count `T` is a **ceiling, not a measurement**, and is never reported
+  as `steps_used`.
   The counter costs ≈2 cycles per runtime step (measured ≈5–10% on a bytecode
   dispatch); it is also the mechanism that would freeze block boundaries if chunked
   proving is ever adopted.
@@ -331,7 +332,7 @@ deliberately coupled pair of decisions:
   receipt** — it would silently convert an implementation freedom into a determinism
   obligation.
 - `step_limit` and `run_memory_limit` are **inputs, not observations** (ruling 2026-12-16). §4 makes `output_bytes` a function of `(artifact_hash, input_hash, step_limit,
-  run_memory_limit)`; without both limits in the claim tuple the receipt commits only two of
+  run_memory_limit)`; without both limits echoed in the receipt it commits only two of
   the four arguments and two runs differing only in a limit are indistinguishable.
   Committing the memory *ceiling* does not pin the allocator — `memory_used` stays out.
 
@@ -496,7 +497,7 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   No padding, no other bytes; total length = `8 + len(artifact) + 8 + len(input) + 32 + 8 + 8 + 8`.
   The verifier locates every field by these lengths. `input_hash` remains the §3.4 formula
   over fields 4–5 only (it does not hash this layout); the verifier recomputes it from the
-  bound input, and compares the claim tuple's `step_limit`/`run_memory_limit`/`max_cycles` with fields 6–8
+  bound input, and compares the receipt's `step_limit`/`run_memory_limit`/`max_cycles` with fields 6–8
   (`VR-B8`). Re-execution rebuilds the same region from the same values. **The layout is
   fixed per receipt format `v`: any change to it MUST bump `v`.**
 - **Every slot is implemented inside the runtime.** `readInput`, `__seed`, and every slot
@@ -629,9 +630,9 @@ F-RT runtime library, not the minimal hello/claim shim:
   conservative software cycle counter; enforce `step_limit`, `max_cycles`,
   `run_memory_limit`, call-depth and output limits with the pinned statuses and
   exact outcome messages;
-- emit the canonical ten-field claim tuple (§3.3) as the backend public output;
-  `steps_used` MUST be the runtime's own count (never backend `T`), and program
-  output bytes stay separate for `output_hash`/consumers;
+- emit the minimal attested output of §3.3.1 (binary envelope) as the backend public
+  output; `steps_used` MUST be the runtime's own count (never backend `T`), and result
+  bytes stay separate for `output_hash`/consumers;
 - pass a real proof and receipt through `om`/`zkvm-backend`/F-08 wasm on the
   production A=24 image (or explicitly labelled low-A host exception); no mock
   counters, shim-only limits, or host-side claim stitching.
@@ -745,8 +746,9 @@ How one run actually happens — the mechanics the rest of the spec assumes:
    `steps_used`.
 5. **Prove.** Once the trace exists the prover builds the witness, commits the rows,
    opens the PCS, and produces the seal. The statement binds
-   `(vk digest, T, input, output, exit_code)`; `steps_used` and `status` ride inside the
-   committed output (the claim tuple), so the seal covers them.
+   `(vk digest, T, input, output, exit_code)`; `steps_used` rides inside the committed
+   output (attested envelope, §3.3.1) and `status` is derived from the attested exit code,
+   so the seal covers both.
 
 Consequence: **`step_limit` is the receipt-level limit** — the only one the guest can
 enforce, and therefore the only one that yields a `STEP_LIMIT` outcome. Cycles are the
@@ -922,14 +924,13 @@ hand-built receipt fields, fake seals, or fixture guests:
    `input_hash`; a clean rebuild of `images/js-v1-a20/` MUST reproduce its
    manifest/`image_id`.
 2. **Attestation coverage:** the proved program's backend public output MUST be
-   the minimal attested output of §3.3.1 (v2: `steps_used || outbound_len ||
+   the minimal attested output of §3.3.1 (`steps_used || outbound_len ||
    outbound_bytes || result_bytes`), not a guest-emitted JSON claim and not raw
    program output alone. The guest runtime self-counts `steps_used` and emits
    the raw result bytes and outbound declarations; all SHA-384 commitments
    (`image_id`, `artifact_hash`, `input_hash`, `output_hash`, outbound digest)
-   are derived **natively** by the host/verifier from the attested bytes and
-   receipt fields (v2 rules; v1 receipts keep the ten-field claim-tuple rule
-   for v1 images). The receipt MUST be derived from the actual proof
+   are derived **natively** by the host/verifier from the attested bytes,
+   supplied bytes and receipt fields. The receipt MUST be derived from the actual proof
    instance/seal/run, not copied constants; `status` comes from the attested
    exit code; `steps_used` from the runtime counter (never the backend's `T`).
 3. **Verify both ways:** the real low-A (`js-v1-a20`, A=20; no A=28) proof and
