@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 zkvm-wasm = { path = "../zkvm-wasm" }
+zkvm-runtime = { path = "../zkvm-runtime" }

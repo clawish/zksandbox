@@ -1,0 +1,13 @@
+[package]
+name = "zkvm-runtime-abi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+zkvm-runtime = { path = "../../../compiler/crates/zkvm-runtime" }
+
+[workspace]

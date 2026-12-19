@@ -415,6 +415,7 @@ dependencies = [
 name = "zkvm-bridge"
 version = "0.1.0"
 dependencies = [
+ "zkvm-runtime",
  "zkvm-wasm",
 ]
 

@@ -241,11 +241,21 @@ pub struct Memory64 {
     bytes: Vec<u8>,
     limit: u64,
     heap_ptr: u64,
+    /// When set, reads/writes target guest linear memory at `external_base + addr`
+    /// instead of the host-side Vec (used by the RV64I runtime image ABI).
+    external_base: Option<u64>,
 }
 
 impl Memory64 {
     pub fn new(limit: u64) -> Self {
-        Memory64 { bytes: Vec::new(), limit, heap_ptr: HEAP_START }
+        Memory64 { bytes: Vec::new(), limit, heap_ptr: HEAP_START, external_base: None }
+    }
+
+    /// Memory64 backed by existing guest linear memory at `base` (A=24 bridge
+    /// arena `0x80000000`); allocations still use the same deterministic bump
+    /// allocator and `run_memory_limit` ceiling.
+    pub fn new_external(base: u64, limit: u64) -> Self {
+        Memory64 { bytes: Vec::new(), limit, heap_ptr: HEAP_START, external_base: Some(base) }
     }
     pub fn limit(&self) -> u64 { self.limit }
     pub fn heap_ptr(&self) -> u64 { self.heap_ptr }
@@ -275,7 +285,10 @@ impl Memory64 {
     pub fn read_bytes(&self, addr: u64, len: u64) -> Result<Vec<u8>, MemoryError> {
         let (start, end) = self.range(addr, len)?;
         let mut out = alloc::vec![0u8; end - start];
-        if start < self.bytes.len() {
+        if let Some(base) = self.external_base {
+            let src = base.checked_add(start as u64).ok_or(MemoryError::OutOfBounds)? as *const u8;
+            unsafe { core::ptr::copy_nonoverlapping(src, out.as_mut_ptr(), end - start); }
+        } else if start < self.bytes.len() {
             let avail = (self.bytes.len() - start).min(out.len());
             out[..avail].copy_from_slice(&self.bytes[start..start + avail]);
         }
@@ -283,8 +296,13 @@ impl Memory64 {
     }
     pub fn write_bytes(&mut self, addr: u64, data: &[u8]) -> Result<(), MemoryError> {
         let (start, end) = self.range(addr, data.len() as u64)?;
-        if self.bytes.len() < end { self.bytes.resize(end, 0); }
-        self.bytes[start..end].copy_from_slice(data);
+        if let Some(base) = self.external_base {
+            let dst = base.checked_add(start as u64).ok_or(MemoryError::OutOfBounds)? as *mut u8;
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len()); }
+        } else {
+            if self.bytes.len() < end { self.bytes.resize(end, 0); }
+            self.bytes[start..end].copy_from_slice(data);
+        }
         Ok(())
     }
     pub fn read_u8(&self, addr: u64) -> Result<u8, MemoryError> {
@@ -350,6 +368,19 @@ impl Runtime {
         let mut rt = Self::enter(region)?;
         rt.max_output_bytes = max_output_bytes;
         rt.max_call_depth = max_call_depth;
+        Ok(rt)
+    }
+
+    /// Runtime entry backed by existing RV64I guest linear memory for Memory64
+    /// strings/values (F-12 production image ABI). Region is parsed once here.
+    pub fn enter_with_limits_external(
+        region: &[u8],
+        mem_base: u64,
+        max_output_bytes: u64,
+        max_call_depth: u32,
+    ) -> Result<Self, EntryError> {
+        let mut rt = Self::enter_with_limits(region, max_output_bytes, max_call_depth)?;
+        rt.memory = Memory64::new_external(mem_base, rt.step0.run_memory_limit());
         Ok(rt)
     }
 

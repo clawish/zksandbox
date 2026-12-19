@@ -38,6 +38,7 @@ struct GlobalDef {
 #[derive(Clone, Debug)]
 struct Module {
     types: Vec<Type>,
+    imports: Vec<(String, usize)>, // (field name, type index) for function imports
     funcs: Vec<Func>,
     exports: Vec<(String, u8, u32)>,
     globals: Vec<GlobalDef>,
@@ -158,6 +159,7 @@ fn parse(bytes: &[u8]) -> Result<Module, String> {
     }
     let mut p = 8usize;
     let mut types = Vec::new();
+    let mut imports: Vec<(String, usize)> = Vec::new();
     let mut type_idxs: Vec<usize> = Vec::new();
     let mut exports = Vec::new();
     let mut globals = Vec::new();
@@ -182,6 +184,20 @@ fn parse(bytes: &[u8]) -> Result<Module, String> {
                     let nr = uleb(sec, &mut q)? as usize;
                     let results = sec[q..q + nr].to_vec(); q += nr;
                     types.push(Type { params, results });
+                }
+            }
+            2 => {
+                let n = uleb(sec, &mut q)?;
+                for _ in 0..n {
+                    let ml = uleb(sec, &mut q)? as usize;
+                    let module = String::from_utf8_lossy(&sec[q..q + ml]).to_string(); q += ml;
+                    if module != "zksandbox" { return Err(format!("unsupported import module {module}")); }
+                    let nl = uleb(sec, &mut q)? as usize;
+                    let name = String::from_utf8_lossy(&sec[q..q + nl]).to_string(); q += nl;
+                    let kind = sec[q]; q += 1;
+                    if kind != 0 { return Err("unsupported non-function import".into()); }
+                    let tidx = uleb(sec, &mut q)? as usize;
+                    imports.push((name, tidx));
                 }
             }
             3 => {
@@ -244,15 +260,18 @@ fn parse(bytes: &[u8]) -> Result<Module, String> {
     }
     if type_idxs.len() != bodies.len() { return Err("function/code mismatch".into()); }
     let funcs = type_idxs.into_iter().zip(bodies).map(|(type_idx, (nlocals, instrs))| Func { type_idx, nlocals, instrs }).collect();
-    Ok(Module { types, funcs, exports, globals, mem_min, mem_max })
+    Ok(Module { types, imports, funcs, exports, globals, mem_min, mem_max })
 }
 
 fn sym(idx: usize, m: &Module) -> String {
+    let wasm_idx = idx + m.imports.len();
     for (name, kind, i) in &m.exports {
-        if *kind == 0 && *i as usize == idx && name == "main" { return "main".to_string(); }
+        if *kind == 0 && *i as usize == wasm_idx && name == "main" { return "main".to_string(); }
     }
     format!("zf_f{idx}")
 }
+
+fn import_sym(name: &str) -> String { name.to_string() }
 
 fn canonical_f64_bits(bits: i64) -> i64 {
     let u = bits as u64;
@@ -288,11 +307,13 @@ fn stack_effect(ins: &Instr, m: &Module) -> (i32, i32) {
         0x04 => (1, 0),
         0x10 => {
             let idx = ins.u as usize;
-            let (p, r) = if idx < m.funcs.len() {
-                let t = &m.types[m.funcs[idx].type_idx];
-                (t.params.len(), t.results.len())
-            } else { (0, 0) };
-            (p as i32, r as i32)
+            if idx < m.imports.len() {
+                let t = &m.types[m.imports[idx].1];
+                (t.params.len() as i32, t.results.len() as i32)
+            } else if idx - m.imports.len() < m.funcs.len() {
+                let t = &m.types[m.funcs[idx - m.imports.len()].type_idx];
+                (t.params.len() as i32, t.results.len() as i32)
+            } else { (0, 0) }
         }
         0x11 => (1, 0),
         0x28..=0x3e => {
@@ -337,6 +358,7 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
     let m = parse(bytes)?;
     let mut asm = String::new();
     let mut ops_used: Vec<String> = Vec::new();
+    let runtime_abi = m.imports.iter().any(|(n, _)| n.starts_with("zkrt_"));
     let max_pages = m.mem_max.map(|x| x.min(MAX_PAGES)).unwrap_or(MAX_PAGES);
     // globals in .data
     asm.push_str(".data\n");
@@ -344,7 +366,7 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
         asm.push_str(".align 3\nzf_globals:\n");
         for g in &m.globals { asm.push_str(&format!("  .quad {}\n", g.init)); }
     }
-    asm.push_str(&format!(".align 3\nzf_mem_pages:\n  .quad {}\n", m.mem_min));
+    asm.push_str(&format!(".globl zf_mem_pages\n.align 3\nzf_mem_pages:\n  .quad {}\n", m.mem_min));
     asm.push_str(".text\n");
     for (fi, f) in m.funcs.iter().enumerate() {
         let ty = &m.types[f.type_idx];
@@ -383,6 +405,13 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
             let op = ins.op;
             if !dead || matches!(op, 0x05 | 0x0b) {
                 ops_used.push(op_name(op).to_string());
+            }
+            if runtime_abi && !dead {
+                let cost = zkvm_runtime::cycle_cost(op_name(op));
+                asm.push_str(&format!(
+                    "  li a0, {}\n  call zkrt_op\n  bnez a0, 1f\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n1:\n",
+                    cost, ra_off, frame
+                ));
             }
             // control instructions are processed even while dead
             match op {
@@ -584,15 +613,28 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                         }
                         0x10 => {
                             let callee = ins.u as usize;
-                            if callee >= m.funcs.len() { return Err("call index out of range".into()); }
-                            let ct = &m.types[m.funcs[callee].type_idx];
+                            let is_import = callee < m.imports.len();
+                            let (ct, symname) = if is_import {
+                                let (name, tidx) = &m.imports[callee];
+                                (&m.types[*tidx], import_sym(name))
+                            } else {
+                                let di = callee - m.imports.len();
+                                if di >= m.funcs.len() { return Err("call index out of range".into()); }
+                                (&m.types[m.funcs[di].type_idx], sym(di, &m))
+                            };
                             if ct.params.len() > 8 || ct.results.len() > 1 { return Err("call arity unsupported".into()); }
                             let n = ct.params.len();
                             depth = depth.saturating_sub(n);
                             for k in 0..n {
                                 load_stack(&mut asm, &format!("a{}", k), depth + k);
                             }
-                            asm.push_str(&format!("  call {}\n", sym(callee, &m)));
+                            if runtime_abi && !is_import {
+                                asm.push_str(&format!("  call zkrt_enter_call\n  bnez a0, 1f\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n1:\n", ra_off, frame));
+                            }
+                            asm.push_str(&format!("  call {}\n", symname));
+                            if runtime_abi && !is_import {
+                                asm.push_str("  call zkrt_leave_call\n");
+                            }
                             if !ct.results.is_empty() {
                                 store_stack(&mut asm, "a0", depth);
                                 depth += 1;
@@ -625,36 +667,80 @@ pub fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String), Strin
                             }
                             asm.push_str(&format!("  li t2, {}\n  add t0, t0, t2\n  li t2, {}\n  add t0, t0, t2\n", MEM_BASE, off));
                             // bounds check: MEM_BASE <= t0 and t0+width <= MEM_BASE + pages*65536
-                            asm.push_str(&format!("  li t2, {}\n  la t4, zf_mem_pages\n  ld t4, 0(t4)\n  slli t4, t4, 16\n  add t4, t4, t2\n  addi t3, t0, {}\n  bltu t0, t2, 1f\n  bltu t4, t3, 1f\n", MEM_BASE, width));
-                            let mnem = match op {
-                                0x28 => "lw t0, 0(t0)\n  addiw t0, t0, 0",
-                                0x29 => "ld t0, 0(t0)",
-                                0x2a => "lwu t0, 0(t0)",
-                                0x2b => "ld t0, 0(t0)",
-                                0x2c => "lb t0, 0(t0)\n  addiw t0, t0, 0",
-                                0x2d => "lbu t0, 0(t0)",
-                                0x2e => "lh t0, 0(t0)\n  addiw t0, t0, 0",
-                                0x2f => "lhu t0, 0(t0)",
-                                0x30 => "lb t0, 0(t0)",
-                                0x31 => "lbu t0, 0(t0)",
-                                0x32 => "lh t0, 0(t0)",
-                                0x33 => "lhu t0, 0(t0)",
-                                0x34 => "lwu t0, 0(t0)",
-                                0x35 => "ld t0, 0(t0)",
-                                0x36 => "sw t1, 0(t0)",
-                                0x37 => "sd t1, 0(t0)",
-                                0x38 => "sw t1, 0(t0)",
-                                0x39 => "sd t1, 0(t0)",
-                                0x3a => "sb t1, 0(t0)",
-                                0x3b => "sh t1, 0(t0)",
-                                0x3c => "sb t1, 0(t0)",
-                                0x3d => "sh t1, 0(t0)",
-                                0x3e => "sw t1, 0(t0)",
-                                _ => "nop",
-                            };
-                            asm.push_str(&format!("  {}\n  j 2f\n1:\n", mnem));
-                            trap(&mut asm, 3);
-                            asm.push_str("2:\n");
+                            if runtime_abi {
+                                let fail = format!(".Lzf_memfail_{}_{}", fi, i);
+                                asm.push_str(&format!("  li t2, {}\n  la t4, zf_mem_pages\n  ld t4, 0(t4)\n  slli t4, t4, 16\n  add t4, t4, t2\n  addi t3, t0, {}\n  bltu t0, t2, {}\n  bltu t4, t3, {}\n", MEM_BASE, width, fail, fail));
+                                // handled below after mnemonic by jumping ok/fail labels
+                            } else {
+                                asm.push_str(&format!("  li t2, {}\n  la t4, zf_mem_pages\n  ld t4, 0(t4)\n  slli t4, t4, 16\n  add t4, t4, t2\n  addi t3, t0, {}\n  bltu t0, t2, 1f\n  bltu t4, t3, 1f\n", MEM_BASE, width));
+                            }
+                            // Wasm loads/stores are unaligned-safe in the runtime
+                            // ABI integration path (bytewise assembly/extraction so
+                            // RV64I never takes a misaligned-traffic trap); the
+                            // default emit path keeps its existing mnemonics.
+                            if runtime_abi {
+                                let seq = if is_store {
+                                    let bytes = width as usize;
+                                    let mut q = String::new();
+                                    for k in 0..bytes {
+                                        q.push_str(&format!("  sb t1, {}(t0)\n", k));
+                                        if k + 1 < bytes { q.push_str("  srli t1, t1, 8\n"); }
+                                    }
+                                    q
+                                } else {
+                                    let bytes = width as usize;
+                                    let signed = matches!(op, 0x28 | 0x2c | 0x2e | 0x30 | 0x32 | 0x34);
+                                    let mut q = String::new();
+                                    if bytes == 1 {
+                                        q.push_str(if signed { "  lb t0, 0(t0)\n" } else { "  lbu t0, 0(t0)\n" });
+                                    } else {
+                                        q.push_str("  mv t5, t0\n  li t0, 0\n");
+                                        for k in 0..bytes {
+                                            q.push_str(&format!("  lbu t2, {}(t5)\n", k));
+                                            if k > 0 { q.push_str(&format!("  slli t2, t2, {}\n", 8 * k)); }
+                                            q.push_str("  or t0, t0, t2\n");
+                                        }
+                                        if signed && bytes < 8 {
+                                            let sh = 64 - 8 * bytes;
+                                            q.push_str(&format!("  slli t0, t0, {}\n  srai t0, t0, {}\n", sh, sh));
+                                        }
+                                    }
+                                    q
+                                };
+                                let fail = format!(".Lzf_memfail_{}_{}", fi, i);
+                                let ok = format!(".Lzf_memok_{}_{}", fi, i);
+                                asm.push_str(&format!("{}  j {}\n{}:\n  call zkrt_memory_limit_fault\n  li a0, 0\n  ld ra, {}(sp)\n  addi sp, sp, {}\n  ret\n{}:\n", seq, ok, fail, ra_off, frame, ok));
+                            } else {
+                                let mnem = match op {
+                                    0x28 => "lw t0, 0(t0)\n  addiw t0, t0, 0",
+                                    0x29 => "ld t0, 0(t0)",
+                                    0x2a => "lwu t0, 0(t0)",
+                                    0x2b => "ld t0, 0(t0)",
+                                    0x2c => "lb t0, 0(t0)\n  addiw t0, t0, 0",
+                                    0x2d => "lbu t0, 0(t0)",
+                                    0x2e => "lh t0, 0(t0)\n  addiw t0, t0, 0",
+                                    0x2f => "lhu t0, 0(t0)",
+                                    0x30 => "lb t0, 0(t0)",
+                                    0x31 => "lbu t0, 0(t0)",
+                                    0x32 => "lh t0, 0(t0)",
+                                    0x33 => "lhu t0, 0(t0)",
+                                    0x34 => "lwu t0, 0(t0)",
+                                    0x35 => "ld t0, 0(t0)",
+                                    0x36 => "sw t1, 0(t0)",
+                                    0x37 => "sd t1, 0(t0)",
+                                    0x38 => "sw t1, 0(t0)",
+                                    0x39 => "sd t1, 0(t0)",
+                                    0x3a => "sb t1, 0(t0)",
+                                    0x3b => "sh t1, 0(t0)",
+                                    0x3c => "sb t1, 0(t0)",
+                                    0x3d => "sh t1, 0(t0)",
+                                    0x3e => "sw t1, 0(t0)",
+                                    _ => "nop",
+                                };
+                                asm.push_str(&format!("  {}\n  j 2f\n1:\n", mnem));
+                                trap(&mut asm, 3);
+                                asm.push_str("2:\n");
+                            }
                             if !is_store { store_stack(&mut asm, "t0", depth); depth += 1; }
                         }
                         0x3f => {

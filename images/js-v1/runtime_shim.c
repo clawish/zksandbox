@@ -1,21 +1,22 @@
-/* F-11 production A=24 claim-emitting runtime shim (0.1.x default image).
+/* F-12 production A=24 runtime image entry (0.1.x default).
  *
- * Real RV64I entry path (A=24, I=12, O=8):
- *  - reads the §3.5 bound input region once at entry;
- *  - invokes the AOT-lowered script entry (ZKVM_ENTRY);
- *  - captures the script's output.write bytes from bridge linear memory;
- *  - hashes artifact / input+seed / program output with the §3.4 SHA-384
- *    domain labels, takes image_id from the §3.2 artifact meta, reads the
- *    run limits from the region, and records a minimal visibly self-counted
- *    value (entry + one per SHA-384 block; NOT the §4.3 per-wasm-op runtime
- *    step counter, and step_limit/max_cycles are not enforced over the lowered
- *    script's execution);
- *  - writes the canonical ten-field claim tuple (§3.3) to the backend output
- *    region and returns the status exit code. Program output bytes remain
- *    separate (captured in bridge memory / supplied to verifier consumers).
- *
- * V-01 claim plumbing only: real runtime metering/limits belong to V-02/V-04
- * or a full runtime-library image.
+ * Drives the real zkvm-runtime staticlib through the linked C ABI
+ * (images/js-v1/runtime-abi, compiled for RV64I-strict):
+ *  - reads the §3.5 bound input region once at entry (I=18);
+ *  - zkrt_init parses it into Runtime state (artifact/input/seed/limits) and
+ *    backs Memory64 with the bridge linear memory at 0x80000000;
+ *  - invokes the AOT-lowered script entry (ZKVM_ENTRY), whose readInput(),
+ *    __seed(), output.write, crypto.sha256 and outbound.request imports execute
+ *    the real runtime slots with no adapter literal substitution;
+ *  - the bridge charges one §4.3 step + pinned conservative cycle cost per
+ *    executed wasm instruction (zkrt_op) and call-depth enter/leave, and the
+ *    runtime enforces step_limit / max_cycles / run_memory_limit /
+ *    call-depth / output limits with the pinned statuses and messages;
+ *  - queries the runtime's own status, steps_used, program output, outbound
+ *    requests and limits, hashes artifact/input+seed/output with the §3.4
+ *    domain labels, and writes the canonical ten-field claim tuple (§3.3) to
+ *    the backend output region. Program output bytes stay separate in runtime
+ *    state and are committed only through output_hash.
  */
 #include "om.h"
 
@@ -26,25 +27,9 @@
 #define ZKVM_STR(x) ZKVM_STR2(x)
 extern unsigned long ZKVM_ENTRY(void) __asm__(ZKVM_STR(ZKVM_ENTRY));
 
-#define LINEAR_MEM_BASE 0x80000000ULL
-#define OUTPUT_CAPTURE_OFFSET 0x180000ULL
-
 typedef unsigned char u8;
 typedef unsigned int u32;
 typedef unsigned long long u64;
-
-static u64 rt_steps;
-static u64 rt_step_limit;
-static int rt_limit_hit;
-
-static void rt_step(void) {
-    if (rt_limit_hit) return;
-    if (rt_steps >= rt_step_limit) {
-        rt_limit_hit = 1;
-        return;
-    }
-    rt_steps++;
-}
 
 /* ---------------- freestanding SHA-384 (no libc / no M extension) -------- */
 static u64 rotr(u64 x, unsigned n) { return (x >> n) | (x << (64 - n)); }
@@ -74,7 +59,6 @@ static const u64 K[80] = {
 
 static void sha384_block(u64 *h, const u8 *p) {
     u64 w[80];
-    rt_step();
     for (int i = 0; i < 16; i++) {
         u64 v = 0;
         for (int j = 0; j < 8; j++) v = (v << 8) | p[i * 8 + j];
@@ -116,12 +100,18 @@ static void sha_init(Sha384 *s) {
 
 static void sha_update(Sha384 *s, const u8 *p, u64 n) {
     s->total += n;
-    while (n > 0) {
+    if (s->used > 0) {
         u32 take = 128 - s->used;
         if ((u64)take > n) take = (u32)n;
         for (u32 i = 0; i < take; i++) s->buf[s->used + i] = p[i];
         s->used += take; p += take; n -= take;
-        if (s->used == 128) { sha384_block(s->h, s->buf); s->used = 0; }
+        if (s->used < 128) return;
+        sha384_block(s->h, s->buf); s->used = 0;
+    }
+    while (n >= 128) { sha384_block(s->h, p); p += 128; n -= 128; }
+    if (n > 0) {
+        for (u32 i = 0; i < (u32)n; i++) s->buf[i] = p[i];
+        s->used = (u32)n;
     }
 }
 
@@ -149,12 +139,6 @@ static void hex_str(char *dst, const u8 *src, u32 n) {
         dst[2 * i] = HEX[src[i] >> 4];
         dst[2 * i + 1] = HEX[src[i] & 15];
     }
-}
-
-static u64 read_be64(const u8 *p) {
-    u64 v = 0;
-    for (int i = 0; i < 8; i++) v = (v << 8) | p[i];
-    return v;
 }
 
 static void put_be64(u8 *p, u64 v) {
@@ -201,20 +185,6 @@ static const char *status_name(int code) {
     }
 }
 
-static const char *status_message(int code) {
-    switch (code) {
-        case 1: return "array index out of bounds";
-        case 2: return "shape mismatch: value does not conform to declared shape";
-        case 3: return "string offset is not on a codepoint boundary";
-        case 4: return "uncaught error";
-        case 5: return "step limit exceeded";
-        case 6: return "memory limit exceeded";
-        case 7: return "call depth limit exceeded";
-        case 8: return "output limit exceeded";
-        default: return "runtime internal fault";
-    }
-}
-
 /* Extract "image_id":"<96 hex>" from the §3.2 artifact meta. */
 static int extract_image_id(const u8 *artifact, u64 alen, char out[96]) {
     if (alen < 12) return 0;
@@ -237,18 +207,6 @@ static int extract_image_id(const u8 *artifact, u64 alen, char out[96]) {
     return 0;
 }
 
-static u32 build_outcome(char *out, int code) {
-    char *p = out;
-    const char *nm = status_name(code);
-    const char *msg = status_message(code);
-    p = put_lit(p, "{\"status\":\"");
-    p = put_lit(p, nm);
-    p = put_lit(p, "\",\"error\":{\"name\":\"Error\",\"message\":\"");
-    p = put_lit(p, msg);
-    p = put_lit(p, "\"}}");
-    return (u32)(p - out);
-}
-
 static void sha_domain_hash(const char *label, u32 label_len,
                             const u8 *lenbe_or_null, const u8 *data, u64 data_len,
                             const u8 *extra, u64 extra_len, u8 out[48]) {
@@ -263,76 +221,80 @@ static void sha_domain_hash(const char *label, u32 label_len,
     sha_final(&s, out);
 }
 
+/* F-12 real runtime ABI (Rust staticlib over zkvm-runtime). */
+extern int zkrt_init(const unsigned char *region, unsigned long len,
+                     unsigned long max_output_bytes, unsigned long max_call_depth);
+extern unsigned long zkrt_status_code(void);
+extern unsigned long zkrt_steps_used(void);
+extern const unsigned char *zkrt_output_ptr(void);
+extern unsigned long zkrt_output_len(void);
+extern const unsigned char *zkrt_artifact_ptr(void);
+extern unsigned long zkrt_artifact_len(void);
+extern const unsigned char *zkrt_input_ptr(void);
+extern unsigned long zkrt_input_len(void);
+extern const unsigned char *zkrt_seed_ptr(void);
+extern unsigned long zkrt_step_limit(void);
+extern unsigned long zkrt_run_memory_limit(void);
+extern unsigned long zkrt_max_cycles(void);
+extern const unsigned char *zkrt_outbound_json_ptr(void);
+extern unsigned long zkrt_outbound_json_len(void);
+extern unsigned long zf_mem_pages;
+
+#ifndef MANIFEST_MAX_OUTPUT_BYTES
+#define MANIFEST_MAX_OUTPUT_BYTES 16777216ULL
+#endif
+#ifndef MANIFEST_MAX_CALL_DEPTH
+#define MANIFEST_MAX_CALL_DEPTH 1024ULL
+#endif
+
 int main(void) {
     const u64 input_region_len = om_input_len();
     const u8 *reg = (const u8 *)om_input();
-    if (input_region_len < 8) return 9;
+    if (!zkrt_init(reg, input_region_len, MANIFEST_MAX_OUTPUT_BYTES, MANIFEST_MAX_CALL_DEPTH)) {
+        return 9;
+    }
+    /* The F-12 image runtime parsed the §3.5 region once in zkrt_init and
+     * provides readInput/__seed/slots/meters through the real zkvm-runtime.
+     * Bridge linear-memory bounds use the same run_memory_limit ceiling so
+     * script heap growth past the limit halts cleanly with MEMORY_LIMIT. */
+    zf_mem_pages = zkrt_run_memory_limit() >> 16;
+    ZKVM_ENTRY();
 
-    /* §3.5 bound region: u64be(artifact_len)||artifact||u64be(input_len)||input||
-     * seed[32]||u64be(step_limit)||u64be(run_memory_limit)||u64be(max_cycles). */
-    u64 pos = 0;
-    u64 alen = read_be64(reg + pos); pos += 8;
-    if (alen > input_region_len - pos) return 9;
-    const u8 *artifact = reg + pos; pos += alen;
-    if (input_region_len - pos < 8) return 9;
-    u64 ilen = read_be64(reg + pos); pos += 8;
-    if (ilen > input_region_len - pos) return 9;
-    const u8 *input = reg + pos; pos += ilen;
-    if (input_region_len - pos < 32 + 24) return 9;
-    const u8 *seed = reg + pos; pos += 32;
-    u64 lim_step = read_be64(reg + pos); pos += 8;
-    u64 lim_mem = read_be64(reg + pos); pos += 8;
-    u64 lim_cycles = read_be64(reg + pos); pos += 8;
-    if (pos != input_region_len) return 9;
-    (void)lim_mem;
-    rt_step_limit = lim_step;
+    const u64 status_code = zkrt_status_code();
+    const u64 alen = zkrt_artifact_len();
+    const u8 *artifact = zkrt_artifact_ptr();
+    const u64 ilen = zkrt_input_len();
+    const u8 *input = zkrt_input_ptr();
+    const u8 *seed = zkrt_seed_ptr();
+    const u64 lim_step = zkrt_step_limit();
+    const u64 lim_mem = zkrt_run_memory_limit();
+    const u64 lim_cycles = zkrt_max_cycles();
+    const u64 out_bytes_len = zkrt_output_len();
+    const u8 *out_bytes = zkrt_output_ptr();
+    const u64 final_steps = zkrt_steps_used();
 
     char image_id[96];
     int image_ok = extract_image_id(artifact, alen, image_id);
-    rt_step();
-
-    /* Run the AOT-lowered script. Its output.write capture is in bridge linear
-     * memory at LINEAR_MEM_BASE + OUTPUT_CAPTURE_OFFSET (u64le len + bytes). */
-    ZKVM_ENTRY();
-    const volatile u64 *cap_len =
-        (const volatile u64 *)(LINEAR_MEM_BASE + OUTPUT_CAPTURE_OFFSET);
-    u64 out_len = *cap_len;
-    const u8 *program_output =
-        (const u8 *)(LINEAR_MEM_BASE + OUTPUT_CAPTURE_OFFSET + 8);
-
-    int status_code = 0;
-    if (!image_ok) status_code = 9;
-    if (rt_limit_hit) status_code = 5;
-    if (status_code == 5) out_len = 0; /* replaced by outcome document below */
-
-    u8 outcome_buf[160];
-    const u8 *out_bytes = program_output;
-    u64 out_bytes_len = out_len;
-    if (status_code != 0) {
-        out_bytes_len = build_outcome((char *)outcome_buf, status_code);
-        out_bytes = outcome_buf;
+    if (!image_ok) {
+        om_write("{\"status\":\"INTERNAL_FAULT\",\"error\":{\"name\":\"Error\",\"message\":\"runtime internal fault\"}}", 87);
+        return 9;
     }
 
-    /* Commitments (§3.4) and in-runtime step count. */
+    /* Commitments (§3.4) over actual runtime fields/output. */
     u8 ah[48], ih[48], oh[48], obh[48];
     u8 lenbe[8];
-
     sha_domain_hash("zksandbox/artifact/v1", 21, 0, artifact, alen, 0, 0, ah);
-
     put_be64(lenbe, ilen);
     sha_domain_hash("zksandbox/input/v1", 18, lenbe, input, ilen, seed, 32, ih);
-
     put_be64(lenbe, out_bytes_len);
     sha_domain_hash("zksandbox/output/v1", 19, lenbe, out_bytes, out_bytes_len, 0, 0, oh);
-
-    /* outbound_requests digest = SHA-384(canonical_json([])) = SHA-384("[]"). */
+    const u8 *ob_json = zkrt_outbound_json_ptr();
+    u64 ob_len = zkrt_outbound_json_len();
     Sha384 obs;
     sha_init(&obs);
-    sha_update(&obs, (const u8 *)"[]", 2);
+    sha_update(&obs, ob_json, ob_len);
     sha_final(&obs, obh);
 
-    /* Finalize self-count after all hashing; claim formatting is logical output. */
-    u64 final_steps = rt_steps;
     char ahx[96], ihx[96], ohx[96], obx[96];
     hex_str(ahx, ah, 48);
     hex_str(ihx, ih, 48);
@@ -342,7 +304,7 @@ int main(void) {
     char claim[1024];
     char *p = claim;
     p = put_lit(p, "{\"image_id\":\"");
-    for (int i = 0; i < 96; i++) *p++ = image_ok ? image_id[i] : '0';
+    for (int i = 0; i < 96; i++) *p++ = image_id[i];
     p = put_lit(p, "\",\"artifact_hash\":\"");
     for (int i = 0; i < 96; i++) *p++ = ahx[i];
     p = put_lit(p, "\",\"input_hash\":\"");
@@ -352,14 +314,15 @@ int main(void) {
     p = put_lit(p, ",\"max_cycles\":"); p = put_u64(p, lim_cycles);
     p = put_lit(p, ",\"output_hash\":\"");
     for (int i = 0; i < 96; i++) *p++ = ohx[i];
-    p = put_lit(p, "\",\"status\":\""); p = put_lit(p, status_name(status_code));
+    p = put_lit(p, "\",\"status\":\"");
+    p = put_lit(p, status_name((int)status_code));
     p = put_lit(p, "\",\"steps_used\":"); p = put_u64(p, final_steps);
     p = put_lit(p, ",\"outbound_requests\":\"");
     for (int i = 0; i < 96; i++) *p++ = obx[i];
     p = put_lit(p, "\"}");
 
     om_write(claim, (size_t)(p - claim));
-    return status_code;
+    return (int)status_code;
 }
 
 /* Bridge trap ABI stub: outside the receipt model (not a status exit code). */
@@ -368,3 +331,14 @@ void wasm_trap(unsigned long code) {
     __asm__ volatile("li a0, 255\n  li a7, 0\n  ecall");
     for (;;) {}
 }
+
+/* Single-threaded guest atomic builtins required by Rust core formatting paths
+ * (RV64I-strict has no A extension; runtime is single-threaded). */
+unsigned long __atomic_load_1(const volatile void *p) { return *(const volatile unsigned char *)p; }
+unsigned long __atomic_load_2(const volatile void *p) { return *(const volatile unsigned short *)p; }
+unsigned long __atomic_load_4(const volatile void *p) { return *(const volatile unsigned int *)p; }
+unsigned long __atomic_load_8(const volatile void *p) { return *(const volatile unsigned long long *)p; }
+void __atomic_store_1(volatile void *p, unsigned long v) { *(volatile unsigned char *)p = (unsigned char)v; }
+void __atomic_store_2(volatile void *p, unsigned long v) { *(volatile unsigned short *)p = (unsigned short)v; }
+void __atomic_store_4(volatile void *p, unsigned long v) { *(volatile unsigned int *)p = (unsigned int)v; }
+void __atomic_store_8(volatile void *p, unsigned long v) { *(volatile unsigned long long *)p = (unsigned long long)v; }

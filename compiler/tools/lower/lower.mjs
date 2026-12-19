@@ -12,6 +12,17 @@ if (!entry || !out) { console.error('usage: lower.mjs <script.js> <out.wasm>'); 
 let currentLine = 1;
 let usesOutputSlot = false;
 const ENABLE_RUNTIME_LIMITS = process.env.ZKVM_RUNTIME_LIMITS === '1';
+const ENABLE_RUNTIME_ABI = process.env.ZKVM_RUNTIME_ABI === '1';
+const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI ? [
+  { name: 'zkrt_read_input', params: [], results: ['i64'] },
+  { name: 'zkrt_seed', params: [], results: ['i64'] },
+  { name: 'zkrt_output_write', params: ['i64'], results: ['i32'] },
+  { name: 'zkrt_sha256', params: ['i64'], results: ['i64'] },
+  { name: 'zkrt_outbound_request', params: ['i64'], results: ['i32'] },
+] : [];
+const IMPORT_COUNT = RUNTIME_IMPORTS.length;
+const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
+const wasmFuncIndex = (localIdx) => localIdx + IMPORT_COUNT;
 const OUTPUT_REGION_OFFSET = 0x180000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
@@ -307,11 +318,12 @@ function typeIdx(key, params, results) {
 }
 for (const f of funcs) typeIdx(f.typeKey, f.paramTypes, ['f64']);
 const startType = typeIdx('()->', [], []);
+const importTypes = RUNTIME_IMPORTS.map((imp) => ({ ...imp, typeIdx: typeIdx('import:' + imp.name, imp.params, imp.results) }));
 
 const exportsList = [];
 for (const f of funcs) {
   if (f.synthetic) continue;
-  exportsList.push({ name: f.name, idx: funcIndex.get(f.name), kind: 0x00 });
+  exportsList.push({ name: f.name, idx: wasmFuncIndex(funcIndex.get(f.name)), kind: 0x00 });
 }
 const memory = { locals: [] };
 const ARRAY_CAP = 64; // F-03.2e1 fixed capacity constant (no growth yet)
@@ -1287,7 +1299,7 @@ function compileClosureCallTemps(ptrCode, argTemps, ctx) {
       else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
       else code.push(0x29, 0x03, 0x00);
     }
-    code.push(0x10, ...uleb(funcIndex.get(d.name)));
+    code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))));
     code.push(...ls(tRes));
     code.push(0x41, 0x01, ...ls(tMatched));
     code.push(0x0b);
@@ -1410,7 +1422,7 @@ function compileArrayCallbackMethod(method, lidx, args, ctx) {
           else code.push(...F64_ZERO);
         } else fail(`internal callback arg ${kind}`);
       }
-      code.push(0x10, ...uleb(funcIndex.get(cbEntry.name)));
+      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(cbEntry.name))));
       code.push(...ls(tRes));
     }
   };
@@ -1617,7 +1629,7 @@ function compileDirectCallWithSpread(fn, name, argNodes, ctx) {
     code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
     code.push(...lg(tRest));
   }
-  code.push(0x10, ...uleb(funcIndex.get(name)));
+  code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
   return { code, ty: 'f64' };
 }
 
@@ -1695,7 +1707,7 @@ function compileArraySort(lidx, args, ctx) {
         else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
         else code.push(0x29, 0x03, 0x00);
       }
-      code.push(0x10, ...uleb(funcIndex.get(d.name)), ...ls(tRes));
+      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))), ...ls(tRes));
       code.push(0x41, 0x01, ...ls(tMatched));
       code.push(0x0b);
     }
@@ -3307,12 +3319,17 @@ function compileCallSlot(nameNode, args, ctx) {
   if (slot === 'crypto.sha256') {
     if (elems.length !== 1) fail('crypto.sha256 takes one string argument');
     const arg = elems[0];
+    if (arg && arg.type === 'Identifier' && arg.name === 'undefined') {
+      return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+    }
+    if (ENABLE_RUNTIME_ABI) {
+      const v = compileExpr(arg, ctx);
+      if (v.ty !== 'str') return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+      return { code: [...v.code, 0x10, ...uleb(importIndex.get('zkrt_sha256'))], ty: 'str' };
+    }
     if (arg && arg.type === 'Literal' && typeof arg.value === 'string') {
       const hex = crypto.createHash('sha256').update(Buffer.from(arg.value, 'utf8')).digest('hex');
       return compileStringLiteral(hex, ctx);
-    }
-    if (arg && arg.type === 'Identifier' && arg.name === 'undefined') {
-      return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
     }
     const argTy = compileExpr(arg, ctx).ty;
     if (argTy !== 'str') {
@@ -3325,6 +3342,9 @@ function compileCallSlot(nameNode, args, ctx) {
     if (elems.length !== 1) fail('output.write takes one string argument');
     const v = compileExpr(elems[0], ctx);
     if (v.ty !== 'str') fail('output.write argument must be a string');
+    if (ENABLE_RUNTIME_ABI) {
+      return { code: [...v.code, 0x10, ...uleb(importIndex.get('zkrt_output_write')), 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+    }
     const code = emitOutputAppend(v, ctx);
     code.push(0x44, ...f64bytes(0));
     return { code, ty: 'f64' };
@@ -3333,6 +3353,11 @@ function compileCallSlot(nameNode, args, ctx) {
     if (elems.length !== 1) fail('outbound.request takes one object argument');
     const v = compileExpr(elems[0], ctx);
     if (!v.ty.startsWith('rec:')) fail('outbound.request argument must be a record');
+    if (ENABLE_RUNTIME_ABI) {
+      const js = compileJsonStringify(v, ctx);
+      if (js.ty !== 'str') fail('outbound.request canonical JSON must be a string');
+      return { code: [...js.code, 0x10, ...uleb(importIndex.get('zkrt_outbound_request')), 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
+    }
     return { code: [...v.code, 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
   }
   fail(`unsupported slot ${slot}`);
@@ -3729,12 +3754,18 @@ function compileExpr(e, ctx) {
       }
       if (e.callee.type === 'Identifier' && e.callee.name === 'readInput') {
         if (e.arguments.length !== 0) fail('readInput expects no arguments');
-        // Stage-3 pure lowering derives the empty-input string; the runtime
-        // image substitutes the bound input-region slice in F-RT.
+        if (ENABLE_RUNTIME_ABI) {
+          return { code: [0x10, ...uleb(importIndex.get('zkrt_read_input'))], ty: 'str' };
+        }
+        // Default stage-3 lowering uses the empty-input string; the production
+        // F-12 image links the runtime ABI and uses the actual bound input.
         return compileStringLiteral('', ctx);
       }
       if (e.callee.type === 'Identifier' && e.callee.name === '__seed') {
         if (e.arguments.length !== 0) fail('__seed expects no arguments');
+        if (ENABLE_RUNTIME_ABI) {
+          return { code: [0x10, ...uleb(importIndex.get('zkrt_seed'))], ty: 'str' };
+        }
         // Default (all-zero) seed hex; idempotent by construction.
         return compileStringLiteral('0'.repeat(64), ctx);
       }
@@ -3969,7 +4000,7 @@ function compileExpr(e, ctx) {
         const rest = compileArrayElements(e.arguments.slice(fixedCount), ctx);
         code.push(...rest.code);
       }
-      code.push(0x10, ...uleb(funcIndex.get(name)));
+      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
       return { code, ty: 'f64' };
     }
     case 'FunctionExpression':
@@ -4532,7 +4563,7 @@ for (let i = 0; i < originalFuncCount; i++) codeBodies[i] = compileFunction(func
 const startBody = compileStart();
 for (let i = originalFuncCount; i < funcs.length; i++) codeBodies[i] = compileFunction(funcs[i].node, false, funcs[i]);
 const startIndex = funcs.length;
-exportsList.push({ name: '_start', idx: startIndex, kind: 0x00 });
+exportsList.push({ name: '_start', idx: wasmFuncIndex(startIndex), kind: 0x00 });
 exportsList.push({ name: 'memory', idx: 0, kind: 0x02 });
 
 // ---- assemble sections ----------------------------------------------------
@@ -4550,21 +4581,32 @@ funcSec.push(...uleb(startType));
 
 const expSec = [...uleb(exportsList.length)];
 for (const e of exportsList) { expSec.push(...str(e.name), e.kind, ...uleb(e.idx)); }
+const importSec = [];
+if (importTypes.length) {
+  importSec.push(...uleb(importTypes.length));
+  for (const imp of importTypes) {
+    importSec.push(...str('zksandbox'), ...str(imp.name), 0x00, ...uleb(imp.typeIdx));
+  }
+}
 
 const codeSec = [...uleb(funcs.length + 1)];
 for (let i = 0; i < funcs.length; i++) codeSec.push(...codeBodies[i]);
 codeSec.push(...startBody);
 
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
-const memSec = [...uleb(1), 0x04, ...uleb64((usesOutputSlot || ENABLE_RUNTIME_LIMITS) ? 32 : 16)];
-// global section: one mutable i64 heap pointer, initialised to byte 1024
-const globalSec = [...uleb(usesOutputSlot ? 2 : 1), 0x7e, 0x01, ...I64(1024), 0x0b];
+const memSec = [...uleb(1), 0x04, ...uleb64(ENABLE_RUNTIME_ABI ? 1024 : ((usesOutputSlot || ENABLE_RUNTIME_LIMITS) ? 32 : 16))];
+// global section: one mutable i64 heap pointer. The runtime ABI image keeps the
+// runtime's own logical heap (external Memory64 starting at HEAP_START=1024) in
+// the low region and starts lowered-script allocations above it at 16 MiB.
+const scriptHeapStart = ENABLE_RUNTIME_ABI ? 0x1000000 : 1024;
+const globalSec = [...uleb(usesOutputSlot ? 2 : 1), 0x7e, 0x01, ...I64(scriptHeapStart), 0x0b];
 if (usesOutputSlot) globalSec.push(0x7e, 0x01, ...I64(0), 0x0b);
 
 const zksandboxMeta = [...str('.zksandbox'), ...Buffer.from('{"v":1}', 'utf8')];
 const wasm = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
   ...section(1, typeSec),
+  ...(importSec.length ? section(2, importSec) : []),
   ...section(3, funcSec),
   ...section(5, memSec),
   ...section(6, globalSec),

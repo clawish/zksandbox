@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# F-11 production A=24 runtime image local build recipe (0.1.x default;
+# F-12 production A=24 runtime image local build recipe (0.1.x default;
 # F-05b CI hardening remains gated).
-# Builds the pinned minimal runtime image ELF from the hello vector through the
-# AOT pipeline, keygen under the pinned backend profile, and verifies/emits the
+# Builds the hello runtime ELF through the AOT pipeline + real zkvm-runtime ABI
+# staticlib, keygens under the pinned backend profile, and verifies/emits the
 # canonical manifest.json + image_id.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -23,7 +23,9 @@ else
 fi
 
 # Pinned ABI/profile parameters (spec §3.1).
-A=24; I=12; O=8
+A=24; I=18; O=8
+MAX_OUTPUT_BYTES="${ZKVM_MAX_OUTPUT_BYTES:-16777216}"
+MAX_CALL_DEPTH="${ZKVM_MAX_CALL_DEPTH:-1024}"
 RAM_BASE=2147483648
 M=$(( I > O ? I : O ))
 IN_WORD=$(( (1 << A) - (1 << (M + 1)) ))
@@ -32,7 +34,7 @@ OUT_WORD=$(( IN_WORD + (1 << M) ))
 WASM="$OUT/hello.wasm"
 ASM="$OUT/hello.s"
 ELF="$OUT/runtime.elf"
-node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
+ZKVM_RUNTIME_ABI=1 node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
 (cd "$ROOT/compiler" && cargo run -q -p zkvm-bridge --example emit_asm -- "$WASM" "$ASM")
 
 # Resolve the lowered _start export's bridge symbol (zf_f<idx>).
@@ -47,8 +49,22 @@ def main():
             x=b[p]; p+=1; r|=(x&0x7f)<<s
             if not x&0x80: return r
             s+=7
+    nimports=0; start_idx=None
     while p<len(b):
         sid=b[p]; p+=1; ln=uleb(); sec=b[p:p+ln]; p+=ln
+        if sid==2:
+            q=0
+            def u2():
+                nonlocal q
+                r=s=0
+                while True:
+                    x=sec[q]; q+=1; r|=(x&0x7f)<<s
+                    if not x&0x80: return r
+                    s+=7
+            n=u2()
+            for _ in range(n):
+                ml=u2(); q+=ml; nl=u2(); q+=nl; kind=sec[q]; q+=1
+                if kind==0: u2(); nimports+=1
         if sid==7:
             q=0
             def u2():
@@ -63,16 +79,28 @@ def main():
                 nl=u2(); name=sec[q:q+nl].decode(); q+=nl
                 kind=sec[q]; q+=1; idx=u2()
                 if name=='_start' and kind==0:
-                    print(f'zf_f{idx}'); return
-    raise SystemExit('no _start export')
+                    start_idx=idx
+    if start_idx is None: raise SystemExit('no _start export')
+    print(f'zf_f{start_idx - nimports}')
 main()
 PY
 )
 
+# Build the real zkvm-runtime ABI staticlib for RV64I-strict (custom target
+# riscv64-none.json: no M/A/F/D/C extensions, lp64 ABI, build-std core+alloc).
+ABI_DIR="$IMG/runtime-abi"
+if [ ! -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ]; then
+  echo "missing Rust rust-src component; run: rustup component add rust-src --toolchain 1.100.1" >&2
+  exit 1
+fi
+(cd "$ABI_DIR" && RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
+ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
+
 clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
-  -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \
+  -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
+  -fuse-ld=lld -static -Wl,--gc-sections -Wl,-s -Wl,--build-id=none -Wl,-z,max-page-size=8 \
   -Wl,-T,"$IMG/link-a24.ld" -Wl,-e,_start \
   -Wl,--defsym=__stack_top=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
@@ -83,7 +111,8 @@ clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S" \
-  "$ASM" -o "$ELF"
+  "$ABI_DIR/softfloat_symbols.S" \
+  "$ASM" "$ABI_LIB" -o "$ELF"
 
 OM="${OM:-$ROOT/backend/target/release/om}"
 VK="$OUT/vk.bin"
@@ -122,8 +151,8 @@ manifest = {
   },
   "limits": {
     "max_image_memory_bytes": 100663296,
-    "max_call_depth": 1024,
-    "max_output_bytes": 16777216,
+    "max_call_depth": int(os.environ.get("ZKVM_MAX_CALL_DEPTH", "1024")),
+    "max_output_bytes": int(os.environ.get("ZKVM_MAX_OUTPUT_BYTES", "16777216")),
     "max_script_bytes": 1048576,
     "max_artifact_bytes": 16777216,
     "max_input_bytes": 16777216
