@@ -833,7 +833,7 @@ class). The same command runs standalone and in CI, pinned to the tool versions 
 `compiler/tool-versions.json`; a compile-only mode may exist for development but MUST be
 labelled non-acceptance and must never make CI or F-07 count as passed. Runner negative
 tests (wrong hash/status, malformed case, rule/location mismatch, missing/empty class,
-gap refusal) are required. Detailed slices: `docs/F-07-tasks.md`.
+gap refusal) are required. Detailed slices: `tasks/F-07-tasks.md`.
 **Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked F-09, F-11…F-15; legacy V-1…V-6).
 
 **F-09 — end-to-end artifact pipeline (normative acceptance).** A release-acceptance
@@ -860,7 +860,7 @@ hand-built receipt fields, fake seals, or fixture guests:
    direct backend/`om verify` path; at least one tamper case (changed output
    bytes) MUST reject with `VR-B6`.
 4. One documented deterministic command runs the whole check on a 12 GiB host,
-   with evidence recorded; detailed slices are in `docs/F-09-tasks.md`.
+   with evidence recorded; detailed slices are in `tasks/F-09-tasks.md`.
 
 ## 8. Versioning & Rotation
 
@@ -947,12 +947,12 @@ hand-built receipt fields, fake seals, or fixture guests:
 
 | 2026-12-18 (e) | **Dropped the memory width manifest field.** v1 is memory64-only, so `wasm.address_width` and reject `IO-B9` are removed (no memory32 images in v1, no backward-compat field). `IO-B10` remains: stage-3 validator/encoder accept memory64 modules only. |
 
-| 2026-12-18 (f) | **F-RT task split + cycle-counter mechanism.** Added `docs/F-RT-tasks.md` (RT-1…RT-6 slices). §4.3 point 4 corrected: no hardware CSR, but the runtime maintains a software cycle counter charged from the bridge's conservative per-op cycle table against `max_cycles`; overflow halts `STEP_LIMIT`/`cycle budget exhausted`; actual padded T stays prover-side. |
+| 2026-12-18 (f) | **F-RT task split + cycle-counter mechanism.** Added `tasks/F-RT-tasks.md` (RT-1…RT-6 slices). §4.3 point 4 corrected: no hardware CSR, but the runtime maintains a software cycle counter charged from the bridge's conservative per-op cycle table against `max_cycles`; overflow halts `STEP_LIMIT`/`cycle budget exhausted`; actual padded T stays prover-side. |
 
 | 2026-12-18 (g) | **Prover memory budget added (`prover.max_memory_bytes`, host-only).** §1.1 gains host proving config outside receipt; `max_cycles` derivation now accounts for T-linear trace footprint **and** A-dependent dense 2^A witness footprint. Host MUST refuse pre-proof (out-of-model failure log) when no admissible (A,T) fits budget. A=28 hello `om prove` measured ~10.2 GiB RSS → OOM on 12 GiB WSL; reference v1 A default to be chosen by A/T sweep, not assumed 28. |
 
 | 2026-12-18 (h) | **Low-A integration-test exception + release-acceptance test list.** F-05a seal/verify test may use a lower-A manifest (down to A=16/20, its own image_id) when a host cannot prove A=24; A=24 remains production default candidate pending A/T sweep. §7 now requires end-to-end artifact tests, full F-07 vector execution, independent runtime oracle/differential, negative/edge fuzzing, verifier/receipt tests, and zero adapter gaps (V-1…V-6). |
 
-| 2026-12-19 | **F-07 vector runner contract added to §7** (one strict deterministic command over all seven classes, expected hash+status assertions, reject rule/location, no silent gaps, standalone+CI, negative tests; slices in `docs/F-07-tasks.md`). |
+| 2026-12-19 | **F-07 vector runner contract added to §7** (one strict deterministic command over all seven classes, expected hash+status assertions, reject rule/location, no silent gaps, standalone+CI, negative tests; slices in `tasks/F-07-tasks.md`). |
 | 2026-12-19 (b) | **V-1 end-to-end artifact pipeline: normative acceptance + task split.** §7 now requires a real source→artifact→RV64I ELF→low-A proof→canonical receipt→F-08 wasm/back-end verify command, with the backend public output being the canonical ten-field claim tuple emitted by the guest runtime (program output separate), actual-proof-derived receipt fields, and a tamper rejection (`VR-B6`); no hand-built receipts/fixture guests, no A=28. Slices in `docs/V-tasks.md` (V-1a claim-emitting runtime, V-1b live pipeline harness, V-1c command/CI/evidence). |
-| 2026-12-19 (c) | **Task-ID standardization.** One feature sequence: `F-` = feature (WORK-ORDER), lowercase suffix = slice of that feature (e.g. `F-08a`, `F-09a`); no new `V-` series. Current task `F-09` (end-to-end artifact pipeline; slices F-09a/b/c, formerly V-1/1a–c); F-11…F-14 are the remaining release-acceptance features (formerly V-2…V-5); F-15 is the closed adapter-gap item (formerly V-6). `docs/F-09-tasks.md` replaces `docs/V-tasks.md`. |
+| 2026-12-19 (c) | **Task-ID standardization.** One feature sequence: `F-` = feature (WORK-ORDER), lowercase suffix = slice of that feature (e.g. `F-08a`, `F-09a`); no new `V-` series. Current task `F-09` (end-to-end artifact pipeline; slices F-09a/b/c, formerly V-1/1a–c); F-11…F-14 are the remaining release-acceptance features (formerly V-2…V-5); F-15 is the closed adapter-gap item (formerly V-6). `tasks/F-09-tasks.md` replaces `docs/V-tasks.md`. |

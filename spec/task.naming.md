@@ -15,7 +15,7 @@ task content and acceptance live in the work order/spec.
   of its parent feature and is not a separate feature row. Slices use `a`, `b`,
   `c`… in order; never insert or reuse an earlier letter.
 - **No third level of IDs.** Work inside a slice is a checklist/paragraph in
-  that slice's `docs/F-<nn>-tasks.md` section, not a new ID.
+  that slice's `tasks/F-<nn>-tasks.md` section, not a new ID.
 - **One prefix family.** Do not introduce a parallel task prefix (`V-`, `T-`,
   `P-`, etc.) for new work. Feature tasks use `F-`. Existing legacy forms
   already written in the repo (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`,
@@ -31,8 +31,9 @@ task content and acceptance live in the work order/spec.
 - `TASKS.md` — ordered tickable view; exact same ID as the work-order row.
   Status markers: `[ ]` open, `[~]` in progress, `[x]` done (done requires the
   pushed commit and evidence, not just a local change).
-- `docs/F-<nn>-tasks.md` — detailed slices/acceptance for a split feature
-  (e.g. `docs/F-09-tasks.md` for `F-09` + `F-09a`…`F-09c`).
+- `tasks/F-<nn>-tasks.md` — detailed slices/acceptance for a split feature
+  (e.g. `tasks/F-09-tasks.md` for `F-09` + `F-09a`…`F-09c`). Developer
+  task briefs live in `tasks/`, never in `docs/` (which is the user guide).
 - `spec/zksandbox.md` — normative acceptance may name the `F-<nn>` it governs.
 
 ## Legacy V-map (retired)

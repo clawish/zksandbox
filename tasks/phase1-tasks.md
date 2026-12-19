@@ -1,7 +1,7 @@
 # Phase 1 — compiler: task breakdown (agent briefs)
 
 Status: 2026-12-17. Phase 0 gates are green (F-VS historical, F-00 complete; F-04p
-precompile mechanism proven — see `docs/F-04p-tasks.md` and `docs/mul64-design.md`).
+precompile mechanism proven — see `tasks/F-04p-tasks.md` and `docs/mul64-design.md`).
 This file splits Phase 1 (WORK-ORDER F-01…F-04) into small, independently reviewable
 tasks. One task = one commit (or a small PR) with its tests.
 
