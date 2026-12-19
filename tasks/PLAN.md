@@ -12,11 +12,11 @@ restatements.
 |---|---|---|
 | **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`P-01`, `F-VS`) |
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
-| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **ACTIVE: F-11** production A=24 image; P-02 host-limited sweep done (A=24 selected; adequate-host A=26/28 pending); F-05b gated |
+| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **ACTIVE: F-11** production A=24 image; **queued: F-12** real runtime integration + metering; P-02 host-limited sweep done (A=24 selected; adequate-host A=26/28 pending); F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
-| **Later / parked** | Recursive receipts, out-of-core proving, high-A profile confirmation | F-06b (0.2.x), P-03 (report), F-05b (gated), A=26/28 adequate-host confirmation |
+| **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled) | F-06b, F-13…F-18, P-03, A=26/28 adequate-host confirmation |
 
-**Release scope:** Phases 0–3 are the `0.1.x` release series; Later/parked items are `0.2.x` backlog. Package versions are `0.x.y` (patch per commit; 99 patches → minor; 99 minors → major; a structural scope change may open a new minor). Wire-format versions (`receipt.v = 1`, `zksandbox/*/v1` labels, artifact/image versions) are separate and bump only on wire changes.
+**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog. Package versions are `0.x.y` (patch per commit; 99 patches → minor; 99 minors → major; a structural scope change may open a new minor). Wire-format versions (`receipt.v = 1`, `zksandbox/*/v1` labels, artifact/image versions) are separate and bump only on wire changes.
 
 ## Task references
 
@@ -59,6 +59,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | P-02 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-02-tasks.md` | DONE host-limited (`spec/notes/p02-sweep.md`; A=16/20/24 measured, A=26 guard-aborted, A=28 unmeasurable on 12 GiB host; A=24 recommended; adequate-host A=26/28 pending) |
 | F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
 | F-11 | Production A=24 runtime image (0.1.x default) | `spec/zksandbox.md` §3.1, §3.2, §3.5, §8; `tasks/feature/F-11-tasks.md` | **ACTIVE** |
+| F-12 | Real runtime-library image integration + §4.3 metering/limits | `spec/zksandbox.md` §3.3–§3.5, §3.8, §4.3; `tasks/feature/F-12-tasks.md` | OPEN (next after F-11) |
 
 ### Phase 3 — verification hardening
 
@@ -71,11 +72,17 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | V-05 | Verifier/receipt layer and release acceptance | `spec/zksandbox.md` §7 V-05; `tasks/verify/V-05-tasks.md` | DONE (`spec/notes/v05-evidence.md`) |
 | V-06 | Close RT-6b adapter gaps before F-07 claim | `spec/zksandbox.md` §7 | DONE |
 
-### Later / parked
+### Phase 4 — 0.2.x backlog (parked)
 
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | 0.2.x, not scheduled |
+| F-13 | Tier-2 precompiles (`sha256_compress`, `sha256_extend`, `keccak_permute` on demand) | `spec/zksandbox.md` §3.6, §9.1; `tasks/feature/F-13-tasks.md` | 0.2.x, parked |
+| F-14 | `Map`/`Set` language extension | `spec/language/js.md` §2/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-14-tasks.md` | 0.2.x, parked |
+| F-15 | `BigInt` language extension | `spec/language/js.md` §2.1/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-15-tasks.md` | 0.2.x, parked |
+| F-16 | Deterministic GC | `spec/zksandbox.md` §4.1/§9.1; `tasks/feature/F-16-tasks.md` | 0.2.x, parked |
+| F-17 | Correctly-rounded transcendental libm | `spec/language/js.md` annex A/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-17-tasks.md` | 0.2.x, parked |
+| F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` annex A.4/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-18-tasks.md` | 0.2.x, parked |
 | P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
 
 ## Working rules

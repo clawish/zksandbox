@@ -562,6 +562,26 @@ The seal is recomputable: the prover is deterministic (Fiat–Shamir challenges,
 randomness), so a rerun on the same run inputs reproduces the same statement and seal.
 Old images stay pinned and retrievable (§2), which is what keeps a rerun possible.
 
+
+### 3.8 Runtime-library image integration and real metering (F-12)
+
+The production runtime image MUST execute lowered scripts through the full
+F-RT runtime library, not the minimal hello/claim shim:
+
+- parse the §3.5 bound region once at step 0; provide `readInput()`/`__seed()`,
+  `output.write`, `crypto.sha256`, `outbound.request` and the closed slot table
+  through the actual runtime, with no adapter literal pre-binding;
+- maintain the §4.3 in-guest step counter at wasm-instruction boundaries and the
+  conservative software cycle counter; enforce `step_limit`, `max_cycles`,
+  `run_memory_limit`, call-depth and output limits with the pinned statuses and
+  exact outcome messages;
+- emit the canonical ten-field claim tuple (§3.3) as the backend public output;
+  `steps_used` MUST be the runtime's own count (never backend `T`), and program
+  output bytes stay separate for `output_hash`/consumers;
+- pass a real proof and receipt through `om`/`zkvm-backend`/F-08 wasm on the
+  production A=24 image (or explicitly labelled low-A host exception); no mock
+  counters, shim-only limits, or host-side claim stitching.
+
 ---
 
 ## 4. Determinism Law
@@ -1000,6 +1020,30 @@ language contract changes.
 | 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
 | 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
+
+### 9.1 Planned 0.2.x feature acceptance (parked)
+
+The following are not part of 0.1.x; each requires a spec/language amendment and
+its own vectors before implementation. Task briefs live in `tasks/feature/`.
+
+- **F-13 Tier-2 precompiles:** `sha256_compress`, `sha256_extend` and (on
+  demand) `keccak_permute` under §3.6 — closed image-pinned menu, KATs, measured
+  cycles, proof smoke; no speculative widening.
+- **F-14 Map/Set:** deterministic in-runtime collections, insertion-order
+  iteration, SameValueZero keys; remove from JS-B9 by amendment and add
+  vectors/rejects.
+- **F-15 BigInt:** exact deterministic arbitrary-precision integers, pinned
+  literal/operator/conversion/JSON/mixing semantics; remove from JS-B9 by
+  amendment and add oracle vectors.
+- **F-16 deterministic GC:** pinned collector preserving §4.1 unobservability
+  (never re-add `memory_used`) and deterministic memory ceilings, with stress
+  vectors.
+- **F-17 correctly-rounded libm:** pinned in-runtime transcendental Math
+  functions replacing the JS-B17 ban; no host libm/FPU, oracle vectors.
+- **F-18 extended Number conversions:** `toFixed`, `toPrecision`,
+  `toExponential`, and non-10 radix `toString` from annex A.4; exact rounding,
+  faults and oracle vectors.
+
 ---
 
 ## 10. Revision Log
@@ -1062,3 +1106,4 @@ language contract changes.
 | 2026-12-19 (i) | **V-05 accepted; OQ 11 closed.** V-05 delivered cross-verifier matrix, clean image reproducibility, strict release gate (`spec/notes/v05-evidence.md`). Closed OQ 11: pinned esbuild 0.28.2 bundle is deterministic (local repeated bundle byte-identical, sha256 `ee16fc3c…`), alongside F-02.3-ci two-runner hash comparison; no Rust fallback needed. |
 | 2026-12-19 (j) | **Release/package versioning rule (`0.x.y`).** Package version is `0.x.y`: each commit increments patch; 99 patches → minor; 99 minors → major; structural scope change may open a new minor. Current scope is `0.1.x`, deferred backlog `0.2.x`; distinct from wire/format versions (`receipt.v`, `zksandbox/*/v1` labels, `language.spec_version`). PLAN/TASKS/task brief wording updated accordingly. |
 | 2026-12-19 (k) | **A=24 selected as the 0.1.x production default (owner ruling).** P-02 host-limited sweep measured A=16/20/24 at T=2^15..2^20 (A=24: 2.34 GiB/27.5 s at T=2^18, 2.85 GiB/66.3 s at T=2^20), A=26 guard-aborted, A=28 unmeasured on 12 GiB host; A=24 chosen for 128 MiB backend RAM / 96 MiB image ceiling. Production image recipe update is F-11. |
+| 2026-12-19 (l) | **Roadmap tasks expanded: F-12 runtime integration + 0.2.x backlog F-13…F-18.** Added §3.8 acceptance for full F-RT runtime-library image integration and real §4.3 metering (F-12); added §9.1 parked 0.2.x acceptance for Tier-2 precompiles, Map/Set, BigInt, deterministic GC, correctly-rounded libm, and extended Number conversions; briefs in `tasks/feature/`. |
