@@ -628,39 +628,23 @@ impl Runtime {
         if n == 0.0 { out.push('0'); return; }
         let neg = n < 0.0;
         let x = if neg { -n } else { n };
-        if x >= 18_446_744_073_709_551_616.0 {
-            // RT-5 replaces this with exact numberToString; keep deterministic.
-            out.push_str("0");
-            return;
-        }
-        let ip_u = x as u64;
-        let mut frac = x - (ip_u as f64);
-        if neg { out.push('-'); }
-        if ip_u == 0 {
-            out.push('0');
-        } else {
-            let mut digits = Vec::new();
-            let mut ip = ip_u;
-            while ip > 0 {
-                digits.push(b'0' + (ip % 10) as u8);
-                ip /= 10;
+        if x.is_finite() && x <= 9_007_199_254_740_992.0 {
+            let ip = x as u64;
+            if (ip as f64) == x {
+                if neg { out.push('-'); }
+                let mut digits = [0u8; 20];
+                let mut k = 0usize;
+                let mut v = ip;
+                while v > 0 {
+                    digits[k] = b'0' + (v % 10) as u8;
+                    v /= 10;
+                    k += 1;
+                }
+                for i in (0..k).rev() { out.push(digits[i] as char); }
+                return;
             }
-            for b in digits.iter().rev() { out.push(*b as char); }
         }
-        if frac != 0.0 {
-            out.push('.');
-            let mut count = 0;
-            while frac != 0.0 && count < 12 {
-                frac *= 10.0;
-                let d = frac as u32;
-                if d > 9 { break; }
-                out.push((b'0' + d as u8) as char);
-                frac -= d as f64;
-                count += 1;
-            }
-            while out.ends_with('0') { out.pop(); }
-            if out.ends_with('.') { out.pop(); }
-        }
+        out.push_str(&crate::math::number_to_string_bits(n.to_bits()));
     }
 
     fn json_write(&self, arg: &SlotArg, out: &mut String, depth: usize) -> bool {

@@ -1,0 +1,1 @@
+__call("output.write", [JSON.stringify(NaN) + "|" + JSON.stringify(Infinity) + "|" + JSON.stringify(-Infinity) + "|" + JSON.stringify("hello") + "|" + JSON.stringify("") + "|" + JSON.stringify(true) + "|" + JSON.stringify(false) + "|" + JSON.stringify(null)]);

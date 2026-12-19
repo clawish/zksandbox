@@ -13,10 +13,11 @@ let currentLine = 1;
 let usesOutputSlot = false;
 const ENABLE_RUNTIME_LIMITS = process.env.ZKVM_RUNTIME_LIMITS === '1';
 const ENABLE_RUNTIME_ABI = process.env.ZKVM_RUNTIME_ABI === '1';
-const LANGUAGE_EXTENSIONS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split(',').map(x => x.trim());
+const LANGUAGE_EXTENSIONS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split(',').map(x => x.trim()).filter(Boolean);
 const ENABLE_NUMBER_FORMATS = LANGUAGE_EXTENSIONS.includes('number-formats');
 const ENABLE_LIBM = LANGUAGE_EXTENSIONS.includes('libm');
 const ENABLE_BIGINT = LANGUAGE_EXTENSIONS.includes('bigint');
+const ENABLE_JSON_RUNTIME_NUMBER = ENABLE_RUNTIME_ABI && LANGUAGE_EXTENSIONS.length === 0;
 const SLOT_IMPORTS = [
   { name: 'zkrt_read_input', params: [], results: ['i64'] },
   { name: 'zkrt_seed', params: [], results: ['i64'] },
@@ -55,20 +56,76 @@ const BIGINT_IMPORTS = [
   { name: 'zkrt_big_from_string', params: ['i64'], results: ['i64'] },
   { name: 'zkrt_big_from_number', params: ['i64'], results: ['i64'] },
 ];
-const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
-  ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : []),
-     ...(ENABLE_LIBM ? LIBM_IMPORTS : []),
-     ...(ENABLE_BIGINT ? BIGINT_IMPORTS : [])]
-  : [];
-const IMPORT_COUNT = RUNTIME_IMPORTS.length;
-const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
-const wasmFuncIndex = (localIdx) => localIdx + IMPORT_COUNT;
+const JSON_RUNTIME_NUMBER_IMPORTS = [
+  { name: 'zkrt_number_to_string', params: ['i64'], results: ['i64'] },
+];
 const OUTPUT_REGION_OFFSET = 0x180000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
 let ast;
 try { ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', locations: true }); }
 catch (e) { fail(`syntax: ${e.message}`); }
+
+function scanNeedsJsonRuntime(root, source) {
+  let needed = false;
+  const hasShape = /\/\/\s*shape:/.test(source);
+  const isConstScalar = (n) => {
+    if (!n) return false;
+    const cn = constNumber(n);
+    if (cn !== null) return true;
+    return n.type === 'Literal' &&
+      (typeof n.value === 'string' || typeof n.value === 'boolean' || n.value === null);
+  };
+  const isSimpleConstObject = (n) => {
+    if (hasShape || !n || n.type !== 'ObjectExpression' || !n.properties.length) return false;
+    return n.properties.every((p) => {
+      if (p.type !== 'Property' || p.kind !== 'init' || p.computed || p.method || p.shorthand === true) return false;
+      const v = p.value;
+      if (v && v.type === 'Literal') {
+        return typeof v.value === 'number' || typeof v.value === 'string' ||
+          typeof v.value === 'boolean' || v.value === null;
+      }
+      return constNumber(v) !== null;
+    });
+  };
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { for (const x of n) { if (needed) return; walk(x); } return; }
+    if (n.type === 'CallExpression' && n.callee) {
+      const c = n.callee;
+      if (c.type === 'MemberExpression' && !c.computed &&
+          c.object && c.object.type === 'Identifier' && c.object.name === 'JSON' &&
+          c.property && c.property.type === 'Identifier' && c.property.name === 'stringify') {
+        if (!isConstScalar(n.arguments && n.arguments[0])) needed = true;
+      }
+      if (c.type === 'Identifier' && c.name === '__call') {
+        const a0 = n.arguments && n.arguments[0];
+        const a1 = n.arguments && n.arguments[1];
+        if (a0 && a0.type === 'Literal' && a0.value === 'outbound.request') {
+          const elem = a1 && a1.type === 'ArrayExpression' ? a1.elements && a1.elements[0] : null;
+          if (!isSimpleConstObject(elem)) needed = true;
+        }
+      }
+    }
+    for (const k of Object.keys(n)) {
+      if (k === 'loc' || k === 'start' || k === 'end' || k === 'range') continue;
+      if (needed) return;
+      walk(n[k]);
+    }
+  };
+  walk(root);
+  return needed;
+}
+const needsJsonRuntimeNumber = ENABLE_JSON_RUNTIME_NUMBER && scanNeedsJsonRuntime(ast, src);
+const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
+  ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : []),
+     ...(ENABLE_LIBM ? LIBM_IMPORTS : []),
+     ...(ENABLE_BIGINT ? BIGINT_IMPORTS : []),
+     ...(needsJsonRuntimeNumber ? JSON_RUNTIME_NUMBER_IMPORTS : [])]
+  : [];
+const IMPORT_COUNT = RUNTIME_IMPORTS.length;
+const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
+const wasmFuncIndex = (localIdx) => localIdx + IMPORT_COUNT;
 
 // ---- shape annotations / record layout (F-03.2f2) -------------------------
 function parseShapeTypeText(text) {
@@ -3245,10 +3302,68 @@ function compileJsonStringify(arg, ctx) {
               0x04, 0x40);
     appendLiteral('null');
     code.push(0x05);
-    const tStr = ctx.temp('i64');
-    code.push(...compileNumberToString([...lg(tVal)], ctx).code, ...ls(tStr));
-    appendString(tStr, false);
+    // F-20a exact fast path: integer-valued binary64 in [-2^53, 2^53].
+    // Annex A.3 spells these as plain decimal digits (never exponent, -0 -> "0").
+    const tI64 = ctx.temp('i64'), tTmp = ctx.temp('i64'), tPos = ctx.temp('i32');
+    const tStart = ctx.temp('i32'), tDigit = ctx.temp('i32');
+    const tI = ctx.temp('i32'), tJ = ctx.temp('i32'), tT = ctx.temp('i32');
+    code.push(...lg(tVal), 0x44, ...f64bytes(-9007199254740992), 0x66); // >= -2^53
+    code.push(...lg(tVal), 0x44, ...f64bytes(9007199254740992), 0x65);  // <=  2^53
+    code.push(0x71);
+    code.push(...lg(tVal), 0x9d, ...lg(tVal), 0x61); // trunc(x) == x
+    code.push(0x71);
+    code.push(0x04, 0x40);
+    code.push(...lg(tVal), 0xb0, ...ls(tI64)); // i64.trunc_f64_s
+    code.push(0x23, 0x00, ...ls(tTmp));
+    code.push(...lg(tTmp), ...I64(32), I64_ADD, 0x24, 0x00);
+    code.push(0x41, 0x00, ...ls(tPos));
+    const storeAtPos = (byteCode) => {
+      code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
+    };
+    code.push(...lg(tI64), ...I64(0), 0x52); // i64.ne 0
+    code.push(0x04, 0x40);
+    code.push(...lg(tI64), ...I64(0), 0x53); // i64.lt_s 0
+    code.push(0x04, 0x40);
+    storeAtPos([0x41, ...sleb(0x2d)]);
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(...I64(0), ...lg(tI64), I64_SUB, ...ls(tI64));
     code.push(0x0b);
+    code.push(...lg(tPos), ...ls(tStart));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI64), ...I64(0), 0x51, 0x0d, 0x01); // i64.eqz -> exit
+    code.push(...lg(tI64), ...I64(10), 0x81, 0xa7); // i64.rem_s; i32.wrap_i64
+    code.push(0x41, ...sleb(0x30), 0x6a, ...ls(tDigit));
+    code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, ...lg(tDigit), 0x3a, 0x00, 0x00);
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(...lg(tI64), ...I64(10), 0x7f, ...ls(tI64)); // i64.div_s
+    code.push(0x0c, 0x00, 0x0b, 0x0b);
+    code.push(...lg(tStart), ...ls(tI));
+    code.push(...lg(tPos), 0x41, 0x01, 0x6b, ...ls(tJ));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tJ), 0x4e, 0x0d, 0x01);
+    code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, ...ls(tT));
+    code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD,
+              ...lg(tTmp), ...I64(4), I64_ADD, ...lg(tJ), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
+    code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tJ), I64_EXT, I64_ADD, ...lg(tT), 0x3a, 0x00, 0x00);
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+    code.push(...lg(tJ), 0x41, 0x01, 0x6b, ...ls(tJ), 0x0c, 0x00, 0x0b, 0x0b);
+    code.push(0x05); // i64 == 0 (includes -0)
+    storeAtPos([0x41, ...sleb(0x30)]);
+    code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+    code.push(0x0b);
+    code.push(...lg(tTmp), ...lg(tPos), 0x36, 0x02, 0x00);
+    appendString(tTmp, false);
+    code.push(0x05); // fallback: annex A.3 exact shortest formatting
+    const tStr = ctx.temp('i64');
+    if (ENABLE_JSON_RUNTIME_NUMBER) {
+      const idx = importIndex.get('zkrt_number_to_string');
+      if (idx === undefined) fail('JSON number runtime import missing');
+      code.push(...lg(tVal), 0xbd, 0x10, ...uleb(idx), ...ls(tStr));
+    } else {
+      code.push(...compileNumberToString([...lg(tVal)], ctx).code, ...ls(tStr));
+    }
+    appendString(tStr, false);
+    code.push(0x0b, 0x0b);
   };
   const emitRecord = (ptrLocal, shape, depth) => {
     if (depth > 64) fail('JSON.stringify nesting exceeds static depth 64');
@@ -3412,6 +3527,98 @@ function compileStringEq(a, b, negate, ctx) {
   if (negate) code.push(...lg(tEq), 0x45);
   else code.push(...lg(tEq));
   return { code, ty: 'i32' };
+}
+
+function jsonEscapeConstString(str) {
+  let out = '"';
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    if (ch === '"') out += '\\"';
+    else if (ch === '\\') out += '\\\\';
+    else if (cp === 0x08) out += '\\b';
+    else if (cp === 0x0c) out += '\\f';
+    else if (cp === 0x0a) out += '\\n';
+    else if (cp === 0x0d) out += '\\r';
+    else if (cp === 0x09) out += '\\t';
+    else if (cp < 0x20) out += '\\u' + cp.toString(16).padStart(4, '0');
+    else out += ch;
+  }
+  return out + '"';
+}
+function jsonConstNumber(n) {
+  if (!Number.isFinite(n)) return 'null';
+  if (Object.is(n, -0)) return '0';
+  return String(n);
+}
+function canonicalKeyOrderNames(names) {
+  const intKeys = [], other = [];
+  names.forEach((name, idx) => {
+    if (/^(0|[1-9][0-9]*)$/.test(name)) {
+      const n = Number(name);
+      if (Number.isSafeInteger(n) && n >= 0 && n <= 0xFFFFFFFE) intKeys.push({ n, idx });
+      else other.push(idx);
+    } else other.push(idx);
+  });
+  intKeys.sort((a, b) => a.n - b.n);
+  return [...intKeys.map(x => x.idx), ...other];
+}
+function tryConstOutboundJson(node) {
+  if (!node || node.type !== 'ObjectExpression' || node.properties.length === 0) return null;
+  const keys = [];
+  const propsByKey = new Map();
+  for (const prop of node.properties) {
+    if (prop.type !== 'Property' || prop.kind !== 'init' || prop.computed || prop.method || prop.shorthand === true) return null;
+    let key;
+    if (prop.key.type === 'Identifier') key = prop.key.name;
+    else if (prop.key.type === 'Literal' && (typeof prop.key.value === 'string' || typeof prop.key.value === 'number')) key = String(prop.key.value);
+    else return null;
+    if (propsByKey.has(key)) return null;
+    keys.push(key);
+    propsByKey.set(key, prop);
+  }
+  const declared = activeShapeFor(node);
+  let fieldNames, fieldTypes = null;
+  if (declared && declared.kind === 'record') {
+    fieldNames = declared.fields.map(f => f.name);
+    fieldTypes = declared.fields;
+    for (const key of keys) if (!fieldNames.includes(key)) return null;
+    for (const f of declared.fields) {
+      if (!propsByKey.has(f.name)) return null; // optional absent -> fallback runtime path
+    }
+  } else {
+    fieldNames = keys;
+  }
+  const order = canonicalKeyOrderNames(fieldNames);
+  const parts = [];
+  for (const idx of order) {
+    const name = fieldNames[idx];
+    const prop = propsByKey.get(name);
+    if (!prop) return null;
+    const vt = fieldTypes ? fieldTypes[idx].type.kind : null;
+    const val = prop.value;
+    let jsonVal = null;
+    if (vt === null || vt === 'number') {
+      if (val.type === 'Literal' && val.value === null) { if (vt !== null) return null; jsonVal = 'null'; }
+      else {
+        const cn = constNumber(val);
+        if (cn === null) return null;
+        jsonVal = jsonConstNumber(cn);
+      }
+    } else if (vt === 'string') {
+      if (val.type !== 'Literal' || typeof val.value !== 'string') return null;
+      jsonVal = jsonEscapeConstString(val.value);
+    } else if (vt === 'boolean') {
+      if (val.type !== 'Literal' || typeof val.value !== 'boolean') return null;
+      jsonVal = val.value ? 'true' : 'false';
+    } else if (vt === 'null') {
+      if (val.type !== 'Literal' || val.value !== null) return null;
+      jsonVal = 'null';
+    } else {
+      return null;
+    }
+    parts.push(jsonEscapeConstString(name) + ':' + jsonVal);
+  }
+  return '{' + parts.join(',') + '}';
 }
 
 function compileCallSlot(nameNode, args, ctx) {
@@ -5206,7 +5413,17 @@ function compileExpr(e, ctx) {
         const m = e.callee.property.name;
         if (m === 'stringify') {
           if (e.arguments.length !== 1) fail('JSON.stringify takes one argument');
-          return compileJsonStringify(compileExpr(e.arguments[0], ctx), ctx);
+          const argNode = e.arguments[0];
+          if (argNode) {
+            const cn = constNumber(argNode);
+            if (cn !== null) return compileStringLiteral(jsonConstNumber(cn), ctx);
+            if (argNode.type === 'Literal') {
+              if (typeof argNode.value === 'string') return compileStringLiteral(jsonEscapeConstString(argNode.value), ctx);
+              if (typeof argNode.value === 'boolean') return compileStringLiteral(argNode.value ? 'true' : 'false', ctx);
+              if (argNode.value === null) return compileStringLiteral('null', ctx);
+            }
+          }
+          return compileJsonStringify(compileExpr(argNode, ctx), ctx);
         }
         if (m === 'parse') {
           if (e.arguments.length !== 1) fail('JSON.parse takes one argument');

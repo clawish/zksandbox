@@ -1,0 +1,9 @@
+{
+  "name": "specials",
+  "class": "json-number",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "2b084b49986c4a9d69c19427bd086406a1507e8bd04068b461097e625c39c8417b1f09e6ff4e10bb2d102b1d4f7ab0af",
+  "oracle": true,
+  "oracle_output": "null|null|null|\"hello\"|\"\"|true|false|null"
+}

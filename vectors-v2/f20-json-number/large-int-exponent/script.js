@@ -1,0 +1,1 @@
+__call("output.write", [JSON.stringify(1e15) + "|" + JSON.stringify(1e20) + "|" + JSON.stringify(1e21) + "|" + JSON.stringify(1e22) + "|" + JSON.stringify(123456789012345680000) + "|" + JSON.stringify(-1e21) + "|" + JSON.stringify(-123456789012345680000) + "|" + JSON.stringify(9007199254740993) + "|" + JSON.stringify(9007199254740994)]);

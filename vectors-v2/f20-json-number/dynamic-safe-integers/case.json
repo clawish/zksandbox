@@ -1,0 +1,9 @@
+{
+  "name": "dynamic-safe-integers",
+  "class": "json-number",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "6be83553601ec81bbcf6d3db05f2ee45aca93e4599db2c1143c50b449b38814e1171fc1f32e3324cef43a8f0b9e44abd",
+  "oracle": true,
+  "oracle_output": "0|0|2|-42|9007199254740992|-9007199254740992|123456789"
+}

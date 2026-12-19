@@ -358,3 +358,10 @@ use zkvm_runtime::softfloat::*;
 #[no_mangle] pub extern "C" fn zkrt_i32_trunc_f64_u(a: u64) -> i64 { f64_to_i32_trunc_u(a).map(|x| x as i64).unwrap_or(0) }
 #[no_mangle] pub extern "C" fn zkrt_i64_trunc_f64_s(a: u64) -> i64 { f64_to_i64_trunc_s(a).unwrap_or(i64::MIN) }
 #[no_mangle] pub extern "C" fn zkrt_i64_trunc_f64_u(a: u64) -> i64 { f64_to_i64_trunc_u(a).map(|x| x as i64).unwrap_or(0) }
+/// F-20 exact annex A.3 number serialization helper (production v1 image).
+#[no_mangle]
+pub extern "C" fn zkrt_number_to_string(bits: u64) -> u64 {
+    let Some(r) = rt() else { return 0; };
+    let s = zkvm_runtime::math::number_to_string_bits(bits);
+    match r.alloc_string(s.as_bytes()) { Ok(sr) => sr.ptr, Err(()) => 0 }
+}

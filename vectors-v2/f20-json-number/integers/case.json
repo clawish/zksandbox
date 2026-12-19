@@ -1,0 +1,9 @@
+{
+  "name": "integers",
+  "class": "json-number",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "f9a1819a63052b57339d6969a39b2ab0e83627523138de0490d71da0237f897a92b8dc6b13b305fe9e82b9f9bf54ee5a",
+  "oracle": true,
+  "oracle_output": "0|0|1|-1|42|9007199254740991|9007199254740992|9007199254740992|-9007199254740992|123456789|1000000000000000"
+}

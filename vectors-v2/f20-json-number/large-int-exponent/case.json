@@ -1,0 +1,9 @@
+{
+  "name": "large-int-exponent",
+  "class": "json-number",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "7a1e53b97275cb3f136d2296022b730e9d540ba1d6c267f1bca601015186070f527cbbac65b52d927fc1288ac26474d5",
+  "oracle": true,
+  "oracle_output": "1000000000000000|100000000000000000000|1e+21|1e+22|123456789012345680000|-1e+21|-123456789012345680000|9007199254740992|9007199254740994"
+}

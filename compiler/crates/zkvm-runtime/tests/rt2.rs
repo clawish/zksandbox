@@ -72,6 +72,26 @@ fn outbound_requests_append_in_order_with_canonical_json() {
 }
 
 #[test]
+fn json_number_serialization_exact_annex_a3_fastpath_and_fallback() {
+    let r = region(b"art", b"", [0; 32], 100, 65536, 100000);
+    let mut rt = Runtime::enter(&r).unwrap();
+    let obj = SlotArg::Object(vec![
+        (b"i".to_vec(), SlotArg::Number(2.0)),
+        (b"nz".to_vec(), SlotArg::Number(-0.0)),
+        (b"big".to_vec(), SlotArg::Number(9007199254740992.0)),
+        (b"exp".to_vec(), SlotArg::Number(1e21)),
+        (b"frac".to_vec(), SlotArg::Number(0.1)),
+        (b"neg".to_vec(), SlotArg::Number(-2.5)),
+        (b"tiny".to_vec(), SlotArg::Number(5e-324)),
+        (b"max".to_vec(), SlotArg::Number(f64::MAX)),
+    ]);
+    rt.call_slot_literal("outbound.request", &[obj]).unwrap();
+    assert_eq!(rt.outbound_requests(), &[
+        br#"{"i":2,"nz":0,"big":9007199254740992,"exp":1e+21,"frac":0.1,"neg":-2.5,"tiny":5e-324,"max":1.7976931348623157e+308}"#.to_vec(),
+    ]);
+}
+
+#[test]
 fn slot_arg_shape_fault_r17_is_byte_exact_and_unknown_slot_rejected() {
     let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
     let mut rt = Runtime::enter(&r).unwrap();
