@@ -4,7 +4,8 @@
 |---|---|
 | [`zksandbox.md`](./zksandbox.md) | PRD + law: module boundary and boundary rejects, architecture, guest manifests, artifact format, receipts, canonical encodings and hash domain separation, hostcall ABI, determinism law, toolchain pipeline contract, language qualification framework, conformance, versioning & rotation |
 | [`architecture.svg`](./architecture.svg) | the architecture diagram embedded by `zksandbox.md` §2 |
-| [`WORK-ORDER.md`](./WORK-ORDER.md) | The build order: features F-00…F-08, file structure, test minimums, deliverables, acceptance commands |
+| [`WORK-ORDER.md`](./WORK-ORDER.md) | The build order: features F-00…F-15, file structure, test minimums, deliverables, acceptance commands |
+| [`task.naming.md`](./task.naming.md) | Normative task ID conventions: `F-<nn>` feature, `F-<nn><letter>` slice, legacy `V-` map |
 | [`language/js.md`](./language/js.md) | First language definition — closed grammar, laws, memory model, host surface, rule-cited rejects, limits, vectors, plus normative annexes A (numeric law), B (pinned algorithms), C (pinned tables) |
 
 A **language** enters the module only through a language spec in `language/`
@@ -13,6 +14,8 @@ the architecture.
 
 ## Conventions
 
+- **Task IDs.** `F-<nn>` is a feature and `F-<nn><letter>` is a slice of it;
+  see [`task.naming.md`](./task.naming.md). No new parallel prefix families.
 - **Normative keywords.** MUST / MUST NOT / MAY carry their RFC 2119 meaning. A
   statement without a normative keyword is explanatory.
 - **Closed whitelists.** Anything not enumerated does not exist, and "not listed" is
