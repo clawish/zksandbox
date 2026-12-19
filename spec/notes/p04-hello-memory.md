@@ -109,3 +109,17 @@ an easy 5–6M-cycle (→~4 GiB) saving for every real program that touches slot
 - Exact `om run` dense-vs-trace split (instrument allocation phases or an
   A-variant ELF).
 - Identify the allocation behind the 3.9→6.5 GiB completion jump.
+
+## Addendum (attribution, 22:3x)
+
+Ablation on the box (A=24, hello runtime, `om run`):
+- `output.write("ok")` only: passes at 4,194,304, 1.67 GiB (same as hello).
+- `outbound.request({"a":1})` + `output.write`: fails at 6M, passes at 11M, 3.28 GiB (at 11M).
+- `outbound.request({"b":2,"a":1})` + `output.write`: fails at 10M, passes at 11M, 6.49 GiB.
+
+Cause: for an `outbound.request` argument the lowering inlines `compileJsonStringify`,
+and for every numeric field it calls the full exact `compileNumberToString`
+(annex A.3 shortest-roundtrip). Two small numbers push the run from ~4.2M to
+>10.5M cycles; memory follows executed cycles. A fast path for integer-valued
+numbers in canonical JSON (and/or emitting canonical JSON for a constant record
+literal directly) should collapse this to near hello cost. Follow-up: F-20.
