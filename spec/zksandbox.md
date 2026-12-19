@@ -376,11 +376,15 @@ attested_output = u64be(steps_used)
 - `exit_code` stays the backend's separate exit channel; `status` is derived from it by the
   fixed ten-value map (§3.3) — not emitted in the envelope.
 
-**The guest no longer computes, and MUST NOT compute:** SHA-384 over the artifact, input/
-seed, output or outbound list; the claim-tuple JSON; the outbound digest; `output_hash`;
-`artifact_hash`; `input_hash`; `image_id`. It does not need to read the artifact bytes from
-the region (the v1 region layout is retained for compatibility; the artifact field is
-ignored by v2 runtimes). The runtime keeps everything that is script semantics and limits:
+**The guest no longer computes, and MUST NOT compute:** the module-level bookkeeping
+commitments — SHA-384 over the artifact, input/seed, output or outbound list; the
+claim-tuple JSON; the outbound digest; `output_hash`; `artifact_hash`; `input_hash`;
+`image_id`. It does not need to read the artifact bytes from the region (the v1 region
+layout is retained for compatibility; the artifact field is ignored by v2 runtimes).
+**Scope note:** this removes *the module's own* commitments from the proof, not hashing
+from the language. A script that calls `crypto.sha256` (or otherwise hashes inside its own
+logic) still executes and is traced/proven in the guest exactly as before — that is script
+behavior, not bookkeeping. The runtime keeps everything that is script semantics and limits:
 reading `input`/`seed`/limits, the closed slot table (canonical JSON of outbound arguments
 is program semantics), output capture, outcome documents, the step/cycle/memory/call-depth/
 output counters and self-halting.
