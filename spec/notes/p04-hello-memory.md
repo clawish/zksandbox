@@ -135,3 +135,10 @@ shift/or rotates → ~8–10×), smaller ELF, a SHA-384/512 compress precompile,
 spec-ruled change to how the artifact is bound. Follow-up: F-21. Reducing startup
 also lowers padded T (T=2^22 → 2^20 when startup drops under ~1M), cutting proof
 cost from ~6.95 GiB / 294 s to ~2.85 GiB / 66 s.
+
+## Correction from P-05
+
+The guess above that "A=24 dense is the likely dominant part of hello's 1.59 GiB"
+was wrong for `om run`: the dense RAM/ROM witness is built only in the prove
+path's witness phase. `om run` memory is the trace vector (`Vec<TraceRecord>`,
+~420–440 B/executed cycle). See `spec/notes/p05-dense-vs-trace.md`.
