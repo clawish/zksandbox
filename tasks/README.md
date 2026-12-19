@@ -38,16 +38,18 @@ Do not create a folder per task or per person.
 
 ## What goes in a task brief
 
-1. Goal and status.
-2. Link to the authoritative spec section (technical detail stays in `spec/`).
-3. Current code gap, briefly (no formulas or normative restatement).
-4. Do: ordered slices/checklist.
-5. Constraints and acceptance pointer.
+Use [`TEMPLATE.md`](./TEMPLATE.md). A task brief says what job to do, what to
+read, and what to deliver; it does not restate technical detail:
 
-Runtime/acceptance detail belongs in `spec/zksandbox.md` (e.g. §7 V-01), not
-here. The ordered live checklist is [`../TASKS.md`](../TASKS.md); canonical
-tables are [`PLAN.md`](./PLAN.md) and
-[`../spec/zksandbox.md`](../spec/zksandbox.md).
+1. **Job** — what problem this task solves and the outcome required.
+2. **Read first** — exact `spec/...` sections (authoritative technical detail).
+3. **Deliverables** — commits/artifacts/tests/evidence to hand back.
+4. **Do** — ordered slices and concrete work items.
+5. **Constraints** — limits, forbidden shortcuts, spec-conflict rule.
+
+Normative acceptance and formulas stay in `spec/` (e.g. §7 V-01). The ordered
+live checklist is [`../TASKS.md`](../TASKS.md); phases/task references are
+[`PLAN.md`](./PLAN.md).
 
 **Current next task: `V-01`** — [`verify/V-01-tasks.md`](./verify/V-01-tasks.md)
 (end-to-end artifact pipeline, slices V-01a/V-01b/V-01c).
