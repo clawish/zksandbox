@@ -23,6 +23,11 @@ RV64I path used by V-01a/b (see `spec/notes/v01-evidence.md`).
   `run_memory_limit = 4_194_304`, `max_cycles = 1_048_576`. The claim-emitting
   runtime needs ~1.008M cycles at this profile (SHA-384 dominates), so the
   padded backend trace is `T = 1_048_576`.
+- **Metering scope:** this minimal shim's `steps_used` is a visible in-guest
+  counter (entry + one per SHA-384 block; 122 for the hello image), **not** the
+  §4.3 per-wasm-op runtime counter. `step_limit` is only checked at shim
+  boundaries and `max_cycles` is not enforced over lowered script execution;
+  real runtime metering/limits remain V-02/V-04 or a real-runtime image.
 
 ## Checked-in recipe
 
@@ -30,7 +35,7 @@ RV64I path used by V-01a/b (see `spec/notes/v01-evidence.md`).
 |---|---|
 | `build.sh` | Deterministic local build: hello vector (or `ZKVM_SCRIPT=<path>` for a temp script/manifest) → `lower.mjs` WASM → RV64I assembler (bridge) → ELF (A=20/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager. |
-| `runtime_shim.c` | Claim-emitting runtime entry: reads the §3.5 bound region once, runs the AOT-lowered script, captures program output separately, hashes artifact/input+seed/output with §3.4 SHA-384 labels, takes `image_id` from §3.2 artifact meta, keeps an in-guest step counter, and writes the canonical ten-field claim tuple (§3.3) to the backend output region with status exit code. |
+| `runtime_shim.c` | Minimal claim-emitting runtime entry: reads the §3.5 bound region once, runs the AOT-lowered script, captures program output separately, hashes artifact/input+seed/output with §3.4 SHA-384 labels, takes `image_id` from §3.2 artifact meta, emits the canonical ten-field claim tuple (§3.3) to the backend output region with status exit code, and records a minimal visibly self-counted `steps_used` (entry + SHA blocks; **not** §4.3 metering; limits not fully enforced over script execution). |
 | `link-a20.ld` | A=20 link layout: C runtime data/rodata/bss are placed above the bridge linear-memory arena (`0x807C0000`) and below the stack/IO window, so the lowered script's memory writes cannot corrupt runtime constants. |
 | `manifest.json` | Canonical manifest for the pinned hello image. |
 | `test_claim_runtime.py` | V-01a tests: clean build, real RV64I runs, byte-exact canonical claim tuple, deterministic repeat, input/seed/limit/output field sensitivity (alternate script through the same recipe). |

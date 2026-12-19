@@ -58,6 +58,19 @@ Key acceptance points:
   exact `VR-B6`.
 - No A=28 proving was performed; `ram_log_words = 20`.
 
+### Metering limitation (important)
+
+`steps_used = 122` in this V-01 fixture is **not** the §4.3 per-wasm-op runtime
+step counter. The minimal `images/js-v1-a20/runtime_shim.c` counter increments
+once at runtime entry and once per SHA-384 block compression (`118` artifact
+blocks + `1` input + `1` output + `1` outbound + `1` entry = `122`). It is
+self-counted in-guest (not the backend's `T`) and is sufficient for V-01 claim
+plumbing, but it is **not** production runtime metering: `step_limit` is only
+compared at those shim boundaries and `max_cycles` is not enforced over the
+lowered script's execution. Real runtime step/cycle metering and limit
+enforcement must be covered by `V-02`/`V-04` or a real-runtime image; do not
+cite `122` as a §4.3 metering result.
+
 ## V-01a claim-runtime tests
 
 ```text

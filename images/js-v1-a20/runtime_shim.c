@@ -6,10 +6,16 @@
  *  - captures the script's output.write bytes from bridge linear memory;
  *  - hashes artifact / input+seed / program output with the §3.4 SHA-384
  *    domain labels, takes image_id from the §3.2 artifact meta, reads the
- *    run limits from the region, and keeps an in-guest step counter;
+ *    run limits from the region, and records a minimal visibly self-counted
+ *    value (entry + one per SHA-384 block; NOT the §4.3 per-wasm-op runtime
+ *    step counter, and step_limit/max_cycles are not enforced over the lowered
+ *    script's execution);
  *  - writes the canonical ten-field claim tuple (§3.3) to the backend output
  *    region and returns the status exit code. Program output bytes remain
  *    separate (captured in bridge memory / supplied to verifier consumers).
+ *
+ * V-01 claim plumbing only: real runtime metering/limits belong to V-02/V-04
+ * or a full runtime-library image.
  */
 #include "om.h"
 

@@ -4,6 +4,8 @@
 Builds the real A=20 RV64I image/ELF from the shipping recipe, runs it under the
 vendored backend with varied bound input/seed/limits and an alternate real
 script, and checks byte-exact canonical claim-tuple output + field sensitivity.
+Note: steps_used here is the minimal shim counter (entry + one per SHA-384
+block), not the §4.3 runtime step counter; V-01 only tests claim plumbing.
 """
 import hashlib, json, os, struct, subprocess, sys, tempfile
 from pathlib import Path
