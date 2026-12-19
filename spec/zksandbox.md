@@ -834,9 +834,9 @@ class). The same command runs standalone and in CI, pinned to the tool versions 
 labelled non-acceptance and must never make CI or F-07 count as passed. Runner negative
 tests (wrong hash/status, malformed case, rule/location mismatch, missing/empty class,
 gap refusal) are required. Detailed slices: `docs/F-07-tasks.md`.
-**Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked V-1…V-6).
+**Release-acceptance tests beyond the class vectors:** end-to-end artifact pipeline; F-07 runner over every vector; independent runtime oracle/differential; negative/edge fuzzing; verifier/receipt tests (VR-B1…B8, synthetic INTERNAL_FAULT, image reproducibility); zero open adapter gaps (tracked F-09, F-11…F-15; legacy V-1…V-6).
 
-**V-1 — end-to-end artifact pipeline (normative acceptance).** A release-acceptance
+**F-09 — end-to-end artifact pipeline (normative acceptance).** A release-acceptance
 harness MUST exercise the real publish path from source to verified receipt, with no
 hand-built receipt fields, fake seals, or fixture guests:
 
@@ -860,7 +860,7 @@ hand-built receipt fields, fake seals, or fixture guests:
    direct backend/`om verify` path; at least one tamper case (changed output
    bytes) MUST reject with `VR-B6`.
 4. One documented deterministic command runs the whole check on a 12 GiB host,
-   with evidence recorded; detailed slices are in `docs/V-tasks.md`.
+   with evidence recorded; detailed slices are in `docs/F-09-tasks.md`.
 
 ## 8. Versioning & Rotation
 
@@ -955,3 +955,4 @@ hand-built receipt fields, fake seals, or fixture guests:
 
 | 2026-12-19 | **F-07 vector runner contract added to §7** (one strict deterministic command over all seven classes, expected hash+status assertions, reject rule/location, no silent gaps, standalone+CI, negative tests; slices in `docs/F-07-tasks.md`). |
 | 2026-12-19 (b) | **V-1 end-to-end artifact pipeline: normative acceptance + task split.** §7 now requires a real source→artifact→RV64I ELF→low-A proof→canonical receipt→F-08 wasm/back-end verify command, with the backend public output being the canonical ten-field claim tuple emitted by the guest runtime (program output separate), actual-proof-derived receipt fields, and a tamper rejection (`VR-B6`); no hand-built receipts/fixture guests, no A=28. Slices in `docs/V-tasks.md` (V-1a claim-emitting runtime, V-1b live pipeline harness, V-1c command/CI/evidence). |
+| 2026-12-19 (c) | **Task-ID standardization.** One feature sequence: `F-` = feature (WORK-ORDER), lowercase suffix = slice of that feature (e.g. `F-08a`, `F-09a`); no new `V-` series. Current task `F-09` (end-to-end artifact pipeline; slices F-09a/b/c, formerly V-1/1a–c); F-11…F-14 are the remaining release-acceptance features (formerly V-2…V-5); F-15 is the closed adapter-gap item (formerly V-6). `docs/F-09-tasks.md` replaces `docs/V-tasks.md`. |

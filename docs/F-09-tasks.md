@@ -1,10 +1,10 @@
-# V — verification hardening task split
+# F-09 — end-to-end artifact pipeline task split
 
 Date: 2026-12-19. Source: `spec/zksandbox.md` §7 release-acceptance tests and
-`TASKS.md` V-1…V-5. This file carries the agent-facing breakdown for the next
-open V tasks.
+`TASKS.md` F-09 and later release-acceptance features F-11…F-14. This file
+carries the agent-facing breakdown for the next open feature.
 
-Non-negotiables for every V task:
+Non-negotiables for every F task:
 
 - Exercise the **shipping components** (real lowering/bridge/prover/verifier),
   not hand-built receipts, fake seals, or runtime-library stubs.
@@ -14,7 +14,7 @@ Non-negotiables for every V task:
   `origin/develop` and ticked in `TASKS.md` with commit/evidence.
 - Report a spec contradiction rather than silently changing a wire format.
 
-## V-1 — end-to-end artifact pipeline (NEXT)
+## F-09 — end-to-end artifact pipeline (NEXT)
 
 Goal: one automated, reproducible command that starts from a real JS script +
 bound input + seed and produces a **verified canonical receipt** through the
@@ -30,7 +30,7 @@ receipt tests assemble from a host `Runtime` and use a fake seal (`c0ffee`).
 There is therefore no end-to-end run yet connecting a real proof's claim tuple
 to a receipt checked by the shipping verifier.
 
-### V-1a — claim-emitting runtime (guest-side)
+### F-09a — claim-emitting runtime (guest-side)
 
 Make the actual RV64I runtime path used by `images/js-v1-a20/` emit the
 canonical ten-field claim tuple as the backend public output, and keep the
@@ -53,7 +53,7 @@ program output separately available for `output_hash`/consumer output.
   `output_hash` covers the program output only; changing input/seed/output
   changes the corresponding tuple field.
 
-### V-1b — live pipeline harness
+### F-09b — live pipeline harness
 
 Build one harness that runs the real path without hardcoded hashes:
 
@@ -80,9 +80,9 @@ Build one harness that runs the real path without hardcoded hashes:
    rejected by the F-08 verifier with `VR-B6` (and the receipt output hash must
    not match).
 
-### V-1c — command, gate, evidence
+### F-09c — command, gate, evidence
 
-- Provide one documented command that runs V-1 end to end; clean temp dirs;
+- Provide one documented command that runs F-09 end to end; clean temp dirs;
   deterministic outputs. If the necessary toolchain is available in CI (check
   `om`, `clang-20`, Rust/Node pins) wire it into a CI job; otherwise document
   the exact local acceptance command and the CI gap rather than adding a
@@ -90,30 +90,30 @@ Build one harness that runs the real path without hardcoded hashes:
 - Record evidence in docs: script/input/seed, `image_id`, `artifact_hash`,
   `input_hash`, `output_hash`, claim tuple bytes/hash, status/`steps_used`,
   `T`, proof size, peak RSS/wall time, and exact commands.
-- Update `TASKS.md` V-1 with slices/commits only after the acceptance command
-  passes. Do not expand into V-2…V-5 in the same task except necessary glue.
+- Update `TASKS.md` F-09 with slices/commits only after the acceptance command
+  passes. Do not expand into F-11…F-14 in the same task except necessary glue.
 
-**Acceptance for V-1:** the one command above runs clean from a fresh checkout
+**Acceptance for F-09:** the one command above runs clean from a fresh checkout
 on this 12 GiB host, produces a real low-A proof and canonical receipt, and
 both verifiers accept it; tampered output rejects with `VR-B6`.
 
-## V-2 — vector-driven conformance gate (not started)
+## F-11 — vector-driven conformance gate (not started; formerly V-2)
 
 Make the F-07 runner read every `vectors/*/case.json` and assert expected
 input/output/status hashes against real executions; remove or derive
 hand-copied runtime test expectations once wired.
 
-## V-3 — independent oracle/differential (not started)
+## F-12 — independent oracle/differential (not started; formerly V-3)
 
 Independent runtime semantics oracle/differential; extend Node/WASM
 differential beyond bridge ops.
 
-## V-4 — negative/edge fuzzing (not started)
+## F-13 — negative/edge fuzzing (not started; formerly V-4)
 
 Malformed input region, truncated artifacts, huge lengths, boundary offsets,
 NaN/softfloat edges, deep recursion/JSON, fault messages.
 
-## V-5 — verifier/receipt layer tests (not started)
+## F-14 — verifier/receipt layer tests (not started; formerly V-5)
 
 Full `VR-B1…B8`, synthetic `INTERNAL_FAULT`, image reproducibility (F-05) and
 release-process checks beyond the F-08 matrix.
