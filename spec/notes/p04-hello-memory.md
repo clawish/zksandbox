@@ -123,3 +123,15 @@ and for every numeric field it calls the full exact `compileNumberToString`
 >10.5M cycles; memory follows executed cycles. A fast path for integer-valued
 numbers in canonical JSON (and/or emitting canonical JSON for a constant record
 literal directly) should collapse this to near hello cost. Follow-up: F-20.
+
+## Addendum 2 — where hello's 4.19M cycles go
+
+Hello's only script work is ~40 steps; the ~3.82M cycles are runtime startup,
+dominated by the guest SHA-384 commitments (`images/js-v1/runtime_shim.c`):
+61,144 B / 128 B = **478 blocks**, scalar C SHA-384 compiled `-Os` on RV64I
+(no rotate instruction, 80-word schedule on stack) ≈ **~8k instructions/block**
+→ ≈ 3.8M cycles. Levers: optimised SHA-384 (unroll + 16-word rolling schedule +
+shift/or rotates → ~8–10×), smaller ELF, a SHA-384/512 compress precompile, or a
+spec-ruled change to how the artifact is bound. Follow-up: F-21. Reducing startup
+also lowers padded T (T=2^22 → 2^20 when startup drops under ~1M), cutting proof
+cost from ~6.95 GiB / 294 s to ~2.85 GiB / 66 s.
