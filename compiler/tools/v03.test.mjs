@@ -65,3 +65,37 @@ test('independent oracle reports mismatch for a stale expected hash (negative)',
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('semantic differential covers runtime families with independent references and lists skips', async () => {
+  const { runDifferential } = await import('./semantic-differential.mjs');
+  const report = await runDifferential();
+  assert.equal(report.total_vectors, 102);
+  assert.equal(report.non_reject_total, 83);
+  assert.equal(report.reject_not_applicable, 19);
+  assert.equal(report.failures.length, 0, JSON.stringify(report.failures));
+  assert.equal(report.covered, 79);
+  assert.equal(report.skipped_count, 4);
+  assert.equal(report.covered + report.skipped_count, 83);
+  assert.deepEqual(report.reference_checks, {
+    node_v8: 22,
+    spec_oracle: 39,
+    spec_fault_limit: 19,
+    spec_shape_canonical: 1,
+  });
+  assert.deepEqual(report.families, {
+    'softfloat/float-edge (spec oracle)': 37,
+    'UTF-8/string standard intersection (Node V8)': 10,
+    'fault/limit status mapping (spec table)': 19,
+    'arrays/shapes/canonical JSON': 1,
+    'control/arrays/sort (Node V8)': 7,
+    'slot/seed/output paths (Node V8)': 3,
+    'determinism/output paths (Node V8)': 2,
+  });
+  assert.deepEqual(report.skipped.map((s) => s.name).sort(), [
+    'string-byte-indexing-utf8',
+    'string-byte-length-utf8',
+    'string-byte-length-widths',
+    'string-case-mapping',
+  ]);
+  for (const s of report.skipped) assert.ok(s.reason.length > 0);
+});
