@@ -93,7 +93,16 @@ if [ ! -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ]; then
   echo "missing Rust rust-src component; run: rustup component add rust-src --toolchain 1.100.1" >&2
   exit 1
 fi
-(cd "$ABI_DIR" && RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
+# Canonical path remapping for the Rust staticlib: panic-location strings in
+# zkvm-runtime/core/alloc otherwise embed the checkout and rustup sysroot
+# absolute paths, making the ELF (and its sha384 -> vk/image/artifact/proof)
+# path-dependent. The canonical strings are the pinned image's build-location
+# paths so clean checkouts reproduce the pinned ELF byte-for-byte.
+RUST_SYSROOT="$(rustc --print sysroot)"
+CANONICAL_SRC_PATH="/home/tauora/zksandbox-wsl"
+CANONICAL_RUST_SYSROOT="/home/tauora/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu"
+ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix=$RUST_SYSROOT=$CANONICAL_RUST_SYSROOT"
+(cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
 clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os \

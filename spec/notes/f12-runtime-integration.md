@@ -46,6 +46,46 @@ Pinned production image (`images/js-v1/`):
   `f29600091f21941fcafe39fa9a758b9de28b62b45917c4332b85a4b0fb534fab346d34bbf51f44ba15c711a95dc4010b`.
 - Default package region bytes = 61,625 (artifact 61,553 + input/seed/limits).
 
+### Clean-tree reproducibility
+
+The pinned production image reproduces byte-identically from clean checkouts at
+different paths with fresh `compiler/target` and `runtime-abi/target` dirs and a
+clean environment (no `ZKVM_*` vars), using the pinned `om` binary and Rust
+1.100.1 + `rust-src`:
+
+```bash
+git archive HEAD | tar -x -C /tmp/f12-clean1
+OM="$PWD/backend/target/release/om" bash /tmp/f12-clean1/images/js-v1/build.sh /tmp/f12-out1
+# and the same in a second clean path /tmp/f12-clean2 -> /tmp/f12-out2
+```
+
+Both builds exit 0 (default build verifies the tracked `manifest.json`; **no**
+`--write-manifest` is used) and are byte-identical across `hello.wasm`,
+`hello.s`, `runtime.elf`, `vk.bin`, `vk.hex`, `image_id.txt`, `artifact.bin`,
+`region.bin`, `meta.json`, and `hashes.json`. Resulting hashes:
+
+- `runtime.elf` = 61,144 B; sha384
+  `1f188dc3f9be149e4e2093cafea42f679cf29e1a4da195f7980f56d39584600083f02a12d5285e8c5a5830d35bd5a6a6`;
+  sha256 `071819cf7cbc140b7b774e292c566e074651c2dc117bf6e86ba37796a64e09ce`
+- `vk.bin` sha384
+  `f29600091f21941fcafe39fa9a758b9de28b62b45917c4332b85a4b0fb534fab346d34bbf51f44ba15c711a95dc4010b`;
+  sha256 `aa5aadcd6286f404ad980d185144de91bf2e7c9ca6790a08f1653af42cfc2413`
+- `artifact.bin` sha384
+  `7ae04eb61289e7adb984c50fe5260852f2bbc5796ef820132fdbea8e8a2f3ea558f4b586b27e0e4db97bccc9ebe17553`
+  (`artifact_hash = 46a99f88…c6bf`), `hello.wasm` sha384
+  `93d8387ca7d136c7e0a72d6aff7cccc86b9bd50fbdf38426cd1c9f437ed1c984792b6173bc2b7e9a13ab68d63106e9cf`,
+  manifest/image_id `9521af61…9b91`.
+- Root cause of the earlier mismatch (rebuilt 61,136 B / different vk): Rust
+  embeds absolute panic-location source paths for `zkvm-runtime`, `core`, and
+  `alloc` in `.rodata`; building from a different checkout path or rustup
+  sysroot produced different string lengths/alignment and therefore a different
+  ELF, vk, and manifest. The runtime sources were **not** stale (the pinned
+  ELF matches the current tree). `build.sh` now passes deterministic
+  `--remap-path-prefix` flags to the runtime-ABI staticlib build (mapped to the
+  pinned build-location strings), making the output independent of checkout
+  path/sysroot path while leaving the pinned manifest/image_id/proof evidence
+  unchanged.
+
 ## F-12b — real §4.3 metering and enforced limits
 
 - The bridge instruments every executed lowered-WASM instruction with
