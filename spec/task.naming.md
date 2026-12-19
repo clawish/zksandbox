@@ -1,56 +1,56 @@
 # zksandbox — task naming
 
-Normative naming rules for task IDs in `TASKS.md`, `spec/WORK-ORDER.md`,
-`docs/*-tasks.md`, and commit/PR messages. This file defines IDs only; the
-task content and acceptance live in the work order/spec.
+Normative naming rules for task IDs and files. Tasks are **instructions**
+(goal, slices, constraints, acceptance pointer); technical detail and
+normative requirements live in `spec/`, never duplicated in task briefs.
 
-## Standard form
+## Prefixes and folders
 
-- **One feature sequence: `F-<nn>`.** `F-` is uppercase, `<nn>` is zero-padded
-  to at least two digits: `F-00`, `F-08`, `F-09`, `F-10`. Numbers are never
-  reused. The next new feature takes the next unused number (`F-16` while
-  `F-00`…`F-15` are allocated).
-- **A slice is `F-<nn><letter>`**: the lowercase letter follows the digits with
-  no separator — `F-08a`, `F-08b`, `F-09a`, `F-09b`, `F-09c`. A slice is part
-  of its parent feature and is not a separate feature row. Slices use `a`, `b`,
-  `c`… in order; never insert or reuse an earlier letter.
-- **No third level of IDs.** Work inside a slice is a checklist/paragraph in
-  that slice's `tasks/<type>/F-<nn>-tasks.md` section, not a new ID.
-- **One prefix family.** Do not introduce a parallel task prefix (`V-`, `T-`,
-  `P-`, etc.) for new work. Feature tasks use `F-`. Existing legacy forms
-  already written in the repo (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`,
-  `F-05c`, `P-1`) remain historical/active identifiers as written; they are not
-  templates for new IDs.
-- **Rule IDs are not task IDs.** `JS-B1…`, `IO-B1…`, `VR-B1…`, `R-08`, etc.
-  are specification rule/vector IDs. Never use them to track work.
+The task's type is its prefix, and its brief lives in the matching folder:
+
+| Prefix | Type | Brief folder |
+|---|---|---|
+| `F-<nn>` | feature / implementation task | `tasks/feature/` |
+| `V-<nn>` | verify / test / acceptance task | `tasks/verify/` |
+| `<X>-<nn>` | a new task type, defined first in `tasks/README.md` | `tasks/<type>/` |
+
+- **`<nn>`** is zero-padded to at least two digits (`F-07`, `V-01`); numbers
+  are never reused within a prefix.
+- **Slices** append a lowercase letter with no separator: `F-08a`, `V-01a`,
+  `V-01b`, `V-01c`. A slice belongs to its parent and is not a separate task;
+  no third level of IDs.
+- One brief per task: `tasks/<type>/<ID>-tasks.md` — e.g.
+  `tasks/verify/V-01-tasks.md`.
+- Do not invent a new prefix for a task that fits an existing type; add a new
+  type only when genuinely new and document it in `tasks/README.md`.
 
 ## Where IDs go
 
-- `spec/WORK-ORDER.md` — canonical feature table; every new `F-<nn>` gets a
-  row there.
-- `TASKS.md` — ordered tickable view; exact same ID as the work-order row.
-  Status markers: `[ ]` open, `[~]` in progress, `[x]` done (done requires the
-  pushed commit and evidence, not just a local change).
-- `tasks/<type>/F-<nn>-tasks.md` — detailed slices/acceptance for a split
-  feature; `<type>` is `feature` or `verify` (or a new category documented in
-  `tasks/README.md`): e.g. `tasks/verify/F-09-tasks.md` for `F-09` +
-  `F-09a`…`F-09c`. Developer task briefs live in `tasks/`, never in `docs/`
-  (which is the user guide).
-- `spec/zksandbox.md` — normative acceptance may name the `F-<nn>` it governs.
+- `TASKS.md` — ordered tickable checklist, exact task IDs. Status: `[ ]` open,
+  `[~]` in progress, `[x]` done (done requires pushed commit + evidence).
+- `spec/WORK-ORDER.md` — canonical feature table for `F-` tasks; release
+  acceptance rows for `V-` tasks land in `spec/zksandbox.md` §7.
+- `spec/zksandbox.md` — normative/technical acceptance naming the task ID.
+- `tasks/<type>/<ID>-tasks.md` — short instructions and slices only; link the
+  spec sections instead of restating technical detail.
+- `docs/` — user-facing only. Never put task briefs there.
 
-## Legacy V-map (retired)
+## Rule IDs are not task IDs
 
-The December 19 verification-hardening work briefly used a parallel `V-`
-series. It is retired; active references use the `F-` IDs below:
+`JS-B1…`, `IO-B1…`, `VR-B1…`, `R-08`, etc. are specification rule/vector IDs,
+not work-tracking IDs. Never use them as task identifiers.
 
-| Legacy | Standard |
+## Legacy / transient maps
+
+| Former | Standard |
 |---|---|
-| `V-1` | `F-09` (slices `V-1a/b/c` → `F-09a/b/c`) |
-| `V-2` | `F-11` |
-| `V-3` | `F-12` |
-| `V-4` | `F-13` |
-| `V-5` | `F-14` |
-| `V-6` | `F-15` (done) |
+| `F-09` (transient verification-naming experiment) | `V-01` (slices `V-01a/b/c`) |
+| `F-11` | `V-02` |
+| `F-12` | `V-03` |
+| `F-13` | `V-04` |
+| `F-14` | `V-05` |
+| `F-15` | `V-06` (done) |
+| un-padded `V-1`…`V-6` | `V-01`…`V-06` |
 
-`F-10` remains Q10 out-of-core proving. Historical rows in `spec/zksandbox.md`
-may still show the pre-rename `V-` IDs; new rows and task references use `F-`.
+Legacy work-order IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`, `F-05c`,
+`P-1`) remain as written in historical rows and are not templates for new IDs.
