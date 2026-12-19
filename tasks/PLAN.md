@@ -54,8 +54,8 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
-| P-1 | Prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `spec/notes/runtime-costs.md` | DONE low-A; A/T sweep pending |
-| F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
+| P-1 | Prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/feature/P-1-tasks.md` | DONE low-A; A/T sweep pending |
+| F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
 
 ### Phase 3 — verification hardening
 
@@ -72,11 +72,14 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 
 | ID | Instruction | Spec | State |
 |---|---|---|---|
-| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8 | v2, not scheduled |
-| F-10 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9 | PARKED |
+| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | v2, not scheduled |
+| F-10 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/feature/F-10-tasks.md` | PARKED |
 
 ## Working rules
 
+- **Next task = the first open/active row in plan order**; when an agent is told to
+  take the next task, it reads that row's brief/spec, implements, pushes slices,
+  and reports. No task-brief rewrite is needed between tasks.
 - **Task briefs** (`tasks/<type>/<ID>-tasks.md`) are instructions; normative
   detail is in the specs above. See `tasks/README.md` and `spec/task.naming.md`.
 - **One slice → one commit → push `origin/develop`; tick `TASKS.md` only with
