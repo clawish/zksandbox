@@ -10,6 +10,7 @@ use crate::rules::{sort_diagnostics, Diagnostic};
 struct Ctx<'a> {
     file: &'a str,
     ds: Vec<Diagnostic>,
+    map_set: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -110,7 +111,8 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
                     | "console" | "fetch" | "XMLHttpRequest" | "localStorage" => {
                         ctx.diag(RuleId::B6, v, format!("ambient global `{name}` is banned"));
                     }
-                    // B9 v1 scope cut
+                    // B9 v1 scope cut (Annex D `map-set` removes only Map/Set)
+                    "Map" | "Set" if ctx.map_set => {}
                     "Symbol" | "BigInt" | "WeakMap" | "WeakSet" | "Map" | "Set"
                     | "WeakRef" | "FinalizationRegistry" | "ArrayBuffer" | "DataView" => {
                         ctx.diag(RuleId::B9, v, format!("`{name}` is not in v1"));
@@ -443,9 +445,15 @@ fn member_prop_any(n: &Value) -> Option<String> {
     }
 }
 
-/// Run all non-shape-specific rule checks over a parsed script.
+/// Run all non-shape-specific rule checks over a parsed script (v1 profile).
 pub fn validate_ast(ps: &ParsedScript) -> Vec<Diagnostic> {
-    let mut ctx = Ctx { file: &ps.file, ds: Vec::new() };
+    validate_ast_with_extensions(ps, &[])
+}
+
+/// Rule checks under an explicit Annex D extension profile (e.g. `["map-set"]`).
+pub fn validate_ast_with_extensions(ps: &ParsedScript, extensions: &[&str]) -> Vec<Diagnostic> {
+    let map_set = extensions.contains(&"map-set");
+    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set };
     walk(&ps.ast, None, "", &mut ctx);
     sort_diagnostics(&mut ctx.ds);
     ctx.ds
@@ -453,14 +461,28 @@ pub fn validate_ast(ps: &ParsedScript) -> Vec<Diagnostic> {
 
 /// Convenience: parse + validate, returning either syntax error or diagnostics.
 pub fn validate_source(name: &str, source: &str) -> Result<Vec<Diagnostic>, crate::SyntaxDiagnostic> {
+    validate_source_with_extensions(name, source, &[])
+}
+
+/// Parse + validate under an explicit Annex D extension profile.
+pub fn validate_source_with_extensions(
+    name: &str,
+    source: &str,
+    extensions: &[&str],
+) -> Result<Vec<Diagnostic>, crate::SyntaxDiagnostic> {
     let ps = crate::parse::parse_str(name, source)?;
-    Ok(validate_ast(&ps))
+    Ok(validate_ast_with_extensions(&ps, extensions))
 }
 
 /// Full validator: rule checks plus the static shape checker, deduplicated
-/// and deterministically sorted.
+/// and deterministically sorted (v1 profile).
 pub fn validate_script(ps: &ParsedScript) -> Vec<Diagnostic> {
-    let mut ds = validate_ast(ps);
+    validate_script_with_extensions(ps, &[])
+}
+
+/// Full validator under an explicit Annex D extension profile.
+pub fn validate_script_with_extensions(ps: &ParsedScript, extensions: &[&str]) -> Vec<Diagnostic> {
+    let mut ds = validate_ast_with_extensions(ps, extensions);
     ds.extend(crate::shape::check_shapes(ps));
     sort_diagnostics(&mut ds);
     ds.dedup_by(|a, b| {
@@ -469,11 +491,20 @@ pub fn validate_script(ps: &ParsedScript) -> Vec<Diagnostic> {
     ds
 }
 
-/// Parse + full validation for a source string.
+/// Parse + full validation for a source string (v1 profile).
 pub fn validate_full_source(
     name: &str,
     source: &str,
 ) -> Result<Vec<Diagnostic>, crate::SyntaxDiagnostic> {
+    validate_full_source_with_extensions(name, source, &[])
+}
+
+/// Parse + full validation under an explicit Annex D extension profile.
+pub fn validate_full_source_with_extensions(
+    name: &str,
+    source: &str,
+    extensions: &[&str],
+) -> Result<Vec<Diagnostic>, crate::SyntaxDiagnostic> {
     let ps = crate::parse::parse_str(name, source)?;
-    Ok(validate_script(&ps))
+    Ok(validate_script_with_extensions(&ps, extensions))
 }

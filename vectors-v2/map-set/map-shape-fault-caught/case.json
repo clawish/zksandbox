@@ -1,0 +1,8 @@
+{
+  "name": "map-shape-fault-caught",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "d420b275fd43c8f5891ba34b1c8f6326cd4b1044425a9979cb00987d946b37a9ffe54e9d499ed230e807af285da99f45",
+  "oracle": false
+}

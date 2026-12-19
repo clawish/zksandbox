@@ -1,0 +1,9 @@
+{
+  "name": "map-iteration",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "14ad0e69063584fd78527237b2b7c3b2f8858408f99977ad026795c4ccd6312471155bdbf416972bbafe63aa95cc8c00",
+  "oracle": true,
+  "oracle_output": "[\"a\",\"c\",\"b\"]|[1,3,4]|[[\"a\",1],[\"c\",3],[\"b\",4]]|[[\"a\",9],[\"c\",3],[\"b\",4]]"
+}

@@ -1,0 +1,13 @@
+let m = new Map();
+m.set(NaN, "nan");
+m.set(-0, "zero");
+m.set(0, "zero2");
+m.set(1, "num");
+m.set("1", "str");
+m.set(true, "bool");
+m.set(null, "null");
+m.set(undefined, "undef");
+let out = String(m.size) + "|" + m.get(NaN) + "|" + m.get(0) + "|" + m.get(-0);
+out = out + "|" + m.get(1) + "|" + m.get("1") + "|" + String(m.get(true));
+out = out + "|" + String(m.get(null)) + "|" + String(m.get(undefined));
+__call("output.write", [out + "|" + JSON.stringify(m.keys())]);

@@ -1,0 +1,9 @@
+{
+  "name": "map-basic",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "59843f3c8f99191cea0873d7b616665d950c0c75052e978a33ea341de04e1391d746d58c97821c6c47890d28f76c2895",
+  "oracle": true,
+  "oracle_output": "2|3|2|true|false|true|false|0|undefined"
+}

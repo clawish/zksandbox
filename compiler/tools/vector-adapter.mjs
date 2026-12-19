@@ -86,7 +86,7 @@ export function lowerScript(src, tag) {
   return { wasm: bytes };
 }
 
-async function executeWasm(wasm, isolated = false, cfg = { stepLimit: 10000000n, maxCycles: 1048576n, memLimit: 67108864n, maxDepth: 1024n }) {
+export async function executeWasm(wasm, isolated = false, cfg = { stepLimit: 10000000n, maxCycles: 1048576n, memLimit: 67108864n, maxDepth: 1024n }) {
   if (isolated) {
     const tmp = path.join(process.env.TMPDIR || '/tmp', `zkvm-adapter-exec-${process.pid}-${Math.random().toString(16).slice(2)}.wasm`);
     fs.writeFileSync(tmp, wasm);

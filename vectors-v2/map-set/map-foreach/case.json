@@ -1,0 +1,8 @@
+{
+  "name": "map-foreach",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "7cdca9ad90773319574a5c172b808db3793539e58f142433eb73022be8015c7b40c4db0b588e536ce8cd2ad263889563",
+  "oracle": false
+}

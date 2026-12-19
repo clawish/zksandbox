@@ -151,6 +151,7 @@ function fieldValueToF64(v, fieldType) {
   if (k === 'number' || k === 'null') {
     if (v.ty === 'f64') return v.code;
     if (v.ty === 'i32') return [...v.code, 0xb7];
+    if (v.ty === 'null' || v.ty === 'undef') return nullSentinelCode();
     fail(`shape field expects number, got ${v.ty}`);
   }
   if (k === 'string') {
@@ -226,12 +227,37 @@ const funcs = []; // {name, node, paramTypes, typeKey, synthetic?}
 const funcIndex = new Map();
 let syntheticCounter = 0;
 
+const mapSetVarNames = new Set();
+(function collectMapSetVars(n) {
+  if (!n || typeof n !== 'object') return;
+  if (Array.isArray(n)) { for (const x of n) collectMapSetVars(x); return; }
+  if (n.type === 'VariableDeclarator' && n.id && n.id.type === 'Identifier' && n.init) {
+    if (n.init.type === 'NewExpression' && n.init.callee && n.init.callee.type === 'Identifier' &&
+        (n.init.callee.name === 'Map' || n.init.callee.name === 'Set')) {
+      mapSetVarNames.add(n.id.name);
+    }
+    if (n.init.type === 'CallExpression' && n.init.callee && n.init.callee.type === 'MemberExpression' &&
+        !n.init.callee.computed && n.init.callee.property && n.init.callee.property.type === 'Identifier' &&
+        ['keys','values','entries'].includes(n.init.callee.property.name)) {
+      mapSetVarNames.add(n.id.name);
+    }
+  }
+  for (const k of Object.keys(n)) {
+    if (k === 'loc' || k === 'start' || k === 'end' || k === 'range') continue;
+    collectMapSetVars(n[k]);
+  }
+})(ast);
+
 function scanCallbacks(node) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) { for (const x of node) scanCallbacks(x); return; }
   if (node.type === 'CallExpression' && node.callee && node.callee.type === 'MemberExpression' &&
       !node.callee.computed && node.callee.property && node.callee.property.type === 'Identifier') {
     const method = node.callee.property.name;
+    const recv = node.callee.object;
+    if (method === 'forEach' && recv && recv.type === 'Identifier' && mapSetVarNames.has(recv.name)) {
+      // Map/Set.forEach callbacks are compiled inline by the map-set lowering.
+    } else {
     const arity = ARRAY_CB_ARITY[method];
     if (arity) {
       const cbArg = method === 'reduce' ? node.arguments[0] : node.arguments[0];
@@ -276,6 +302,7 @@ function scanCallbacks(node) {
         syntheticCounter++;
         scanCallbacks(cbArg.body);
       }
+    }
     }
   }
   for (const k of Object.keys(node)) {
@@ -852,7 +879,9 @@ function compileArrayElements(elements, ctx) {
   code.push(...lgP, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
   code.push(...lgP, ...I64(4), I64_ADD, 0x41, ...sleb(ARRAY_CAP), 0x36, 0x02, 0x00);
   for (let i = 0; i < elements.length; i++) {
-    const v = compileExpr(elements[i], ctx);
+    let v = compileExpr(elements[i], ctx);
+    if (v.ty === 'i32') v = { code: [...v.code, 0xb7], ty: 'f64' };
+    else if (v.ty === 'null' || v.ty === 'undef') v = { code: nullSentinelCode(), ty: 'f64' };
     if (v.ty !== 'f64') fail('array elements currently must be numbers');
     code.push(...lgP, ...I64(ARRAY_HEADER + i * 8), I64_ADD);
     code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
@@ -1089,7 +1118,7 @@ function compileMathCall(method, args, ctx) {
 // ---- closure / function-value lowering (F-03.2 control) --------------------
 const GLOBAL_VALUE_NAMES = new Set([
   'Math','Number','String','Boolean','Array','Object','JSON','Error',
-  'parseInt','parseFloat','readInput','__seed','__call','undefined','NaN','Infinity',
+  'parseInt','parseFloat','readInput','__seed','__call','undefined','NaN','Infinity','Map','Set',
 ]);
 const closureByNode = new Map();
 const closureDescriptors = [];
@@ -3078,6 +3107,12 @@ function compileJsonStringifyArrayCheck(arg, ctx) {
 
 // F-03.2f4: canonical JSON.stringify for statically known shapes/values.
 function compileJsonStringify(arg, ctx) {
+  if (arg.ty === 'dyn') return { code: compileJsonDynString(arg.code, ctx, 0), ty: 'str' };
+  if (arg.ty === 'dynarr') return { code: compileJsonDynArrCode(arg.code, ctx, 0), ty: 'str' };
+  if (arg.ty === 'map' || arg.ty === 'set') {
+    return { code: faultCode(ctx, 'shape mismatch: value does not conform to declared shape', 0, 'SHAPE_MISMATCH'), ty: 'str' };
+  }
+  if (arg.ty === 'null' || arg.ty === 'undef') return compileStringLiteral('null', ctx);
   if (arg.ty === 'array') return compileJsonStringifyArrayCheck(arg, ctx);
   const lg = (i) => [0x20, ...uleb(i)];
   const ls = (i) => [0x21, ...uleb(i)];
@@ -3324,15 +3359,23 @@ function compileCallSlot(nameNode, args, ctx) {
     }
     if (ENABLE_RUNTIME_ABI) {
       const v = compileExpr(arg, ctx);
-      if (v.ty !== 'str') return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+      if (v.ty !== 'str') {
+        if (['map','set','dynarr','dyn'].includes(v.ty)) {
+          return { code: [...v.code, 0x1a, ...faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT')], ty: 'str' };
+        }
+        return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
+      }
       return { code: [...v.code, 0x10, ...uleb(importIndex.get('zkrt_sha256'))], ty: 'str' };
     }
     if (arg && arg.type === 'Literal' && typeof arg.value === 'string') {
       const hex = crypto.createHash('sha256').update(Buffer.from(arg.value, 'utf8')).digest('hex');
       return compileStringLiteral(hex, ctx);
     }
-    const argTy = compileExpr(arg, ctx).ty;
-    if (argTy !== 'str') {
+    const argV = compileExpr(arg, ctx);
+    if (argV.ty !== 'str') {
+      if (['map','set','dynarr','dyn'].includes(argV.ty)) {
+        return { code: [...argV.code, 0x1a, ...faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT')], ty: 'str' };
+      }
       return { code: faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT'), ty: 'str' };
     }
     // Dynamic input: deterministic zero digest placeholder (runtime ABI supplies real hash later).
@@ -3341,7 +3384,12 @@ function compileCallSlot(nameNode, args, ctx) {
   if (slot === 'output.write') {
     if (elems.length !== 1) fail('output.write takes one string argument');
     const v = compileExpr(elems[0], ctx);
-    if (v.ty !== 'str') fail('output.write argument must be a string');
+    if (v.ty !== 'str') {
+      if (['map','set','dynarr','dyn'].includes(v.ty)) {
+        return { code: [...v.code, 0x1a, ...faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT')], ty: 'f64' };
+      }
+      fail('output.write argument must be a string');
+    }
     if (ENABLE_RUNTIME_ABI) {
       return { code: [...v.code, 0x10, ...uleb(importIndex.get('zkrt_output_write')), 0x1a, 0x44, ...f64bytes(0)], ty: 'f64' };
     }
@@ -3352,7 +3400,12 @@ function compileCallSlot(nameNode, args, ctx) {
   if (slot === 'outbound.request') {
     if (elems.length !== 1) fail('outbound.request takes one object argument');
     const v = compileExpr(elems[0], ctx);
-    if (!v.ty.startsWith('rec:')) fail('outbound.request argument must be a record');
+    if (!v.ty.startsWith('rec:')) {
+      if (['map','set','dynarr','dyn'].includes(v.ty)) {
+        return { code: [...v.code, 0x1a, ...faultCode(ctx, 'slot argument is not JSON-shaped', 0, 'UNCAUGHT')], ty: 'f64' };
+      }
+      fail('outbound.request argument must be a record');
+    }
     if (ENABLE_RUNTIME_ABI) {
       const js = compileJsonStringify(v, ctx);
       if (js.ty !== 'str') fail('outbound.request canonical JSON must be a string');
@@ -3396,6 +3449,791 @@ function constNumber(e) {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// F-14 Annex D.1 (`map-set`) — deterministic in-runtime Map/Set lowering.
+// Entries live in linear memory (bump heap, counted by the runtime memory
+// model): header [count i32][cap i32], entries stride 32:
+//   Map: keyBlob(i64) | keyTag(i64) | keyPayload(i64) | valDynBox(i64)
+//   Set: keyBlob(i64) | keyTag(i64) | keyPayload(i64) | pad
+// Keys are encoded as tag-prefixed canonical byte strings so SameValueZero
+// equality (NaN==NaN, +0==-0, no coercion) is a byte equality on the key blob.
+// Values and returned keys/entries are boxed 16-byte dyn values.
+// ---------------------------------------------------------------------------
+const MAP_CAP = 128;
+const MAP_HEADER = 8;
+const MAP_ENTRY = 32;
+const DYN_UNDEF = 0, DYN_NULL = 1, DYN_NUM = 2, DYN_STR = 3, DYN_BOOL = 4,
+      DYN_FN = 5, DYN_ARR = 6, DYN_REC = 7, DYN_MAP = 8, DYN_SET = 9,
+      DYN_DYNARR = 10, DYN_ERR = 11;
+
+function wBlock(code, ctx) { code.push(0x02, 0x40); return ctx.nest++; }
+function wLoop(code, ctx) { code.push(0x03, 0x40); return ctx.nest++; }
+function wIf(code, ctx) { code.push(0x04, 0x40); return ctx.nest++; }
+function wIfResult(code, ctx, valtype) { code.push(0x04, valtype); return ctx.nest++; }
+function wElse(code) { code.push(0x05); }
+function wEnd(code, ctx) { code.push(0x0b); ctx.nest--; }
+function wBr(code, ctx, label) { code.push(0x0c, ...uleb(ctx.nest - 1 - label)); }
+function wBrIf(code, ctx, label) { code.push(0x0d, ...uleb(ctx.nest - 1 - label)); }
+const wL = (i) => [0x20, ...uleb(i)];
+const wS = (i) => [0x21, ...uleb(i)];
+
+function emitAllocDynBox(code, ctx, tTag, tPayload) {
+  const box = ctx.temp('i64');
+  code.push(0x23, 0x00, ...wS(box));
+  code.push(...wL(box), ...wL(tTag), 0x37, 0x03, 0x00);
+  code.push(...wL(box), ...I64(8), I64_ADD, ...wL(tPayload), 0x37, 0x03, 0x00);
+  code.push(...wL(box), ...I64(16), I64_ADD, 0x24, 0x00);
+  return box;
+}
+
+function emitDynUndefBox(code, ctx) {
+  const tTag = ctx.temp('i64'), tPay = ctx.temp('i64');
+  code.push(...I64(0), ...wS(tTag), ...I64(0), ...wS(tPay));
+  return emitAllocDynBox(code, ctx, tTag, tPay);
+}
+
+function emitStringEqLocals(code, ctx, tA, tB, tOut) {
+  const tLA = ctx.temp('i32'), tLB = ctx.temp('i32'), tI = ctx.temp('i32');
+  code.push(...wL(tA), 0x28, 0x02, 0x00, ...wS(tLA));
+  code.push(...wL(tB), 0x28, 0x02, 0x00, ...wS(tLB));
+  code.push(0x41, 0x00, ...wS(tOut));
+  code.push(...wL(tLA), ...wL(tLB), 0x46);
+  wIf(code, ctx);
+  code.push(0x41, 0x01, ...wS(tOut));
+  code.push(0x41, 0x00, ...wS(tI));
+  const exit = wBlock(code, ctx);
+  const loop = wLoop(code, ctx);
+  code.push(...wL(tI), ...wL(tLA), 0x4e);
+  wBrIf(code, ctx, exit);
+  code.push(...wL(tA), ...I64(4), I64_ADD, ...wL(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(...wL(tB), ...I64(4), I64_ADD, ...wL(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00);
+  code.push(0x47);
+  wIf(code, ctx);
+  code.push(0x41, 0x00, ...wS(tOut));
+  wBr(code, ctx, exit);
+  wEnd(code, ctx);
+  code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+  wBr(code, ctx, loop);
+  wEnd(code, ctx);
+  wEnd(code, ctx);
+  wEnd(code, ctx);
+}
+
+function isStaticNonPrimitiveAst(expr) {
+  if (!expr) return false;
+  if (expr.type === 'ArrayExpression' || expr.type === 'ObjectExpression' ||
+      expr.type === 'FunctionExpression' || expr.type === 'ArrowFunctionExpression') return true;
+  if (expr.type === 'NewExpression' && expr.callee && expr.callee.type === 'Identifier') {
+    return ['Map', 'Set', 'Array', 'Object', 'Error', 'Date', 'RegExp'].includes(expr.callee.name);
+  }
+  return false;
+}
+
+// Compile a primitive key/Set value into (tag, payload, canonical key blob).
+function compileKeyParts(expr, ctx) {
+  const code = [];
+  const tBlob = ctx.temp('i64'), tTag = ctx.temp('i64'), tPay = ctx.temp('i64');
+  if (expr && expr.type === 'Literal' && expr.value === null) {
+    const lit = compileStringLiteral('Z', ctx);
+    code.push(...lit.code, ...wS(tBlob), ...I64(DYN_NULL), ...wS(tTag), ...I64(0), ...wS(tPay));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'null' };
+  }
+  if (expr && expr.type === 'Identifier' && expr.name === 'undefined') {
+    const lit = compileStringLiteral('U', ctx);
+    code.push(...lit.code, ...wS(tBlob), ...I64(DYN_UNDEF), ...wS(tTag), ...I64(0), ...wS(tPay));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'undef' };
+  }
+  if (isStaticNonPrimitiveAst(expr)) {
+    fail('map key must be a primitive (R-04 static literal)');
+  }
+  const v = compileExpr(expr, ctx);
+  if (v.ty === 'dyn') {
+    const tBox = ctx.temp('i64'), tKTag = ctx.temp('i64'), tKPay = ctx.temp('i64');
+    const tNum = ctx.temp('f64'), tNumStr = ctx.temp('str'), tLbl = ctx.temp('str'), tCat = ctx.temp('str');
+    const tTrue = ctx.temp('str'), tFalse = ctx.temp('str');
+    code.push(...v.code, ...wS(tBox));
+    code.push(...wL(tBox), 0x29, 0x03, 0x00, ...wS(tKTag));
+    code.push(...wL(tBox), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKPay));
+    code.push(...wL(tKTag), ...wS(tTag), ...wL(tKPay), ...wS(tPay));
+    // non-primitive dyn key (DYN_BOOL < tag)
+    code.push(...I64(DYN_BOOL), ...wL(tKTag), 0x53);
+    wIf(code, ctx);
+    code.push(...faultCode(ctx, 'map key must be a primitive', 0, 'UNCAUGHT'));
+    wEnd(code, ctx);
+    // default blob "U" / "Z"
+    const lUndef = compileStringLiteral('U', ctx), lNull = compileStringLiteral('Z', ctx);
+    code.push(...lUndef.code, ...wS(tBlob));
+    code.push(...wL(tKTag), ...I64(DYN_NULL), 0x51); wIf(code, ctx); code.push(...lNull.code, ...wS(tBlob)); wEnd(code, ctx);
+    // number
+    code.push(...wL(tKTag), ...I64(DYN_NUM), 0x51); wIf(code, ctx);
+    code.push(...wL(tKPay), 0xbf, ...wS(tNum));
+    const ns = compileNumberToString([...wL(tNum)], ctx); code.push(...ns.code, ...wS(tNumStr));
+    const ln = compileStringLiteral('N', ctx); code.push(...ln.code, ...wS(tLbl));
+    const catN = compileStringConcat([...wL(tLbl)], [...wL(tNumStr)], ctx); code.push(...catN.code, ...wS(tBlob));
+    wEnd(code, ctx);
+    // string
+    code.push(...wL(tKTag), ...I64(DYN_STR), 0x51); wIf(code, ctx);
+    const ls = compileStringLiteral('S', ctx); code.push(...ls.code, ...wS(tLbl));
+    const catS = compileStringConcat([...wL(tLbl)], [...wL(tKPay)], ctx); code.push(...catS.code, ...wS(tBlob));
+    wEnd(code, ctx);
+    // bool
+    code.push(...wL(tKTag), ...I64(DYN_BOOL), 0x51); wIf(code, ctx);
+    const lb1 = compileStringLiteral('B1', ctx), lb0 = compileStringLiteral('B0', ctx);
+    code.push(...lb1.code, ...wS(tTrue), ...lb0.code, ...wS(tFalse));
+    code.push(...wL(tKPay), 0xa7); wIfResult(code, ctx, 0x7e);
+    code.push(...wL(tTrue)); wElse(code); code.push(...wL(tFalse)); wEnd(code, ctx); code.push(...wS(tBlob));
+    wEnd(code, ctx);
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'dyn' };
+  }
+  if (v.ty === 'null') {
+    const lit = compileStringLiteral('Z', ctx);
+    code.push(...v.code, 0x1a, ...lit.code, ...wS(tBlob), ...I64(DYN_NULL), ...wS(tTag), ...I64(0), ...wS(tPay));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'null' };
+  }
+  if (v.ty === 'undef') {
+    const lit = compileStringLiteral('U', ctx);
+    code.push(...v.code, 0x1a, ...lit.code, ...wS(tBlob), ...I64(DYN_UNDEF), ...wS(tTag), ...I64(0), ...wS(tPay));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'undef' };
+  }
+  if (v.ty === 'f64') {
+    const tVal = ctx.temp('f64'), tNumStr = ctx.temp('str'), tLbl = ctx.temp('str');
+    code.push(...v.code, ...wS(tVal));
+    const numStr = compileNumberToString([...wL(tVal)], ctx);
+    code.push(...numStr.code, ...wS(tNumStr));
+    const lbl = compileStringLiteral('N', ctx);
+    code.push(...lbl.code, ...wS(tLbl));
+    const cat = compileStringConcat([...wL(tLbl)], [...wL(tNumStr)], ctx);
+    code.push(...cat.code, ...wS(tBlob));
+    // payload: reinterpret f64 bits; normalize -0 to +0 for SameValueZero key
+    code.push(...wL(tVal), 0x44, ...f64bytes(0), 0x61);
+    wIf(code, ctx);
+    code.push(...wL(tVal), 0x44, ...f64bytes(0), 0xa0, ...wS(tVal));
+    wEnd(code, ctx);
+    code.push(...wL(tVal), 0xbd, ...wS(tPay));
+    code.push(...I64(DYN_NUM), ...wS(tTag));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'f64' };
+  }
+  if (v.ty === 'str') {
+    const tVal = ctx.temp('str'), tLbl = ctx.temp('str');
+    code.push(...v.code, ...wS(tVal));
+    const lbl = compileStringLiteral('S', ctx);
+    code.push(...lbl.code, ...wS(tLbl));
+    const cat = compileStringConcat([...wL(tLbl)], [...wL(tVal)], ctx);
+    code.push(...cat.code, ...wS(tBlob));
+    code.push(...wL(tVal), ...wS(tPay));
+    code.push(...I64(DYN_STR), ...wS(tTag));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'str' };
+  }
+  if (v.ty === 'i32') {
+    const tVal = ctx.temp('i32'), t1 = ctx.temp('i64'), t0 = ctx.temp('i64');
+    code.push(...v.code, ...wS(tVal));
+    const lit1 = compileStringLiteral('B1', ctx), lit0 = compileStringLiteral('B0', ctx);
+    code.push(...lit1.code, ...wS(t1), ...lit0.code, ...wS(t0));
+    code.push(...wL(tVal));
+    wIfResult(code, ctx, 0x7e);
+    code.push(...wL(t1));
+    wElse(code);
+    code.push(...wL(t0));
+    wEnd(code, ctx);
+    code.push(...wS(tBlob));
+    code.push(...wL(tVal), 0xac, ...wS(tPay));
+    code.push(...I64(DYN_BOOL), ...wS(tTag));
+    return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'i32' };
+  }
+  // Dynamic non-primitive key: catchable R-04 fault.
+  code.push(...faultCode(ctx, 'map key must be a primitive', 0, 'UNCAUGHT'));
+  code.push(...I64(0), ...wS(tBlob), ...I64(0), ...wS(tTag), ...I64(0), ...wS(tPay));
+  return { code, blobLocal: tBlob, tagLocal: tTag, payloadLocal: tPay, keyTy: 'invalid' };
+}
+
+function compileValueParts(expr, ctx) {
+  const code = [];
+  const tTag = ctx.temp('i64'), tPay = ctx.temp('i64');
+  const v = compileExpr(expr, ctx);
+  if (v.ty === 'dyn') {
+    const tBox = ctx.temp('i64');
+    code.push(...v.code, ...wS(tBox));
+    code.push(...wL(tBox), 0x29, 0x03, 0x00, ...wS(tTag));
+    code.push(...wL(tBox), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tPay));
+    return { code, tagLocal: tTag, payloadLocal: tPay, boxLocal: tBox, valTy: 'dyn' };
+  }
+  if (v.ty === 'null') {
+    code.push(...v.code, 0x1a, ...I64(DYN_NULL), ...wS(tTag), ...I64(0), ...wS(tPay));
+  } else if (v.ty === 'undef') {
+    code.push(...v.code, 0x1a, ...I64(DYN_UNDEF), ...wS(tTag), ...I64(0), ...wS(tPay));
+  } else if (v.ty === 'f64') {
+    const tV = ctx.temp('f64');
+    code.push(...v.code, ...wS(tV));
+    code.push(...wL(tV), 0xbd, ...wS(tPay));
+    code.push(...I64(DYN_NUM), ...wS(tTag));
+  } else if (v.ty === 'i32') {
+    code.push(...v.code, 0xac, ...wS(tPay));
+    code.push(...I64(DYN_BOOL), ...wS(tTag));
+  } else if (v.ty === 'str' || v.ty === 'sarr' || v.ty === 'array' || v.ty === 'fn' || v.ty === 'map' || v.ty === 'set' || v.ty === 'dynarr' || v.ty === 'error' || String(v.ty).startsWith('rec:')) {
+    const tV = ctx.temp('i64');
+    code.push(...v.code, ...wS(tV));
+    let tag = DYN_STR;
+    if (v.ty === 'sarr' || v.ty === 'array') tag = DYN_ARR;
+    else if (String(v.ty).startsWith('rec:')) tag = DYN_REC;
+    else if (v.ty === 'fn') tag = DYN_FN;
+    else if (v.ty === 'map') tag = DYN_MAP;
+    else if (v.ty === 'set') tag = DYN_SET;
+    else if (v.ty === 'dynarr') tag = DYN_DYNARR;
+    else if (v.ty === 'error') tag = DYN_ERR;
+    code.push(...wL(tV), ...wS(tPay));
+    code.push(...I64(tag), ...wS(tTag));
+  } else {
+    fail(`unsupported Map/Set value type ${v.ty}`);
+  }
+  const box = emitAllocDynBox(code, ctx, tTag, tPay);
+  return { code, tagLocal: tTag, payloadLocal: tPay, boxLocal: box, valTy: v.ty };
+}
+
+function compileBoxedValue(expr, ctx) {
+  const v = compileExpr(expr, ctx);
+  if (v.ty === 'dyn') {
+    const tBox = ctx.temp('i64');
+    return { code: [...v.code, ...wS(tBox)], boxLocal: tBox, ty: 'dyn' };
+  }
+  const p = compileValueParts(expr, ctx);
+  return { code: p.code, boxLocal: p.boxLocal, ty: p.valTy };
+}
+
+function compileBoxedCompiled(v, ctx) {
+  if (v.ty === 'dyn') {
+    return { code: v.code, boxLocal: null };
+  }
+  const code = [];
+  const tTag = ctx.temp('i64'), tPay = ctx.temp('i64');
+  if (v.ty === 'null') {
+    code.push(...v.code, 0x1a, ...I64(DYN_NULL), ...wS(tTag), ...I64(0), ...wS(tPay));
+  } else if (v.ty === 'undef') {
+    code.push(...v.code, 0x1a, ...I64(DYN_UNDEF), ...wS(tTag), ...I64(0), ...wS(tPay));
+  } else if (v.ty === 'f64') {
+    const tV = ctx.temp('f64');
+    code.push(...v.code, ...wS(tV));
+    code.push(...wL(tV), 0xbd, ...wS(tPay));
+    code.push(...I64(DYN_NUM), ...wS(tTag));
+  } else if (v.ty === 'i32') {
+    code.push(...v.code, 0xac, ...wS(tPay));
+    code.push(...I64(DYN_BOOL), ...wS(tTag));
+  } else if (v.ty === 'str' || v.ty === 'sarr' || v.ty === 'array' || v.ty === 'fn' || v.ty === 'map' || v.ty === 'set' || v.ty === 'dynarr' || v.ty === 'error' || String(v.ty).startsWith('rec:')) {
+    const tV = ctx.temp('i64');
+    code.push(...v.code, ...wS(tV));
+    let tag = DYN_STR;
+    if (v.ty === 'sarr' || v.ty === 'array') tag = DYN_ARR;
+    else if (String(v.ty).startsWith('rec:')) tag = DYN_REC;
+    else if (v.ty === 'fn') tag = DYN_FN;
+    else if (v.ty === 'map') tag = DYN_MAP;
+    else if (v.ty === 'set') tag = DYN_SET;
+    else if (v.ty === 'dynarr') tag = DYN_DYNARR;
+    else if (v.ty === 'error') tag = DYN_ERR;
+    code.push(...wL(tV), ...wS(tPay));
+    code.push(...I64(tag), ...wS(tTag));
+  } else fail(`unsupported Map/Set value type ${v.ty}`);
+  const box = emitAllocDynBox(code, ctx, tTag, tPay);
+  code.push(...wL(box));
+  return { code, boxLocal: box };
+}
+
+function emitKeyFind(code, ctx, tMap, tBlob, tOut) {
+  const tCount = ctx.temp('i32'), tI = ctx.temp('i32'), tEntry = ctx.temp('i64'), tStored = ctx.temp('i64');
+  const tEq = ctx.temp('i32');
+  code.push(0x41, 0x7f, ...wS(tOut));
+  code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
+  code.push(0x41, 0x00, ...wS(tI));
+  const exit = wBlock(code, ctx);
+  const loop = wLoop(code, ctx);
+  code.push(...wL(tI), ...wL(tCount), 0x4e);
+  wBrIf(code, ctx, exit);
+  code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD);
+  code.push(...wL(tI), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+  code.push(...wL(tEntry), 0x29, 0x03, 0x00, ...wS(tStored));
+  emitStringEqLocals(code, ctx, tBlob, tStored, tEq);
+  code.push(...wL(tEq));
+  wIf(code, ctx);
+  code.push(...wL(tI), ...wS(tOut));
+  wBr(code, ctx, exit);
+  wEnd(code, ctx);
+  code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+  wBr(code, ctx, loop);
+  wEnd(code, ctx);
+  wEnd(code, ctx);
+}
+
+function emitMapInsert(code, ctx, tMap, tBlob, tTag, tPay, tValBox) {
+  const tIdx = ctx.temp('i32'), tCount = ctx.temp('i32'), tEntry = ctx.temp('i64');
+  emitKeyFind(code, ctx, tMap, tBlob, tIdx);
+  code.push(...wL(tIdx), 0x41, 0x00, 0x4e);
+  wIf(code, ctx);
+  code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD);
+  code.push(...wL(tIdx), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+  code.push(...wL(tEntry), ...I64(24), I64_ADD, ...wL(tValBox), 0x37, 0x03, 0x00);
+  wElse(code);
+  code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
+  code.push(...wL(tCount), 0x41, ...sleb(MAP_CAP), 0x4e);
+  wIf(code, ctx);
+  code.push(...faultCode(ctx, 'memory limit exceeded', 0, 'MEMORY_LIMIT'));
+  wEnd(code, ctx);
+  code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD);
+  code.push(...wL(tCount), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+  code.push(...wL(tEntry), ...wL(tBlob), 0x37, 0x03, 0x00);
+  code.push(...wL(tEntry), ...I64(8), I64_ADD, ...wL(tTag), 0x37, 0x03, 0x00);
+  code.push(...wL(tEntry), ...I64(16), I64_ADD, ...wL(tPay), 0x37, 0x03, 0x00);
+  code.push(...wL(tEntry), ...I64(24), I64_ADD, ...wL(tValBox), 0x37, 0x03, 0x00);
+  code.push(...wL(tCount), 0x41, 0x01, 0x6a, ...wS(tCount));
+  code.push(...wL(tMap), ...wL(tCount), 0x36, 0x02, 0x00);
+  wEnd(code, ctx);
+}
+
+function emitSetInsert(code, ctx, tSet, tBlob, tTag, tPay) {
+  const tIdx = ctx.temp('i32'), tCount = ctx.temp('i32'), tEntry = ctx.temp('i64');
+  emitKeyFind(code, ctx, tSet, tBlob, tIdx);
+  code.push(...wL(tIdx), 0x41, 0x00, 0x4e);
+  wIf(code, ctx);
+  wElse(code);
+  code.push(...wL(tSet), 0x28, 0x02, 0x00, ...wS(tCount));
+  code.push(...wL(tCount), 0x41, ...sleb(MAP_CAP), 0x4e);
+  wIf(code, ctx);
+  code.push(...faultCode(ctx, 'memory limit exceeded', 0, 'MEMORY_LIMIT'));
+  wEnd(code, ctx);
+  code.push(...wL(tSet), ...I64(MAP_HEADER), I64_ADD);
+  code.push(...wL(tCount), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+  code.push(...wL(tEntry), ...wL(tBlob), 0x37, 0x03, 0x00);
+  code.push(...wL(tEntry), ...I64(8), I64_ADD, ...wL(tTag), 0x37, 0x03, 0x00);
+  code.push(...wL(tEntry), ...I64(16), I64_ADD, ...wL(tPay), 0x37, 0x03, 0x00);
+  code.push(...wL(tCount), 0x41, 0x01, 0x6a, ...wS(tCount));
+  code.push(...wL(tSet), ...wL(tCount), 0x36, 0x02, 0x00);
+  wEnd(code, ctx);
+}
+
+function emitAllocMapHeader(code, ctx) {
+  const tMap = ctx.temp('i64');
+  code.push(0x23, 0x00, ...wS(tMap));
+  code.push(...wL(tMap), 0x41, 0x00, 0x36, 0x02, 0x00);
+  code.push(...wL(tMap), ...I64(4), I64_ADD, 0x41, ...sleb(MAP_CAP), 0x36, 0x02, 0x00);
+  code.push(...wL(tMap), ...I64(MAP_HEADER + MAP_CAP * MAP_ENTRY), I64_ADD, 0x24, 0x00);
+  return tMap;
+}
+
+function compileMapConstructor(kind, args, ctx) {
+  const code = [];
+  const tMap = emitAllocMapHeader(code, ctx);
+  if (args.length > 1) fail(`new ${kind} expects at most one argument`);
+  if (args.length === 1) {
+    if (args[0].type !== 'ArrayExpression') fail(`new ${kind}(...) requires an array literal argument (iterators do not exist)`);
+    if (args[0].elements.some((el) => !el || el.type === 'SpreadElement')) fail('sparse/spread constructor array unsupported');
+    for (const el of args[0].elements) {
+      if (kind === 'map') {
+        if (!el || el.type !== 'ArrayExpression' || el.elements.length !== 2) fail('new Map(entries) requires [key, value] two-element arrays');
+        const kp = compileKeyParts(el.elements[0], ctx);
+        const vp = compileValueParts(el.elements[1], ctx);
+        code.push(...kp.code, ...vp.code);
+        emitMapInsert(code, ctx, tMap, kp.blobLocal, kp.tagLocal, kp.payloadLocal, vp.boxLocal);
+      } else {
+        const kp = compileKeyParts(el, ctx);
+        code.push(...kp.code);
+        emitSetInsert(code, ctx, tMap, kp.blobLocal, kp.tagLocal, kp.payloadLocal);
+      }
+    }
+  }
+  code.push(...wL(tMap));
+  return { code, ty: kind, mapLocal: tMap };
+}
+
+function compileI32BoolToString(i32Code, ctx) {
+  const code = [...i32Code];
+  const tRes = ctx.temp('str');
+  wIfResult(code, ctx, 0x7e);
+  const lt = compileStringLiteral('true', ctx), lf = compileStringLiteral('false', ctx);
+  code.push(...lt.code); wElse(code); code.push(...lf.code); wEnd(code, ctx);
+  code.push(...wS(tRes));
+  code.push(...wL(tRes));
+  return { code, ty: 'str' };
+}
+
+function compileDynToString(ptrCode, ctx) {
+  const code = [];
+  const tBox = ctx.temp('i64'), tTag = ctx.temp('i64'), tPay = ctx.temp('i64'), tRes = ctx.temp('str');
+  code.push(...ptrCode, ...wS(tBox));
+  code.push(...wL(tBox), 0x29, 0x03, 0x00, ...wS(tTag));
+  code.push(...wL(tBox), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tPay));
+  const litRes = (txt) => { const l = compileStringLiteral(txt, ctx); code.push(...l.code, ...wS(tRes)); };
+  litRes('undefined');
+  code.push(...wL(tTag), ...I64(DYN_NULL), 0x51); wIf(code, ctx); litRes('null'); wEnd(code, ctx);
+  code.push(...wL(tTag), ...I64(DYN_NUM), 0x51); wIf(code, ctx);
+  const tNum = ctx.temp('f64'); code.push(...wL(tPay), 0xbf, ...wS(tNum));
+  const ns = compileNumberToString([...wL(tNum)], ctx); code.push(...ns.code, ...wS(tRes));
+  wEnd(code, ctx);
+  code.push(...wL(tTag), ...I64(DYN_STR), 0x51); wIf(code, ctx); code.push(...wL(tPay), ...wS(tRes)); wEnd(code, ctx);
+  code.push(...wL(tTag), ...I64(DYN_ERR), 0x51); wIf(code, ctx); code.push(...wL(tPay), ...wS(tRes)); wEnd(code, ctx);
+  code.push(...wL(tTag), ...I64(DYN_BOOL), 0x51); wIf(code, ctx);
+  code.push(...wL(tPay), 0xa7); wIfResult(code, ctx, 0x7e);
+  const lt = compileStringLiteral('true', ctx), lf = compileStringLiteral('false', ctx);
+  code.push(...lt.code); wElse(code); code.push(...lf.code); wEnd(code, ctx); code.push(...wS(tRes));
+  wEnd(code, ctx);
+  code.push(...wL(tRes));
+  return { code, ty: 'str' };
+}
+
+function compileDynToF64(ptrCode, ctx) {
+  const code = [];
+  const tBox = ctx.temp('i64'), tTag = ctx.temp('i64'), tRes = ctx.temp('f64');
+  code.push(...ptrCode, ...wS(tBox));
+  code.push(...wL(tBox), 0x29, 0x03, 0x00, ...wS(tTag));
+  code.push(0x44, ...f64bytes(NaN), ...wS(tRes));
+  code.push(...wL(tTag), ...I64(DYN_NUM), 0x51); wIf(code, ctx);
+  code.push(...wL(tBox), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, 0xbf, ...wS(tRes));
+  wEnd(code, ctx);
+  code.push(...wL(tRes));
+  return { code, ty: 'f64' };
+}
+
+function emitDynEq(code, ctx, tA, tB, tOut) {
+  const tTA = ctx.temp('i64'), tTB = ctx.temp('i64'), tPA = ctx.temp('i64'), tPB = ctx.temp('i64');
+  code.push(...wL(tA), 0x29, 0x03, 0x00, ...wS(tTA));
+  code.push(...wL(tA), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tPA));
+  code.push(...wL(tB), 0x29, 0x03, 0x00, ...wS(tTB));
+  code.push(...wL(tB), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tPB));
+  code.push(0x41, 0x00, ...wS(tOut));
+  code.push(...wL(tTA), ...wL(tTB), 0x51); wIf(code, ctx);
+  // tag 0/1: equal
+  code.push(...wL(tTA), ...I64(DYN_UNDEF), 0x51, ...wL(tTA), ...I64(DYN_NULL), 0x51, 0x72);
+  wIf(code, ctx); code.push(0x41, 0x01, ...wS(tOut)); wEnd(code, ctx);
+  // number
+  code.push(...wL(tTA), ...I64(DYN_NUM), 0x51); wIf(code, ctx);
+  const fA = ctx.temp('f64'), fB = ctx.temp('f64');
+  code.push(...wL(tPA), 0xbf, ...wS(fA), ...wL(tPB), 0xbf, ...wS(fB));
+  code.push(...wL(fA), ...wL(fB), 0x61, ...wS(tOut));
+  wEnd(code, ctx);
+  // string
+  code.push(...wL(tTA), ...I64(DYN_STR), 0x51); wIf(code, ctx);
+  const sA = ctx.temp('i64'), sB = ctx.temp('i64');
+  code.push(...wL(tPA), ...wS(sA), ...wL(tPB), ...wS(sB));
+  emitStringEqLocals(code, ctx, sA, sB, tOut);
+  wEnd(code, ctx);
+  // bool / other object tags compare payload
+  code.push(...wL(tTA), ...I64(DYN_BOOL), 0x51); wIf(code, ctx);
+  code.push(...wL(tPA), ...wL(tPB), 0x51, ...wS(tOut)); wEnd(code, ctx);
+  wEnd(code, ctx);
+}
+
+function compileJsonDynString(ptrCode, ctx, depth = 0) {
+  const code = [];
+  if (depth > 8) fail('Map/Set JSON nesting too deep');
+  const tBox = ctx.temp('i64'), tTag = ctx.temp('i64'), tPay = ctx.temp('i64'), tRes = ctx.temp('str');
+  code.push(...ptrCode, ...wS(tBox));
+  code.push(...wL(tBox), 0x29, 0x03, 0x00, ...wS(tTag));
+  code.push(...wL(tBox), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tPay));
+  const litRes = (txt) => { const l = compileStringLiteral(txt, ctx); code.push(...l.code, ...wS(tRes)); };
+  litRes('null');
+  // number (NaN/Inf -> null)
+  code.push(...wL(tTag), ...I64(DYN_NUM), 0x51); wIf(code, ctx);
+  const tNum = ctx.temp('f64'); code.push(...wL(tPay), 0xbf, ...wS(tNum));
+  code.push(...wL(tNum), ...wL(tNum), 0x62, ...wL(tNum), 0x44, ...f64bytes(Infinity), 0x61, 0x72,
+            ...wL(tNum), 0x44, ...f64bytes(-Infinity), 0x61, 0x72, 0x45);
+  wIf(code, ctx);
+  const ns = compileNumberToString([...wL(tNum)], ctx); code.push(...ns.code, ...wS(tRes));
+  wEnd(code, ctx);
+  wEnd(code, ctx);
+  // string
+  code.push(...wL(tTag), ...I64(DYN_STR), 0x51); wIf(code, ctx);
+  const jsStr = compileJsonStringify({ code: [...wL(tPay)], ty: 'str' }, ctx);
+  code.push(...jsStr.code, ...wS(tRes));
+  wEnd(code, ctx);
+  // bool
+  code.push(...wL(tTag), ...I64(DYN_BOOL), 0x51); wIf(code, ctx);
+  code.push(...wL(tPay), 0xa7);
+  wIfResult(code, ctx, 0x7e);
+  const lt = compileStringLiteral('true', ctx), lf = compileStringLiteral('false', ctx);
+  code.push(...lt.code); wElse(code); code.push(...lf.code); wEnd(code, ctx); code.push(...wS(tRes));
+  wEnd(code, ctx);
+  // nested dynarr (entries pairs), statically bounded recursion depth
+  if (depth < 4) {
+    code.push(...wL(tTag), ...I64(DYN_DYNARR), 0x51); wIf(code, ctx);
+    const arrCode = compileJsonDynArrCode([...wL(tPay)], ctx, depth + 1);
+    code.push(...arrCode, ...wS(tRes));
+    wEnd(code, ctx);
+  }
+  // map/set/objects -> shape/JSON fault
+  code.push(...wL(tTag), ...I64(DYN_MAP), 0x51, ...wL(tTag), ...I64(DYN_SET), 0x51, 0x72,
+            ...wL(tTag), ...I64(DYN_REC), 0x51, 0x72, ...wL(tTag), ...I64(DYN_ARR), 0x51, 0x72);
+  wIf(code, ctx);
+  code.push(...faultCode(ctx, 'shape mismatch: value does not conform to declared shape', 0, 'SHAPE_MISMATCH'));
+  wEnd(code, ctx);
+  code.push(...wL(tRes));
+  return code;
+}
+
+function compileJsonDynArrCode(ptrCode, ctx, depth = 0) {
+  const code = [];
+  if (depth > 8) fail('Map/Set JSON nesting too deep');
+  const tArr = ctx.temp('i64'), tCount = ctx.temp('i32'), tI = ctx.temp('i32');
+  const tBox = ctx.temp('i64'), tElem = ctx.temp('str'), tOut = ctx.temp('str'), tTmp = ctx.temp('str');
+  code.push(...ptrCode, ...wS(tArr));
+  code.push(...wL(tArr), 0x28, 0x02, 0x00, ...wS(tCount));
+  const open = compileStringLiteral('[', ctx); code.push(...open.code, ...wS(tOut));
+  code.push(0x41, 0x00, ...wS(tI));
+  const exit = wBlock(code, ctx);
+  const loop = wLoop(code, ctx);
+  code.push(...wL(tI), ...wL(tCount), 0x4e); wBrIf(code, ctx, exit);
+  code.push(...wL(tI), 0x45); wIf(code, ctx); wElse(code);
+  const comma = compileStringLiteral(',', ctx); code.push(...comma.code, ...wS(tTmp));
+  const catC = compileStringConcat([...wL(tOut)], [...wL(tTmp)], ctx); code.push(...catC.code, ...wS(tOut));
+  wEnd(code, ctx);
+  code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00, ...wS(tBox));
+  code.push(...compileJsonDynString([...wL(tBox)], ctx, depth + 1), ...wS(tElem));
+  const catE = compileStringConcat([...wL(tOut)], [...wL(tElem)], ctx); code.push(...catE.code, ...wS(tOut));
+  code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+  wBr(code, ctx, loop);
+  wEnd(code, ctx);
+  wEnd(code, ctx);
+  const close = compileStringLiteral(']', ctx); code.push(...close.code, ...wS(tTmp));
+  const catZ = compileStringConcat([...wL(tOut)], [...wL(tTmp)], ctx); code.push(...catZ.code, ...wS(tOut));
+  code.push(...wL(tOut));
+  return code;
+}
+
+function compileDynArrForEach(tArr, cb, ctx) {
+  const code = [];
+  if (!cb || (cb.type !== 'ArrowFunctionExpression' && cb.type !== 'FunctionExpression')) {
+    fail('dynarr.forEach requires an inline function/arrow callback');
+  }
+  if (cb.async || cb.generator) fail('forEach callback cannot be async/generator');
+  const provided = cb.params || [];
+  if (provided.length > 3) fail('forEach callback has too many parameters');
+  ctx.enterScope();
+  const paramLocals = [];
+  for (let j = 0; j < provided.length; j++) {
+    const p = provided[j];
+    if (p.type !== 'Identifier') fail('forEach callback parameters must be identifiers');
+    const ty = j === 2 ? 'dynarr' : 'dyn';
+    const idx = ctx.temp(ty);
+    ctx.scopes[ctx.scopes.length - 1].set(p.name, idx);
+    paramLocals.push({ idx, ty, j });
+  }
+  const tCount = ctx.temp('i32'), tI = ctx.temp('i32'), tBox = ctx.temp('i64'), tRes = ctx.temp('f64');
+  code.push(...wL(tArr), 0x28, 0x02, 0x00, ...wS(tCount));
+  code.push(0x41, 0x00, ...wS(tI));
+  const exit = wBlock(code, ctx);
+  const loop = wLoop(code, ctx);
+  code.push(...wL(tI), ...wL(tCount), 0x4e); wBrIf(code, ctx, exit);
+  code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00, ...wS(tBox));
+  for (const pl of paramLocals) {
+    if (pl.j === 0 || pl.j === 1) code.push(...wL(tBox), ...wS(pl.idx));
+    else code.push(...wL(tArr), ...wS(pl.idx));
+  }
+  code.push(0x44, ...f64bytes(0), ...wS(tRes));
+  const bodyExit = wBlock(code, ctx);
+  ctx.cbReturns.push({ resultLocal: tRes, exitIdx: bodyExit });
+  const savedLoops = ctx.loops; ctx.loops = [];
+  if (cb.body.type === 'BlockStatement') compileStmt(cb.body, ctx, code);
+  else { const ev = compileExpr(cb.body, ctx); code.push(...ev.code, 0x1a); }
+  ctx.loops = savedLoops;
+  ctx.cbReturns.pop();
+  wEnd(code, ctx);
+  code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+  wBr(code, ctx, loop);
+  wEnd(code, ctx); wEnd(code, ctx);
+  code.push(...I64(0));
+  ctx.exitScope();
+  return { code, ty: 'undef' };
+}
+
+function compileMapSetMethod(kind, tMap, method, args, ctx) {
+  const code = [];
+  const isMap = kind === 'map';
+  const allowed = isMap
+    ? ['set','get','has','delete','clear','forEach','keys','values','entries']
+    : ['add','has','delete','clear','forEach','values'];
+  if (!allowed.includes(method)) fail(`unsupported ${kind} method ${method}`);
+  if (method === 'set' || method === 'add') {
+    if (args.length !== (isMap ? 2 : 1)) fail(`${kind}.${method} expects ${isMap ? 2 : 1} argument(s)`);
+    const kp = compileKeyParts(args[0], ctx);
+    code.push(...kp.code);
+    if (isMap) {
+      const vp = compileValueParts(args[1], ctx);
+      code.push(...vp.code);
+      emitMapInsert(code, ctx, tMap, kp.blobLocal, kp.tagLocal, kp.payloadLocal, vp.boxLocal);
+    } else {
+      emitSetInsert(code, ctx, tMap, kp.blobLocal, kp.tagLocal, kp.payloadLocal);
+    }
+    code.push(...wL(tMap));
+    return { code, ty: kind };
+  }
+  if (method === 'get') {
+    if (args.length !== 1) fail('Map.get expects one argument');
+    const kp = compileKeyParts(args[0], ctx); code.push(...kp.code);
+    const tIdx = ctx.temp('i32'), tRes = ctx.temp('i64'), tEntry = ctx.temp('i64');
+    emitKeyFind(code, ctx, tMap, kp.blobLocal, tIdx);
+    // default: undefined box
+    const undefBoxCode = [];
+    const undefTmp = ctx.temp('i64');
+    // emit default into tRes: allocate undefined box
+    const tTag = ctx.temp('i64'), tPay = ctx.temp('i64');
+    code.push(...I64(0), ...wS(tTag), ...I64(0), ...wS(tPay));
+    code.push(...wL(tIdx), 0x41, 0x00, 0x4e); wIf(code, ctx);
+    code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD, ...wL(tIdx), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+    code.push(...wL(tEntry), ...I64(24), I64_ADD, 0x29, 0x03, 0x00, ...wS(tRes));
+    wElse(code);
+    const ub = emitDynUndefBox(code, ctx);
+    code.push(...wL(ub), ...wS(tRes));
+    wEnd(code, ctx);
+    code.push(...wL(tRes));
+    return { code, ty: 'dyn' };
+  }
+  if (method === 'has' || method === 'delete') {
+    if (args.length !== 1) fail(`${kind}.${method} expects one argument`);
+    const kp = compileKeyParts(args[0], ctx); code.push(...kp.code);
+    const tIdx = ctx.temp('i32'), tRes = ctx.temp('i32');
+    emitKeyFind(code, ctx, tMap, kp.blobLocal, tIdx);
+    if (method === 'has') {
+      code.push(...wL(tIdx), 0x41, 0x00, 0x4e);
+      return { code, ty: 'i32' };
+    }
+    // delete
+    code.push(0x41, 0x00, ...wS(tRes));
+    code.push(...wL(tIdx), 0x41, 0x00, 0x4e); wIf(code, ctx);
+    const tCount = ctx.temp('i32'), tJ = ctx.temp('i32'), tSrc = ctx.temp('i64'), tDst = ctx.temp('i64');
+    code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
+    code.push(...wL(tIdx), ...wS(tJ));
+    const exit = wBlock(code, ctx);
+    const loop = wLoop(code, ctx);
+    code.push(...wL(tJ), ...wL(tCount), 0x41, 0x01, 0x6b, 0x4e); wBrIf(code, ctx, exit);
+    code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD, ...wL(tJ), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tDst));
+    code.push(...wL(tDst), ...I64(MAP_ENTRY), I64_ADD, ...wS(tSrc));
+    for (const off of [0, 8, 16, 24]) {
+      code.push(...wL(tDst), ...I64(off), I64_ADD);
+      code.push(...wL(tSrc), ...I64(off), I64_ADD, 0x29, 0x03, 0x00);
+      code.push(0x37, 0x03, 0x00);
+    }
+    code.push(...wL(tJ), 0x41, 0x01, 0x6a, ...wS(tJ));
+    wBr(code, ctx, loop);
+    wEnd(code, ctx); wEnd(code, ctx);
+    code.push(...wL(tCount), 0x41, 0x01, 0x6b, ...wS(tCount));
+    code.push(...wL(tMap), ...wL(tCount), 0x36, 0x02, 0x00);
+    code.push(0x41, 0x01, ...wS(tRes));
+    wEnd(code, ctx);
+    code.push(...wL(tRes));
+    return { code, ty: 'i32' };
+  }
+  if (method === 'clear') {
+    if (args.length !== 0) fail(`${kind}.clear expects no arguments`);
+    code.push(...wL(tMap), 0x41, 0x00, 0x36, 0x02, 0x00, ...I64(0));
+    return { code, ty: 'undef' };
+  }
+  if (method === 'keys' || method === 'values' || method === 'entries') {
+    if (args.length !== 0) fail(`${kind}.${method} expects no arguments`);
+    if (!isMap && method !== 'values') fail(`Set.${method} is not defined`);
+    const tArr = ctx.temp('i64'), tCount = ctx.temp('i32'), tI = ctx.temp('i32');
+    const tEntry = ctx.temp('i64'), tBox = ctx.temp('i64');
+    const tKTag = ctx.temp('i64'), tKPay = ctx.temp('i64'), tVPay = ctx.temp('i64');
+    code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
+    code.push(0x23, 0x00, ...wS(tArr));
+    code.push(...wL(tArr), ...wL(tCount), 0x36, 0x02, 0x00);
+    code.push(...wL(tArr), ...I64(4), I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
+    code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tCount), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    code.push(0x41, 0x00, ...wS(tI));
+    const exit = wBlock(code, ctx);
+    const loop = wLoop(code, ctx);
+    code.push(...wL(tI), ...wL(tCount), 0x4e); wBrIf(code, ctx, exit);
+    code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD, ...wL(tI), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+    if (method === 'values' && isMap) {
+      code.push(...wL(tEntry), ...I64(24), I64_ADD, 0x29, 0x03, 0x00, ...wS(tBox));
+    } else if (method === 'entries') {
+      // key box
+      code.push(...wL(tEntry), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKTag));
+      code.push(...wL(tEntry), ...I64(16), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKPay));
+      const keyBox = emitAllocDynBox(code, ctx, tKTag, tKPay);
+      code.push(...wL(tEntry), ...I64(24), I64_ADD, 0x29, 0x03, 0x00, ...wS(tVPay));
+      // pair dynarr
+      const tPair = ctx.temp('i64');
+      code.push(0x23, 0x00, ...wS(tPair));
+      code.push(...wL(tPair), 0x41, 0x02, 0x36, 0x02, 0x00);
+      code.push(...wL(tPair), ...I64(4), I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
+      code.push(...wL(tPair), ...I64(8), I64_ADD, ...wL(keyBox), 0x37, 0x03, 0x00);
+      code.push(...wL(tPair), ...I64(16), I64_ADD, ...wL(tVPay), 0x37, 0x03, 0x00);
+      code.push(...wL(tPair), ...I64(24), I64_ADD, 0x24, 0x00);
+      code.push(...I64(DYN_DYNARR), ...wS(tKTag), ...wL(tPair), ...wS(tKPay));
+      const pairBox = emitAllocDynBox(code, ctx, tKTag, tKPay);
+      code.push(...wL(pairBox), ...wS(tBox));
+    } else {
+      // keys (Map) or values (Set): key box
+      code.push(...wL(tEntry), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKTag));
+      code.push(...wL(tEntry), ...I64(16), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKPay));
+      const keyBox = emitAllocDynBox(code, ctx, tKTag, tKPay);
+      code.push(...wL(keyBox), ...wS(tBox));
+    }
+    code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...wL(tBox), 0x37, 0x03, 0x00);
+    code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+    wBr(code, ctx, loop);
+    wEnd(code, ctx); wEnd(code, ctx);
+    code.push(...wL(tArr));
+    return { code, ty: 'dynarr' };
+  }
+  if (method === 'forEach') {
+    if (args.length !== 1) fail(`${kind}.forEach expects one callback argument`);
+    const cb = args[0];
+    if (!cb || (cb.type !== 'ArrowFunctionExpression' && cb.type !== 'FunctionExpression')) {
+      fail(`${kind}.forEach requires an inline function/arrow callback`);
+    }
+    if (cb.async || cb.generator) fail('forEach callback cannot be async/generator');
+    const provided = cb.params || [];
+    if (provided.length > 3) fail('forEach callback has too many parameters');
+    ctx.enterScope();
+    const paramLocals = [];
+    for (let j = 0; j < provided.length; j++) {
+      const p = provided[j];
+      if (p.type !== 'Identifier') fail('forEach callback parameters must be identifiers');
+      const ty = j === 2 ? kind : 'dyn';
+      const idx = ctx.temp(ty);
+      ctx.scopes[ctx.scopes.length - 1].set(p.name, idx);
+      paramLocals.push({ idx, ty, j });
+    }
+    const tCount = ctx.temp('i32'), tI = ctx.temp('i32'), tEntry = ctx.temp('i64');
+    const tValBox = ctx.temp('i64'), tKeyTag = ctx.temp('i64'), tKeyPay = ctx.temp('i64'), tKeyBox = ctx.temp('i64');
+    const tRes = ctx.temp('f64');
+    code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
+    code.push(0x41, 0x00, ...wS(tI));
+    const exit = wBlock(code, ctx);
+    const loop = wLoop(code, ctx);
+    code.push(...wL(tI), ...wL(tCount), 0x4e); wBrIf(code, ctx, exit);
+    code.push(...wL(tMap), ...I64(MAP_HEADER), I64_ADD, ...wL(tI), I64_EXT, ...I64(5), I64_SHL, I64_ADD, ...wS(tEntry));
+    // key box
+    code.push(...wL(tEntry), ...I64(8), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKeyTag));
+    code.push(...wL(tEntry), ...I64(16), I64_ADD, 0x29, 0x03, 0x00, ...wS(tKeyPay));
+    const kbox = emitAllocDynBox(code, ctx, tKeyTag, tKeyPay);
+    code.push(...wL(kbox), ...wS(tKeyBox));
+    if (isMap) {
+      code.push(...wL(tEntry), ...I64(24), I64_ADD, 0x29, 0x03, 0x00, ...wS(tValBox));
+    } else {
+      code.push(...wL(tKeyBox), ...wS(tValBox));
+    }
+    for (const pl of paramLocals) {
+      if (pl.j === 0) code.push(...wL(tValBox), ...wS(pl.idx));
+      else if (pl.j === 1) code.push(...wL(tKeyBox), ...wS(pl.idx));
+      else code.push(...wL(tMap), ...wS(pl.idx));
+    }
+    code.push(0x44, ...f64bytes(0), ...wS(tRes));
+    const bodyExit = wBlock(code, ctx);
+    ctx.cbReturns.push({ resultLocal: tRes, exitIdx: bodyExit });
+    const savedLoops = ctx.loops; ctx.loops = [];
+    if (cb.body.type === 'BlockStatement') compileStmt(cb.body, ctx, code);
+    else { const ev = compileExpr(cb.body, ctx); code.push(...ev.code); if (ev.ty === 'f64' || ev.ty === 'i32') code.push(0x1a); else if (ev.ty === 'dyn') code.push(0x1a); else code.push(0x1a); }
+    ctx.loops = savedLoops;
+    ctx.cbReturns.pop();
+    wEnd(code, ctx);
+    code.push(...wL(tI), 0x41, 0x01, 0x6a, ...wS(tI));
+    wBr(code, ctx, loop);
+    wEnd(code, ctx); wEnd(code, ctx);
+    code.push(...I64(0));
+    ctx.exitScope();
+    return { code, ty: 'undef' };
+  }
+  fail(`unsupported ${kind} method ${method}`);
+}
+
 function compileExpr(e, ctx) {
   if (e && e.loc && e.loc.start && e.loc.start.line) currentLine = e.loc.start.line;
   switch (e.type) {
@@ -3403,7 +4241,7 @@ function compileExpr(e, ctx) {
       if (typeof e.value === 'number') return { code: [...[0x44], ...f64bytes(e.value)], ty: 'f64' };
       if (typeof e.value === 'boolean') return { code: [0x41, e.value ? 1 : 0], ty: 'i32' };
       if (typeof e.value === 'string') return compileStringLiteral(e.value, ctx);
-      if (e.value === null) return { code: [0x44, ...f64bytes(NaN)], ty: 'f64' };
+      if (e.value === null) return { code: [...I64(0)], ty: 'null' };
       fail(`unsupported literal ${JSON.stringify(e.value)}`);
       break;
     case 'TemplateLiteral': {
@@ -3411,7 +4249,10 @@ function compileExpr(e, ctx) {
       for (let i = 0; i < e.expressions.length; i++) {
         let ex = compileExpr(e.expressions[i], ctx);
         if (ex.ty === 'f64') ex = compileNumberToString(ex.code, ctx);
-        else if (ex.ty === 'i32') ex = compileNumberToString([...ex.code, 0xb7], ctx);
+        else if (ex.ty === 'i32') ex = compileI32BoolToString(ex.code, ctx);
+        else if (ex.ty === 'dyn') ex = compileDynToString(ex.code, ctx);
+        else if (ex.ty === 'null') ex = compileStringLiteral('null', ctx);
+        else if (ex.ty === 'undef') ex = compileStringLiteral('undefined', ctx);
         else if (ex.ty !== 'str') fail('template expressions must be strings or numbers');
         cur = compileStringConcat(cur.code, ex.code, ctx);
         const q = compileStringLiteral(e.quasis[i + 1].value.cooked ?? e.quasis[i + 1].value.raw, ctx);
@@ -3424,6 +4265,7 @@ function compileExpr(e, ctx) {
       if (idx === undefined) {
         if (e.name === 'Infinity') return { code: [0x44, ...f64bytes(Infinity)], ty: 'f64' };
         if (e.name === 'NaN') return { code: [0x44, ...f64bytes(NaN)], ty: 'f64' };
+        if (e.name === 'undefined') return { code: [...I64(0)], ty: 'undef' };
         fail(`unknown variable ${e.name}`);
       }
       return { code: [0x20, ...uleb(idx)], ty: ctx.localType(idx) };
@@ -3537,7 +4379,7 @@ function compileExpr(e, ctx) {
         base = [0x20, ...uleb(lidx)];
       } else {
         const obj = compileExpr(e.object, ctx);
-        if (!(obj.ty === 'str' || obj.ty === 'array' || obj.ty === 'sarr' || obj.ty.startsWith('rec:'))) {
+        if (!(obj.ty === 'str' || obj.ty === 'array' || obj.ty === 'sarr' || obj.ty === 'map' || obj.ty === 'set' || obj.ty === 'dynarr' || obj.ty.startsWith('rec:'))) {
           fail('member access on unsupported expression type');
         }
         lidx = ctx.temp(obj.ty);
@@ -3557,6 +4399,12 @@ function compileExpr(e, ctx) {
           if (name === 'name') return { code: [...memberPrefix(), ...compileStringLiteral('Error', ctx).code], ty: 'str' };
           fail(`unsupported Error property ${name}`);
         }
+        if ((lty === 'map' || lty === 'set') && name === 'size') {
+          return { code: [...memberPrefix(), ...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' };
+        }
+        if (lty === 'dynarr' && name === 'length') {
+          return { code: [...memberPrefix(), ...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' };
+        }
         if (lty.startsWith('rec:')) {
           const sh = recordShapeOf(lty);
           const fi = sh ? sh.fields.findIndex(f => f.name === name) : -1;
@@ -3567,7 +4415,7 @@ function compileExpr(e, ctx) {
           return { code: [...memberPrefix(), ...loaded.code], ty: loaded.ty };
         }
       }
-      if (lty !== 'array' && lty !== 'str' && lty !== 'sarr') fail(`member access needs array or string local: ${e.object.name}`);
+      if (lty !== 'array' && lty !== 'str' && lty !== 'sarr' && lty !== 'dynarr') fail(`member access needs array or string local: ${e.object.name}`);
       if (!e.computed) fail('only indexing and .length supported');
       const idx = compileExpr(e.property, ctx);
       let idxCode = idx.code;
@@ -3575,6 +4423,16 @@ function compileExpr(e, ctx) {
       else if (idx.ty !== 'i32') fail('index must be numeric');
       const ti = ctx.temp('i32');
       const tiU = uleb(ti);
+      if (lty === 'dynarr') {
+        return {
+          code: [
+            ...memberPrefix(), ...idxCode, 0x21, ...tiU,
+            ...boundsCheck(base, ti, ctx),
+            ...base, ...I64(8), I64_ADD, 0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x29, 0x03, 0x00,
+          ],
+          ty: 'dyn',
+        };
+      }
       if (lty === 'str') {
         // F-03.2g2 partial: byte indexing returns the byte value as a number.
         return {
@@ -3634,6 +4492,52 @@ function compileExpr(e, ctx) {
     case 'BinaryExpression': {
       let a = compileExpr(e.left, ctx);
       let b = compileExpr(e.right, ctx);
+      const eqOps = ['==', '===', '!=', '!=='];
+      if (eqOps.includes(e.operator) && (a.ty === 'dyn' || b.ty === 'dyn')) {
+        const ba = compileBoxedCompiled(a, ctx);
+        const bb = compileBoxedCompiled(b, ctx);
+        const tA = ctx.temp('i64'), tB = ctx.temp('i64'), tEq = ctx.temp('i32');
+        const code = [...ba.code, ...wS(tA), ...bb.code, ...wS(tB)];
+        emitDynEq(code, ctx, tA, tB, tEq);
+        if (e.operator === '!=' || e.operator === '!==') code.push(...wL(tEq), 0x45);
+        else code.push(...wL(tEq));
+        return { code, ty: 'i32' };
+      }
+      if (eqOps.includes(e.operator) && (a.ty === 'null' || a.ty === 'undef' || b.ty === 'null' || b.ty === 'undef')) {
+        // Static null/undefined identity comparison.
+        const same = a.ty === b.ty && (a.ty === 'null' || a.ty === 'undef');
+        const eq = (e.operator === '==' || e.operator === '===') ? same : !same;
+        return { code: [0x41, eq ? 1 : 0], ty: 'i32' };
+      }
+      if (a.ty === 'dyn' || b.ty === 'dyn') {
+        const op = e.operator;
+        if (op === '+') {
+          const aStr = a.ty === 'str' || b.ty === 'str';
+          if (aStr) {
+            let aa = a.ty === 'dyn' ? compileDynToString(a.code, ctx) : a;
+            let bb = b.ty === 'dyn' ? compileDynToString(b.code, ctx) : b;
+            if (aa.ty !== 'str' || bb.ty !== 'str') fail('dyn string concat needs string operands');
+            return compileStringConcat(aa.code, bb.code, ctx);
+          }
+        }
+        if (['==','===','!=','!=='].includes(op)) fail('handled above');
+        let aa = a.ty === 'dyn' ? compileDynToF64(a.code, ctx) : a;
+        let bb = b.ty === 'dyn' ? compileDynToF64(b.code, ctx) : b;
+        if (aa.ty === 'i32') aa = { code: [...aa.code, 0xb7], ty: 'f64' };
+        if (bb.ty === 'i32') bb = { code: [...bb.code, 0xb7], ty: 'f64' };
+        if (aa.ty !== 'f64' || bb.ty !== 'f64') fail(`dyn operator ${op} requires numeric/string operands`);
+        if (op === '%') {
+          const ta = uleb(ctx.temp('f64')), tb = uleb(ctx.temp('f64'));
+          return { code: [...aa.code, 0x21, ...ta, ...bb.code, 0x21, ...tb,
+            0x20, ...ta, 0x20, ...ta, 0x20, ...tb, 0xa3, 0x9d, 0x20, ...tb, 0xa2, 0xa1], ty: 'f64' };
+        }
+        const map = { '+': [0xa0], '-': [0xa1], '*': [0xa2], '/': [0xa3],
+          '<': [0x63], '>': [0x64], '<=': [0x65], '>=': [0x66] };
+        const opc = map[op];
+        if (!opc) fail(`unsupported dyn binary operator ${op}`);
+        return { code: [...aa.code, ...bb.code, ...opc], ty: ['<','>','<=','>='].includes(op) ? 'i32' : 'f64' };
+      }
+      if ((a.ty === 'str' || b.ty === 'str') && false) {}
       if (a.ty === 'i32' && b.ty === 'i32') {
         const imap = { '==': 0x46, '===': 0x46, '!=': 0x47, '!==': 0x47, '&': 0x71, '|': 0x72, '^': 0x73, '<<': 0x74, '>>': 0x75, '>>>': 0x76 };
         const op = imap[e.operator];
@@ -3651,9 +4555,9 @@ function compileExpr(e, ctx) {
         if (e.operator !== '+') fail('strings support only + concatenation');
         let aa = a, bb = b;
         if (aa.ty === 'f64') aa = compileNumberToString(aa.code, ctx);
-        else if (aa.ty === 'i32') aa = compileNumberToString([...aa.code, 0xb7], ctx);
+        else if (aa.ty === 'i32') aa = compileI32BoolToString(aa.code, ctx);
         if (bb.ty === 'f64') bb = compileNumberToString(bb.code, ctx);
-        else if (bb.ty === 'i32') bb = compileNumberToString([...bb.code, 0xb7], ctx);
+        else if (bb.ty === 'i32') bb = compileI32BoolToString(bb.code, ctx);
         if (aa.ty !== 'str' || bb.ty !== 'str') fail('strings support only + concatenation');
         return compileStringConcat(aa.code, bb.code, ctx);
       }
@@ -3779,8 +4683,11 @@ function compileExpr(e, ctx) {
         if (cn !== null) return compileStringLiteral(String(cn), ctx);
         const a = compileExpr(e.arguments[0], ctx);
         if (a.ty === 'str') return a;
+        if (a.ty === 'dyn') return compileDynToString(a.code, ctx);
+        if (a.ty === 'null') return compileStringLiteral('null', ctx);
+        if (a.ty === 'undef') return compileStringLiteral('undefined', ctx);
         if (a.ty === 'f64') return compileNumberToString(a.code, ctx);
-        if (a.ty === 'i32') return compileNumberToString([...a.code, 0xb7], ctx);
+        if (a.ty === 'i32') return compileI32BoolToString(a.code, ctx);
         fail('String() argument type unsupported');
       }
       if (e.callee.type === 'Identifier' && e.callee.name === 'parseInt') {
@@ -3824,6 +4731,19 @@ function compileExpr(e, ctx) {
           if (cn !== null) return compileStringLiteral(String(cn), ctx);
         }
         const obj = compileExpr(e.callee.object, ctx);
+        if (obj.ty === 'map' || obj.ty === 'set') {
+          const tm = ctx.temp(obj.ty);
+          const base = [...obj.code, ...wS(tm)];
+          const r = compileMapSetMethod(obj.ty, tm, method, e.arguments, ctx);
+          return { code: [...base, ...r.code], ty: r.ty };
+        }
+        if (obj.ty === 'dynarr' && method === 'forEach') {
+          if (e.arguments.length !== 1) fail('forEach expects one callback argument');
+          const ta = ctx.temp('dynarr');
+          const base = [...obj.code, ...wS(ta)];
+          const r = compileDynArrForEach(ta, e.arguments[0], ctx);
+          return { code: [...base, ...r.code], ty: r.ty };
+        }
         if (obj.ty === 'str') {
           const tl = ctx.temp('str');
           const base = [...obj.code, 0x21, ...uleb(tl)];
@@ -3880,6 +4800,13 @@ function compileExpr(e, ctx) {
         const lty = ctx.localType(lidx);
         if (lty === 'str') {
           return compileStringMethod(method, lidx, e.arguments, ctx);
+        }
+        if (lty === 'map' || lty === 'set') {
+          return compileMapSetMethod(lty, lidx, method, e.arguments, ctx);
+        }
+        if (lty === 'dynarr' && method === 'forEach') {
+          if (e.arguments.length !== 1) fail('forEach expects one callback argument');
+          return compileDynArrForEach(lidx, e.arguments[0], ctx);
         }
         if (lty === 'f64') {
           if (method === 'toString') {
@@ -4007,6 +4934,10 @@ function compileExpr(e, ctx) {
     case 'ArrowFunctionExpression':
       return compileClosureValue(e, ctx);
     case 'NewExpression': {
+      if (e.callee.type === 'Identifier' && (e.callee.name === 'Map' || e.callee.name === 'Set')) {
+        const kind = e.callee.name === 'Map' ? 'map' : 'set';
+        return compileMapConstructor(kind, e.arguments, ctx);
+      }
       if (e.callee.type === 'Identifier' && e.callee.name === 'Error') {
         if (e.arguments.length > 1) fail('new Error expects at most one message argument');
         if (e.arguments.length === 0) return compileStringLiteral('', ctx) && { code: compileStringLiteral('', ctx).code, ty: 'error' };

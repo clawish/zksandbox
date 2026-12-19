@@ -1,0 +1,8 @@
+{
+  "name": "r04-caught",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "abeb3a3e18fd1ba33bac8952ca3d77b18303de0d34fb2d4ac01b44b824fd3bc4de232acf2f42a6b40345536692bc0854",
+  "oracle": false
+}

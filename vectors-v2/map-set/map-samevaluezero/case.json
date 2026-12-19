@@ -1,0 +1,9 @@
+{
+  "name": "map-samevaluezero",
+  "class": "map-set",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "cae11411d9c42a8e90c89458f3554f4fc69df0a1daf962ab86e9dd8557a4df44e2873e860e64f9935cd0cae2b4414da7",
+  "oracle": true,
+  "oracle_output": "7|nan|zero2|zero2|num|str|bool|null|undef|[null,0,1,\"1\",true,null,null]"
+}

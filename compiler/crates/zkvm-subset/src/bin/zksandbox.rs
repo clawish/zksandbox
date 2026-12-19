@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use zkvm_subset::{parse_file, validate_script, validate_full_source, Diagnostic};
+use zkvm_subset::{parse_file, validate_script_with_extensions, validate_full_source_with_extensions, Diagnostic};
 
 fn usage() -> ! {
     eprintln!("usage:\n  zksandbox check <script.js>\n  zksandbox compile <script.js> --out <path>\n  zksandbox check-vectors --class reject [--json]");
@@ -12,6 +12,23 @@ fn usage() -> ! {
 fn print_diags_json(ds: &[Diagnostic]) {
     let arr: Vec<_> = ds.iter().map(Diagnostic::to_json).collect();
     println!("{}", serde_json::to_string(&arr).unwrap());
+}
+
+fn parse_extensions(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--extensions" && i + 1 < args.len() {
+            for e in args[i + 1].split(',') {
+                let e = e.trim();
+                if !e.is_empty() { out.push(e.to_string()); }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    out
 }
 
 fn cmd_check(args: &[String]) {
@@ -24,7 +41,9 @@ fn cmd_check(args: &[String]) {
             std::process::exit(1);
         }
     };
-    let ds = validate_script(&ps);
+    let exts = parse_extensions(args);
+    let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+    let ds = validate_script_with_extensions(&ps, &ext_refs);
     if ds.is_empty() {
         println!("ok");
     } else {
@@ -49,7 +68,9 @@ fn cmd_compile(args: &[String]) {
             std::process::exit(1);
         }
     };
-    let ds = validate_script(&ps);
+    let exts = parse_extensions(args);
+    let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+    let ds = validate_script_with_extensions(&ps, &ext_refs);
     if !ds.is_empty() {
         for d in &ds {
             eprintln!("{}", d.to_human());
@@ -174,7 +195,9 @@ fn cmd_check_vectors(args: &[String]) {
             }
         };
         let script_name_display = script.display().to_string();
-        let ds = match validate_full_source(&script_name_display, &src) {
+        let exts = parse_extensions(args);
+        let ext_refs: Vec<&str> = exts.iter().map(String::as_str).collect();
+        let ds = match validate_full_source_with_extensions(&script_name_display, &src, &ext_refs) {
             Ok(ds) => ds,
             Err(e) => {
                 let msg = format!("syntax error: {e}");

@@ -1,0 +1,8 @@
+{
+  "name": "r04-static-literal-set-value",
+  "class": "reject",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "lower",
+  "expected_error": "map key must be a primitive"
+}
