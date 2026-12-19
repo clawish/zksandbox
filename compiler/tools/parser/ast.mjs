@@ -35,4 +35,4 @@ try {
   const column = e.loc ? e.loc.column : 0;
   fail(e.message, line, column);
 }
-process.stdout.write(JSON.stringify({ ok: true, ast, comments }));
+process.stdout.write(JSON.stringify({ ok: true, ast, comments }, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));

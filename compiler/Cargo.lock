@@ -413,6 +413,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zkvm-bigint"
+version = "0.1.0"
+
+[[package]]
 name = "zkvm-bridge"
 version = "0.1.0"
 dependencies = [

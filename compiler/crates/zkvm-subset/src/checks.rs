@@ -13,6 +13,7 @@ struct Ctx<'a> {
     map_set: bool,
     number_formats: bool,
     libm: bool,
+    bigint: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -113,8 +114,9 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
                     | "console" | "fetch" | "XMLHttpRequest" | "localStorage" => {
                         ctx.diag(RuleId::B6, v, format!("ambient global `{name}` is banned"));
                     }
-                    // B9 v1 scope cut (Annex D `map-set` removes only Map/Set)
+                    // B9 v1 scope cut (Annex D extensions remove only their surface)
                     "Map" | "Set" if ctx.map_set => {}
+                    "BigInt" if ctx.bigint => {}
                     "Symbol" | "BigInt" | "WeakMap" | "WeakSet" | "Map" | "Set"
                     | "WeakRef" | "FinalizationRegistry" | "ArrayBuffer" | "DataView" => {
                         ctx.diag(RuleId::B9, v, format!("`{name}` is not in v1"));
@@ -391,7 +393,7 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
             if v.get("regex").map_or(false, |r| !r.is_null()) {
                 ctx.diag(RuleId::B5, v, "RegExp literals are banned");
             }
-            if v.get("bigint").map_or(false, |b| !b.is_null()) {
+            if !ctx.bigint && v.get("bigint").map_or(false, |b| !b.is_null()) {
                 ctx.diag(RuleId::B9, v, "BigInt literals are banned");
             }
         }
@@ -479,7 +481,8 @@ pub fn validate_ast_with_extensions(ps: &ParsedScript, extensions: &[&str]) -> V
     let map_set = extensions.contains(&"map-set");
     let number_formats = extensions.contains(&"number-formats");
     let libm = extensions.contains(&"libm");
-    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set, number_formats, libm };
+    let bigint = extensions.contains(&"bigint");
+    let mut ctx = Ctx { file: &ps.file, ds: Vec::new(), map_set, number_formats, libm, bigint };
     walk(&ps.ast, None, "", &mut ctx);
     sort_diagnostics(&mut ctx.ds);
     ctx.ds
