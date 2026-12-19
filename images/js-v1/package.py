@@ -38,11 +38,11 @@ def main():
         raise SystemExit("seed must be 32 bytes (64 hex)")
     step_limit = 10_000_000
     run_memory_limit = min(67_108_864, int(manifest["limits"]["max_image_memory_bytes"]))
-    # Padded backend T=2^22 (4,194,304) is needed by the integrated runtime
-    # image (runtime init + SHA-384 over the ~61 KiB artifact executes ~3.82M
-    # RV64I instructions); max_cycles is a host-derived prover ceiling, not a
-    # manifest/profile pin.
-    max_cycles = 4_194_304
+    # Smallest admissible padded backend T for the F-20 production image:
+    # hello needs 1,835,420 cycles (runtime init + SHA-384 over the 28,640 B
+    # artifact), so the next power-of-two trace T=2^21 (2,097,152) fits it.
+    # max_cycles is a host-derived prover ceiling, not a manifest/profile pin.
+    max_cycles = 2_097_152
     region = (struct.pack(">Q", len(artifact)) + artifact
               + struct.pack(">Q", len(input_bytes)) + input_bytes
               + seed

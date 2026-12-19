@@ -21,8 +21,9 @@ hosts. The low-A A=20 integration image remains in
   `hash_profile = sha384`, `ram_log_words = 24` (128 MiB backend RAM).
 - `limits.max_image_memory_bytes = 100663296` (96 MiB); default packaged
   `run_memory_limit = 67108864` (64 MiB); `step_limit = 10_000_000`;
-  `max_cycles = 4_194_304` (padded T=2^22; F-20 shrunk the runtime ELF to
-  28,640 B, lowering hello startup/cycle/RSS significantly).
+  `max_cycles = 2_097_152` (padded T=2^21; F-22 measured the refreshed
+  production hello image at 1,835,420 cycles, so T=2^21 is the smallest
+  admissible padded trace).
 - `compiler_image`:
   `34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826`.
 - `artifact_hash`:
