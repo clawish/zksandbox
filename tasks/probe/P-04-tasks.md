@@ -1,6 +1,6 @@
 # P-04 — hello-world memory cost breakdown and optimization levers (probe, report only)
 
-**Status:** open — next task (report-only). **Type:** probe.
+**Status:** in progress (Arche) — report-only. **Type:** probe.
 
 ## Job
 

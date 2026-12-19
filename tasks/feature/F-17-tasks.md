@@ -1,6 +1,6 @@
 # F-17 — correctly-rounded transcendental libm (0.2.x backlog)
 
-**Status:** parked 0.2.x. **Type:** feature.
+**Status:** open — next task (0.2.x). **Type:** feature.
 
 ## Job
 
