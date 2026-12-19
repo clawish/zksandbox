@@ -448,7 +448,16 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="independent from-spec vector oracle (V-03a)")
     ap.add_argument("--vectors", default=os.path.join(REPO_ROOT, "vectors"))
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--format-bits-file", default=None,
+                    help="batch mode for V-04b: file with one 16-hex binary64 bit pattern per line; prints annex A.3 strings")
     args = ap.parse_args(argv)
+    if args.format_bits_file:
+        with open(args.format_bits_file, "r", encoding="utf-8") as fh:
+            bits = [int(line.strip(), 16) for line in fh if line.strip()]
+        sys.stdout.write("\n".join(format_a3(b) for b in bits))
+        if bits:
+            sys.stdout.write("\n")
+        return 0
     report = run(args.vectors)
     if args.json:
         print(json.dumps(report, indent=2))
