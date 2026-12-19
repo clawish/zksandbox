@@ -120,6 +120,11 @@ and are never included in mandatory pass counts:
 - **P-02 A/T sweep** — production memory/wall A/T sweep: **PENDING**; only
   low-A A=20 evidence is accepted here (no A=28 proving).
 
+The V-01 live check above continues to use the low-A A=20 fixture; the
+current production A=24 seal for the refreshed `images/js-v1/` image
+(`38b817de…bade`, T=2^21) is recorded in
+[`f22-a24-reproof.md`](./f22-a24-reproof.md).
+
 Final gate result line:
 
 ```text

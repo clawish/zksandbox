@@ -58,6 +58,10 @@ Key acceptance points:
   exact `VR-B6`.
 - No A=28 proving was performed; `ram_log_words = 20`.
 
+This V-01 fixture/evidence remains the low-A A=20 release-gate fixture. The
+current production A=24 seal for `images/js-v1/` (`38b817de…bade`, T=2^21) is
+recorded separately in [`f22-a24-reproof.md`](./f22-a24-reproof.md).
+
 ### Metering limitation (important)
 
 `steps_used = 122` in this V-01 fixture is **not** the §4.3 per-wasm-op runtime

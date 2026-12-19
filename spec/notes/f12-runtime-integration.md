@@ -6,6 +6,11 @@ annexes B/C. Three slices: F-12a `29957f8` (runtime linkage), F-12b `96f92cf`
 (metering/limits tests), F-12c in the commit adding this note (A=24 proof,
 verification, evidence and gate refreshes).
 
+> **Historical image note (F-22):** the A=24 seal below is for the original
+> 61 KiB production image (`9521af61…9b91`). F-20 refreshed the production
+> image to `38b817de…bade`; F-22 re-proved that current image at the smallest
+> padded T=2^21. See [`f22-a24-reproof.md`](./f22-a24-reproof.md).
+
 ## F-12a — production image linkage (`images/js-v1/`)
 
 - `images/js-v1/runtime-abi/` builds the actual `zkvm-runtime` crate (plus the

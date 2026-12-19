@@ -118,3 +118,6 @@ passes with peak ~3.12 GiB (other limit tests dominate that suite peak).
   manifest/image_id/ELF/vk remain unchanged.
 - `images/js-v1/README.md` and `manifest.json` updated to the F-20 production
   image hashes; `images/js-v1/test_runtime_integration.py` passes.
+- F-22 subsequently measured this refreshed image at 1,835,420 cycles and
+  re-proved it with the smallest padded trace T=2^21; see
+  [`f22-a24-reproof.md`](./f22-a24-reproof.md).
