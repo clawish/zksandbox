@@ -54,7 +54,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
-| P-01 | Pretest: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/pretest/P-01-tasks.md` | DONE low-A; A/T sweep pending |
+| P-01 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-01-tasks.md` | DONE low-A; A/T sweep pending |
 | F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
 
 ### Phase 3 — verification hardening

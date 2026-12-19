@@ -11,7 +11,7 @@ tasks/
   README.md          this file — folders, IDs, how to add a type
   feature/           F-<nn> feature / implementation briefs
   verify/            V-<nn> verify / test / acceptance briefs
-  pretest/           P-<nn> pretest / feasibility probe briefs
+  probe/           P-<nn> probe / feasibility-check briefs
   <new-type>/        only for a genuinely new task type, documented here first
 ```
 
@@ -19,7 +19,7 @@ tasks/
 |---|---|---|
 | `feature/` | `F-<nn>` implementation work | `F-03.2-split*.md`, `F-04p-tasks.md`, `F-07-tasks.md`, `F-08-tasks.md`, `F-RT-tasks.md`, `phase1-tasks.md` |
 | `verify/` | `V-<nn>` verification, conformance, acceptance | `V-01-tasks.md`–`V-04-tasks.md` (done), `V-05-tasks.md` (next); future V-06 |
-| `pretest/` | `P-<nn>` pretest / feasibility/measurement probe (report/gate, not production feature) | `P-01-tasks.md` (prover memory sweep) |
+| `probe/` | `P-<nn>` probe — time-boxed feasibility/measurement investigation → report/gate (not production feature) | `P-01-tasks.md` (prover memory sweep) |
 | new `tasks/<type>/` | new prefix defined in `task.naming.md` + a row added here | — |
 
 Do not create a folder per task or per person.
@@ -27,8 +27,8 @@ Do not create a folder per task or per person.
 ## IDs and file names
 
 - IDs follow [`../spec/task.naming.md`](../spec/task.naming.md):
-  - **`F-<nn>`** = feature task; **`V-<nn>`** = verify task; **`P-<nn>`** = pretest/
-    feasibility probe; zero-padded, never reused within the prefix.
+  - **`F-<nn>`** = feature task; **`V-<nn>`** = verify task; **`P-<nn>`** = probe
+    task (feasibility/measurement); zero-padded, never reused within the prefix.
   - **`F-<nn><letter>` / `V-<nn><letter>` / `P-<nn><letter>`** = slice of that task
     (`V-01a`, `V-01b`, `V-01c`), not a separate task; no third level.
 - New files: `tasks/<type>/<ID>-tasks.md` — e.g.

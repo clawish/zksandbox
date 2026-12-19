@@ -1,4 +1,4 @@
-# P-01 — prover memory budget and A/T sweep (pretest)
+# P-01 — prover memory budget and A/T sweep (probe)
 
 **Status:** partially done; A/T sweep open. **Type:** feature (legacy ID).
 
