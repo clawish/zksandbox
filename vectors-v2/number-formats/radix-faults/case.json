@@ -1,0 +1,9 @@
+{
+  "name": "radix-faults",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "a6e68039ca031dbbf837c38a4eb4c2430aa7f71ccd1cfb23f7feef6c19deed680d34e5f95e7171b996bee3f12c757854",
+  "oracle": true,
+  "oracle_output": "|radix out of range|radix out of range|radix out of range|radix out of range|radix out of range"
+}

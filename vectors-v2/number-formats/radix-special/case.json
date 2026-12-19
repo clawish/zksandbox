@@ -1,0 +1,9 @@
+{
+  "name": "radix-special",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "20b3dae55f7757b2ed7d6fd758c1f986d3f1640e8b8ebe9252b4493e75e164b8f710d19dff554ff7f9336a3fdf446be3",
+  "oracle": true,
+  "oracle_output": "NaN|Infinity|-Infinity|255|255|255|11111111|73"
+}

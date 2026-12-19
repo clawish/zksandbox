@@ -1,0 +1,9 @@
+{
+  "name": "precision-basic",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "84a0175aa6ee6124783e87a994d409d67f00d98cee2c8a28e95e98e8aa572b44cac736309a5fcdcf218ca788f9da5c6f",
+  "oracle": true,
+  "oracle_output": "1e+2|123|123.456|0|0.000|0.00|0.000001|1.00e-7"
+}

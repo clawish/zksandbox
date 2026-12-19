@@ -1,0 +1,13 @@
+let nan = NaN;
+let pinf = Infinity;
+let ninf = -Infinity;
+let nz = -0;
+let x = 5e-324;
+let y = 1.7976931348623157e308;
+let a = nan.toFixed(2);
+let b = pinf.toFixed(2);
+let c = ninf.toFixed(2);
+let d = nz.toFixed(2);
+let e = x.toFixed(100);
+let f = y.toFixed(2);
+__call("output.write", [a + "|" + b + "|" + c + "|" + d + "|" + e + "|" + f]);

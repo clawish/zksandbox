@@ -1,0 +1,12 @@
+let nan = NaN;
+let pinf = Infinity;
+let ninf = -Infinity;
+let a = nan.toString(2);
+let b = pinf.toString(36);
+let c = ninf.toString(10);
+let d = (255).toString();
+let e = (255).toString(undefined);
+let f = (255).toString(10);
+let g = (255).toString(2.9);
+let h = (255).toString(36.9);
+__call("output.write", [a + "|" + b + "|" + c + "|" + d + "|" + e + "|" + f + "|" + g + "|" + h]);

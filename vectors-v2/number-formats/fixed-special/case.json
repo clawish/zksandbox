@@ -1,0 +1,9 @@
+{
+  "name": "fixed-special",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "494bd68e287c65e3e2a610ece77dba758680e5b2b272da405a00fdb50f1599516e7c78ca1699a219837f1dee72a1365f",
+  "oracle": true,
+  "oracle_output": "NaN|Infinity|-Infinity|0.00|0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000|1.7976931348623157e+308"
+}

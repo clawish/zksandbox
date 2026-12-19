@@ -1,0 +1,9 @@
+{
+  "name": "fixed-faults",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "6465dda6cda390fa4831341d173e948e0d000eee87197b1241eda2887ea46cf688e07550a66fbe558f4994bf4505391f",
+  "oracle": true,
+  "oracle_output": "|toFixed digits out of range|toFixed digits out of range|toFixed digits out of range|toFixed digits out of range"
+}

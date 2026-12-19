@@ -10,9 +10,17 @@
   only with `map-set`; WeakMap/other bans retained) and static-literal
   non-primitive key compile rejects (R-04 message).
 
-Run the strict gate:
+- `number-formats/` — Annex D.4 exact `toFixed`, `toPrecision`,
+  `toExponential`, and radix 2..36 `toString` conformance cases (independent
+  from-spec oracle + Rust runtime differential calls).
+- `number-formats-reject/` — v1 JS-B17 rejects, extension-only releases, and
+  still-banned D.4-adjacent constructs.
+
+Run the strict gates:
 
 ```bash
 node compiler/tools/f14-map-set-gate.mjs
 # F14 MAP-SET PASS: conformance=8 oracle=4 reject=5 activation=ok v1_corpus=unchanged
+node compiler/tools/f18-number-formats-gate.mjs
+# F18 NUMBER-FORMATS PASS: conformance=18 oracle_calls=146 rust_diff=ok reject=9 activation=ok v1_corpus=unchanged
 ```

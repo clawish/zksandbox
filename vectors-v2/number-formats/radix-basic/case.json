@@ -1,0 +1,9 @@
+{
+  "name": "radix-basic",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "b111b33f9901824f3b26176a85e5758220f1d65f57a9a8d0c8eac9c2e738944363a41bcc4accc6d3b26a87baffd14165",
+  "oracle": true,
+  "oracle_output": "ff|11111111|-73|0.0001100110011001100110011001100110011001100110011001101|0.1|7b.74bc6a7ef9dc|0|0"
+}

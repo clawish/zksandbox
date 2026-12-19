@@ -1,0 +1,9 @@
+{
+  "name": "fixed-args",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "379e7589f8cf9948537c0d195aa971c93b7989399842993b5bb60729a99142b21dd27d4d473e527a5b0d8d7f13f4a04a",
+  "oracle": true,
+  "oracle_output": "1|1|1.25|1|1"
+}

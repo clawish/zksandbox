@@ -1,0 +1,9 @@
+{
+  "name": "fixed-ties",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "ce72920b1f8bf029dc8d3532ba892de40943f1e41c11d986dd3e74760162f14cbd028300a805a69484387d0d22a83189",
+  "oracle": true,
+  "oracle_output": "1|2|3|-3|0.13|0.14|9.99"
+}

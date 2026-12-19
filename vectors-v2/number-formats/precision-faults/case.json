@@ -1,0 +1,9 @@
+{
+  "name": "precision-faults",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "4543f45ed8dbcd24ff209a880265cfee739aebbba99a84eb79106cb66a24058a22a69fa19f08011732c264d649481753",
+  "oracle": true,
+  "oracle_output": "|precision out of range|precision out of range|precision out of range|precision out of range|precision out of range|precision out of range|precision out of range"
+}

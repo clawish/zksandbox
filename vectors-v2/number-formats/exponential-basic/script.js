@@ -1,0 +1,10 @@
+let a = (123.456).toExponential(0);
+let b = (123.456).toExponential(2);
+let c = (123.456).toExponential();
+let d = (123.456).toExponential(undefined);
+let e = (1).toExponential(3);
+let f = (-0).toExponential(2);
+let g = (0).toExponential(0);
+let h = (5e-324).toExponential(4);
+let i = (1.7976931348623157e308).toExponential(3);
+__call("output.write", [a + "|" + b + "|" + c + "|" + d + "|" + e + "|" + f + "|" + g + "|" + h + "|" + i]);

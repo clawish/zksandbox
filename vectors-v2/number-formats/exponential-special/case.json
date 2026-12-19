@@ -1,0 +1,9 @@
+{
+  "name": "exponential-special",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "f484859554665d47e61a5a2c664e1e8aa557f795068aeb8e0bb6ff4c20c093f8761843b2a37644f0708abd07c0ee1d5c",
+  "oracle": true,
+  "oracle_output": "NaN|Infinity|-Infinity|0e+0"
+}

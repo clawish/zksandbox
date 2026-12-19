@@ -1,0 +1,9 @@
+{
+  "name": "precision-special",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "1d70c3b1ba370a8a41d51cf2589ef5617da54df620f2186b8a35e7be4e0479df6cbf06155c0dad2f91e923c38d7a37ec",
+  "oracle": true,
+  "oracle_output": "NaN|Infinity|-Infinity|123.456|123.456|5e-324"
+}

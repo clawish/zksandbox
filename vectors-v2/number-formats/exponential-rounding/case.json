@@ -1,0 +1,9 @@
+{
+  "name": "exponential-rounding",
+  "class": "number-formats",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "4d0ea8eb9f6dd58a5fb86fbda448175e8c33a164ef50d3d514724f032867e955877a64821734d6885bdc6d5a3603be45",
+  "oracle": true,
+  "oracle_output": "1.3e+0|-1.3e+0|1.25e-1|1.0e+1|9.99e+0|1.0e+2"
+}

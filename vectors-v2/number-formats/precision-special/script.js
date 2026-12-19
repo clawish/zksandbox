@@ -1,0 +1,10 @@
+let nan = NaN;
+let pinf = Infinity;
+let ninf = -Infinity;
+let a = nan.toPrecision(0);
+let b = pinf.toPrecision(0);
+let c = ninf.toPrecision(0);
+let d = (123.456).toPrecision();
+let e = (123.456).toPrecision(undefined);
+let f = (5e-324).toPrecision();
+__call("output.write", [a + "|" + b + "|" + c + "|" + d + "|" + e + "|" + f]);
