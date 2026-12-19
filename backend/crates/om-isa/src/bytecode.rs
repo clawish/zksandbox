@@ -5,6 +5,7 @@
 //! [`datapath`] is the single source of truth for per-cycle intermediates.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::riscv::{Instr, M32, M64, Op, RAM_BASE, Trap, decode, sext};
 
@@ -1097,36 +1098,84 @@ pub fn expand(code: &BTreeMap<u64, u32>, entry_pc: u64) -> Program {
 // Virtual machine
 // ---------------------------------------------------------------------------
 
-/// One executed virtual cycle (Python trace record dict). `inc` is the
-/// RAM increment `ram_old ^ ram_new`; `dynu` is the dynamic target
-/// micro-PC on `JALR` rows and 0 otherwise; `dp` holds all datapath
-/// intermediates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One executed virtual cycle (Python trace record dict), stored in the
+/// compact 64-byte form for execution memory. The full ROM row is shared via
+/// `Arc<Row>` (rows live in `Program.rom[upc]`), and all `Datapath`
+/// intermediates / route fields are the pure function `datapath(row, v1, v2,
+/// ram_old)` recomputed on demand by the witness/prover (identical bits to the
+/// values computed during `step`). `dynu` is the dynamic target micro-PC on
+/// `JALR` rows and 0 otherwise; `next_upc` is the next micro-PC.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceRecord {
+    pub rom: Arc<Row>,
+    pub v1: u64,
+    pub v2: u64,
+    pub rd_val: u64,
+    pub ram_old: u64,
     pub upc: u32,
-    pub rom: Row,
+    pub ram_idx: u32,
+    pub dynu: u32,
+    pub next_upc: u32,
     pub rs1: u8,
     pub rs2: u8,
     pub rd: u8,
-    pub v1: u64,
-    pub v2: u64,
-    pub rd_old: u64,
-    pub rd_val: u64,
-    pub ram_idx: usize,
-    pub ram_old: u64,
-    pub ram_new: u64,
-    pub inc: u64,
-    pub shift_kind: Option<u8>,
-    pub shift_amt: Option<u8>,
-    pub shift_src: u64,
-    pub shift_out: u64,
-    pub store_width: Option<u8>,
-    pub store_off: u8,
-    pub store_src: u64,
-    pub take: bool,
-    pub dynu: u32,
-    pub next_upc: u32,
-    pub dp: Datapath,
+}
+
+impl TraceRecord {
+    /// Recompute the per-cycle datapath intermediates from the shared row and
+    /// stored operands (the same pure function used by `step`).
+    #[inline]
+    pub fn dp(&self) -> Datapath {
+        datapath(&self.rom, self.v1, self.v2, self.ram_old)
+    }
+
+    /// New RAM word after the cycle's possible store (Python `store_apply`).
+    #[inline]
+    pub fn ram_new(&self) -> u64 {
+        if self.rom.st_w != 0 {
+            store_apply(
+                onehot_index(u64::from(self.rom.st_w)).expect("st_w one-hot") as u8,
+                u32::from(self.dp().off),
+                self.ram_old,
+                self.v2,
+            )
+        } else {
+            self.ram_old
+        }
+    }
+
+    #[inline]
+    pub fn inc(&self) -> u64 { self.ram_old ^ self.ram_new() }
+
+    #[inline]
+    pub fn shift_kind(&self) -> Option<u8> {
+        onehot_index(u64::from(self.rom.q_hi)).map(|k| k as u8)
+    }
+
+    #[inline]
+    pub fn shift_amt(&self) -> Option<u8> {
+        onehot_index(self.rom.q_lo).map(|a| a as u8)
+    }
+
+    #[inline]
+    pub fn shift_src(&self) -> u64 { self.v1 }
+
+    #[inline]
+    pub fn shift_out(&self) -> u64 { self.dp().y }
+
+    #[inline]
+    pub fn store_width(&self) -> Option<u8> {
+        onehot_index(u64::from(self.rom.st_w)).map(|w| w as u8)
+    }
+
+    #[inline]
+    pub fn store_off(&self) -> u8 { self.dp().off }
+
+    #[inline]
+    pub fn store_src(&self) -> u64 { self.v2 }
+
+    #[inline]
+    pub fn take(&self) -> bool { self.dp().take }
 }
 
 /// Result of a virtual execution (Python `VMResult`). `regs` has 64
@@ -1150,11 +1199,14 @@ pub struct VirtualMachine {
     pub ram_log_words: u32,
     pub regs: [u64; 64],
     pub upc: u32,
+    /// Shared ROM-row Arcs for compact trace records (lazily populated by upc).
+    row_arcs: Vec<Option<Arc<Row>>>,
 }
 
 impl VirtualMachine {
     pub fn new(program: Program, ram_words: &BTreeMap<usize, u64>, ram_log_words: u32) -> Self {
         let upc = program.entry_upc;
+        let row_arcs = vec![None; program.rom.len()];
         VirtualMachine {
             program,
             ram: ram_words
@@ -1165,6 +1217,7 @@ impl VirtualMachine {
             ram_log_words,
             regs: [0; 64],
             upc,
+            row_arcs,
         }
     }
 
@@ -1258,7 +1311,6 @@ impl VirtualMachine {
             d.rdv
         };
         let rd = row.rd;
-        let rd_old = self.regs[rd as usize];
         if rd == 0 {
             assert_eq!(rdv, 0, "x0 write must be zero");
         }
@@ -1291,31 +1343,31 @@ impl VirtualMachine {
         } else {
             (0, if d.take { row.tgt } else { row.seq })
         };
+        let row_upc = row.upc as usize;
+        let rom = if row_upc < self.row_arcs.len() {
+            if let Some(a) = &self.row_arcs[row_upc] {
+                a.clone()
+            } else {
+                let a = Arc::new(row);
+                self.row_arcs[row_upc] = Some(a.clone());
+                a
+            }
+        } else {
+            Arc::new(row)
+        };
         let rec = TraceRecord {
+            rom,
+            v1,
+            v2,
+            rd_val: rdv,
+            ram_old: rw,
             upc: row.upc,
-            rom: row,
+            ram_idx: u32::try_from(ridx).expect("RAM word index fits in u32"),
+            dynu: if row.jalr { dynu } else { 0 },
+            next_upc: nxt,
             rs1: row.rs1,
             rs2: row.rs2,
             rd,
-            v1,
-            v2,
-            rd_old,
-            rd_val: rdv,
-            ram_idx: ridx,
-            ram_old: rw,
-            ram_new: new,
-            inc: rw ^ new,
-            shift_kind: onehot_index(u64::from(row.q_hi)).map(|k| k as u8),
-            shift_amt: onehot_index(row.q_lo).map(|a| a as u8),
-            shift_src: v1,
-            shift_out: d.y,
-            store_width: onehot_index(u64::from(row.st_w)).map(|w| w as u8),
-            store_off: d.off,
-            store_src: v2,
-            take: d.take,
-            dynu: if row.jalr { dynu } else { 0 },
-            next_upc: nxt,
-            dp: d,
         };
         self.upc = nxt;
         Ok(rec)

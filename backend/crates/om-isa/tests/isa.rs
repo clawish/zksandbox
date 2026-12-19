@@ -662,15 +662,15 @@ fn trace_fields() {
     let (_, _, _, vm) = run_both(&prog, &BTreeMap::new());
     let t = &vm.trace;
     assert_eq!(t[1].rd, 32); // first shift stage writes the temp register
-    assert_eq!(t[1].shift_kind, Some(0));
-    assert_eq!(t[1].shift_amt, Some(1));
+    assert_eq!(t[1].shift_kind(), Some(0));
+    assert_eq!(t[1].shift_amt(), Some(1));
     assert_eq!(vm.exit_code, 24);
     for rec in t {
         if rec.rd == 0 {
             assert_eq!(rec.rd_val, 0);
         }
         assert_eq!(rec.upc, rec.rom.upc);
-        assert_eq!(rec.inc, rec.ram_old ^ rec.ram_new);
+        assert_eq!(rec.inc(), rec.ram_old ^ rec.ram_new());
     }
 }
 
@@ -799,4 +799,10 @@ fn ram_initial_words_visible_to_both() {
     assert_eq!(vm.exit_code, m.exit_code);
     assert_eq!(m.regs[11], 0);
     assert!(!m.ram.contains_key(&3));
+}
+
+
+#[test]
+fn trace_record_is_compact_64_bytes() {
+    assert_eq!(std::mem::size_of::<om_isa::bytecode::TraceRecord>(), 64);
 }

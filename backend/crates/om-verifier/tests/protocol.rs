@@ -478,9 +478,9 @@ fn cheating_shift_output_rejects() {
     prove_expect_reject(&mut |trace| {
         let j = trace
             .iter()
-            .position(|r| r.shift_amt.is_some())
+            .position(|r| r.shift_amt().is_some())
             .expect("a shift cycle");
-        trace[j].dp.y ^= 0x2;
+        trace[j].v1 ^= 0x2;
     });
 }
 

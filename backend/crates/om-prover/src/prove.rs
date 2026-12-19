@@ -271,16 +271,13 @@ pub fn prove_execution(
     let m0_list: Vec<u64> = (0..1usize << ram_a)
         .map(|k| ex.m0.get(&k).copied().unwrap_or(0))
         .collect();
-    let ridx: Vec<u32> = trace
-        .iter()
-        .map(|r| u32::try_from(r.ram_idx).expect("RAM word index fits in u32"))
-        .collect();
+    let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
     let ram_wit = tw::build_witness_lean(
         &di.ram,
         &m0_list,
         vec![ridx.clone()],
         ridx,
-        &trace.iter().map(|r| r.ram_new).collect::<Vec<_>>(),
+        &trace.iter().map(|r| r.ram_new()).collect::<Vec<_>>(),
     );
     let sh_comps = AddrComps::from_addrs(
         trace.iter().map(|r| r.upc).collect(),
@@ -289,17 +286,17 @@ pub fn prove_execution(
     );
     // Compact router witnesses (words and selector bytes per cycle).
     let sh_wit = rt::ShiftCompact {
-        src: trace.iter().map(|r| r.shift_src).collect(),
+        src: trace.iter().map(|r| r.shift_src()).collect(),
         amt: trace
             .iter()
-            .map(|r| match (r.shift_amt, r.shift_kind) {
+            .map(|r| match (r.shift_amt(), r.shift_kind()) {
                 (Some(amt), Some(_)) => amt,
                 _ => rt::NO_ROUTE,
             })
             .collect(),
         kind: trace
             .iter()
-            .map(|r| match (r.shift_amt, r.shift_kind) {
+            .map(|r| match (r.shift_amt(), r.shift_kind()) {
                 (Some(_), Some(kind)) => kind,
                 _ => rt::NO_ROUTE,
             })
@@ -309,12 +306,12 @@ pub fn prove_execution(
     // every cycle (not only on stores).
     let st_wit = rt::StoreCompact {
         old: trace.iter().map(|r| r.ram_old).collect(),
-        src: trace.iter().map(|r| r.store_src).collect(),
+        src: trace.iter().map(|r| r.store_src()).collect(),
         width: trace
             .iter()
-            .map(|r| r.store_width.unwrap_or(rt::NO_ROUTE))
+            .map(|r| r.store_width().unwrap_or(rt::NO_ROUTE))
             .collect(),
-        off: trace.iter().map(|r| r.store_off).collect(),
+        off: trace.iter().map(|r| r.store_off()).collect(),
     };
     // Everything later reads the compact witnesses above; the trace
     // (hundreds of bytes per cycle) is freed before G is built.

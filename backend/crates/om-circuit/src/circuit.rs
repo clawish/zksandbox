@@ -1521,7 +1521,7 @@ impl CycleFields {
 /// Python `cycle_fields`.
 #[inline]
 pub fn cycle_fields(rec: &TraceRecord) -> CycleFields {
-    let d = &rec.dp;
+    let d = rec.dp();
     let fl = u16::from(d.cout)
         | (u16::from(d.cond) << 1)
         | (u16::from(d.p[0]) << 2)
@@ -1543,7 +1543,7 @@ pub fn cycle_fields(rec: &TraceRecord) -> CycleFields {
         v2: rec.v2,
         rdv: rec.rd_val,
         rw: rec.ram_old,
-        ridx: rec.ram_idx as u64,
+        ridx: u64::from(rec.ram_idx),
         y: d.y,
         bop: d.bop,
         cin: d.cin,
@@ -1573,7 +1573,7 @@ pub fn cycle_fields(rec: &TraceRecord) -> CycleFields {
 fn state_out_words(trace: &[TraceRecord], k: usize, exit_code: u64) -> [u64; 4] {
     let rec = &trace[k];
     let row = &rec.rom;
-    let jt = if row.jalr { rec.dp.s & !1 & M64 } else { 0 };
+    let jt = if row.jalr { rec.dp().s & !1 & M64 } else { 0 };
     [
         u64::from(rec.next_upc) | (jt << 32),
         (jt >> 32)
