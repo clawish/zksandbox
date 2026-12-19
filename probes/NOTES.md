@@ -320,7 +320,7 @@ exponent handling, normalisation and rounding, so expect **1,500–3,000 cycles 
 operation**. That is the single biggest input to the interpreter design: a script doing 1,000
 float multiplies is ~3M cycles ≈ 5 GiB of prover memory, while the same script doing integer
 and string work is an order of magnitude cheaper. The existing `language.floats` per-image
-profile flag is the right lever, and F-00's go/no-go should be read against *these* numbers.
+profile flag is the right lever, and P-01's go/no-go should be read against *these* numbers.
 
 A table-driven multiply (8-bit limbs against a 256×256 `u16` table in RAM, 64 lookups) is
 plausibly 2× cheaper than shift-and-add and is worth measuring before the runtime is written.

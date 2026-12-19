@@ -17,7 +17,7 @@
 > | `language/js.md:42` reads "Target: RV32IM guest" and contradicts the §5 F-04 amendment | **fixed** — `js.md:42` now reads "**Target:** RV64I strict (no M)" |
 > | `guests/NOTES.md` (path) | **renamed** to `probes/NOTES.md` (12-13 ruling: `guests/` → `probes/`); `guests/NOTES.md` no longer exists |
 > | §8.4/§7 M-extension gate (`f > 50%`) | **superseded 12-13 23:42** — multiply/divide become precompiles (zksandbox.md §3.6 Tier 1 `mul64`/`divrem64`); the M extension is NOT planned, F-04m closed |
-> | ⑦ F-00 re-read "not yet run" | **run twice on 12-14**; outcome (a) ruled by Allan 14:54. Arithmetic half measured 107–1,688 cyc/op, oracle 30/30 + 315/315 |
+> | ⑦ P-01 re-read "not yet run" | **run twice on 12-14**; outcome (a) ruled by Allan 14:54. Arithmetic half measured 107–1,688 cyc/op, oracle 30/30 + 315/315 |
 >
 > **The M-trade analysis here is now historical** — its numbers remain correct measurements,
 > but the decision it gated (build an M image?) was answered differently (precompiles).

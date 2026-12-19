@@ -1,4 +1,4 @@
-# F-00 numeric spike — soft-float on RV64I strict (no M)
+# P-01 numeric spike — soft-float on RV64I strict (no M)
 
 > **Terminology note (2026-12-14).** "Printing" in this file means **number-to-string
 > conversion** — `numberToString(x, 10)`, annex A.3. Nothing is printed to a screen or stream.
@@ -7,7 +7,7 @@
 > measurement, so read it as `numberToString`.
 
 Correctly-rounded binary64 arithmetic in pure integer arithmetic, plus an independent
-oracle and a cycle-cost measurement. This is the arithmetic half of the F-00 spike;
+oracle and a cycle-cost measurement. This is the arithmetic half of the P-01 spike;
 `spec/notes/spike-numeric.md` is the report and states what is **not** covered (annex A.3
 number-to-string conversion is not implemented).
 
@@ -89,7 +89,7 @@ run and measured.
 **It is a working draft, not a finished printer. 6 of 14 named oracle cases pass.**
 
 > Gate note (2026-12-16): `check_print.py`'s `NAMED` list has **31** cases and the property
-> sweep has **64** patterns; F-00's gate is **31/31 NAMED + 64/64 sweep**, not just the
+> sweep has **64** patterns; P-01's gate is **31/31 NAMED + 64/64 sweep**, not just the
 > 14-case subset quoted in this 12-14 status block.
 
 | Result | Cases |
@@ -136,7 +136,7 @@ Both scripts take `CLANG=clang-20` (default `clang-20`) — use one compiler for
 final cycle table and record its version in `spec/notes/spike-numeric.md`.
 
 **Committed 2026-12-16 as a working draft** (`fmt2.c` + `fmt2_harness.c`) — still fails 8/14
-of the earlier hand-picked subset; never treat it as F-00's answer until the 31-`NAMED` +
+of the earlier hand-picked subset; never treat it as P-01's answer until the 31-`NAMED` +
 64-pattern gate passes.
 
 ## Status of the printing half (historical — first attempt only)
@@ -222,7 +222,7 @@ Count the calls and multiply by a measured per-call cost instead.
 
 ## The (b2) column — scaled-integer conversion
 
-`b2int.c` measures the **scaled-integer** option (F-00 outcome (b2), "use 1000 to represent
+`b2int.c` measures the **scaled-integer** option (P-01 outcome (b2), "use 1000 to represent
 10.00"), which had no measurement at all — every §3 figure is an f64 operation. Its conversion
 is structurally different: **print the integer, insert the point**. No shortest-roundtrip search,
 no subnormals, no NaN canonicalization, no ties-to-even. Verified correct including zero-padding

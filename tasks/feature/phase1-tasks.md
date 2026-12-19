@@ -1,6 +1,6 @@
 # Phase 1 — compiler: task breakdown (agent briefs)
 
-Status: 2026-12-17. Phase 0 gates are green (F-VS historical, F-00 complete; F-04p
+Status: 2026-12-17. Phase 0 gates are green (F-VS historical, P-01 complete; F-04p
 precompile mechanism proven — see `tasks/feature/F-04p-tasks.md` and `spec/notes/mul64-design.md`).
 This file splits Phase 1 (tasks/PLAN.md F-01…F-04) into small, independently reviewable
 tasks. One task = one commit (or a small PR) with its tests.

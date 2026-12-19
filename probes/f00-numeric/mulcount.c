@@ -1,4 +1,4 @@
-/* F-00 follow-up — EXACT multiply-call counts for the printing primitives.
+/* P-01 follow-up — EXACT multiply-call counts for the printing primitives.
  *
  * Allan asked (12-14 09:46) why we don't just lean on the mul/div precompiles. The report
  * says "the soft multiply dominates all four primitives" as a reading of four totals; it

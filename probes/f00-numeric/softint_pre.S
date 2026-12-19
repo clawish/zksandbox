@@ -3,7 +3,7 @@
  * With -march=rv64i clang lowers every 64-bit *, / and % to libcalls and provides
  * nothing under -nostdlib, so the guest must supply them. These are the plain
  * shift-and-add / shift-and-subtract implementations a runtime would ship; their
- * cost is part of what F-00 measures (a 64x64 multiply is ~520 cycles here).
+ * cost is part of what P-01 measures (a 64x64 multiply is ~520 cycles here).
  *
  * Written in assembly rather than C so the compiler cannot pattern-match the loops
  * back into a multiply instruction -- which, with no M, would become a recursive

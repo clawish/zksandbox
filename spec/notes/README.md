@@ -14,7 +14,7 @@ spec wins.
 | [`oq13-gadget-decode.md`](./oq13-gadget-decode.md) | historical gadget-decode analysis (not current layout) |
 | [`runtime-costs.md`](./runtime-costs.md) | startup/cycles-per-step measurements (F-04.4) |
 | [`differential.md`](./differential.md) | differential-test report (F-04.3) |
-| [`spike-numeric.md`](./spike-numeric.md) | numeric-law spike measurement report (F-00) |
+| [`spike-numeric.md`](./spike-numeric.md) | numeric-law spike measurement report (P-01) |
 | [`v01-evidence.md`](./v01-evidence.md) | V-01 end-to-end artifact pipeline acceptance evidence (low-A A=20) |
 | [`v02-evidence.md`](./v02-evidence.md) | V-02 vector-driven conformance gate evidence |
 | [`v03-evidence.md`](./v03-evidence.md) | V-03 independent oracle + semantic differential evidence |

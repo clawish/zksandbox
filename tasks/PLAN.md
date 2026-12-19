@@ -10,11 +10,11 @@ restatements.
 
 | Phase | Purpose | State |
 |---|---|---|
-| **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`F-00`, `F-VS`) |
+| **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`P-01`, `F-VS`) |
 | **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
-| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **mostly DONE** (F-RT, F-05a); P-01 A/T sweep and F-05b pending/gated |
+| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **mostly DONE** (F-RT, F-05a); P-02 A/T sweep and F-05b pending/gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
-| **Later / parked** | Recursive receipts, out-of-core proving, production profile sweep | F-06b (v2), F-10 (report), F-05b (gated) |
+| **Later / parked** | Recursive receipts, out-of-core proving, production profile sweep | F-06b (v2), P-03 (report), F-05b (gated) |
 
 ## Task references
 
@@ -25,7 +25,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 
 | ID | Instruction | Spec | State |
 |---|---|---|---|
-| F-00 | Numeric-law spike: implement/measure number-to-string + softfloat under RV64I; report go/no-go | `spec/language/js.md` annex A.3; `spec/zksandbox.md` §3.6 | DONE |
+| P-01 | Probe: numeric-law feasibility — number-to-string + softfloat under RV64I; report go/no-go | `spec/language/js.md` annex A.3; `spec/zksandbox.md` §3.6; `tasks/probe/P-01-tasks.md` | DONE |
 | F-VS | Hand-written micro-program → one seal produced and verified end-to-end | `spec/zksandbox.md` §3.3, §4.3; `probes/NOTES.md` | DONE |
 
 ### Phase 1 — compiler
@@ -54,7 +54,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
-| P-01 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-01-tasks.md` | DONE low-A; A/T sweep pending |
+| P-02 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-02-tasks.md` | DONE low-A; A/T sweep pending |
 | F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
 
 ### Phase 3 — verification hardening
@@ -73,7 +73,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | v2, not scheduled |
-| F-10 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/feature/F-10-tasks.md` | PARKED |
+| P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | PARKED |
 
 ## Working rules
 

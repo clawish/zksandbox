@@ -117,7 +117,7 @@ part of F-04p and is scheduled as the next code slice.
 
 - Target: 2 cycles of CPU overhead per call plus component cost (`mul64` returns both
   halves in one call). Two `pmul` rows replace the ~522–786-cycle soft multiply.
-- After the gadget proves: rebuild the F-00 `fmt2.c` guest with `__muldi3`/`mul128`
+- After the gadget proves: rebuild the P-01 `fmt2.c` guest with `__muldi3`/`mul128`
   lowered to `ecall a7=1`, re-run the 31 NAMED + 64 sweep gate, and re-measure the
   20-case table with padded `T`/RSS columns. Success = typical conversion at
   **T ≤ 2^18** (baseline) and MAX at **T ≤ 2^19** (<1 GiB ceiling).
@@ -222,7 +222,7 @@ rows are simple and self-contained at slot level:
   ≤ 8·255² < 2¹⁹, fits a 64-bit register). One gadget row + one ordinary `add` row per
   pair: **~128 rows** plus ~30 setup/shift/extract/combine rows ≈ **~160 cycles** per
   64×64→128 multiply.
-- Cost estimate against F-00: soft multiply ≈700 cycles/call, ~1,030 calls dominate the
+- Cost estimate against P-01: soft multiply ≈700 cycles/call, ~1,030 calls dominate the
   724k-cycle conversion; 160-cycle calls → **724k × 160/700 ≈ 165k cycles**, inside
   **T = 2^18 (262,144)** with margin. `divrem64` composes from it (q·b + r check).
 - Properties: no cross-slot pool dependence — multiple calls in one instance are fine;
@@ -233,4 +233,4 @@ rows are simple and self-contained at slot level:
 Next implementation slices: (1) `pmul8` flag bit + local constraint rows for the 8×8
 product check; (2) fixed macro expansion (extract limb, gadget row, add to column
 accumulator, final combine) with local labels; (3) VM reference semantics + KATs;
-(4) rebuild F-00 guest calling the macro and re-measure the 20-case table.
+(4) rebuild P-01 guest calling the macro and re-measure the 20-case table.

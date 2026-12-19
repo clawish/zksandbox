@@ -14,7 +14,7 @@ task.
 - `spec/zksandbox.md` §3.3 (receipts/claim), §4.3 (metering/step boundaries),
   §8 (versioning/rotation)
 - `TASKS.md` F-06b, `tasks/PLAN.md` Later / parked
-- Prior F-10 report if available (out-of-core may make this unnecessary)
+- Prior P-03 report if available (out-of-core may make this unnecessary)
 
 ## Deliverables
 

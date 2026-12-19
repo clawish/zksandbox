@@ -1,4 +1,4 @@
-/* F-00 spike, part 1 — correctly-rounded binary64 arithmetic on RV64I strict (no M).
+/* P-01 spike, part 1 — correctly-rounded binary64 arithmetic on RV64I strict (no M).
  *
  * Every operation is integer arithmetic: no hardware multiply, no divide, no FPU.
  * The 64x64 and 128/64 primitives live in softint.S; their cost is part of the

@@ -21,7 +21,7 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 
 ## Status
 
-Spec-first: the contract is written and reviewed; the builder implementation starts at F-00 (see `TASKS.md`). The contract itself is ~94 KB across `spec/`; product code is not written yet.
+Spec-first: the contract is written and reviewed; the builder implementation starts at P-01 (see `TASKS.md`). The contract itself is ~94 KB across `spec/`; product code is not written yet.
 
 - **Proving is heavy; verification is light.** Measured at T = 2¹⁷ → 2.9 s / 230 MiB, T = 2²¹ → 44 s / 3.3 GiB, T = 2²² → 95 s / 6.4 GiB. Receipts are ≈86 KB at T = 2⁸ and ≈400–605 KB at T = 2¹⁷–2²², plus a 2.8 KB `vk` and the artifact.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.

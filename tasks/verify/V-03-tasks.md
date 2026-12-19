@@ -14,7 +14,7 @@ testing beyond the F-04.3 bridge-only fixtures to runtime semantics.
 - `spec/language/js.md` §5.2 (oracle scope), §5.1 (case format), annexes A/B/C
 - `vectors/README.md` §3 (oracle scope) and `compiler/tools/vector-loader.mjs`
 - `spec/notes/differential.md`, `tasks/feature/F-04p-tasks.md` / `F-RT-tasks.md`
-- `probes/f00-numeric/oracle.py` (existing F-00 independent oracle pattern)
+- `probes/f00-numeric/oracle.py` (existing P-01 independent oracle pattern)
 
 ## Deliverables
 

@@ -58,7 +58,7 @@ async function main() {
   const gated = [
     { id: 'F-05b', status: 'GATED', counted_as_passed: false,
       reason: 'CI-reproducible runtime image build remains gated on the backend fork hardening milestone' },
-    { id: 'P-01 A/T sweep', status: 'PENDING', counted_as_passed: false,
+    { id: 'P-02 A/T sweep', status: 'PENDING', counted_as_passed: false,
       reason: 'production A/T memory/wall sweep pending; only low-A A=20 evidence is accepted' },
   ];
   const step = (id, fn) => {

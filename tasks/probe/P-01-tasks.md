@@ -1,43 +1,46 @@
-# P-01 — prover memory budget and A/T sweep (probe)
+# P-01 — numeric-law feasibility probe (formerly F-00)
 
-**Status:** partially done; A/T sweep open. **Type:** feature (legacy ID).
+**Status:** DONE. **Type:** probe.
 
 ## Job
 
-Complete the remaining A/T prover-memory sweep on an adequate machine and
-produce the measured recommendation for a production image profile default.
-The host-side budget gate and the low-A A=20 real-seal test are already done;
-do not repeat them.
+Time-boxed feasibility probe of the v1 numeric law: implement and measure
+`numberToString(x, 10)` and correctly-rounded softfloat under RV64I (no M),
+then report a go/no-go recommendation for `floats: true` versus a restricted
+profile. Output is evidence/decision + promoted vectors, not a new product
+feature.
 
 ## Read first
 
-- `spec/zksandbox.md` §1.1 (host `prover.max_memory_bytes`), §3.1, §3.3, §4.3
-- `spec/notes/runtime-costs.md`, `spec/notes/v01-evidence.md`
-- `images/js-v1-a20/README.md`, `compiler/crates/zkvm-receipt/src/prover_budget.rs`
-- `TASKS.md` P-01 and F-05a entries
+- `spec/language/js.md` §2.1, annex A.3 (numeric law), §5 (`float-edge` vectors)
+- `spec/zksandbox.md` §3.6 (softfloat/in-runtime floats)
+- `spec/notes/spike-numeric.md` (historical report), `probes/f00-numeric/README.md`
 
 ## Deliverables
 
-- [ ] Sweep table on an adequate machine: A = 16/20/24/26/28 across relevant
-      padded T values, with peak RSS, wall time, proof bytes, and outcome
-      (success/OOM/refused).
-- [ ] Evidence note `spec/notes/p1-sweep.md` recording hardware, memory/swap,
-      exact commands, raw numbers, and any skipped points with reason.
-- [ ] Recommendation for production image-profile default (A=24 candidate
-      unless measurements say otherwise) and updated P-01/F-05a task entries.
-- [ ] No silent A=28 attempt on a constrained host; record the posture instead.
+- [x] Working `fmt_f64` / `numberToString` implementation and 20-case float-edge
+      cycle-cost table.
+- [x] Written go/no-go recommendation in `spec/notes/spike-numeric.md` (§7).
+- [x] NAMED float-edge cases promoted to `vectors/float/` (37 vectors).
+- [x] Softfloat arithmetic measurements and oracle checks recorded.
+- [x] Implementation fixes recorded (√0 handling, trim/canonical cases, etc.).
+
+## Do
+
+- [x] Build/measure the anchored number-to-string and softfloat paths under
+      RV64I soft-float.
+- [x] Verify 31/31 NAMED + 64/64 sweep + round-trip cases against the
+      independent oracle.
+- [x] Record the multiply-cycle share and cost table; write the go/no-go note.
+- [x] Promote accepted cases to vectors and update `TASKS.md`/PLAN.
 
 ## Constraints
 
-- Report/measurement task; do not change the production manifest or spec
-  profile without an explicit ruling.
-- Use existing low-A evidence as the admitted baseline; no re-run of done low-A
-  proof unless needed for comparability.
-- If this host cannot provide an adequate memory posture, stop and report the
-  exact blocking posture; do not fake the sweep.
+- Probe only: no production feature commitments beyond the measured decision.
+- Report limitations honestly (host memory, softfloat gaps, deferred edges).
+- No A=28 proving; use the pinned low-A/tooling posture.
 
 ## Acceptance
 
-Sweep evidence is reproducible from the recorded commands, covers every
-required A/T point or explicitly marks an unmeasurable point, and gives a clear
-default recommendation.
+Measurements are reproducible from the recorded commands, the report states a
+clear recommended outcome, and promoted vectors match the recorded oracle.

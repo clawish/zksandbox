@@ -1,6 +1,6 @@
-# F-10 — Q10 out-of-core proving feasibility (report only)
+# P-03 — Q10 out-of-core proving feasibility (report only)
 
-**Status:** parked; report-only. **Type:** feature.
+**Status:** parked; report-only. **Type:** probe.
 
 ## Job
 
@@ -14,7 +14,7 @@ implementation.
 - `spec/zksandbox.md` §9 Q12 (Q10 out-of-core proving), §3.3, §4.3
 - `spec/notes/runtime-costs.md` (in-memory baselines)
 - `backend/crates/om-prover/src/prove.rs` and related PCS/commit code
-- `TASKS.md` F-10, `tasks/PLAN.md` Later / parked
+- `TASKS.md` P-03, `tasks/PLAN.md` Later / parked
 
 ## Deliverables
 

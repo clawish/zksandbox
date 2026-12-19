@@ -1,7 +1,7 @@
-/* F-00 follow-up — the (b2) column: what does an integer-only number→string cost?
+/* P-01 follow-up — the (b2) column: what does an integer-only number→string cost?
  *
  * Allan's 13:08 question reopened the scaled-integer option ("use 1000 to represent 10.00"),
- * which is F-00 outcome (b2) — a genuine integer type, no f64 at all. The report says both
+ * which is P-01 outcome (b2) — a genuine integer type, no f64 at all. The report says both
  * outcome columns turn on conversion cost, but (b2)'s column has never been measured: every
  * figure in spec/notes/spike-numeric.md §3 is an f64 operation.
  *

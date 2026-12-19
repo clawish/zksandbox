@@ -20,7 +20,7 @@ fn number_to_string_covers_all_float_edge_vectors() {
 
 #[test]
 fn number_to_string_midpoint_api_only() {
-    // Exact midpoint tie from the F-00 oracle sweep (not a vector): oracle picks lower s.
+    // Exact midpoint tie from the P-01 oracle sweep (not a vector): oracle picks lower s.
     let tie = f64::from_bits(0xc31410b6f15158ab);
     assert_eq!(number_to_string(tie), "-1411969363236394.7");
 }

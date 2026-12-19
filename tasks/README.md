@@ -18,8 +18,8 @@ tasks/
 | Folder | Task type | Briefs |
 |---|---|---|
 | `feature/` | `F-<nn>` implementation work | `F-03.2-split*.md`, `F-04p-tasks.md`, `F-07-tasks.md`, `F-08-tasks.md`, `F-RT-tasks.md`, `phase1-tasks.md` |
-| `verify/` | `V-<nn>` verification, conformance, acceptance | `V-01-tasks.md`–`V-04-tasks.md` (done), `V-05-tasks.md` (next); future V-06 |
-| `probe/` | `P-<nn>` probe — time-boxed feasibility/measurement investigation → report/gate (not production feature) | `P-01-tasks.md` (prover memory sweep) |
+| `verify/` | `V-<nn>` verification, conformance, acceptance | `V-01-tasks.md`–`V-05-tasks.md` (done); V-06 historical |
+| `probe/` | `P-<nn>` probe — time-boxed feasibility/measurement investigation → report/gate (not production feature) | `P-01-tasks.md` (numeric law), `P-02-tasks.md` (memory sweep), `P-03-tasks.md` (out-of-core report) |
 | new `tasks/<type>/` | new prefix defined in `task.naming.md` + a row added here | — |
 
 Do not create a folder per task or per person.
@@ -36,7 +36,7 @@ Do not create a folder per task or per person.
 - One brief per task, all slices inside. Legacy filenames in `feature/` keep
   their names.
 - Rule IDs (`JS-Bn`, `IO-Bn`, `VR-Bn`, `R-nn`) are spec rules, not task IDs.
-- Legacy IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`) remain historical; old `P-1` maps to `P-01`.
+- Legacy IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`) remain historical; old `P-1` maps to `P-02`.
 
 ## What goes in a task brief
 
@@ -53,6 +53,5 @@ Normative acceptance and formulas stay in `spec/` (e.g. §7 V-01). The ordered
 live checklist is [`../TASKS.md`](../TASKS.md); phases/task references are
 [`PLAN.md`](./PLAN.md).
 
-**Current next task: `V-05`** — [`verify/V-05-tasks.md`](./verify/V-05-tasks.md)
-(verifier/receipt layer + release acceptance, slices V-05a/V-05b/V-05c).
-`V-01`–`V-04` are DONE.
+**Current next task: `P-02`** — [`probe/P-02-tasks.md`](./probe/P-02-tasks.md)
+(prover-memory A/T sweep). All V tasks are DONE; F-05b gated; P-03 parked.

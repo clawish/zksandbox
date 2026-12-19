@@ -1,4 +1,4 @@
-/* F-00 cost-structure probe — does ANY printing design fit the 2^22 cycle ceiling?
+/* P-01 cost-structure probe — does ANY printing design fit the 2^22 cycle ceiling?
  *
  * fmt.c exhausts 20M cycles on MAX_VALUE, but it recomputes a big pow10 and a schoolbook
  * multiply for EVERY candidate — an implementation cost, not necessarily the law's.

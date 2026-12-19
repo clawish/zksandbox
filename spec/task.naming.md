@@ -52,7 +52,9 @@ not work-tracking IDs. Never use them as task identifiers.
 | `F-14` | `V-05` |
 | `F-15` | `V-06` (done) |
 | un-padded `V-1`…`V-6` | `V-01`…`V-06` |
-| `P-1` | `P-01` (probe) |
+| `F-00` | `P-01` (numeric-law probe) |
+| `P-1` | `P-02` (prover-memory probe) |
+| `F-10` | `P-03` (out-of-core feasibility probe) |
 
 Legacy work-order IDs (`F-VS`, `F-RT`, `F-04.1`…, `F-04p`, `F-06b`, `F-05c`)
 remain as written in historical rows and are not templates for new IDs.

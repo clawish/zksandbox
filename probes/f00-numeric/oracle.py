@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent oracle + driver for the F-00 arithmetic spike.
+"""Independent oracle + driver for the P-01 arithmetic spike.
 
 The oracle implements the pinned laws directly from the spec (js.md annex A.2) over
 Python's exact integers. Python floats are IEEE binary64 with correctly-rounded

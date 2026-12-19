@@ -1,4 +1,4 @@
-/* F-00 follow-up — the mul-by-10 sweep cost, measured NET of its setup.
+/* P-01 follow-up — the mul-by-10 sweep cost, measured NET of its setup.
  *
  * costprobe.c op 13 reported 105,140 cycles for "ten mul-by-10 steps on 2400 bits", but
  * that op ALSO runs bi_pow10(&a, 720) first — and mulcount.c shows pow10(720) alone makes

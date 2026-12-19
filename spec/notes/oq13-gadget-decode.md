@@ -61,7 +61,7 @@ room. The spec's design rule 2 is satisfied for decode.
    on `a7 != 0` (`riscv.rs:593`) — so the hook is there, but a selector-bearing precompile
    needs an `Op`/ROM-row extension, not just a flag. That is a real fork change.
 3. **Cycle cost per call** — unmeasured. The whole point is that it must beat ~600–786
-   cycles of soft multiply (F-00, measured), and a 2-cycle gadget is the obvious target.
+   cycles of soft multiply (P-01, measured), and a 2-cycle gadget is the obvious target.
 
 ## Verdict for F-04p
 

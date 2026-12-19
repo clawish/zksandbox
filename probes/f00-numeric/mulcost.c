@@ -1,4 +1,4 @@
-/* F-00 follow-up — what does a soft multiply ACTUALLY cost at the multipliers printing uses?
+/* P-01 follow-up — what does a soft multiply ACTUALLY cost at the multipliers printing uses?
  *
  * The report's 728-cycle soft-multiply figure was measured once, against the fixed probe
  * constant 0xFEDCBA9876543210 (popcount 32). But mul128 in softint.S is shift-and-add over

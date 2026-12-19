@@ -1,4 +1,4 @@
-/* F-00 — numberToString(x, 10) per js.md annex A.3. THE ANCHORED DESIGN.
+/* P-01 — numberToString(x, 10) per js.md annex A.3. THE ANCHORED DESIGN.
  *
  * !!!! STATUS 2026-12-14 17:45: WORKING DRAFT — 6/14 named oracle cases pass. !!!!
  *   pass: 1.0, 1.5, 100, 1e21, 2^53, -2.5
@@ -15,7 +15,7 @@
  *   Measured cost where it completes: 108k-228k cycles (the report's ~0.60M estimate
  *   was ~2.6-5.6x pessimistic).
  *
-/* F-00 — numberToString(x, 10) per js.md annex A.3. THE ANCHORED DESIGN.
+/* P-01 — numberToString(x, 10) per js.md annex A.3. THE ANCHORED DESIGN.
  *
  * STATUS 2026-12-17: WORKING — gate passes on guest: 31/31 NAMED oracle cases and
  *   64/64 generated-pattern sweep, plus A.6 round-trip on all finite patterns.

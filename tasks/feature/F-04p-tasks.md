@@ -96,7 +96,7 @@ virtual registers `x32..x63`; it must not clobber other architectural regs.
   `slli hi,hi,8`; `srli tmp,lo,56`; `or hi,hi,tmp`; `slli lo,lo,8`;
   `add lo,lo,col`; `sltu carry,lo,col`; `add hi,hi,carry`. 7 rows ×14 + 2 ≈ 100.
   At end `x10 = lo`, `x11 = hi` (move if needed).
-- Total estimate ~230 cycles → F-00 conversion ~229k cycles, inside baseline
+- Total estimate ~230 cycles → P-01 conversion ~229k cycles, inside baseline
   T = 2^18 (262,144).
 
 **Expansion / dispatch**
@@ -146,9 +146,9 @@ measured; no column changes.
 
 ---
 
-## F-04p.5 — F-00 re-measurement with the precompile path
+## F-04p.5 — P-01 re-measurement with the precompile path
 
-**Objective.** Replace soft-multiply primitive in the F-00 probe guest with the
+**Objective.** Replace soft-multiply primitive in the P-01 probe guest with the
 `ecall a7=1` macro and re-measure.
 
 **Implement**

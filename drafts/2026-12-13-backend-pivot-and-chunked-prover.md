@@ -15,8 +15,8 @@
 > - **Superseded:** §8.4's M-extension trade and the F-04m trigger — **12-13 23:42: multiply and
 >   divide become precompiles; the M extension is not planned.** Do not re-open F-04m from this file.
 > - **Stale target:** `js.md:42` is now "RV64I strict (no M)", not RV32IM.
-> - **⑦ F-00 re-read: DONE.** Ran twice on 12-14. Allan ruled **outcome (a)** at 14:54 —
->   v1 ships `floats: true`; (b1)/(b2) declined on language grounds. The F-00 arithmetic half is
+> - **⑦ P-01 re-read: DONE.** Ran twice on 12-14. Allan ruled **outcome (a)** at 14:54 —
+>   v1 ships `floats: true`; (b1)/(b2) declined on language grounds. The P-01 arithmetic half is
 >   measured and oracle-verified. **Still owed: a working f64 `numberToString`** — an anchored
 >   draft exists at `probes/f00-numeric/fmt2.c` (6/14 named cases pass); see the probe README.
 > - **Open questions that are genuinely still open:** Q10 (out-of-core proving), and F-04p
@@ -29,7 +29,7 @@
 
 ## 0. One-paragraph summary
 
-Phase-0 gates are effectively done: F-VS executed (Nebula, verified independently by Arche on a second machine — every load-bearing claim reproduced byte-exact or within machine noise) and F-00's measurement inputs exist. The evidence forces a backend pivot: **zkDTVM is demoted to execute/reference role; open-magnetar becomes the proving backend** for the stated constraint ("any ordinary computer can be a node"). This draft (a) records that decision and its seven receipt consequences, (b) proposes the WORK-ORDER amendments needed before Phase 1 continues, and (c) captures the v2 "chunked/recursive prover" direction that emerged from the 12-12 evening design discussion — correctly identified as proof-carrying-data / recursive composition, to be named and gated, not silently adopted. It also records (d) a terminology amendment: rename the product "guest" → **interpreter** (§7), added 12-13 after the host/guest teaching arc.
+Phase-0 gates are effectively done: F-VS executed (Nebula, verified independently by Arche on a second machine — every load-bearing claim reproduced byte-exact or within machine noise) and P-01's measurement inputs exist. The evidence forces a backend pivot: **zkDTVM is demoted to execute/reference role; open-magnetar becomes the proving backend** for the stated constraint ("any ordinary computer can be a node"). This draft (a) records that decision and its seven receipt consequences, (b) proposes the WORK-ORDER amendments needed before Phase 1 continues, and (c) captures the v2 "chunked/recursive prover" direction that emerged from the 12-12 evening design discussion — correctly identified as proof-carrying-data / recursive composition, to be named and gated, not silently adopted. It also records (d) a terminology amendment: rename the product "guest" → **interpreter** (§7), added 12-13 after the host/guest teaching arc.
 
 ---
 
@@ -104,7 +104,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 | ④ | Limit statuses | guest self-enforces budgets; backend `--max-cycles` set above guest limit; status committed in-guest | **settled + already in spec** — interpreter self-enforces; backend trap is outside the receipt model |
 | ⑤ | Backend profile pin | Ligerito + Provable-120 mandatory at boundary; `test_profile` unreachable | **RULED adopt** — Allan, 2026-12-13 23:09 ("proveable 120 is fine"). Applied: manifest `backend` gains `pcs`/`pcs_profile`/`hash_profile`; new reject `IO-B8`; `test` (≈5 bits) and `conjectured-100` unreachable. |
 | ⑥ | Hash profile | SHA-256 (~85-bit PQ under BHT) vs SHA-384 (~128-bit) | **RULED SHA-384** — Allan, 2026-12-13 23:09 ("sha384 ok"). Applied as `hash_profile: sha384` in the manifest pin. The module's *own* commitment hashes (§3.4) stay SHA-256 for now — spec open question 15, a separate wire decision. |
-| ⑦ | F-00 re-read | re-run the f64 go/no-go against **RV64I soft-multiply** costs (522 cycles 64×64; table-driven multiply ~2× better, measure before runtime work; f64 op ≈ 1.5–3k cycles) | keep both outcome columns (b1)/(b2); numbers now have a concrete cost anchor |
+| ⑦ | P-01 re-read | re-run the f64 go/no-go against **RV64I soft-multiply** costs (522 cycles 64×64; table-driven multiply ~2× better, measure before runtime work; f64 op ≈ 1.5–3k cycles) | keep both outcome columns (b1)/(b2); numbers now have a concrete cost anchor |
 
 ---
 
@@ -144,7 +144,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 2. **F-04** ISA fix: target **RV64I** (strict, no M) — bridge/mapping work updated accordingly; wasm→RV64I path to be chosen (one option: compile through the same upstream toolchain Nebula validated for guests: clang 14 + ld.lld, `--target=riscv64 -march=rv64i`).
 3. **F-06** receipt mapping per §2 of this draft, pending rulings ①–④.
 4. **New F-05c (boundary wrapper)**: narrow interface over `om-sdk` — pins profile, maps `SdkError` → receipt statuses, exposes keygen/execute/prove/verify only. No pass-through of caller params.
-5. **Phase-0 closure note**: F-VS complete (evidence = NOTES.md §1–§8 + Arche's independent reproduction); F-00 closes with the ⑦ re-read; Phase 1 opens on Allan's GO.
+5. **Phase-0 closure note**: F-VS complete (evidence = NOTES.md §1–§8 + Arche's independent reproduction); P-01 closes with the ⑦ re-read; Phase 1 opens on Allan's GO.
 6. **F-06b** registered as v2 direction (§4), explicitly out of Phase 1 scope.
 7. **Terminology rename guest → interpreter per §7** — folds into the F-04/F-05/F-RT row rewrites above; no wire change.
 
@@ -273,7 +273,7 @@ Allan asked 11:20: "we need modify circuit anyway to be rv64im?" — initial ans
 
 **Receipt semantics (already supported, zero spec invention):** `image_id` pins the bundle; the bundle manifest names `backend: {id, version, verifying_key}` — which names the machine type. RV64I and RV64IM receipts coexist forever under their own pins; no migration ever (§2 swap line). **Deployment skew is the accepted cost:** A-receipts verify on every RV64I-capable verifier; B-receipts verify only where the M backend is admitted, until deployment catches up.
 
-**Sequencing:** Phase 1 ships RV64I only (no circuit work on the critical path). The ⑦ F-00 re-read gains an **M-vs-soft decision table**: for each floats outcome (b1)/(b2), compute the projected multiply-cycle share of typical workloads' T. **Trigger to open F-04m: multiply-cycle share > ~15–20% of typical f64 workloads' T** → build image B on the fork `harden` branch as a numbered option with cost estimate (circuit rows, +constant, unaudited-backend risk). Step-counter/block-boundary work (§4) is unaffected either way.
+**Sequencing:** Phase 1 ships RV64I only (no circuit work on the critical path). The ⑦ P-01 re-read gains an **M-vs-soft decision table**: for each floats outcome (b1)/(b2), compute the projected multiply-cycle share of typical workloads' T. **Trigger to open F-04m: multiply-cycle share > ~15–20% of typical f64 workloads' T** → build image B on the fork `harden` branch as a numbered option with cost estimate (circuit rows, +constant, unaudited-backend risk). Step-counter/block-boundary work (§4) is unaffected either way.
 
 ### 8.5 Reviewer questions (adds to §6 set)
 
@@ -298,4 +298,4 @@ This question is **the gate** for whether §4 (chunked proving) is needed at all
 
 ---
 
-*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling — **applied 20:18**), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design), §8.6 Q10 added 20:18 (out-of-core proving, Allan's GO). Q8/Q9 answered by the 12-13 review. **23:42: F-04m superseded** — multiply/divide become precompiles, M not planned. **12-14 00:47: the precompile menu is ruled and written up as zksandbox.md §3.6** (Tier 1 mul64/divrem64, Tier 2 sha256_compress/extend, Tier 3 deferred; four design rules incl. the no-per-cycle-widening gate; manifest `precompiles`; WORK-ORDER F-04p). Open for the next agent pass: **Q10** (out-of-core), the **decode question** (OQ 13, now §3.6 design rule 2), and F-00 (ruling ⑦, not yet run).*
+*Draft written 2026-12-13 00:40 (Arche), from the 12-12 evening discussion + verified F-VS evidence; §7 added 09:45 (terminology ruling — **applied 20:18**), §8 added 11:12 (residency numbers + Q8), §8.4 revised 12:27 (F-04m dual-image dispatch per Allan's M-trade pushback + static-dispatch design), §8.6 Q10 added 20:18 (out-of-core proving, Allan's GO). Q8/Q9 answered by the 12-13 review. **23:42: F-04m superseded** — multiply/divide become precompiles, M not planned. **12-14 00:47: the precompile menu is ruled and written up as zksandbox.md §3.6** (Tier 1 mul64/divrem64, Tier 2 sha256_compress/extend, Tier 3 deferred; four design rules incl. the no-per-cycle-widening gate; manifest `precompiles`; WORK-ORDER F-04p). Open for the next agent pass: **Q10** (out-of-core), the **decode question** (OQ 13, now §3.6 design rule 2), and P-01 (ruling ⑦, not yet run).*

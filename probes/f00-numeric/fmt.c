@@ -1,4 +1,4 @@
-/* F-00 spike, part 2 — Number::toString(x, 10) per js.md annex A.3.
+/* P-01 spike, part 2 — Number::toString(x, 10) per js.md annex A.3.
  *
  * *** NOT WORKING. This file is a failed attempt, kept as a record. ***
  *
@@ -17,7 +17,7 @@
  * Symptom, for the record: k=1 cases (1, 0.1, 1e+21, 1e-6, 1e+23, 0.000001) come out
  * correct; anything needing k>=2 digits returns "?" or exhausts the cycle budget.
  *
- * The consequence for F-00 is the interesting part: the shortest-digits search and the
+ * The consequence for P-01 is the interesting part: the shortest-digits search and the
  * exact big-integer comparison are separable, but the SEARCH cannot be done without
  * either (a) a division by a power of ten, or (b) a multiply-free linear scan that is
  * far too slow. Any correct implementation therefore pays for soft division (~726 cycles

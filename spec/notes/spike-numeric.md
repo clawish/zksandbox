@@ -1,4 +1,4 @@
-# F-00 — numeric-law spike: measured report
+# P-01 — numeric-law spike: measured report
 
 > **Terminology note (2026-12-14).** "Printing" throughout this report means **number-to-string
 > conversion** (`numberToString`, annex A.3) — nothing is printed to a screen or stream. The
@@ -38,7 +38,7 @@ Executed with `om run` (no proving) on open-magnetar's fork; cycle counts by bis
 
 | Suite | Result |
 |---|---|
-| Named float-edge cases (the 20 from the tasks/PLAN.md F-00 list, plus 10 multiply/sqrt cases added because the original list exercised no `mul`) | **30 / 30 bit-for-bit** |
+| Named float-edge cases (the 20 from the tasks/PLAN.md P-01 list, plus 10 multiply/sqrt cases added because the original list exercised no `mul`) | **30 / 30 bit-for-bit** |
 | Property sweep — 64 pinned bit patterns × 5 operations | **315 / 315 bit-for-bit** |
 
 The sweep's patterns include ±0, the smallest and largest subnormals, `MAX_VALUE`,
@@ -89,7 +89,7 @@ several times cheaper, at the price of a proof that it is correctly rounded.
 
 ## 4. The go/no-go question — half answered
 
-F-00 asks whether f64 arithmetic plus printing is affordable on RV64I without M. What the
+P-01 asks whether f64 arithmetic plus printing is affordable on RV64I without M. What the
 measurements support:
 
 - **Arithmetic is affordable.** 110–870 cycles per operation, 1,500–1,700 for sqrt. Against
@@ -100,7 +100,7 @@ measurements support:
   hundreds of multiplies costs hundreds of thousands of cycles. That is exactly the
   `mul64` precompile's value proposition — and it is now measured, not assumed.
 
-**No recommendation is made.** The two outcome columns the F-00 row demands — (b1) f64
+**No recommendation is made.** The two outcome columns the P-01 row demands — (b1) f64
 storage with integer-only values, (b2) a genuine integer type — both turn on what printing
 costs, and printing is not implemented (§5). What §5 does establish is a *constraint*: a
 correct printer cannot avoid soft division or soft multiplication on its search path, so
@@ -225,7 +225,7 @@ implementation to confirm the estimate.
 ## 5b. The (b2) column — scaled-integer conversion, measured
 
 Allan's 13:08 question reopened the **scaled-integer** option ("use 1000 to represent 10.00")
-— F-00 outcome **(b2)**, a genuine integer type with no f64 at all. Both outcome columns
+— P-01 outcome **(b2)**, a genuine integer type with no f64 at all. Both outcome columns
 were said to turn on conversion cost, but **(b2)'s column had never been measured**: every
 figure in §3 is an f64 operation. `b2int.c` measures it.
 
@@ -274,7 +274,7 @@ probe README — so no add figure is claimed.
 > printer now exists as `fmt2.c` and has real measurements. See the probe README for the
 > current state. Kept verbatim as the record of this report as written.
 
-- **Annex A.3 number-to-string conversion** — attempted and failed; see §5. This is the gap that keeps F-00 open.
+- **Annex A.3 number-to-string conversion** — attempted and failed; see §5. This is the gap that keeps P-01 open.
 - **The (b2) integer add** — clang folded the loop, so no figure is claimed (§5b).
 - **f64 conversion at full scale** — §5b's ~10k is the *scaled-integer* path, not f64; the f64
   anchored figure of ~0.60M remains an analytic composite, still unconfirmed by a working printer.
@@ -284,10 +284,10 @@ probe README — so no add figure is claimed.
   measured through `div`; the truncating-remainder step itself is not implemented.
 - **Precompile cost model** — what `mul64` would cost as a gadget vs the 728 cycles it
   replaces is a circuit question, not measured here.
-- The F-00 row's **multiply-cycle share** of a realistic workload — not measurable until
+- The P-01 row's **multiply-cycle share** of a realistic workload — not measurable until
   there is an interpreter to profile.
 
-## 7. F-00 final status and the 20-case cycle table (2026-12-17)
+## 7. P-01 final status and the 20-case cycle table (2026-12-17)
 
 **The printer is fixed and passes the gate.** On the RV64I-strict guest (A=16, I=12, O=8):
 `check_print.py` reports **31/31 `NAMED` oracle cases** and **64/64 generated-pattern sweep

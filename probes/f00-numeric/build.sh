@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the F-00 spike guest for open-magnetar's RV64I-strict (no M) ABI.
+# Build the P-01 spike guest for open-magnetar's RV64I-strict (no M) ABI.
 #
 # The memory map is derived exactly as guest/Makefile does it; M is max(I, O) and
 # decides where the input region starts. Getting M wrong places __input_base at the
