@@ -1,6 +1,6 @@
 # F-20 — canonical JSON number fast path / outbound argument serialization
 
-**Status:** DONE (F-20a `09e8b30`, F-20b `4e474bc`, F-20c commit adding `spec/notes/f20-json-number-fastpath.md`). **Type:** feature.
+**Status:** DONE (F-20a `0981864`, F-20b `27b0b4b`, F-20c commit adding `spec/notes/f20-json-number-fastpath.md`). **Type:** feature.
 
 ## Job
 
@@ -50,6 +50,6 @@ pass byte-exact, and the F-12b suite passes within far less memory.
 
 ## Completion summary
 
-- **F-20a (`09e8b30`):** exact safe-integer JSON number fast path, exact runtime A.3 fallback + conditional helper, JSON.stringify const-fold, runtime `json_number` exactness with `rt2` test, independent Python exact oracle + `vectors-v2/f20-json-number`.
-- **F-20b (`4e474bc`):** constant record literal outbound lowering emits direct canonical JSON (475 B WASM); runtime `outbound_request_canonical` stores lowering canonical bytes after parse/shape/R-17 validation; lightweight checked output/sha helpers; gate `F20 JSON-NUMBER PASS`.
+- **F-20a (`0981864`):** exact safe-integer JSON number fast path, exact runtime A.3 fallback + conditional helper, JSON.stringify const-fold, runtime `json_number` exactness with `rt2` test, independent Python exact oracle + `vectors-v2/f20-json-number`.
+- **F-20b (`27b0b4b`):** constant record literal outbound lowering emits direct canonical JSON (475 B WASM); runtime `outbound_request_canonical` stores lowering canonical bytes after parse/shape/R-17 validation; lightweight checked output/sha helpers; gate `F20 JSON-NUMBER PASS`.
 - **F-20c:** measurements — outbound `max_cycles` threshold 4,000,340 (vs >10.5M), passes 4,194,304; RSS ~1.59 GiB (vs 6.49 GiB); F-12b steps 104 (vs 535); suite peak ~3.12 GiB. Refreshed production image (`image_id=38b817de…ade`, ELF 28,640 B) manifest/README, V-01/V-05b evidence; v1 runner 102/102; V-05 10/10; no A=26/A=28 proofs.

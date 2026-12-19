@@ -3,8 +3,8 @@
 Non-normative acceptance evidence for `tasks/feature/F-20-tasks.md`,
 `spec/language/js.md` annex A.3/A.5, `spec/zksandbox.md` §3.5/§4.3,
 and the P-04 findings in `spec/notes/p04-hello-memory.md`. Slices: F-20a
-`09e8b30` (exact JSON number fast path/fallback + oracle vectors), F-20b
-`4e474bc` (constant outbound lowering + single-pass runtime validation +
+`0981864` (exact JSON number fast path/fallback + oracle vectors), F-20b
+`27b0b4b` (constant outbound lowering + single-pass runtime validation +
 gate), F-20c in the commit adding this note (measurements, refreshed production
 image/evidence, TASKS/PLAN). No receipt/artifact/manifest wire field changed;
 no A=26/A=28 proofs.
