@@ -908,6 +908,27 @@ lowering:
 3. One documented gate command and recorded evidence carry both parts; task
    slices are in `tasks/verify/V-03-tasks.md`.
 
+**V-04 — negative and edge-case fuzzing (normative acceptance).**
+
+1. **Boundary fuzzing:** deterministic seeded negative/edge cases MUST cover the
+   bound input region and artifact bytes/metadata — every truncation/prefix,
+   trailing bytes, huge/overflow u64 lengths, malformed/absent/extra fields,
+   boundary offsets/limits, oversized payload/meta, and invalid UTF-8 input.
+   All must reject or error deterministically with no panic, unbounded
+   allocation, or hang; a failure MUST print a minimal reproducible seed and
+   bytes/hex.
+2. **Runtime semantic edges:** deterministic fuzzing MUST cover NaN/±Infinity/
+   ±0/subnormal/rounding/tie edges, integer/division/trap boundaries, UTF-8
+   codepoint boundaries, arrays/shapes, canonical JSON depth (64/65), cycles,
+   bad offsets, step/cycle/memory/call-depth/output limits, and every
+   reachable fault message against annex C.2 byte-exactly. Expectations come
+   from independent spec/status rules, not from the runtime under test.
+3. **Gate discipline:** one documented command runs the suite with bounded
+   iterations/memory/time and is wired to CI where feasible; counts, seeds,
+   categories covered and any explicit skips are recorded. A skipped category
+   MUST NOT count as passed; existing V-02/V-03 gates stay strict. Task slices
+   are in `tasks/verify/V-04-tasks.md`.
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -1005,3 +1026,4 @@ lowering:
 | 2026-12-19 (d) | **Task-type prefixes + task/spec separation.** `F-<nn>` = feature task (`tasks/feature/`), `V-<nn>` = verify/test task (`tasks/verify/`), lowercase suffix = slice (`V-01a`). Current task `V-01` (end-to-end artifact pipeline; V-01a/b/c), remaining V-02…V-05, closed V-06. Task briefs (`tasks/<type>/`) are instructions only; normative technical detail lives in `spec/` (`spec/task.naming.md`). |
 | 2026-12-19 (e) | **V-01 accepted; V-02 normative acceptance added.** V-01 delivered low-A end-to-end claim/runtime pipeline (`spec/notes/v01-evidence.md`; metering caveat recorded: shim `steps_used` not §4.3 runtime metering). V-02 requires exhaustive vector loading, vector-driven runtime test expectations (no hand copies), explicit gaps, and strict F-07 gate; slices in `tasks/verify/V-02-tasks.md`. |
 | 2026-12-19 (f) | **V-02 accepted; V-03 normative acceptance added.** V-02 delivered shared vector loader, 78 runtime-covered vectors + 24 explicit gaps, loader/runner tests, strict 102/102 gate (`spec/notes/v02-evidence.md`). V-03 requires independent vector oracle over all `oracle: true` cases and extended semantic differential beyond bridge ops with independent references; slices in `tasks/verify/V-03-tasks.md`. |
+| 2026-12-19 (g) | **V-03 accepted; V-04 normative acceptance added.** V-03 delivered from-spec oracle 39/39 and semantic differential 79/83 non-reject (4 explicit skips) (`spec/notes/v03-evidence.md`). V-04 requires deterministic seeded negative/edge fuzzing over boundary inputs (region/artifact/limits/UTF-8) and runtime semantics (NaN/softfloat, UTF-8, JSON depth/cycles, limits, byte-exact faults) with minimal reproducers and explicit skips; slices in `tasks/verify/V-04-tasks.md`. |
