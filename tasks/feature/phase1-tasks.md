@@ -1,7 +1,7 @@
 # Phase 1 — compiler: task breakdown (agent briefs)
 
 Status: 2026-12-17. Phase 0 gates are green (F-VS historical, F-00 complete; F-04p
-precompile mechanism proven — see `tasks/feature/F-04p-tasks.md` and `docs/mul64-design.md`).
+precompile mechanism proven — see `tasks/feature/F-04p-tasks.md` and `spec/notes/mul64-design.md`).
 This file splits Phase 1 (tasks/PLAN.md F-01…F-04) into small, independently reviewable
 tasks. One task = one commit (or a small PR) with its tests.
 
@@ -11,7 +11,7 @@ tasks. One task = one commit (or a small PR) with its tests.
 `vectors/README.md` (case schema/harness contract). The compiler workspace lives at
 `compiler/` (`zkvm-subset`, `zkvm-bridge`, `zkvm-receipt` crates — currently skeletons).
 **Do not silently choose** a parser/bundler/fallback: every tool decision gets a short
-ADR note in `docs/adr/` + pinned version + lockfile, and is reported in the commit.
+ADR note in `spec/notes/adr/` + pinned version + lockfile, and is reported in the commit.
 
 General review rules:
 - Never weaken a spec rule to pass a test; if a spec ambiguity blocks you, report it
@@ -29,7 +29,7 @@ General review rules:
 ### F-01.1 — Parser + AST with locations (decision + skeleton)
 **Goal.** Parse a single JS script (stage 2 input) into an AST with byte-accurate
 line/column spans for every node, using a pinned parser.
-**Do:** write `docs/adr/0001-stage2-parser.md` choosing the parser (options: a pinned
+**Do:** write `spec/notes/adr/0001-stage2-parser.md` choosing the parser (options: a pinned
 Rust parser crate in `compiler/Cargo.lock`, or the pinned stage-1 JS toolchain via a
 documented JSON AST bridge). Requirement: exact versions committed, no floating
 resolves, works offline after install.
@@ -108,7 +108,7 @@ passes; CLI test spawns the built binary (like om-cli).
 ## F-02 — bundle stage (stage 1) determinism
 
 ### F-02.0 — Decision record: bundler/fallback (must land before F-02 code)
-Write `docs/adr/0002-bundle-stage.md`: choose the pinned front-end (Node runtime exact
+Write `spec/notes/adr/0002-bundle-stage.md`: choose the pinned front-end (Node runtime exact
 version + bundler exact version + lockfile), and state whether it is byte-stable on
 the fixture; if not, explicitly invoke the **defined Rust in-crate fallback** from
 zksandbox §5 (parser + emitter in-crate). No silent switch later.
@@ -191,7 +191,7 @@ memory, traps, slots) comparing outputs/trap status; CI job.
 
 ### F-04.4 — Startup / cycles-per-step measurement report
 Measure with `om run` on a hello-world runtime artifact: (a) startup cycles before
-first script step, (b) cycles per runtime step; write `docs/runtime-costs.md`
+first script step, (b) cycles per runtime step; write `spec/notes/runtime-costs.md`
 with method, command, raw numbers; update TASKS/tasks/PLAN.md remark.
 **Acceptance:** reproducible commands + numbers recorded; reviewer can rerun.
 

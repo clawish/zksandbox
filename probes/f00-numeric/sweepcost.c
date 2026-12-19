@@ -3,7 +3,7 @@
  * costprobe.c op 13 reported 105,140 cycles for "ten mul-by-10 steps on 2400 bits", but
  * that op ALSO runs bi_pow10(&a, 720) first — and mulcount.c shows pow10(720) alone makes
  * 1,303 soft-multiply calls at ~600 cycles each, i.e. ~780k cycles. A total of 105,140 is
- * therefore impossible for op 13 as written. The sweep figure in docs/spike-numeric.md §5
+ * therefore impossible for op 13 as written. The sweep figure in spec/notes/spike-numeric.md §5
  * needs re-measuring before the "anchored printer fits at 0.48x" conclusion can stand.
  *
  * This probe measures the sweep by DIFFERENCE, with a setup small enough to stay inside

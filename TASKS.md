@@ -11,21 +11,21 @@
 - [x] **F-VS** — vertical slice: micro-program → one seal produced and verified end-to-end.
   *Historical, do not re-run.*
 - [x] **F-00** — numeric-law spike — **green**: printer passes the gate, cost table
-  in `docs/spike-numeric.md` §7, NAMED cases promoted to `vectors/float/`.
+  in `spec/notes/spike-numeric.md` §7, NAMED cases promoted to `vectors/float/`.
   Outcome: **(a) `floats: true`**. Details in `probes/f00-numeric/README.md`.
   Acceptance work:
   - [x] fix ① `cmp_dist` NULL out-param — pass a scratch `bi`; never write guest address 0
   - [x] fix ② x<1 hang — root causes fixed (`decimal_exponent` floor, `ge_pow10` negative exponent, division remainder); `render_digits` bounded
   - [x] fix ④ denormal exponent — predecessor-zero lower bound and s-nearest choice fixed (`5e-324` prints `5e-324`)
   - [x] 31/31 `NAMED` + 64/64 sweep pass (oracle + A.6 round-trip) on the guest
-  - [x] 20-case float-edge cycle-cost table + final go/no-go note in `docs/spike-numeric.md` (§7, 2026-12-17)
+  - [x] 20-case float-edge cycle-cost table + final go/no-go note in `spec/notes/spike-numeric.md` (§7, 2026-12-17)
   - [x] promote the NAMED cases into `vectors/float/` (+ A.6 extras) — 37 vectors, `ce8ae97`
   - [x] commit `probes/f00-numeric/fmt2.c` (+ harness) — committed 2026-12-16; fixes 2026-12-17
 
 ## Phase 1 — the compiler (opens after F-00 green + the GO)
 
 - [~] **F-04p — `mul64`/`divrem64` precompiles (mandatory v1, first priority)** — Tier-1 `mul64` + `divrem64` + cleanup DONE in vendored `backend/`; Tier-2 SHA/Keccak remain backlog — full
-      agent-facing breakdown in **`tasks/feature/F-04p-tasks.md`**. Design `docs/mul64-design.md`;
+      agent-facing breakdown in **`tasks/feature/F-04p-tasks.md`**. Design `spec/notes/mul64-design.md`;
       layout c=6 `NW=131,072`, 7,680 bits/instance `pw` reserve, memory neutral.
       Subtasks (each one commit + tests):
   - [x] F-04p.1a layout c=6 + pw fields + min T=64 (`2d65615`, `26ad74e`, `907bdf9`)
@@ -34,7 +34,7 @@
   - [x] F-04p.3 `mul64` 230-cycle macro + ECALL a7=0/1 dispatch, KATs, real proof smoke (`3c26334`, `e365d8e`)
   - [x] F-04p.4 `divrem64` macro (a7=2), KATs + cycle count — **DONE in vendored `backend/`** (`backend/crates/om-isa/src/bytecode.rs`: 779 cycles/call, KATs + zero-divisor trap + proof smoke; selector a7=2)
   - [x] F-04p.5 F-00 re-measurement with precompile path — gate 31/31+64/64, table 724k→466k typical (`a565c4a`)
-  - [x] F-04p.6 menu/ABI/manifest alignment notes in `docs/mul64-design.md`/bridge README (closed selector map 0/1/2, unknown traps, pinned menu)
+  - [x] F-04p.6 menu/ABI/manifest alignment notes in `spec/notes/mul64-design.md`/bridge README (closed selector map 0/1/2, unknown traps, pinned menu)
   - [x] F-04p.7 old c=2 fixture cleanup — regenerated c=6 `cpu.json` and `fib_ligerito_test.json` via Rust generators in `backend/` (`om-circuit/examples/regen_cpu_vector.rs`, `om-prover/examples/regen_fib_vector.rs`); 4 legacy tests unignored and green; stale c=2 constants in backend tests updated
   - Note: feasibility spike closed 2026-12-17; `divrem64`, macro trimming, conversion optimization, Tier-2 SHA are production backlog, not Phase-1 blockers
       Then Tier-2 `sha256_compress`/`sha256_extend` block gadgets (multi-instance or larger c); higher tiers compose as ordinary code over `mul64`/`divrem64`.
@@ -73,12 +73,12 @@
 - [x] **F-04.1** `mapping.toml` (171 ops) + totality checker/test — **reopened by reviewer finding, fixed i32 width law + structural validation (`89dde17`)**
 - [ ] **F-04.2** bridge emitter + invariants — **split in `tasks/feature/F-03.2-split.md`**:
       F-04.2a i32 straight-line DONE; **F-04.2b–f generic emitter DONE in-tree** (control flow, memory64 ops/traps/grow ceiling, i64/precompile div/rem, softfloat calls, invariant scan, trap/slot ABI v1 docs). ELF builds/`om run` available with vendored `backend/`; verified locally.
-- [x] **F-04.3** differential vs WASM runtime — Node/V8 reference suite + ELF `om run` legs green (`tests/differential.rs`, `docs/differential.md`); i64.div ELF runs against vendored `backend/` a7=2; f64 ELF leg still skipped (softfloat runtime symbols absent from guest runtime).
-- [x] **F-04.4** startup/cycles-per-step report — **DONE** (`docs/runtime-costs.md`): minimal AOT hello artifact via `hello/build_hello.sh`; `om run --max-cycles` bisection gives startup **104** cycles (N=0), N=100 **27663**, N=1000 **277008** (≈276.9 cycles/iteration steady-state); reproducible script `hello/measure_cycles.py`.
+- [x] **F-04.3** differential vs WASM runtime — Node/V8 reference suite + ELF `om run` legs green (`tests/differential.rs`, `spec/notes/differential.md`); i64.div ELF runs against vendored `backend/` a7=2; f64 ELF leg still skipped (softfloat runtime symbols absent from guest runtime).
+- [x] **F-04.4** startup/cycles-per-step report — **DONE** (`spec/notes/runtime-costs.md`): minimal AOT hello artifact via `hello/build_hello.sh`; `om run --max-cycles` bisection gives startup **104** cycles (N=0), N=100 **27663**, N=1000 **277008** (≈276.9 cycles/iteration steady-state); reproducible script `hello/measure_cycles.py`.
 
 ## Phase 2 — the runtime and the module (staged)
 
-- [x] **F-RT** — runtime library — **split in `tasks/feature/F-RT-tasks.md` (RT-1…RT-6)**; **RT-1…RT-6 DONE** (`compiler/crates/zkvm-runtime/`: RT-1 entry/memory64/meters/status (`tests/rt1.rs`); RT-2 I/O+closed slot dispatch (`tests/rt2.rs`); RT-3 UTF-8 strings/case tables/R-03 (`tests/rt3.rs`); RT-4 arrays/records/canonical JSON/R-01/R-08/R-09/R-21 (`tests/rt4.rs`); RT-5a math/conversions + exact annex A.3 shortest-roundtrip `numberToString` shared with RT-3d and all 37 `float/` vectors (`tests/rt5a.rs`); RT-5b integer-only canonical-NaN softfloat + mul64/divrem64 soft-vs-precompile KATs + f64 ELF bridge leg enabled under `om run` (`tests/rt5b.rs`, bridge runtime symbols); RT-5c Error/throw/try/catch/finally, annex C.2 byte-exact faults, catchability split, manifest limits, reachable `limits/` vectors (`tests/rt5c.rs`)). RT-6a real F-04.4 measurements in `docs/runtime-costs.md` (startup 104, N=100 27663, N=1000 277008, ~276.9 cycles/iteration); RT-6b `compiler/tools/vector-adapter.mjs` executes compiled vector WASM with output-hash/status assertions (adapter snapshot **102/102 full pass**: float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19, determinism 2/2, limits 17/17) and `tests/rt6b.rs` asserts control/determinism green.
+- [x] **F-RT** — runtime library — **split in `tasks/feature/F-RT-tasks.md` (RT-1…RT-6)**; **RT-1…RT-6 DONE** (`compiler/crates/zkvm-runtime/`: RT-1 entry/memory64/meters/status (`tests/rt1.rs`); RT-2 I/O+closed slot dispatch (`tests/rt2.rs`); RT-3 UTF-8 strings/case tables/R-03 (`tests/rt3.rs`); RT-4 arrays/records/canonical JSON/R-01/R-08/R-09/R-21 (`tests/rt4.rs`); RT-5a math/conversions + exact annex A.3 shortest-roundtrip `numberToString` shared with RT-3d and all 37 `float/` vectors (`tests/rt5a.rs`); RT-5b integer-only canonical-NaN softfloat + mul64/divrem64 soft-vs-precompile KATs + f64 ELF bridge leg enabled under `om run` (`tests/rt5b.rs`, bridge runtime symbols); RT-5c Error/throw/try/catch/finally, annex C.2 byte-exact faults, catchability split, manifest limits, reachable `limits/` vectors (`tests/rt5c.rs`)). RT-6a real F-04.4 measurements in `spec/notes/runtime-costs.md` (startup 104, N=100 27663, N=1000 277008, ~276.9 cycles/iteration); RT-6b `compiler/tools/vector-adapter.mjs` executes compiled vector WASM with output-hash/status assertions (adapter snapshot **102/102 full pass**: float-edge 37/37, string 17/17, control 7/7, slot 3/3, reject 19/19, determinism 2/2, limits 17/17) and `tests/rt6b.rs` asserts control/determinism green.
       (UTF-8 string methods, canonical JSON, arrays, pinned merge sort, `crypto.sha256`,
       softfloat, slot impls, step counter)
 - [~] **P-1 (agent) — prover memory budget + low-A seal test.** **DONE:** host gate `zkvm_receipt::prover_budget` + CLI example refuses pre-proof with explicit out-of-model failure log (no receipt/status); distinct low-A image `images/js-v1-a20/` (A=20, image_id `25b0e4ff…`) rebuilt/package/proved/verified on this host: real `provable-120` seal T=1024, 145798 B proof, ~237.2 MiB RSS, `om verify` **OK**, two runs byte-identical (see `images/js-v1-a20/README.md`). **PENDING:** A/T RSS/wall sweep (16/20/24/26/28 on adequate machine) to choose any future production profile default.

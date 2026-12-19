@@ -39,7 +39,8 @@ Spec-first: the contract is written and reviewed; the builder implementation sta
 | `probes/` | non-product instruments: F-VS micro-guest, differential-test guests, NOTES.md |
 | `vectors/` | conformance vectors — the determinism gate |
 | `verifier/` | seal-verification wasm for node/browser embedding |
-| `docs/` | user-facing docs (quickstarts, spikes) — separate from specs |
+| `docs/` | user-facing guides (start with [`docs/README.md`](docs/README.md) and the primer) — separate from specs |
+| `spec/notes/` | non-normative technical notes: ADRs, design notes, measurements |
 
 ## Plan
 

@@ -3,7 +3,7 @@
 Status snapshot: 2026-12-17. This is the agent-facing work breakdown for the
 remaining F-04p implementation.
 
-**Status update 2026-12-18:** `F-04p.4` (`divrem64`, a7=2) is implemented in vendored `backend/crates/om-isa/src/bytecode.rs`: 64-iteration branchless restoring division using only RV64I/virtual rows (no new columns), divisor-zero traps, inclusive KATs + proof smoke (`om-verifier divrem64_precompile_proof_smoke`), measured **779 cycles/call** (ecall path). `F-04p.6` ABI/menu wording is aligned in `docs/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.7` regenerated `reference/vectors/10-cpu/cpu.json` and `reference/vectors/11-12/fib_ligerito_test.json` for c=6 using the Rust generators `backend/crates/om-circuit/examples/regen_cpu_vector.rs` and `backend/crates/om-prover/examples/regen_fib_vector.rs`; the 4 legacy tests are unignored and green. Each numbered task is independently reviewable
+**Status update 2026-12-18:** `F-04p.4` (`divrem64`, a7=2) is implemented in vendored `backend/crates/om-isa/src/bytecode.rs`: 64-iteration branchless restoring division using only RV64I/virtual rows (no new columns), divisor-zero traps, inclusive KATs + proof smoke (`om-verifier divrem64_precompile_proof_smoke`), measured **779 cycles/call** (ecall path). `F-04p.6` ABI/menu wording is aligned in `spec/notes/mul64-design.md` and `compiler/crates/zkvm-bridge/README.md` (selectors `0`/`1`/`2`, unknown traps, closed image-pinned menu). `F-04p.7` regenerated `reference/vectors/10-cpu/cpu.json` and `reference/vectors/11-12/fib_ligerito_test.json` for c=6 using the Rust generators `backend/crates/om-circuit/examples/regen_cpu_vector.rs` and `backend/crates/om-prover/examples/regen_fib_vector.rs`; the 4 legacy tests are unignored and green. Each numbered task is independently reviewable
 and should be one commit (plus tests) unless noted.
 
 ## Current state (do not redo)
@@ -157,7 +157,7 @@ measured; no column changes.
    soft path as fallback/knob.
 2. Rebuild with clang-20, run `check_print.py` gate (**31/31 NAMED + 64/64
    sweep + round-trip**), then the 20-case cycle table.
-3. Update `docs/spike-numeric.md` §7 with precompile numbers + padded T/RSS
+3. Update `spec/notes/spike-numeric.md` §7 with precompile numbers + padded T/RSS
    columns; report whether typical conversions fit T=2^18 and worst case T=2^19
    (<1 GiB), and the measured cycles/call.
 
@@ -176,7 +176,7 @@ T=2^19.
   level or state explicitly how image pinning gates it.
 - Ensure `pmul8` flag is not user-reachable (virtual row only); ROM derivation
   stays deterministic.
-- Update `docs/mul64-design.md` with final macro row counts/cycles and mark
+- Update `spec/notes/mul64-design.md` with final macro row counts/cycles and mark
   F-04p checklist.
 
 **Acceptance.** Spec/implementation agree; unknown a7 tested; manifest tests.

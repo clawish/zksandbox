@@ -147,7 +147,7 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   AOT artifact (stage-3 lowering -> `zkvm-bridge` RV64I asm -> clang/lld ELF with
   `backend/guest/rt/start.S`, `runtime_shim.c`, and the pinned softfloat runtime).
   `hello/measure_cycles.py` bisects `om run --max-cycles` to obtain exact cycle
-  thresholds. Reproducible measurements in `docs/runtime-costs.md`: startup
+  thresholds. Reproducible measurements in `spec/notes/runtime-costs.md`: startup
   (N=0) = 104 cycles, N=100 = 27663, N=1000 = 277008, steady-state ≈276.9
   cycles/iteration.
 - **RT-6b:** `compiler/tools/vector-adapter.mjs` + `tests/rt6b.rs` provide the

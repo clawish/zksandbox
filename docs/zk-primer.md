@@ -1,11 +1,11 @@
 # How the proof works — a plain-language primer
 
-> **Status:** explanatory, not normative. The law is `spec/zksandbox.md` (§3.3 receipts,
-> §3.7 verification paths, §4.3 execution and metering) and the backend's own specs under
-> `../om-fork/docs/spec/`. This file exists because the same questions kept coming back:
-> *what is a polynomial? what is a commitment? how can the verifier check without the
-> formula?* It answers them in the order they were asked (2026-12-15/16 Q&A), with the
-> examples that made them click.
+> **Plain-language guide — explanatory, not normative.** If you know how programs and
+> hashes work but want to understand what a proof actually proves, start here. The
+> normative contract is [`spec/zksandbox.md`](../spec/zksandbox.md) (§3.3 receipts, §3.7
+> verification paths, §4.3 execution and metering) and
+> [`spec/language/js.md`](../spec/language/js.md). Questions this answers: *what is a
+> polynomial? what is a commitment? how can a verifier check without the formula?*
 
 ---
 
@@ -141,8 +141,8 @@ The public instance is four values: `(T, input, output, exit_code)`.
 | field | meaning |
 |---|---|
 | `T` | trace length the proof is over — a power of two (`proof.log_t = log₂ T` is checked). Not the real cycle count (padding included). |
-| `input` | the public input bytes |
-| `output` | the public output bytes — the runtime's claim tuple rides here (`steps_used`, `status`, …) |
+| `input` | the bound input-region bytes (artifact + input + seed + limits, §3.5) |
+| `output` | the runtime's claim tuple — `image_id`, hashes, limits, `status`, `steps_used`, outbound digest |
 | `exit_code` | `a0` at HALT; our `status` rides on it under a total, injective map (`VR-B7`) |
 
 The verifier checks `T` is a power of two in `[4, 2^40]` and `proof.log_t` matches; it
@@ -197,7 +197,8 @@ RUN  (per input: artifact bytes, input_bytes, seed, step_limit, run_memory_limit
         output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
   → the runtime writes the claim tuple into the output region:
         (image_id, artifact_hash, input_hash, step_limit, run_memory_limit,
-         output_hash, status, steps_used, SHA-384(canonical_json(outbound_requests)))
+         max_cycles, output_hash, status, steps_used,
+         SHA-384(canonical_json(outbound_requests)))
   → after the run: run_padded appends HALTED rows until the trace length is a
         power of two T (≥ 4) above the real cycle count
 ```
@@ -216,7 +217,7 @@ PROVE  (after the trace exists)
 RECEIPT
   { v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit,
     output_hash, steps_used, status, outbound_requests }
-  (the nine-field claim tuple is what the seal attests to — §3.3)
+  (the ten-field claim tuple is what the seal attests to — §3.3)
 ```
 
 ```

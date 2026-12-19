@@ -3,7 +3,7 @@
  * Allan's 13:08 question reopened the scaled-integer option ("use 1000 to represent 10.00"),
  * which is F-00 outcome (b2) — a genuine integer type, no f64 at all. The report says both
  * outcome columns turn on conversion cost, but (b2)'s column has never been measured: every
- * figure in docs/spike-numeric.md §3 is an f64 operation.
+ * figure in spec/notes/spike-numeric.md §3 is an f64 operation.
  *
  * This probe measures the (b2) path so the decision is not blind. All ops use only the
  * softint.S primitives the arithmetic half already validated, so the numbers are comparable

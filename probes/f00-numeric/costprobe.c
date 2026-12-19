@@ -5,7 +5,7 @@
  *
  * This probe measures only PRIMITIVES ALREADY VALIDATED by the arithmetic half (mul128,
  * div128), so every figure is trustworthy. The composite costs (a full long division, a
- * full print) are then computed analytically from these — see docs/spike-numeric.md §5.
+ * full print) are then computed analytically from these — see spec/notes/spike-numeric.md §5.
  *
  *   op 10  bi_pow10(300)               materialise 10^300 as a big integer
  *   op 12  one schoolbook big multiply ~1200 x ~1200 bits (19 x 19 limbs)

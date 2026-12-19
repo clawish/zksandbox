@@ -475,7 +475,7 @@ or `outbound.request`.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | f64 number-to-string conversion cost under RV64I soft-float | **CLOSED 2026-12-14 (ruling): v1 ships `floats: true`; outcome (a).** (b1) and (b2) **not adopted** — §2.1 keeps `number` as the one and only numeric type, no integer type is added. Cost measured, not gating. The anchored `numberToString` implementation is **done** (F-00 printer, 31/31 NAMED + 64/64 sweep + 95/95 round-trip; `docs/spike-numeric.md` §7 cycle table). |
+| 1 | f64 number-to-string conversion cost under RV64I soft-float | **CLOSED 2026-12-14 (ruling): v1 ships `floats: true`; outcome (a).** (b1) and (b2) **not adopted** — §2.1 keeps `number` as the one and only numeric type, no integer type is added. Cost measured, not gating. The anchored `numberToString` implementation is **done** (F-00 printer, 31/31 NAMED + 64/64 sweep + 95/95 round-trip; `spec/notes/spike-numeric.md` §7 cycle table). |
 | 2 | RegExp: RE2-safe class vs total ban | **closed: total ban in v1** (JS-B5). Reopen trigger: app corpus demand + an RE2-class vector set |
 | 3 | `Map`/`Set` in v1 | deferred to v2 (JS-B9) — JSON-shaped data covers the app corpus |
 | 4 | BigInt in v1 | deferred to v2 (JS-B9) |

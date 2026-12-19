@@ -8,7 +8,7 @@
 
 Correctly-rounded binary64 arithmetic in pure integer arithmetic, plus an independent
 oracle and a cycle-cost measurement. This is the arithmetic half of the F-00 spike;
-`docs/spike-numeric.md` is the report and states what is **not** covered (annex A.3
+`spec/notes/spike-numeric.md` is the report and states what is **not** covered (annex A.3
 number-to-string conversion is not implemented).
 
 ## Build
@@ -105,7 +105,7 @@ run and measured.
 | `1.0` | 114,556 |
 | `1.5` | 227,698 |
 
-§5 of `docs/spike-numeric.md` modelled the anchored design at **~0.60M** cycles from primitive
+§5 of `spec/notes/spike-numeric.md` modelled the anchored design at **~0.60M** cycles from primitive
 costs. The real implementation costs **108k–228k** where it completes — the analytic composite
 was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report states, not weaker.
 
@@ -133,7 +133,7 @@ was **~2.6–5.6× pessimistic**. The f64 cost case is stronger than the report 
 (calls `fmt_f64` alone) is committed as `fmt2_harness.c`; build it with
 `./build_probe.sh fmt2_harness.c /tmp/fmt2h.elf fmt2.c` (passes `fmt2.c` as an extra source).
 Both scripts take `CLANG=clang-20` (default `clang-20`) — use one compiler for the whole
-final cycle table and record its version in `docs/spike-numeric.md`.
+final cycle table and record its version in `spec/notes/spike-numeric.md`.
 
 **Committed 2026-12-16 as a working draft** (`fmt2.c` + `fmt2_harness.c`) — still fails 8/14
 of the earlier hand-picked subset; never treat it as F-00's answer until the 31-`NAMED` +
@@ -188,7 +188,7 @@ multiplier dominates all four primitives, which raises the value of the `mul64` 
 > ten smeared it across every sweep. True per-sweep cost on 2400 bits is 38 limbs × 603 ≈
 > **22,914**, confirmed directly by `sweepcost.c`. The other three primitives reproduce
 > exactly. The conclusion only gets stronger: the anchored design fits at **0.14×**, not
-> 0.48×. Full decomposition in `docs/spike-numeric.md` §5.
+> 0.48×. Full decomposition in `spec/notes/spike-numeric.md` §5.
 
 ## Multiply cost and share — measured
 

@@ -20,7 +20,7 @@
 >   measured and oracle-verified. **Still owed: a working f64 `numberToString`** — an anchored
 >   draft exists at `probes/f00-numeric/fmt2.c` (6/14 named cases pass); see the probe README.
 > - **Open questions that are genuinely still open:** Q10 (out-of-core proving), and F-04p
->   (blocked on OQ 13 — answered 12-14 in `docs/oq13-gadget-decode.md`; the precompiles
+>   (blocked on OQ 13 — answered 12-14 in `spec/notes/oq13-gadget-decode.md`; the precompiles
 >   themselves do not exist yet).
 > **Authors:** conversation record — Allan (direction, questions, decisions), Arche (verification, measurements, drafting). Nebula's F-VS output is the evidence base (`probes/NOTES.md`, commits 54486f7 / e849a48 / 19e86ab).
 > **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `tasks/PLAN.md`, `probes/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.

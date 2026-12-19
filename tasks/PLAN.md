@@ -40,7 +40,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-04.1 | `mapping.toml` i32 width law + totality checker | `spec/zksandbox.md` §5 stage 4 | DONE |
 | F-04.2 | Bridge emitter + invariants | `spec/zksandbox.md` §5 stage 4; `tasks/feature/F-03.2-split.md` | DONE in-tree |
 | F-04.3 | Differential vs WASM runtime | `spec/zksandbox.md` §5 stage 4 | DONE |
-| F-04.4 | Startup/cycle measurement report | `spec/zksandbox.md` §4.3; `docs/runtime-costs.md` | DONE |
+| F-04.4 | Startup/cycle measurement report | `spec/zksandbox.md` §4.3; `spec/notes/runtime-costs.md` | DONE |
 | F-04p | `mul64`/`divrem64` precompile menu (Tier-1; Tier-2 backlog) | `spec/zksandbox.md` §3.6; `tasks/feature/F-04p-tasks.md` | DONE Tier-1 |
 | F-05a | Low-A integration image + local seal/verify recipe | `spec/zksandbox.md` §3.1, §3.2, §8; `images/js-v1-a20/` | DONE |
 | F-05b | CI-reproducible image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
@@ -54,7 +54,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
-| P-1 | Prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `docs/runtime-costs.md` | DONE low-A; A/T sweep pending |
+| P-1 | Prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `spec/notes/runtime-costs.md` | DONE low-A; A/T sweep pending |
 | F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
 
 ### Phase 3 — verification hardening

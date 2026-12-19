@@ -6,6 +6,7 @@
 | [`architecture.svg`](./architecture.svg) | the architecture diagram embedded by `zksandbox.md` §2 |
 | [`task.naming.md`](./task.naming.md) | Normative task ID conventions: `F-<nn>` feature, `V-<nn>` verify, letter suffix = slice, task vs spec separation |
 | [`language/js.md`](./language/js.md) | First language definition — closed grammar, laws, memory model, host surface, rule-cited rejects, limits, vectors, plus normative annexes A (numeric law), B (pinned algorithms), C (pinned tables) |
+| [`notes/`](./notes/README.md) | Non-normative technical notes (design notes, ADRs, measurements, test reports); not the contract |
 
 A **language** enters the module only through a language spec in `language/`
 that proves determinism. A new language is a new file here — never an edit to
