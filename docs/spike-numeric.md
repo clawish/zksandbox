@@ -38,7 +38,7 @@ Executed with `om run` (no proving) on open-magnetar's fork; cycle counts by bis
 
 | Suite | Result |
 |---|---|
-| Named float-edge cases (the 20 from WORK-ORDER §4, plus 10 multiply/sqrt cases added because the original list exercised no `mul`) | **30 / 30 bit-for-bit** |
+| Named float-edge cases (the 20 from the tasks/PLAN.md F-00 list, plus 10 multiply/sqrt cases added because the original list exercised no `mul`) | **30 / 30 bit-for-bit** |
 | Property sweep — 64 pinned bit patterns × 5 operations | **315 / 315 bit-for-bit** |
 
 The sweep's patterns include ±0, the smallest and largest subnormals, `MAX_VALUE`,
@@ -280,7 +280,7 @@ probe README — so no add figure is claimed.
   anchored figure of ~0.60M remains an analytic composite, still unconfirmed by a working printer.
 - **Annex A.1 decimal-literal parsing** — out of scope by design; operands are fed as bit
   patterns.
-- **`%` (truncating remainder) as a float operation** — the case named in WORK-ORDER was
+- **`%` (truncating remainder) as a float operation** — the case named in tasks/PLAN.md was
   measured through `div`; the truncating-remainder step itself is not implemented.
 - **Precompile cost model** — what `mul64` would cost as a gadget vs the 728 cycles it
   replaces is a circuit question, not measured here.

@@ -312,7 +312,7 @@ shape must be statically evident; otherwise compile reject (JS-B4).
 
 **Why static shapes.** Fixed record layout means no runtime shape transition, no hidden
 class chain, and a statically known memory footprint — which is cheaper to prove. The
-cost is a small static shape-checker in F-01, accepted deliberately (WORK-ORDER §2).
+cost is a small static shape-checker in F-01, accepted deliberately (see tasks/PLAN.md F-01).
 
 ---
 

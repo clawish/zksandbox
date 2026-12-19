@@ -1,0 +1,87 @@
+# zksandbox — PLAN
+
+Developer plan of record, moved out of `spec/`. **The contract is `spec/`**
+(`spec/zksandbox.md`, `spec/language/js.md`, `spec/TERMS.md`); normative
+technical detail lives there. `TASKS.md` is the ordered tickable view; briefs
+live in `tasks/<type>/` and are instructions with spec references, not spec
+restatements.
+
+## Major phases
+
+| Phase | Purpose | State |
+|---|---|---|
+| **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`F-00`, `F-VS`) |
+| **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
+| **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | **mostly DONE** (F-RT, F-05a); P-1 A/T sweep and F-05b pending/gated |
+| **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **ACTIVE: V-01**; V-06 done |
+| **Later / parked** | Recursive receipts, out-of-core proving, production profile sweep | F-06b (v2), F-10 (report), F-05b (gated) |
+
+## Task references
+
+Each row is the instruction shortcut; open the **spec** for all technical
+requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
+
+### Phase 0 — gates
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-00 | Numeric-law spike: implement/measure number-to-string + softfloat under RV64I; report go/no-go | `spec/language/js.md` annex A.3; `spec/zksandbox.md` §3.6 | DONE |
+| F-VS | Hand-written micro-program → one seal produced and verified end-to-end | `spec/zksandbox.md` §3.3, §4.3; `probes/NOTES.md` | DONE |
+
+### Phase 1 — compiler
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-01 | Subset validator + static shape checker + reject vectors | `spec/language/js.md` §3; `spec/zksandbox.md` §5 stage 2 | DONE |
+| F-02 | Deterministic bundle stage + pinned tool versions; two-runner CI hash check | `spec/zksandbox.md` §5 stage 1; `compiler/tool-versions.json` | DONE |
+| F-03.1 | Canonical WASM encoder + validator | `spec/zksandbox.md` §5 stage 3 | DONE |
+| F-03.2 | Closed MVP+memory64 lowering/interface | `spec/zksandbox.md` §5; `tasks/feature/F-03.2-split.md` | DONE |
+| F-03.3 | Lowering determinism/golden tests | `spec/zksandbox.md` §4, §5 stage 3 | DONE |
+| F-04.1 | `mapping.toml` i32 width law + totality checker | `spec/zksandbox.md` §5 stage 4 | DONE |
+| F-04.2 | Bridge emitter + invariants | `spec/zksandbox.md` §5 stage 4; `tasks/feature/F-03.2-split.md` | DONE in-tree |
+| F-04.3 | Differential vs WASM runtime | `spec/zksandbox.md` §5 stage 4 | DONE |
+| F-04.4 | Startup/cycle measurement report | `spec/zksandbox.md` §4.3; `docs/runtime-costs.md` | DONE |
+| F-04p | `mul64`/`divrem64` precompile menu (Tier-1; Tier-2 backlog) | `spec/zksandbox.md` §3.6; `tasks/feature/F-04p-tasks.md` | DONE Tier-1 |
+| F-05a | Low-A integration image + local seal/verify recipe | `spec/zksandbox.md` §3.1, §3.2, §8; `images/js-v1-a20/` | DONE |
+| F-05b | CI-reproducible image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
+| F-05c | Narrow backend boundary (`keygen/execute/prove/verify`, pinned profile) | `spec/zksandbox.md` §3.1, §3.3 | DONE |
+| F-06 | Receipt assembly (`zkvm-receipt`, claim tuple, status map) | `spec/zksandbox.md` §3.3–§3.5 | DONE |
+| F-07 | Vector runner over all seven classes, standalone + CI | `spec/zksandbox.md` §7; `tasks/feature/F-07-tasks.md` | DONE |
+| F-08 | Verifier wasm in Node + browser, no prover code | `spec/zksandbox.md` §7, §3.4; `tasks/feature/F-08-tasks.md` | DONE |
+
+### Phase 2 — runtime and module
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
+| P-1 | Prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `docs/runtime-costs.md` | DONE low-A; A/T sweep pending |
+| F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
+
+### Phase 3 — verification hardening
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| V-01 | End-to-end artifact pipeline: script → ELF/artifact/region → real proof → canonical receipt → both verifiers | `spec/zksandbox.md` §3.2–§3.5, §7 V-01; `tasks/verify/V-01-tasks.md` | **ACTIVE** |
+| V-02 | Vector-driven conformance gate | `spec/zksandbox.md` §7 | OPEN |
+| V-03 | Independent runtime oracle/differential | `spec/zksandbox.md` §7 | OPEN |
+| V-04 | Negative/edge fuzzing | `spec/zksandbox.md` §7 | OPEN |
+| V-05 | Verifier/receipt layer tests beyond F-08 | `spec/zksandbox.md` §7 | OPEN |
+| V-06 | Close RT-6b adapter gaps before F-07 claim | `spec/zksandbox.md` §7 | DONE |
+
+### Later / parked
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8 | v2, not scheduled |
+| F-10 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9 | PARKED |
+
+## Working rules
+
+- **Task briefs** (`tasks/<type>/<ID>-tasks.md`) are instructions; normative
+  detail is in the specs above. See `tasks/README.md` and `spec/task.naming.md`.
+- **One slice → one commit → push `origin/develop`; tick `TASKS.md` only with
+  evidence.** A local commit is not a deliverable.
+- **Vectors are the conformance truth:** case schema and minimums live in
+  `vectors/README.md`, `spec/language/js.md` §5, and `spec/zksandbox.md` §7.
+- **If spec and implementation disagree**, report it; don’t silently change the
+  wire format.

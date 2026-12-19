@@ -46,7 +46,7 @@ Do not create a folder per task or per person.
 
 Runtime/acceptance detail belongs in `spec/zksandbox.md` (e.g. §7 V-01), not
 here. The ordered live checklist is [`../TASKS.md`](../TASKS.md); canonical
-tables are [`../spec/WORK-ORDER.md`](../spec/WORK-ORDER.md) and
+tables are [`PLAN.md`](./PLAN.md) and
 [`../spec/zksandbox.md`](../spec/zksandbox.md).
 
 **Current next task: `V-01`** — [`verify/V-01-tasks.md`](./verify/V-01-tasks.md)

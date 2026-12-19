@@ -28,8 +28,8 @@ The task's type is its prefix, and its brief lives in the matching folder:
 
 - `TASKS.md` — ordered tickable checklist, exact task IDs. Status: `[ ]` open,
   `[~]` in progress, `[x]` done (done requires pushed commit + evidence).
-- `spec/WORK-ORDER.md` — canonical feature table for `F-` tasks; release
-  acceptance rows for `V-` tasks land in `spec/zksandbox.md` §7.
+- `tasks/PLAN.md` — major phases and task references for `F-` and `V-` tasks;
+  normative acceptance stays in `spec/`.
 - `spec/zksandbox.md` — normative/technical acceptance naming the task ID.
 - `tasks/<type>/<ID>-tasks.md` — short instructions and slices only; link the
   spec sections instead of restating technical detail.

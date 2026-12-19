@@ -41,9 +41,9 @@ Spec-first: the contract is written and reviewed; the builder implementation sta
 | `verifier/` | seal-verification wasm for node/browser embedding |
 | `docs/` | user-facing docs (quickstarts, spikes) — separate from specs |
 
-## Work order
+## Plan
 
-The build work order lives at [`spec/WORK-ORDER.md`](spec/WORK-ORDER.md) — features, test cases, deliverables, acceptance commands. `TASKS.md` is the tickable running view. Specs are the contract; implementations are replaceable.
+The developer plan lives at [`tasks/PLAN.md`](tasks/PLAN.md) — major phases and task references. `TASKS.md` is the tickable running view; technical detail lives in `spec/`. Specs are the contract; implementations are replaceable.
 
 ## License
 

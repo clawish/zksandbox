@@ -6,7 +6,7 @@
 > ## ⚠️ STATUS: APPLIED / SUPERSEDED IN PART (added 2026-12-14 17:50)
 >
 > This draft was **ruled on and largely applied**; it is now a historical record, not a
-> pending proposal. Read it with `spec/zksandbox.md` and `spec/WORK-ORDER.md` as the sources of
+> pending proposal. Read it with `spec/zksandbox.md` and `tasks/PLAN.md` as the sources of
 > truth. Specifically:
 >
 > - **Applied:** the backend pivot (open-magnetar is the proving backend), the receipt
@@ -23,7 +23,7 @@
 >   (blocked on OQ 13 — answered 12-14 in `docs/oq13-gadget-decode.md`; the precompiles
 >   themselves do not exist yet).
 > **Authors:** conversation record — Allan (direction, questions, decisions), Arche (verification, measurements, drafting). Nebula's F-VS output is the evidence base (`probes/NOTES.md`, commits 54486f7 / e849a48 / 19e86ab).
-> **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `spec/WORK-ORDER.md`, `probes/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.
+> **Sources of truth:** `spec/zksandbox.md`, `spec/language/js.md`, `tasks/PLAN.md`, `probes/NOTES.md` §1–§8. Where this draft and a spec conflict, the spec wins until an amendment below is approved.
 
 ---
 
@@ -164,7 +164,7 @@ The Magnetar statement binds exactly five things (`absorb_statement`): `vk.diges
 ## 7. Terminology amendment: rename the product guest → **interpreter** (added 2026-12-13 09:45)
 
 > **Status: APPLIED 2026-12-13 20:18** (Allan's GO). Landed in `spec/zksandbox.md` (incl. a new §2
-> glossary: interpreter / host / backend / probe), `spec/language/js.md`, `spec/WORK-ORDER.md`,
+> glossary: interpreter / host / backend / probe), `spec/language/js.md`, `tasks/PLAN.md`,
 > `README.md`; directory split done — `guests/` → `probes/` (instruments), product images now
 > `images/<image>/`. The agent review's Q7 findings were folded in: the js.md target line and the
 > `gas_used` comment landed in the same commit as the ISA change, and the WORK-ORDER lines the

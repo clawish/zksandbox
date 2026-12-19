@@ -4,7 +4,6 @@
 |---|---|
 | [`zksandbox.md`](./zksandbox.md) | PRD + law: module boundary and boundary rejects, architecture, guest manifests, artifact format, receipts, canonical encodings and hash domain separation, hostcall ABI, determinism law, toolchain pipeline contract, language qualification framework, conformance, versioning & rotation |
 | [`architecture.svg`](./architecture.svg) | the architecture diagram embedded by `zksandbox.md` §2 |
-| [`WORK-ORDER.md`](./WORK-ORDER.md) | The build order: features F-00…F-10, verification tasks V-01…V-06, file structure, test minimums, deliverables, acceptance commands |
 | [`task.naming.md`](./task.naming.md) | Normative task ID conventions: `F-<nn>` feature, `V-<nn>` verify, letter suffix = slice, task vs spec separation |
 | [`language/js.md`](./language/js.md) | First language definition — closed grammar, laws, memory model, host surface, rule-cited rejects, limits, vectors, plus normative annexes A (numeric law), B (pinned algorithms), C (pinned tables) |
 

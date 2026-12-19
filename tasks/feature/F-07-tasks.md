@@ -26,7 +26,7 @@ engine; the runner wraps it and must not weaken checks.
 - Add GitHub Actions job (pin Node per `compiler/tool-versions.json`) running the same
   runner command on PRs/push; install any required host tools or fail clearly when full
   mode prerequisites are absent. Keep standalone local instructions in
-  `vectors/README.md` / WORK-ORDER.
+  `vectors/README.md` / tasks/PLAN.md.
 - **Acceptance:** CI job green on current corpus; local command documented and reproduce
   same result.
 

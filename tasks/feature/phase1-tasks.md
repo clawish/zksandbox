@@ -2,10 +2,10 @@
 
 Status: 2026-12-17. Phase 0 gates are green (F-VS historical, F-00 complete; F-04p
 precompile mechanism proven — see `tasks/feature/F-04p-tasks.md` and `docs/mul64-design.md`).
-This file splits Phase 1 (WORK-ORDER F-01…F-04) into small, independently reviewable
+This file splits Phase 1 (tasks/PLAN.md F-01…F-04) into small, independently reviewable
 tasks. One task = one commit (or a small PR) with its tests.
 
-**Before any task:** read `spec/WORK-ORDER.md` (F-01…F-04 acceptance),
+**Before any task:** read `tasks/PLAN.md` (F-01…F-04 acceptance),
 `spec/zksandbox.md` §5 (stages/normalization/invariants), `spec/language/js.md`
 (§2 whitelist, §3 rule table JS-B1…JS-B19, §2.10 static shapes), and
 `vectors/README.md` (case schema/harness contract). The compiler workspace lives at
@@ -192,7 +192,7 @@ memory, traps, slots) comparing outputs/trap status; CI job.
 ### F-04.4 — Startup / cycles-per-step measurement report
 Measure with `om run` on a hello-world runtime artifact: (a) startup cycles before
 first script step, (b) cycles per runtime step; write `docs/runtime-costs.md`
-with method, command, raw numbers; update TASKS/WORK-ORDER remark.
+with method, command, raw numbers; update TASKS/tasks/PLAN.md remark.
 **Acceptance:** reproducible commands + numbers recorded; reviewer can rerun.
 
 ---

@@ -1,9 +1,10 @@
 # TASKS — builder's running checklist
 
-> **The contract is `spec/WORK-ORDER.md`** (per-feature acceptance) + the specs it
-> references. This file is only the ordered, tickable view of what is open now.
-> It does not restate acceptance criteria — read the work-order row before starting.
-> Tick items, link the commit/PR, keep the order honest.
+> **The contract is `spec/`** (technical detail and acceptance) + `tasks/PLAN.md`
+> (major phases and task references). This file is only the ordered, tickable
+> view of what is open now. It does not restate acceptance criteria — read the
+> spec sections referenced by the task before starting. Tick items, link the
+> commit/PR, keep the order honest.
 
 ## Phase 0 — gates (both must exit green before Phase 1 opens)
 
