@@ -5,7 +5,7 @@ Date: 2026-12-19. **STATUS: F-05c, F-08a, F-08b, F-08c, F-08d DONE.**
 ## F-08 verifier wasm (split) — DONE
 
 > **STATUS 2026-12-19 (reproducibility + dependency-boundary fix):**
-> `verifier/verifier.wasm` (sha256 `b50c71f2ad451c80ccfa0ebe8604d4b797d6c02789a7ca20176db21b31be616a`)
+> `verifier/verifier.wasm` (sha256 `04f5dab3747ba3f03f3f89cac3b3f7c62dd98a4d3b138751945f205e9c00929d`)
 > verifies real OK + synthetic `INTERNAL_FAULT` seals from checked-in fixtures;
 > shared `test-cases.mjs` covers all `VR-B1…VR-B8` negatives + unknown
 > `v`/status; `node-test.mjs` and `browser-test.mjs` both report **17/17 PASS**

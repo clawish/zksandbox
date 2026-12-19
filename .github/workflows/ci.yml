@@ -145,6 +145,35 @@ jobs:
       - name: V-04 negative/edge fuzz gate
         run: node compiler/tools/v04-gate.mjs
 
+  v05:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install clang-20/lld-20 (image recipe toolchain)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 lld-20
+          sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
+      - name: Install pinned parser toolchain (npm ci only)
+        run: npm --prefix compiler/tools/parser ci
+      - name: Build backend release om CLI
+        working-directory: backend
+        run: cargo build --locked --release -p om
+      - name: V-05 release-gate evidence negative tests
+        run: node --test compiler/tools/v05-release-gate.test.mjs
+      - name: V-05 release-readiness gate (V-01..V-05 + F-08)
+        run: node compiler/tools/v05-release-gate.mjs
+
   # F-02.3 — bundle determinism across two independent runners.
   bundle-hash:
     runs-on: ubuntu-latest

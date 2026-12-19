@@ -1,6 +1,6 @@
 # V-05 — verifier/receipt layer and release acceptance
 
-**Status:** open. **Type:** verify. **Slices:** V-05a, V-05b, V-05c.
+**Status:** DONE. **Type:** verify. **Slices:** V-05a, V-05b, V-05c.
 
 ## Job
 
@@ -19,24 +19,24 @@ mandatory gate without counting gated items as passed.
 
 ## Deliverables
 
-- [ ] **V-05a** — cross-verifier receipt/verifier mutation suite: F-08 wasm + host `zkvm-receipt` + `zkvm-backend`/`om verify`; exact `VR-B1…B8` and synthetic `INTERNAL_FAULT`; deterministic malformed-input/fuzz checks.
-- [ ] **V-05b** — image reproducibility for the current low-A image (`js-v1-a20`): clean independent rebuilds reproduce manifest/`image_id`/vk/ELF; evidence hashes current; no stale refs.
-- [ ] **V-05c** — release gate/checklist command: records all mandatory gates/evidence, fails on missing/stale, explicitly marks gated/pending items (F-05b, A/T sweep) not counted as passed; CI + `spec/notes/v05-evidence.md` + `TASKS.md`.
-- [ ] One commit per slice, each pushed to `origin/develop`.
+- [x] **V-05a** — cross-verifier receipt/verifier mutation suite: F-08 wasm + host `zkvm-receipt` + `zkvm-backend`/`om verify`; exact `VR-B1…B8` and synthetic `INTERNAL_FAULT`; deterministic malformed-input/fuzz checks.
+- [x] **V-05b** — image reproducibility for the current low-A image (`js-v1-a20`): clean independent rebuilds reproduce manifest/`image_id`/vk/ELF; evidence hashes current; no stale refs.
+- [x] **V-05c** — release gate/checklist command: records all mandatory gates/evidence, fails on missing/stale, explicitly marks gated/pending items (F-05b, A/T sweep) not counted as passed; CI + `spec/notes/v05-evidence.md` + `TASKS.md`.
+- [x] One commit per slice, each pushed to `origin/develop`.
 
 ## Do
 
-- [ ] **V-05a.** Build the receipt/verifier matrix and mutation/fuzz tests over
+- [x] **V-05a.** Build the receipt/verifier matrix and mutation/fuzz tests over
   real fixtures (including a V-01 receipt/seal): all `VR-B1…B8` negatives and
   synthetic `INTERNAL_FAULT` positive must agree across the shipping F-08 wasm
   and host/backend verifier paths; malformed JSON/hex/field lengths/types/
   overflow/canonicality must reject deterministically (no panic/OOM/hang), with
   minimal reproducers and deterministic seeds.
-- [ ] **V-05b.** From a clean checkout, independently rebuild the current
+- [x] **V-05b.** From a clean checkout, independently rebuild the current
   `images/js-v1-a20/` manifest/ELF/vk/manifest hash twice (different target
   dirs/worktrees) and compare byte-for-byte to the tracked manifest and
   `V-01` evidence; fail on any stale hash/image_id/artifact reference.
-- [ ] **V-05c.** Add a store/release readiness gate/checklist that runs the
+- [x] **V-05c.** Add a store/release readiness gate/checklist that runs the
   mandatory gates and checks their recorded evidence/commands; missing or stale
   evidence fails. Explicitly mark unavailable/gated items (F-05b CI image,
   production A/T sweep) and never count them as passed. Wire CI where feasible,

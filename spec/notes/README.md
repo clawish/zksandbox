@@ -19,6 +19,7 @@ spec wins.
 | [`v02-evidence.md`](./v02-evidence.md) | V-02 vector-driven conformance gate evidence |
 | [`v03-evidence.md`](./v03-evidence.md) | V-03 independent oracle + semantic differential evidence |
 | [`v04-evidence.md`](./v04-evidence.md) | V-04 negative/edge fuzzing evidence |
+| [`v05-evidence.md`](./v05-evidence.md) | V-05 verifier/receipt layer + release acceptance evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).
