@@ -17,7 +17,7 @@ tasks/
 | Folder | Task type | Briefs |
 |---|---|---|
 | `feature/` | `F-<nn>` implementation work | `F-03.2-split*.md`, `F-04p-tasks.md`, `F-07-tasks.md`, `F-08-tasks.md`, `F-RT-tasks.md`, `phase1-tasks.md` |
-| `verify/` | `V-<nn>` verification, conformance, acceptance | `V-01-tasks.md`–`V-03-tasks.md` (done), `V-04-tasks.md` (next); future V-05…V-06 |
+| `verify/` | `V-<nn>` verification, conformance, acceptance | `V-01-tasks.md`–`V-04-tasks.md` (done), `V-05-tasks.md` (next); future V-06 |
 | new `tasks/<type>/` | new prefix defined in `task.naming.md` + a row added here | — |
 
 Do not create a folder per task or per person.
@@ -51,6 +51,6 @@ Normative acceptance and formulas stay in `spec/` (e.g. §7 V-01). The ordered
 live checklist is [`../TASKS.md`](../TASKS.md); phases/task references are
 [`PLAN.md`](./PLAN.md).
 
-**Current next task: `V-04`** — [`verify/V-04-tasks.md`](./verify/V-04-tasks.md)
-(negative/edge fuzzing, slices V-04a/V-04b/V-04c).
-`V-01`–`V-03` are DONE; V-05 open.
+**Current next task: `V-05`** — [`verify/V-05-tasks.md`](./verify/V-05-tasks.md)
+(verifier/receipt layer + release acceptance, slices V-05a/V-05b/V-05c).
+`V-01`–`V-04` are DONE.

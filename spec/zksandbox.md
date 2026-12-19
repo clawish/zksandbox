@@ -929,6 +929,27 @@ lowering:
    MUST NOT count as passed; existing V-02/V-03 gates stay strict. Task slices
    are in `tasks/verify/V-04-tasks.md`.
 
+**V-05 — verifier/receipt layer and release acceptance (normative acceptance).**
+
+1. **Cross-verifier receipt matrix:** over real fixtures and a V-01 receipt/seal,
+   the shipping F-08 `verifier.wasm`, host `zkvm-receipt` rules, and
+   `zkvm-backend`/`om verify` MUST agree on valid receipts, synthetic
+   `INTERNAL_FAULT`, and every `VR-B1…B8` negative. Deterministic
+   mutation/fuzz cases over malformed JSON/hex/field types/lengths/overflow/
+   canonicality must reject deterministically with no panic/OOM/hang and report
+   a minimal reproducer (seed + bytes).
+2. **Image reproducibility:** from a clean checkout, independent rebuilds of
+   the current `images/js-v1-a20/` image (e.g. separate target dirs/worktrees)
+   MUST reproduce manifest bytes/`image_id`, ELF/vk, and `artifact_hash`
+   byte-for-byte equal to the tracked manifest and V-01 evidence; stale hashes
+   or references fail the gate.
+3. **Release gate/checklist:** one documented release-readiness check records
+   the mandatory gates and verifies their evidence/commands are present and
+   current; missing/stale evidence fails. Explicitly gated/pending items
+   (F-05b CI image build, production A/T sweep) MUST be marked and MUST NOT be
+   counted as passed or silently removed. One command + CI where feasible +
+   `spec/notes/v05-evidence.md`; slices in `tasks/verify/V-05-tasks.md`.
+
 ## 8. Versioning & Rotation
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
@@ -1027,3 +1048,4 @@ lowering:
 | 2026-12-19 (e) | **V-01 accepted; V-02 normative acceptance added.** V-01 delivered low-A end-to-end claim/runtime pipeline (`spec/notes/v01-evidence.md`; metering caveat recorded: shim `steps_used` not §4.3 runtime metering). V-02 requires exhaustive vector loading, vector-driven runtime test expectations (no hand copies), explicit gaps, and strict F-07 gate; slices in `tasks/verify/V-02-tasks.md`. |
 | 2026-12-19 (f) | **V-02 accepted; V-03 normative acceptance added.** V-02 delivered shared vector loader, 78 runtime-covered vectors + 24 explicit gaps, loader/runner tests, strict 102/102 gate (`spec/notes/v02-evidence.md`). V-03 requires independent vector oracle over all `oracle: true` cases and extended semantic differential beyond bridge ops with independent references; slices in `tasks/verify/V-03-tasks.md`. |
 | 2026-12-19 (g) | **V-03 accepted; V-04 normative acceptance added.** V-03 delivered from-spec oracle 39/39 and semantic differential 79/83 non-reject (4 explicit skips) (`spec/notes/v03-evidence.md`). V-04 requires deterministic seeded negative/edge fuzzing over boundary inputs (region/artifact/limits/UTF-8) and runtime semantics (NaN/softfloat, UTF-8, JSON depth/cycles, limits, byte-exact faults) with minimal reproducers and explicit skips; slices in `tasks/verify/V-04-tasks.md`. |
+| 2026-12-19 (h) | **V-04 accepted; V-05 normative acceptance added.** V-04 delivered deterministic boundary/runtime edge fuzzing (2,700 cases + 14,981 checks, 0 skips; `spec/notes/v04-evidence.md`). V-05 requires cross-verifier agreement over VR-B1…B8 + synthetic INTERNAL_FAULT + malformed receipt mutations, clean js-v1-a20 image reproducibility, and a release gate/checklist with gated items explicitly marked; slices in `tasks/verify/V-05-tasks.md`. |
