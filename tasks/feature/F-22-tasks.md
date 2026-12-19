@@ -1,6 +1,6 @@
 # F-22 — re-prove the refreshed production A=24 image
 
-**Status:** parked (owner to schedule). **Type:** feature / evidence refresh.
+**Status:** open — next task. **Type:** feature / evidence refresh.
 
 ## Job
 
