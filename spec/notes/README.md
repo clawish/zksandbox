@@ -20,6 +20,7 @@ spec wins.
 | [`v03-evidence.md`](./v03-evidence.md) | V-03 independent oracle + semantic differential evidence |
 | [`v04-evidence.md`](./v04-evidence.md) | V-04 negative/edge fuzzing evidence |
 | [`v05-evidence.md`](./v05-evidence.md) | V-05 verifier/receipt layer + release acceptance evidence |
+| [`p02-sweep.md`](./p02-sweep.md) | P-02 host-limited A/T prover-memory sweep evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

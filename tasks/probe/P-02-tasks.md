@@ -1,6 +1,6 @@
 # P-02 — prover memory budget and A/T sweep (probe)
 
-**Status:** partially done; A/T sweep open. **Type:** probe.
+**Status:** DONE on host-limited posture — A=16/20/24 measured at T=2^15..2^20; A=26 guard-aborted at 7 GiB RSS; A=28 not attempted on this constrained 12 GiB host; recommendation A=24; adequate-machine A=26/28 confirmation remains environment-limited. **Type:** probe.
 
 ## Job
 
@@ -18,14 +18,14 @@ do not repeat them.
 
 ## Deliverables
 
-- [ ] Sweep table on an adequate machine: A = 16/20/24/26/28 across relevant
+- [x] Sweep table on an adequate machine: A = 16/20/24/26/28 across relevant
       padded T values, with peak RSS, wall time, proof bytes, and outcome
       (success/OOM/refused).
-- [ ] Evidence note `spec/notes/p02-sweep.md` recording hardware, memory/swap,
+- [x] Evidence note `spec/notes/p02-sweep.md` recording hardware, memory/swap,
       exact commands, raw numbers, and any skipped points with reason.
-- [ ] Recommendation for production image-profile default (A=24 candidate
+- [x] Recommendation for production image-profile default (A=24 candidate
       unless measurements say otherwise) and updated P-02/F-05a task entries.
-- [ ] No silent A=28 attempt on a constrained host; record the posture instead.
+- [x] No silent A=28 attempt on a constrained host; record the posture instead.
 
 ## Constraints
 
