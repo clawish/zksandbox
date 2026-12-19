@@ -101,15 +101,15 @@ fi
 RUST_SYSROOT="$(rustc --print sysroot)"
 CANONICAL_SRC_PATH="/home/tauora/zksandbox-wsl"
 CANONICAL_RUST_SYSROOT="/home/tauora/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu"
-ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix=$RUST_SYSROOT=$CANONICAL_RUST_SYSROOT"
+ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix=$RUST_SYSROOT=$CANONICAL_RUST_SYSROOT -C opt-level=z -C lto=fat -C embed-bitcode=yes -C codegen-units=1 -C panic=abort"
 (cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
-clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Oz \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
-  -fuse-ld=lld -static -Wl,--gc-sections -Wl,-s -Wl,--build-id=none -Wl,-z,max-page-size=8 \
+  -fuse-ld=lld -static -Wl,--gc-sections -Wl,--icf=all -Wl,-s -Wl,--build-id=none -Wl,-z,max-page-size=8 \
   -Wl,-T,"$IMG/link-a24.ld" -Wl,-e,_start \
   -Wl,--defsym=__stack_top=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
