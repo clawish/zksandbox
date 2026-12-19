@@ -114,7 +114,7 @@ fn rejects_manifest_self_hash_profile_language_limits_and_template_mismatch() {
     assert_eq!(e.rule_id(), "IO-B8");
 
     // Unsupported language spec version -> IO-B4.
-    let bad_lang = text.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\"").into_bytes();
+    let bad_lang = text.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"3.0.0\"").into_bytes();
     let bad_lang_id = image_id(&bad_lang);
     let e = validate_entry(RegisterImage {
         image_id: bad_lang_id,
@@ -152,4 +152,47 @@ fn rejects_manifest_self_hash_profile_language_limits_and_template_mismatch() {
     let inp = register_input("js-v1");
     let parsed = Artifact::parse(&inp.artifact_template).unwrap();
     assert_eq!(parsed.image_id, inp.image_id);
+}
+
+fn register_manifest_with_image_id(mb: Vec<u8>) -> Result<zkvm_registry::ImageEntry, zkvm_registry::RegistryError> {
+    let id = image_id(&mb);
+    let tmpl = make_template(&mb);
+    validate_entry(RegisterImage { image_id: id, manifest_bytes: mb, artifact_template: tmpl, verifier_binding: "test".into() })
+}
+
+#[test]
+fn accepts_2_0_0_map_set_manifest_and_rejects_io_b11_extension_forms() {
+    // Build 2.0.0 + extensions by textual edit preserving canonical JSON key order.
+    let base = String::from_utf8(manifest("js-v1")).unwrap();
+    let v2 = base
+        .replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"map-set\"]")
+        .into_bytes();
+    let entry = register_manifest_with_image_id(v2.clone()).unwrap();
+    assert_eq!(entry.language.spec_version, "2.0.0");
+    assert_eq!(entry.language.extensions, vec!["map-set".to_string()]);
+    assert_ne!(entry.image_id, image_id(&manifest("js-v1")));
+
+    // extensions on 1.0.0 -> IO-B11.
+    let bad1 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"1.0.0\",\"extensions\":[\"map-set\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad1).unwrap_err().rule_id(), "IO-B11");
+
+    // unknown id -> IO-B11.
+    let bad2 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"bogus\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad2).unwrap_err().rule_id(), "IO-B11");
+
+    // duplicate -> IO-B11.
+    let bad3 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"map-set\",\"map-set\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad3).unwrap_err().rule_id(), "IO-B11");
+
+    // unsorted -> IO-B11.
+    let bad4 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"map-set\",\"bigint\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad4).unwrap_err().rule_id(), "IO-B11");
+
+    // libm active without top-level libm -> IO-B11.
+    let bad5 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"libm\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad5).unwrap_err().rule_id(), "IO-B11");
+
+    // gc active without allocator gc fields -> IO-B11.
+    let bad6 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"gc\"]").into_bytes();
+    assert_eq!(register_manifest_with_image_id(bad6).unwrap_err().rule_id(), "IO-B11");
 }

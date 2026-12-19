@@ -24,8 +24,12 @@ pub mod dispatch;
 pub const SUPPORTED_BACKENDS: &[&str] = &["rv64i"];
 /// Language ids supported by this host build.
 pub const SUPPORTED_LANGUAGES: &[&str] = &["js"];
-/// Language spec versions active in 0.1.x.
-pub const SUPPORTED_LANGUAGE_SPEC_VERSIONS: &[&str] = &["1.0.0"];
+/// Language spec versions supported by this host build (v1 and the active 0.2.x frame).
+pub const SUPPORTED_LANGUAGE_SPEC_VERSIONS: &[&str] = &["1.0.0", "2.0.0"];
+/// Known Annex D extension ids (`spec/language/js.md` §11 / zksandbox §9.2.1).
+pub const ALLOWED_EXTENSIONS: &[&str] = &["map-set", "bigint", "libm", "number-formats", "gc"];
+/// Pinned deterministic GC collector id for the `gc` extension.
+pub const GC_COLLECTOR_ID: &str = "zkvm-runtime-ms-v1";
 /// Pinned backend profile names (`spec/zksandbox.md` §3.1, IO-B8).
 pub const PINNED_PCS: &str = "ligerito";
 pub const PINNED_PCS_PROFILE: &str = "provable-120";
@@ -64,6 +68,7 @@ fn io_b4(detail: impl Into<String>) -> RegistryError { RegistryError::new("IO-B4
 fn io_b5(detail: impl Into<String>) -> RegistryError { RegistryError::new("IO-B5", detail) }
 fn io_b7(detail: impl Into<String>) -> RegistryError { RegistryError::new("IO-B7", detail) }
 fn io_b8(detail: impl Into<String>) -> RegistryError { RegistryError::new("IO-B8", detail) }
+fn io_b11(detail: impl Into<String>) -> RegistryError { RegistryError::new("IO-B11", detail) }
 
 fn obj<'a>(json: &'a Json, what: &str) -> Result<&'a [(String, Json)], RegistryError> {
     json.as_object().ok_or_else(|| io_b7(format!("{what} must be a JSON object")))
@@ -114,6 +119,8 @@ pub struct LanguageProfile {
     pub ecma_edition: String,
     pub unicode_version: String,
     pub floats: bool,
+    /// Annex D extension ids, sorted and duplicate-free (§9.2.1).
+    pub extensions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,8 +230,15 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
     let json = canonical::parse_canonical(manifest_bytes)
         .map_err(|e| io_b7(format!("manifest is not canonical JSON: {e}")))?;
     let top = obj(&json, "manifest")?;
-    let expected_top = ["v", "backend", "language", "limits", "slots", "precompiles", "allocator", "softfloat", "tables"];
-    if top.len() != expected_top.len() || expected_top.iter().any(|k| !top.iter().any(|(n, _)| n == k)) {
+    let base_top = ["v", "backend", "language", "limits", "slots", "precompiles", "allocator", "softfloat", "tables"];
+    let has_extensions_top = top.iter().any(|(k, _)| k == "libm");
+    if top.iter().any(|(k, _)| !base_top.contains(&k.as_str()) && k != "libm") {
+        return Err(io_b7("manifest has unknown top-level fields"));
+    }
+    if base_top.iter().any(|k| !top.iter().any(|(n, _)| n == k)) {
+        return Err(io_b7("manifest top-level fields do not match the §3.1 v1 shape"));
+    }
+    if top.len() != base_top.len() + usize::from(has_extensions_top) {
         return Err(io_b7("manifest top-level fields do not match the §3.1 v1 shape"));
     }
     let v = u64_field(&json, "manifest", "v")?;
@@ -270,8 +284,12 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
 
     let lang_json = field(&json, "manifest", "language")?;
     let lang_obj = obj(lang_json, "manifest.language")?;
-    if lang_obj.len() != 5 {
-        return Err(io_b7("manifest.language must have exactly 5 fields"));
+    let has_ext_key = lang_obj.iter().any(|(k, _)| k == "extensions");
+    if lang_obj.len() != 5 + usize::from(has_ext_key) {
+        return Err(io_b7("manifest.language must have exactly the §3.1 fields (plus optional extensions on 2.0.0)"));
+    }
+    if lang_obj.iter().any(|(k, _)| !["id", "spec_version", "ecma_edition", "unicode_version", "floats", "extensions"].contains(&k.as_str())) {
+        return Err(io_b7("manifest.language has unknown fields"));
     }
     let l_id = str_field(lang_json, "manifest.language", "id")?;
     if !SUPPORTED_LANGUAGES.contains(&l_id.as_str()) {
@@ -280,7 +298,7 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
     let spec_version = str_field(lang_json, "manifest.language", "spec_version")?;
     if !SUPPORTED_LANGUAGE_SPEC_VERSIONS.contains(&spec_version.as_str()) {
         return Err(io_b4(format!(
-            "language.spec_version={spec_version:?} is not supported by this 0.1.x host build"
+            "language.spec_version={spec_version:?} is not supported by this host build"
         )));
     }
     let ecma_edition = str_field(lang_json, "manifest.language", "ecma_edition")?;
@@ -291,6 +309,53 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
     };
     if !floats {
         return Err(io_b4("language profile floats=false is not supported by this host build"));
+    }
+    let mut extensions: Vec<String> = Vec::new();
+    if has_ext_key {
+        if spec_version == "1.0.0" {
+            return Err(io_b11("language.extensions is illegal on a 1.0.0 manifest"));
+        }
+        let arr = field(lang_json, "manifest.language", "extensions")?
+            .as_array()
+            .ok_or_else(|| io_b11("language.extensions must be an array of extension ids"))?;
+        for (i, item) in arr.iter().enumerate() {
+            let id = item.as_str().ok_or_else(|| io_b11("language.extensions entries must be strings"))?;
+            if !ALLOWED_EXTENSIONS.contains(&id) {
+                return Err(io_b11(format!("unknown language extension id {id:?}")));
+            }
+            if let Some(prev) = extensions.last() {
+                if prev == id {
+                    return Err(io_b11(format!("duplicate language extension id {id:?}")));
+                }
+                if prev.as_str() > id {
+                    return Err(io_b11("language.extensions must be sorted (canonical order)"));
+                }
+            }
+            if i == 0 && false { let _ = i; }
+            extensions.push(id.to_string());
+        }
+    }
+    if has_extensions_top && spec_version == "1.0.0" {
+        return Err(io_b11("top-level libm is forbidden on a 1.0.0 manifest"));
+    }
+    let libm_active = extensions.iter().any(|e| e == "libm");
+    if libm_active && !has_extensions_top {
+        return Err(io_b11("libm extension requires the top-level libm field"));
+    }
+    if has_extensions_top {
+        if !libm_active {
+            return Err(io_b11("top-level libm field is present without the libm extension"));
+        }
+        let libm_json = field(&json, "manifest", "libm")?;
+        let libm_obj = obj(libm_json, "manifest.libm")?;
+        if libm_obj.len() != 2 || libm_obj.iter().any(|(k, _)| !["id", "hash"].contains(&k.as_str())) {
+            return Err(io_b11("manifest.libm must have exactly id and hash fields"));
+        }
+        let libm_id = str_field(libm_json, "manifest.libm", "id")?;
+        let libm_hash = str_field(libm_json, "manifest.libm", "hash")?;
+        if libm_id.is_empty() || libm_hash.is_empty() {
+            return Err(io_b11("manifest.libm id/hash must be non-empty"));
+        }
     }
 
     let limits_json = field(&json, "manifest", "limits")?;
@@ -344,7 +409,25 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         }
     }
     let allocator_json = field(&json, "manifest", "allocator")?;
-    let _ = obj(allocator_json, "manifest.allocator")?;
+    let allocator_obj = obj(allocator_json, "manifest.allocator")?;
+    let gc_active = extensions.iter().any(|e| e == "gc");
+    if gc_active {
+        if allocator_obj.len() != 3
+            || allocator_obj.iter().any(|(k, _)| !["id", "gc", "gc_threshold_bytes"].contains(&k.as_str()))
+        {
+            return Err(io_b11("gc extension requires allocator.{gc,gc_threshold_bytes} and no other extra keys"));
+        }
+        let gc_id = str_field(allocator_json, "manifest.allocator", "gc")?;
+        if gc_id != GC_COLLECTOR_ID {
+            return Err(io_b11(format!("allocator.gc={gc_id:?} is not the pinned collector {GC_COLLECTOR_ID:?}")));
+        }
+        let threshold = u64_field(allocator_json, "manifest.allocator", "gc_threshold_bytes")?;
+        if threshold == 0 || threshold > limits.max_image_memory_bytes {
+            return Err(io_b11("allocator.gc_threshold_bytes must satisfy 0 < n <= max_image_memory_bytes"));
+        }
+    } else if allocator_obj.len() != 1 || allocator_obj.iter().any(|(k, _)| k != "id") {
+        return Err(io_b11("allocator.gc/gc_threshold_bytes are forbidden without the gc extension"));
+    }
     let allocator_id = str_field(allocator_json, "manifest.allocator", "id")?;
     let softfloat_json = field(&json, "manifest", "softfloat")?;
     let _ = obj(softfloat_json, "manifest.softfloat")?;
@@ -372,6 +455,7 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
             ecma_edition,
             unicode_version,
             floats,
+            extensions,
         },
         limits,
         slots,
