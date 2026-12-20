@@ -1,5 +1,5 @@
 //! F-04.2 (numeric i32 slice): decode a straight-line i32 WASM module and
-//! emit RV64IM assembly compatible with the om guest runtime.
+//! emit RV64IM assembly compatible with the zks guest runtime.
 //! Supported: i32.const/add/sub/mul/and/or/xor/shl/shr_s/shr_u, local.get/set/tee,
 //! call, return, end. (No control flow, memory, floats yet.)
 

@@ -60,8 +60,8 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     // Optional local end-to-end: requires clang-20 + the zks backend guest runtime and zks binary.
     let backend_dir = std::path::PathBuf::from(std::env::var("ZKS_BACKEND_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
     let clang = std::process::Command::new("clang-20").arg("--version").output();
-    let om = backend_dir.join("target/release/zks");
-    if clang.is_err() || !om.exists() || !backend_dir.join("guest/link.ld").exists() {
+    let zks = backend_dir.join("target/release/zks");
+    if clang.is_err() || !zks.exists() || !backend_dir.join("guest/link.ld").exists() {
         eprintln!("skipping bridge ELF differential (clang-20/zks backend not available)");
         return;
     }
@@ -87,7 +87,7 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
         .arg("-o").arg(&elf_path)
         .status().unwrap();
     assert!(status.success(), "clang link failed");
-    let run = std::process::Command::new(&om)
+    let run = std::process::Command::new(&zks)
         .args(["run", "--elf"]).arg(&elf_path)
         .args(["--ram-log-words", "16", "--input-log-words", "12", "--output-log-words", "8"])
         .output().unwrap();
