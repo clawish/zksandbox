@@ -32,15 +32,67 @@ no "memory-neutral" claim beyond the raw committed-bit arithmetic.
 Acceptance gates (each slice independently reviewable; one commit + tests
 unless noted):
 
-- [ ] **F-26.1 — c=7 layout + fixtures.** Backend `log_cycles=7`/`LOG_CYCLES=7`,
-  `NW=262,144`; keep `pw64/pw32/pw16/pw8` =120 bits/cycle; min instance/cycle
-  padding 128; update keygen/prover/pad paths and circuit layout assertions;
-  regenerate c7 vectors (e.g. cpu/fib) and add a layout test asserting
-  `(ordinary 1,920 + pw 120)×128 + state 512 = 261,632`, NW 262,144, spare
-  512/instance. Add a proof smoke at c7. **Measure and record** c7 vs c6 raw
-  witness/proof/RSS at comparable T; expose any per-instance fixed cost before
-  claiming memory neutrality end-to-end. Do not break old c6 verification:
-  keep the old layout path/verifier behavior under its pinned `rv64i` id.
+- [ ] **F-26.1 — c=7 layout + fixtures (START HERE; layout only — no M opcode
+  semantics yet).** Make the c7 layout real and measurable without weakening
+  the pinned c6 path.
+  - **Goal / exact arithmetic.** Add the c7 target layout: `log_cycles = 7`
+    (128 cycles/instance), `NW = 262,144`, per-cycle ordinary fields 1,920 +
+    `pw64/pw32/pw16/pw8` 120 = 2,040, plus fixed 512-bit `S_in`/`S_out` state
+    → `2,040×128 + 512 = 261,632` used, **512 bits/instance (4 bits/cycle)
+    spare**, committed bits/cycle 2,048. The `pw` reserve is 120 bits/cycle
+    (15,360/instance) and its field definitions must not change.
+  - **Compatibility requirement (do not skip).** Existing c6/RV64I images,
+    keys, fixtures and receipts must continue to verify. Do not just flip the
+    single global constants: `om-circuit` (`Params::default.log_cycles`),
+    `om-protocol::keygen::LOG_CYCLES` (`Derived::new`, `instance()` min-T/s =
+    n−LOG_CYCLES), and `om-format::LOG_CYCLES` (`decode_proof`,
+    `pcs_free_k_count`) all currently bake `c=6` into keygen/proof shape.
+    Introduce an explicit layout/profile selection for new c7 images while
+    retaining c6 decode/verify behavior for pinned old proofs; document how
+    the verifier/prover knows which layout applies. If the VK/proof format
+    does not carry `c`, add a versioned/dual-layout path (or a minimal
+    compatibility mechanism) rather than invalidating old receipts. Keep the
+    old c6 layout tests/fixtures in place and add c7 equivalents; do not
+    overwrite pinned c6 reference vectors.
+  - **Implementation map (scan, don't miss duplicates).**
+    `grep -rn "LOG_CYCLES\\|log_cycles" backend/crates --include=*.rs` and
+    update/default the production target to c7 while preserving test-only c6
+    paths. Files known today: `om-circuit/src/circuit.rs` (`Params::default`,
+    `layout`/`stats`), `om-protocol/src/keygen.rs` (`LOG_CYCLES`,
+    `Derived::new`, `Instance`/`instance`), `om-format/src/lib.rs`
+    (`LOG_CYCLES`, `decode_proof`, `pcs_free_k_count`),
+    `om-prover/src/prove.rs` (padding path; use `run_padded_with_min` with
+    min ≥128 for c7), `om-circuit/tests/{circuit,vectors}.rs`,
+    `om-format/tests/vectors.rs`, `om-verifier/tests/fuzz.rs` (any c=2/6
+    test assumptions), and the fixture generators
+    `om-circuit/examples/regen_cpu_vector.rs` and
+    `om-prover/examples/regen_fib_vector.rs` (currently hard-code
+    `log_cycles: 6`). Also update all padding/range checks: c7 minimum
+    padded `T ≥ 128` cycles (2^7); keep c6 minimum 64 for old layout.
+  - **Fixtures.** Add/regenerate c7 CPU-layout and fib/proof fixtures (keep
+    c6 fixtures for the legacy path), plus a layout test asserting
+    ordinary fields 1,920, pw reserve 120, state 512, used 261,632, NW
+    262,144, spare 512/instance, min T 128. Update `regen_*` generators to
+    accept a layout selector or add c7 outputs deliberately.
+  - **Proof smoke.** Add a c7 proof smoke (tiny fast test profile and a real
+    smoke with c7-keygen) that proves/verifies; re-run a c6 proof smoke
+    unchanged and confirm it still verifies. Update the verifier wasm only
+    if its build hash changes; if so record the refresh and rerun the
+    affected receipt gate.
+  - **Measurement (record in `spec/notes/rv64im-c7.md` draft or F-26
+    notes).** At a small comparable padded T (fit the local ~2.2 GiB exec
+    memory cap; do not attempt A=24 T=2^23 here), measure c6 vs c7:
+    committed/witness bits, proof bytes, prover RSS, wall time, instance
+    count. Confirm raw committed bits/cycle is 2,048 and record any
+    per-instance fixed-cost difference. Do not claim memory-neutral RSS or
+    proof size until measured; distinguish raw arithmetic from measured
+    behavior.
+  - **Acceptance for this slice.** Relevant unit/layout tests green
+    (`om-circuit`, `om-format`, `om-protocol`, `om-prover` focused suites);
+    c7 layout assertion + c7 fixture + c7 proof smoke pass; legacy c6
+    fixture/proof smoke still verifies; no M opcodes, no 64–80-row claim, no
+    `mul64` retirement in this commit. Update the `F-26.1` checkbox only
+    after these pass, and leave F-26.2…F-26.7 unchecked.
 - [ ] **F-26.2 — RV64IM toolchain + decoder identity.** Accept the eight M
   opcodes in the assembler/decoder and ELF path; build the runtime target for
   RV64IM (no soft-int fallback for normal `*`/`/`); set new manifest
