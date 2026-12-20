@@ -300,8 +300,11 @@ unless noted):
     Registry tests exercise the new `rv64im` image cleanly; no old
     `mul64`/`divrem64` active selector.
   - **Acceptance:** new image runs real workload paths, all gates pass, real
-    proof evidence/blocker recorded. Do not alter layout arithmetic or claim
-    64–80 unless F-26.4 measured it.
+    proof evidence/blocker recorded. Record a JS-level heavy workload (text-heavy
+    and integer multiply/divide loop) through full JS→Wasm→RV64IM compile, prove
+    and verify on the new image, complementing the C layout probes (same guest/
+    input provenance; note T, proof bytes, wall/RSS). Do not alter layout
+    arithmetic or claim 64–80 unless F-26.4 measured it.
 
 - [ ] **F-26.11 — move probe-only P-09/P-10 code out of production crates (owner direction 2026-12-20; before F-26.7 close).**
   Extract probe-only features and code from production crates into `probes/` (separate non-production crate or archived patch/source tree with reproduction notes):
