@@ -43,9 +43,9 @@ impl Default for Params {
             ram_log_words: 16,
             #[cfg(feature = "p09_w8192")]
             log_cycles: 5,
-            #[cfg(feature = "p09_w4096")]
+            #[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
             log_cycles: 6,
-            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
             log_cycles: 7,
         }
     }
@@ -245,7 +245,7 @@ macro_rules! fields_with {
     };
 }
 
-#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const FIELDS: [FieldDef; 41] = fields_with!();
 
 #[cfg(feature = "p09_w8192")]
@@ -263,9 +263,9 @@ pub const FIELDS: [FieldDef; 50] = fields_with!(
     fd("pw_x8", 8, Direct, Mosaic, "P-09 probe pw (8 bits)"),
 );
 
-#[cfg(feature = "p09_w4096")]
+#[cfg(any(feature = "p09_w4096", feature = "p10_w4096_direct"))]
 pub const FIELDS: [FieldDef; 42] = fields_with!(
-    fd("pw_x2048", 2048, Direct, Mosaic, "P-09 probe pw (2048 bits)"),
+    fd("pw_x2048", 2048, Direct, Mosaic, "P-09/P-10 probe pw (2048 bits)"),
 );
 
 /// The per-instance state segments (Python `INSTANCE_FIELDS`).
@@ -333,6 +333,14 @@ pub fn flag_pos(name: &str) -> Option<usize> {
         "p09_mulhsu" => 56,
         #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
         "p09_mulh" => 57,
+        #[cfg(feature = "p10_w4096_direct")]
+        "p10_prod" => 58,
+        #[cfg(feature = "p10_w4096_direct")]
+        "p10_mulw" => 59,
+        #[cfg(feature = "p10_w4096_direct")]
+        "p10_low_lh_pack" => 60,
+        #[cfg(feature = "p10_w4096_direct")]
+        "p10_low_hl_sum" => 61,
         _ => return None,
     })
 }
@@ -1269,6 +1277,268 @@ mod p09_kara {
     }
 }
 
+#[cfg(feature = "p10_w4096_direct")]
+mod p10_gadget {
+    //! P-10 probe W=4096 direct multi-slot gadget: one fixed selected-half
+    //! 32x32 Karatsuba product network plus 64 selector-mux witnesses and a
+    //! 32-bit modular adder. Bit i of row `imm` selects high32 of v1 (i=0)
+    //! and high32 of v2 (i=1) for the 32-bit product operands.
+    use std::sync::OnceLock;
+
+    const CONST: u32 = 128;
+    const PW_BASE: u32 = 129;
+    const BASE: usize = 18;
+    const CAP: usize = 2048;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Form(pub Vec<u32>);
+    impl Form {
+        fn empty() -> Form { Form(Vec::new()) }
+        fn pw(idx: usize) -> Form { Form(vec![PW_BASE + idx as u32]) }
+        fn one() -> Form { Form(vec![CONST]) }
+    }
+    fn xor_form(a: &Form, b: &Form) -> Form {
+        let (mut i, mut j) = (0usize, 0usize);
+        let mut out = Vec::with_capacity(a.0.len() + b.0.len());
+        while i < a.0.len() && j < b.0.len() {
+            match a.0[i].cmp(&b.0[j]) {
+                std::cmp::Ordering::Less => { out.push(a.0[i]); i += 1; }
+                std::cmp::Ordering::Greater => { out.push(b.0[j]); j += 1; }
+                std::cmp::Ordering::Equal => { i += 1; j += 1; }
+            }
+        }
+        out.extend_from_slice(&a.0[i..]);
+        out.extend_from_slice(&b.0[j..]);
+        Form(out)
+    }
+    fn xor3(a: &Form, b: &Form, c: &Form) -> Form { xor_form(&xor_form(a, b), c) }
+    fn invert(f: &Form) -> Form { xor_form(f, &Form::one()) }
+
+    #[derive(Clone, Debug)]
+    pub enum Con {
+        MuxA(usize),
+        MuxB(usize),
+        And(Form, Form, usize),
+        Fa(Form, Form, Form, usize),
+        Ha(Form, Form, usize),
+    }
+
+    pub struct Net {
+        pub cons: Vec<Con>,
+        pub product: Vec<Form>,
+        pub sum: Vec<Form>,
+        pub pw_bits: usize,
+    }
+    pub fn net() -> &'static Net {
+        static NET: OnceLock<Net> = OnceLock::new();
+        NET.get_or_init(build)
+    }
+
+    struct Builder { n: usize, cons: Vec<Con> }
+    impl Builder {
+        fn new() -> Builder { Builder { n: 0, cons: Vec::new() } }
+        fn and(&mut self, a: &Form, b: &Form) -> Form {
+            if a.0.is_empty() || b.0.is_empty() { return Form::empty(); }
+            if a == b { return a.clone(); }
+            if a.0.contains(&CONST) || b.0.contains(&CONST) {
+                panic!("p10 AND with constant form");
+            }
+            let idx = self.n; self.n += 1;
+            self.cons.push(Con::And(a.clone(), b.clone(), idx));
+            Form::pw(idx)
+        }
+        fn half(&mut self, a: &Form, b: &Form) -> (Form, Form) {
+            let idx = self.n; self.n += 1;
+            self.cons.push(Con::Ha(a.clone(), b.clone(), idx));
+            (xor_form(a, b), Form::pw(idx))
+        }
+        fn full(&mut self, a: &Form, b: &Form, c: &Form) -> (Form, Form) {
+            let idx = self.n; self.n += 1;
+            self.cons.push(Con::Fa(a.clone(), b.clone(), c.clone(), idx));
+            (xor3(a, b, c), Form::pw(idx))
+        }
+        fn reduce_cols(&mut self, mut cols: Vec<Vec<Form>>, width: usize) -> Vec<Form> {
+            if cols.len() < width { cols.resize_with(width, Vec::new); }
+            cols.truncate(width);
+            loop {
+                let maxc = cols.iter().map(Vec::len).max().unwrap_or(0);
+                if maxc <= 2 { break; }
+                let mut new_cols: Vec<Vec<Form>> = vec![Vec::new(); width];
+                for k in 0..width {
+                    let mut v = std::mem::take(&mut cols[k]);
+                    while v.len() >= 3 {
+                        let c = v.pop().unwrap();
+                        let b = v.pop().unwrap();
+                        let a = v.pop().unwrap();
+                        let (sum, carry) = self.full(&a, &b, &c);
+                        new_cols[k].push(sum);
+                        if k + 1 < width { new_cols[k + 1].push(carry); }
+                    }
+                    new_cols[k].extend(v);
+                }
+                cols = new_cols;
+            }
+            let mut out = Vec::with_capacity(width);
+            let mut carry: Option<Form> = None;
+            for k in 0..width {
+                let mut ins = std::mem::take(&mut cols[k]);
+                if let Some(c) = carry.take() { ins.push(c); }
+                match ins.len() {
+                    0 => out.push(Form::empty()),
+                    1 => out.push(ins.pop().unwrap()),
+                    2 => {
+                        let b = ins.pop().unwrap(); let a = ins.pop().unwrap();
+                        let (s, c) = self.half(&a, &b);
+                        out.push(s); carry = Some(c);
+                    }
+                    3 => {
+                        let c = ins.pop().unwrap(); let b = ins.pop().unwrap(); let a = ins.pop().unwrap();
+                        let (s, cy) = self.full(&a, &b, &c);
+                        out.push(s); carry = Some(cy);
+                    }
+                    other => panic!("p10 column {k} has {other} tokens"),
+                }
+            }
+            out
+        }
+        fn add_nums(&mut self, nums: &[Vec<Form>], width: usize) -> Vec<Form> {
+            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
+            for num in nums {
+                for (k, f) in num.iter().enumerate() {
+                    if k < width && !f.0.is_empty() { cols[k].push(f.clone()); }
+                }
+            }
+            self.reduce_cols(cols, width)
+        }
+        fn schoolbook(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
+            let n = a.len(); let m = b.len(); let width = n + m;
+            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
+            for i in 0..n {
+                for j in 0..m {
+                    if !a[i].0.is_empty() && !b[j].0.is_empty() {
+                        let p = self.and(&a[i], &b[j]);
+                        cols[i + j].push(p);
+                    }
+                }
+            }
+            self.reduce_cols(cols, width)
+        }
+        fn karatsuba(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
+            let trim = |x: &[Form]| -> Vec<Form> {
+                let mut v = x.to_vec();
+                while v.len() > 1 && v.last().unwrap().0.is_empty() { v.pop(); }
+                if v.is_empty() { v.push(Form::empty()); }
+                v
+            };
+            let mut a = trim(a); let mut b = trim(b);
+            if a.len().max(b.len()) <= BASE { return self.schoolbook(&a, &b); }
+            let mut l = a.len().max(b.len());
+            if l % 2 == 1 { l += 1; }
+            a.resize(l, Form::empty()); b.resize(l, Form::empty());
+            let k = l / 2;
+            let a0 = a[..k].to_vec(); let a1 = a[k..].to_vec();
+            let b0 = b[..k].to_vec(); let b1 = b[k..].to_vec();
+            let p0 = self.karatsuba(&a0, &b0);
+            let p1 = self.karatsuba(&a1, &b1);
+            let sa = self.add_nums(&[a0, a1], k + 1);
+            let sb = self.add_nums(&[b0, b1], k + 1);
+            let p2 = self.karatsuba(&sa, &sb);
+            let width = 2 * l;
+            let pad = |x: &[Form]| -> Vec<Form> {
+                let mut v = x.to_vec();
+                v.resize(width, Form::empty()); v.truncate(width); v
+            };
+            let notp0: Vec<Form> = pad(&p0).iter().map(invert).collect();
+            let notp1: Vec<Form> = pad(&p1).iter().map(invert).collect();
+            let mut two = vec![Form::empty(); width];
+            if width > 1 { two[1] = Form::one(); }
+            let d = self.add_nums(&[pad(&p2), notp0, notp1, two], width);
+            let mut shifted_d = vec![Form::empty(); width];
+            if k < width { shifted_d[k..].clone_from_slice(&d[..width - k]); }
+            let p1p = pad(&p1);
+            let mut shifted_p1 = vec![Form::empty(); width];
+            if 2 * k < width { shifted_p1[2 * k..].clone_from_slice(&p1p[..width - 2 * k]); }
+            self.add_nums(&[pad(&p0), shifted_d, shifted_p1], width)
+        }
+        fn add32_mod(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
+            assert_eq!(a.len(), 32); assert_eq!(b.len(), 32);
+            let mut out = Vec::with_capacity(32);
+            let (s0, mut carry) = self.half(&a[0], &b[0]);
+            out.push(s0);
+            for k in 1..31 {
+                let (s, c) = self.full(&a[k], &b[k], &carry);
+                out.push(s); carry = c;
+            }
+            // Bit 31 discards the carry out of the 32-bit sum.
+            out.push(xor3(&a[31], &b[31], &carry));
+            out
+        }
+    }
+
+    fn build() -> Net {
+        let mut b = Builder::new();
+        // Mux witness allocation 0..64.
+        for i in 0..32 { b.n += 1; b.cons.push(Con::MuxA(i)); }
+        for j in 0..32 { b.n += 1; b.cons.push(Con::MuxB(j)); }
+        // Selected 32-bit operand forms: low bit XOR mux diff.
+        let a: Vec<Form> = (0..32).map(|i| Form(vec![i as u32, PW_BASE + i as u32])).collect();
+        let bb: Vec<Form> = (0..32).map(|j| Form(vec![64 + j as u32, PW_BASE + 32 + j as u32])).collect();
+        let product = b.karatsuba(&a, &bb);
+        assert_eq!(product.len(), 64);
+        let v1_low: Vec<Form> = (0..32).map(|i| Form(vec![i as u32])).collect();
+        let sum = b.add32_mod(&product[..32], &v1_low);
+        assert!(b.n <= CAP, "p10 gadget pw bits {} > {CAP}", b.n);
+        Net { cons: b.cons, product, sum, pw_bits: b.n }
+    }
+
+    fn eval(f: &Form, a: u64, b: u64, bits: &[bool]) -> bool {
+        let mut acc = false;
+        for &tok in &f.0 {
+            if tok < 64 { acc ^= ((a >> tok) & 1) == 1; }
+            else if tok < 128 { acc ^= ((b >> (tok - 64)) & 1) == 1; }
+            else if tok == CONST { acc ^= true; }
+            else { acc ^= bits[(tok - PW_BASE) as usize]; }
+        }
+        acc
+    }
+
+    pub fn witness_words(a: u64, b: u64, imm: u64) -> Vec<u64> {
+        let net = net();
+        let mut bits = vec![false; net.pw_bits];
+        let sel_a = (imm & 1) != 0;
+        let sel_b = (imm & 2) != 0;
+        for con in &net.cons {
+            match con {
+                Con::MuxA(i) => {
+                    let diff = ((a >> i) & 1) ^ ((a >> (i + 32)) & 1) == 1;
+                    bits[*i] = sel_a & diff;
+                }
+                Con::MuxB(j) => {
+                    let diff = ((b >> j) & 1) ^ ((b >> (j + 32)) & 1) == 1;
+                    bits[32 + *j] = sel_b & diff;
+                }
+                Con::And(x, y, out) => {
+                    bits[*out] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
+                }
+                Con::Fa(x, y, z, carry) => {
+                    let vx = eval(x, a, b, &bits);
+                    let vy = eval(y, a, b, &bits);
+                    let vz = eval(z, a, b, &bits);
+                    bits[*carry] = (vx & vy) | (vx & vz) | (vy & vz);
+                }
+                Con::Ha(x, y, carry) => {
+                    bits[*carry] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
+                }
+            }
+        }
+        let mut words = vec![0u64; 32]; // 2,048 bits
+        for (i, &v) in bits.iter().enumerate() {
+            if v { words[i >> 6] |= 1u64 << (i & 63); }
+        }
+        words
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Constraint construction
 // ---------------------------------------------------------------------------
@@ -1415,6 +1685,22 @@ impl B<'_> {
             else if idx < 6136 { ("pw_x8", idx - 6128) }
             else { panic!("P-09 full pw index {idx} exceeds 6,136-bit fill"); };
         self.bitf(field, bit, t)
+    }
+    #[cfg(feature = "p10_w4096_direct")]
+    fn ppw10(&self, idx: usize, t: usize) -> SparseRow {
+        assert!(idx < 2048, "P-10 pw index {idx}");
+        self.bitf("pw_x2048", idx, t)
+    }
+    #[cfg(feature = "p10_w4096_direct")]
+    fn p10form(&self, f: &p10_gadget::Form, t: usize) -> SparseRow {
+        let mut out = SparseRow::new();
+        for &tok in &f.0 {
+            if tok < 64 { add_into(&mut out, &self.bitf("v1", tok as usize, t)); }
+            else if tok < 128 { add_into(&mut out, &self.bitf("v2", (tok - 64) as usize, t)); }
+            else if tok == 128 { add_into(&mut out, &one(self.cc.one)); }
+            else { add_into(&mut out, &self.ppw10((tok - 129) as usize, t)); }
+        }
+        out
     }
     #[cfg(feature = "p09_w8192_full")]
     fn kform(&self, f: &p09_kara::Form, t: usize) -> SparseRow {
@@ -1702,6 +1988,13 @@ pub fn build(params: &Params) -> Built {
             special_gate.push(h.f("p09_mulhsu", t));
             special_gate.push(h.f("p09_mulh", t));
         }
+        #[cfg(feature = "p10_w4096_direct")]
+        {
+            special_gate.push(h.f("p10_prod", t));
+            special_gate.push(h.f("p10_mulw", t));
+            special_gate.push(h.f("p10_low_lh_pack", t));
+            special_gate.push(h.f("p10_low_hl_sum", t));
+        }
         s2.push(
             add(&special_gate),
             add(&[
@@ -1972,6 +2265,80 @@ pub fn build(params: &Params) -> Built {
             }
         }
 
+        #[cfg(feature = "p10_w4096_direct")]
+        {
+            let net = p10_gadget::net();
+            for con in &net.cons {
+                match con {
+                    p10_gadget::Con::MuxA(i) => {
+                        s1.push(
+                            h.bitf("imm", 0, t),
+                            add(&[h.bitf("v1", *i, t), h.bitf("v1", *i + 32, t)]),
+                            h.ppw10(*i, t),
+                            "p10-mux-a",
+                        );
+                    }
+                    p10_gadget::Con::MuxB(j) => {
+                        s1.push(
+                            h.bitf("imm", 1, t),
+                            add(&[h.bitf("v2", *j, t), h.bitf("v2", *j + 32, t)]),
+                            h.ppw10(32 + *j, t),
+                            "p10-mux-b",
+                        );
+                    }
+                    p10_gadget::Con::And(x, y, out) => {
+                        s1.push(h.p10form(x, t), h.p10form(y, t), h.ppw10(*out, t), "p10-and");
+                    }
+                    p10_gadget::Con::Fa(x, y, z, carry) => {
+                        let (rx, ry, rz) = (h.p10form(x, t), h.p10form(y, t), h.p10form(z, t));
+                        s1.push(
+                            add(&[rx.clone(), rz.clone()]),
+                            add(&[ry.clone(), rz.clone()]),
+                            add(&[h.ppw10(*carry, t), rz]),
+                            "p10-fa",
+                        );
+                    }
+                    p10_gadget::Con::Ha(x, y, carry) => {
+                        s1.push(h.p10form(x, t), h.p10form(y, t), h.ppw10(*carry, t), "p10-ha");
+                    }
+                }
+            }
+            for k in 0..64usize {
+                let prod = h.p10form(&net.product[k], t);
+                s1.push(
+                    h.f("p10_prod", t),
+                    add(&[prod.clone(), h.bitf("rdv", k, t)]),
+                    SparseRow::new(),
+                    "p10-result-prod",
+                );
+                let wsrc = if k < 32 { prod.clone() } else { h.p10form(&net.product[31], t) };
+                s1.push(
+                    h.f("p10_mulw", t),
+                    add(&[wsrc, h.bitf("rdv", k, t)]),
+                    SparseRow::new(),
+                    "p10-result-mulw",
+                );
+                let psrc = if k < 32 { prod } else { h.bitf("v1", k, t) };
+                s1.push(
+                    h.f("p10_low_lh_pack", t),
+                    add(&[psrc, h.bitf("rdv", k, t)]),
+                    SparseRow::new(),
+                    "p10-result-lh-pack",
+                );
+                let ssrc = if k < 32 {
+                    SparseRow::new()
+                } else {
+                    h.p10form(&net.sum[k - 32], t)
+                };
+                s1.push(
+                    h.f("p10_low_hl_sum", t),
+                    add(&[ssrc, h.bitf("rdv", k, t)]),
+                    SparseRow::new(),
+                    "p10-result-hl-sum",
+                );
+            }
+        }
+
         #[cfg(feature = "p09_w4096")]
         {
             let dnet = p09_diag::net();
@@ -2238,6 +2605,12 @@ pub fn rom_fields(row: &Row) -> RomFields {
         | (u64::from(row.p09_mulhu) << 55)
         | (u64::from(row.p09_mulhsu) << 56)
         | (u64::from(row.p09_mulh) << 57);
+    #[cfg(feature = "p10_w4096_direct")]
+    let rf = rf
+        | (u64::from(row.p10_prod) << 58)
+        | (u64::from(row.p10_mulw) << 59)
+        | (u64::from(row.p10_low_lh_pack) << 60)
+        | (u64::from(row.p10_low_hl_sum) << 61);
     RomFields {
         imm: row.imm,
         kc: row.kc,
@@ -2609,7 +2982,15 @@ pub fn witness_packed(
                         }
                     }
                 }
-                #[cfg(feature = "p09_w4096")]
+                #[cfg(feature = "p10_w4096_direct")]
+                {
+                    let o_probe = cc.offset("pw_x2048");
+                    let bits = p10_gadget::witness_words(cf.v1, cf.v2, cf.rom.imm);
+                    for (wi, &word) in bits.iter().enumerate() {
+                        put_u64(words, o_probe + t * 2048 + wi * 64, word);
+                    }
+                }
+                #[cfg(all(feature = "p09_w4096", not(feature = "p10_w4096_direct")))]
                 {
                     let o_probe = cc.offset("pw_x2048");
                     let bits = p09_diag::witness_words(cf.v1, cf.v2);

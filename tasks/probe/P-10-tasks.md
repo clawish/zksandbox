@@ -1,7 +1,13 @@
 # P-10 — W=4,096 direct 2–4-slot RV64IM M-multiply circuit probe
 
-**Status:** OPEN 2026-12-20 — owner-requested actual circuit implementation
-follow-up to P-09 (replacing the DIAG8 compromise question).
+**Status:** DONE 2026-12-20 — actual direct probe circuit built/proven.
+Report: [`../../spec/notes/p10-w4096-multislot-report.md`](../../spec/notes/p10-w4096-multislot-report.md).
+**Verdicts:** `mul` 4 slots, `mulw` 1 slot -> **`TWO_TO_FOUR_SLOTS`**;
+`mulhu` 14, `mulhsu` 17, `mulh` 20 slots -> **`MIN_ROWS_ONLY`** (>4;
+fixed 1,855-bit gadget + two-read interface blocker; still ~4–7× fewer slots
+than P-09 DIAG8 77/80/83). 2,510 s1 rows/cycle, rho 18; all 5 measured proof
+cells (`om verify` OK) recorded. Production default c7 unchanged; probe code
+feature-gated.
 **Type:** probe (real constraint-circuit feasibility/measurement → report/gate;
 probe-only code, no production layout/spec change).
 **Read first:** `spec/notes/p10-w4096-multislot-design.md` (non-normative probe
@@ -73,18 +79,18 @@ cost. Measure the real minimum; do not turn these bounds into a claim.
 
 ## Do (time-boxed; prioritize actual circuit)
 
-- [ ] Turn `spec/notes/p10-w4096-multislot-design.md` into the concrete probe
+- [x] Turn `spec/notes/p10-w4096-multislot-design.md` into the concrete probe
   circuit plan: phase/flags, row modes, field/witness mapping, register relay
   or cross-slot sharing, constraints and result gating. Note departures.
-- [ ] Add probe-only feature (suggested `p10_w4096_direct`) gated off by
+- [x] Add probe-only feature (`p10_w4096_direct`) gated off by
   default; do not alter production defaults or existing P-09 features/tests.
-- [ ] Implement real constraints + witness for the direct multi-slot multiply
+- [x] Implement real constraints + witness for the direct multi-slot multiply
   and expand the five multiply opcodes to it in the probe feature. Add KATs
   and corrupted-witness tests.
-- [ ] Build/run actual proof smoke for each built op/guest under
+- [x] Build/run actual proof smoke for each built op/guest under
   `provable-120`, verify proof, measure row/rho/T/bytes/wall/RSS. Revert all
   temporary layout/production changes before commit.
-- [ ] Write `spec/notes/p10-w4096-multislot-report.md` with circuits, exact
+- [x] Write `spec/notes/p10-w4096-multislot-report.md` with circuits, exact
   rows/witness, KAT/corruption/proof evidence, comparison tables, verdict and
   recommendation; update P-10 task status and `tasks/probe/P-10-tasks.md`
   checklist. Commit probe notes/code/results only.

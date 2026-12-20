@@ -97,9 +97,9 @@ pub const SHOUT_GROUPS: usize = 6;
 /// SIMD instance log-cycles (`c = 7`: 128 cycles/instance, `NW = 262,144`).
 #[cfg(feature = "p09_w8192")]
 pub const LOG_CYCLES: usize = 5;
-#[cfg(feature = "p09_w4096")]
+#[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const LOG_CYCLES: usize = 6;
-#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const LOG_CYCLES: usize = 7;
 pub const MAX_LOG_T: u32 = 40;
 

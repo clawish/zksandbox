@@ -18,3 +18,4 @@ om-verifier = { path = "../om-verifier" }
 p09_w8192 = ["om-format/p09_w8192", "om-prover/p09_w8192", "om-verifier/p09_w8192"]
 p09_w8192_full = ["p09_w8192", "om-format/p09_w8192_full", "om-prover/p09_w8192_full", "om-verifier/p09_w8192_full"]
 p09_w4096 = ["om-format/p09_w4096", "om-prover/p09_w4096", "om-verifier/p09_w4096"]
+p10_w4096_direct = ["om-format/p10_w4096_direct", "om-prover/p10_w4096_direct", "om-verifier/p10_w4096_direct"]

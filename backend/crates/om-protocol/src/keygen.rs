@@ -26,9 +26,9 @@ pub const MAX_LOG_T: u32 = 40;
 /// committed bits/cycle).
 #[cfg(feature = "p09_w8192")]
 pub const LOG_CYCLES: u32 = 5;
-#[cfg(feature = "p09_w4096")]
+#[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const LOG_CYCLES: u32 = 6;
-#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const LOG_CYCLES: u32 = 7;
 /// Register Twist address bits (`keygen.REG_A`).
 pub const REG_A: usize = 6;

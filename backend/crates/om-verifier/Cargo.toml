@@ -35,3 +35,4 @@ serde_json = "1"
 p09_w8192 = ["om-circuit/p09_w8192", "om-format/p09_w8192", "om-isa/p09_w8192", "om-protocol/p09_w8192"]
 p09_w8192_full = ["p09_w8192", "om-circuit/p09_w8192_full", "om-format/p09_w8192_full", "om-isa/p09_w8192_full", "om-protocol/p09_w8192_full"]
 p09_w4096 = ["om-circuit/p09_w4096", "om-format/p09_w4096", "om-isa/p09_w4096", "om-protocol/p09_w4096"]
+p10_w4096_direct = ["om-circuit/p10_w4096_direct", "om-format/p10_w4096_direct", "om-isa/p10_w4096_direct", "om-protocol/p10_w4096_direct"]
