@@ -61,6 +61,15 @@ existing 2,040 fields → FIELDS=42; c5@8,192 adds 6,136
 
 ## Measured proof comparison (production `provable-120`, sha384, om verify OK)
 
+All rows for a given workload use the **same guest binary and input**: the P-09
+`bench_alu`/`bench_mul`/`bench_div` RV64IM ELFs (P-10 reused the P-09 guests;
+the heavy P-07/P-08 probes used the single `p07_bench.elf` and its `.in` files).
+Only the circuit/layout build differs. Byte counts below are the probe-time
+build values; later compatibility-neutral code changes (F-26.5/F-26.10 ECALL
+expansion) shift exact proof bytes slightly (e.g. 2026-12-20 late rerun at c6:
+alu 86,190 B, mul 119,270 B, div 149,494 B) while T/output/wall/RSS conclusions
+and verify OK hold.
+
 ### Text / ALU (`bench_alu`, no M ops; T=128 for every layout)
 
 | layout / circuit | T | proof bytes | wall s | RSS MiB |
