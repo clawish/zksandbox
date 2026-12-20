@@ -32,10 +32,10 @@ no "memory-neutral" claim beyond the raw committed-bit arithmetic.
 Acceptance gates (each slice independently reviewable; one commit + tests
 unless noted):
 
-- [ ] **F-26.1 — c=7 layout + fixtures (START AFTER P-06; layout only — no M
-  opcode semantics yet).** P-06 must first decide whether c6 can hold a ≤64-row
-  multiply; do not implement c7 layout until that report is accepted (if c6
-  fits, revisit the c7 ruling). Make the c7 layout real and measurable without weakening
+- [ ] **F-26.1 — c=7 layout + fixtures (layout only — no M opcode semantics
+  yet).** P-06 completed `INCONCLUSIVE` (`spec/notes/p06-c6-mul-fit.md`): no
+  ≤64-row construction found, c6 not proven impossible; c7 remains the
+  prudent path pending the owner's ruling. Make the c7 layout real and measurable without weakening
   the pinned c6 path.
   - **Goal / exact arithmetic.** Add the c7 target layout: `log_cycles = 7`
     (128 cycles/instance), `NW = 262,144`, per-cycle ordinary fields 1,920 +

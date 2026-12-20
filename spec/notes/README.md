@@ -11,6 +11,7 @@ spec wins.
 |---|---|
 | [`adr/`](./adr/) | architecture decision records (pinned parser, bundler, etc.) |
 | [`mul64-design.md`](./mul64-design.md) | `mul64`/`divrem64` precompile design note (F-04p) |
+| [`p06-c6-mul-fit.md`](./p06-c6-mul-fit.md) | P-06 c=6 64-cycle multiply-fit probe (INCONCLUSIVE; no ≤64 construction found) |
 | [`oq13-gadget-decode.md`](./oq13-gadget-decode.md) | historical gadget-decode analysis (not current layout) |
 | [`runtime-costs.md`](./runtime-costs.md) | startup/cycles-per-step measurements (F-04.4) |
 | [`differential.md`](./differential.md) | differential-test report (F-04.3) |
