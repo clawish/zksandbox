@@ -88,6 +88,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | F-27 | Remove guest metering; charge public padded `T` | `spec/zksandbox.md` §4.3, §1.1, §3.3–§3.5; `tasks/feature/F-27-tasks.md` | OPEN — 2026-12-20(e); coordinate with F-26.6 |
+| F-28 | Backend host-tool naming + RV64IM surface alignment (later; no protocol change) | `README.md`; `backend/README.md`; `backend/crates/om/src/main.rs`; `tasks/feature/F-28-tasks.md` | OPEN — later; owner naming ruling required; use `om` for now |
 
 ### Phase 4 — 0.2.x backlog (parked)
 
