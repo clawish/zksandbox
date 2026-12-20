@@ -30,6 +30,13 @@
       "cycles": 32,
       "NW": 131072,
       "note": "not measured; exact W4096 fill needs split pw fields"
+    },
+    "F_c5_w8192_followup": {
+      "c": 5,
+      "W": 8192,
+      "cycles": 32,
+      "NW": 262144,
+      "note": "modelled with one 4096-bit probe pw_wide field; unused capacity covers exact 6136-bit/cycle fill"
     }
   },
   "profile_test": [
@@ -342,6 +349,27 @@
       "proof_bytes": 385214,
       "wall_s": 4.96,
       "rss_kib": 291484
+    },
+    {
+      "case": "ok_prov_c5w8192",
+      "T": 256,
+      "proof_bytes": 146582,
+      "wall_s": 1.04,
+      "rss_kib": 205944
+    },
+    {
+      "case": "m1big_c5w8192_prov",
+      "T": 65536,
+      "proof_bytes": 467878,
+      "wall_s": 7.05,
+      "rss_kib": 584212
+    },
+    {
+      "case": "m2big_c5w8192_prov",
+      "T": 32768,
+      "proof_bytes": 440958,
+      "wall_s": 3.8,
+      "rss_kib": 319680
     }
   ],
   "exact_workload_cycles": {

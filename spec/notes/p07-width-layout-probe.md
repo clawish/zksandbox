@@ -183,6 +183,32 @@ on all non-M/text cases width is strictly worse. On current c7, width adds
 +24% bytes and +9% RSS at T=256; on c6 at T=65,536 +16.9% bytes and +31% RSS.
 The added gadget constraints (rho +2) only worsen the wide side.
 
+## Follow-up: c5 @ W=8,192 (measured after owner question)
+
+For a c5 instance, `NW = 8192 × 32 = 262,144` — the same instance column count
+as current c7@2,048 and c6@4,096. Per-cycle pw capacity is
+`8192 − 1,920 − 512/32 = 6,256 bits/cycle`; two rows hold 12,512 pw bits, so
+the ~8,062-bit schoolbook lower bound *does* fit by raw capacity (a new 2-row
+all-64-pair gadget was not built). The exact W=8,192 fill is 6,136 extra pw
+bits/cycle, which must be split across power-of-two fields; a probe-only
+single 4,096-bit `pw_wide` field already gives the same committed `NW=262,144`
+(with 2,040 bits/cycle still spare), which is sufficient to model the layout's
+committed-width proof cost (segment count is one lower than a full split).
+
+Measured production `provable-120` (same keys/workloads as above):
+
+| case | T | c5 W8192 proof bytes | wall s | RSS KiB |
+|---|---:|---:|---:|---:|
+| ok fixture | 256 | 146,582 | 1.04 | 205,944 |
+| m1big text | 65,536 | 467,878 | 7.05 | 584,212 |
+| m2big ALU | 32,768 | 440,958 | 3.80 | 319,680 |
+
+Compared with c6@4,096: T=256 bytes +24.0%, RSS −3.1%, wall much faster at
+tiny T; T=65,536 bytes +4.2%, RSS +69%; T=32,768 bytes +14.5%, RSS +9.7%,
+wall −23%. Compared with c6@2,048 narrow at T=65,536: bytes +21.9%,
+RSS +122%. Proof size and memory therefore get still worse at W=8,192; the
+c5 partition buys fast wall at tiny T but does not change the width verdict.
+
 ## Verdict and recommendation
 
 **`WIDTH_LOSES`** — do not double the global committed width to W=4,096 and do
