@@ -40,6 +40,7 @@ spec wins.
 | [`f26.9-f26.10-pairs.md`](./f26.9-f26.10-pairs.md) | F-26.9 legacy precompile cleanup + `mulpair` rename and F-26.10 fused `divrempair` precompile, peephole, tests and measurements |
 | [`t-cost-metering-removal.md`](./t-cost-metering-removal.md) | F-27 guest-metering removal, receipt `v=2` contract, host `T` admission/verifier policy, vectors/fixtures and before/after measurements |
 | [`f26.11-probe-extraction.md`](./f26.11-probe-extraction.md) | F-26.11 extraction of P-09/P-10 probe features/code/tests/examples from production into `probes/` archive with reproduction notes |
+| [`f26.6-rv64im-image.md`](./f26.6-rv64im-image.md) | F-26.6 RV64IM M softfloat/softint integration, rebuilt A=24/A=20 images, real A=24 hello and heavy JS proof evidence, gates |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

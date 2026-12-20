@@ -1,9 +1,9 @@
 {
-  "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 proof/receipt)",
-  "image_id": "71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d",
-  "artifact_hash": "0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb",
-  "proof_bytes": 194678,
-  "receipt_bytes": 389983,
+  "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 RV64IM proof/receipt; F-26.6 M runtime refresh)",
+  "image_id": "c0fc137c3fd8e78c8fdcf4c4bafddb18e53aa406438b5839e279304a657ef31c6795eee9ab1d6e8800b35c4b80d3ad53",
+  "artifact_hash": "201ea1a98d8050027936088af2d3326dcc7932f9f858c9d4c713c416fe1afd3392190c6bdfa581e08b20ae23438963ea",
+  "proof_bytes": 194486,
+  "receipt_bytes": 389599,
   "status": "OK",
   "exit_code": 0,
   "attested_output_bytes": 15

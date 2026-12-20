@@ -133,3 +133,34 @@ fn soft_mul128_div128_paths_cover_edges_and_randoms() {
         }
     }
 }
+
+#[test]
+fn div128_chunked_rv64m_path_matches_u128_reference() {
+    // d <= 2^53 is the chunked `divu`/`remu` path; hi < d guarantees a 64-bit quotient.
+    let ds = [
+        1u64, 2, 3, 7, 1 << 52, (1 << 53) - 1, 1 << 53,
+        0x001F_FFFF_FFFF_FFFF, 0x0012_3456_789A_BCDE,
+    ];
+    for d in ds {
+        for (hi, lo) in [
+            (0u64, 0u64), (0, 1), (d - 1, 0), (d - 1, u64::MAX),
+            (d - 1, 0xFFFF_0000_0000_0001), (0, u64::MAX), (0, d - 1),
+        ] {
+            let n = ((hi as u128) << 64) | lo as u128;
+            let want = ((n / d as u128) as u64, (n % d as u128) as u64);
+            assert_eq!(div128_soft(hi, lo, d), want, "d={d:#x} hi={hi:#x} lo={lo:#x}");
+        }
+    }
+    let mut state = 0xD1B5_4A32_D192_ED03u64;
+    for _ in 0..400 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let d = (state % ((1u64 << 53) - 1)) + 1;
+        let hi = (state.rotate_left(23)) % d;
+        let lo = state.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let n = ((hi as u128) << 64) | lo as u128;
+        let want = ((n / d as u128) as u64, (n % d as u128) as u64);
+        assert_eq!(div128_soft(hi, lo, d), want, "d={d:#x} hi={hi:#x} lo={lo:#x}");
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# F-12 production A=24 runtime image local build recipe (0.1.x default;
+# F-26.6 production A=24 RV64IM runtime image local build recipe (0.2.x default;
 # F-05b CI hardening remains gated).
-# Builds the hello runtime ELF through the AOT pipeline + real zkvm-runtime ABI
+# Builds the hello RV64IM runtime ELF through the AOT pipeline + real zkvm-runtime ABI
 # staticlib, keygens under the pinned backend profile, and verifies/emits the
 # canonical manifest.json + image_id.
 set -euo pipefail
@@ -167,7 +167,7 @@ manifest = {
     "max_input_bytes": 16777216
   },
   "slots": ["output.write", "crypto.sha256", "outbound.request"],
-  "precompiles": [],
+  "precompiles": ["mulpair", "divrempair"],
   "allocator": {"id": "zkvm-runtime-memory64-bump-v1"},
   "softfloat": {"id": sf["softfloat"]["id"], "hash": sf["softfloat"]["hash"]},
   "tables": {"case_mapping": un["tables"]["case_mapping"]}

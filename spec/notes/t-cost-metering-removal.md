@@ -111,7 +111,7 @@ power-of-two padding steps on hello/text/numberToString and one on float.
   24 explicit gaps); loader tests 6/6; strict runner **100/100** guard-free.
 - V-03 oracle **39/39**; semantic differential **77/81 covered** + 4 explicit
   skips (2 retired metering scenarios removed).
-- V-04a boundary fuzz **2,420 cases**; V-04b **14,968 checks** (step/cycle
+- V-04a boundary fuzz **2,420 cases** at F-27 (2,416 after F-26.6 fixture refresh); V-04b **14,968 checks** (step/cycle
   categories removed); 0 skips.
 - F-08 fixtures refreshed for receipt v2 / new envelope: `ok` T=64, 53,998 B
   proof, 108,620 B receipt; `internal_fault` T=1024, 148,614 B proof, 297,864 B

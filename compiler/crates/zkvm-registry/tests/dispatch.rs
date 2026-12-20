@@ -170,7 +170,7 @@ fn compile_prove_dispatch_and_no_fallback() {
     let out20 = reg.prove(&a20_art, &a20_region, &backend).unwrap();
     assert_eq!(out24.image_id, a24.image_id);
     assert_eq!(out20.image_id, a20.image_id);
-    assert_eq!(out24.backend_id, "rv64i");
+    assert_eq!(out24.backend_id, "rv64im");
     assert_eq!(out24.proved.output, a24.image_id.as_bytes());
     assert_eq!(out20.proved.output, a20.image_id.as_bytes());
     {
@@ -178,7 +178,7 @@ fn compile_prove_dispatch_and_no_fallback() {
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0].0, a24.image_id);
         assert_eq!(seen[0].1, 24);
-        assert_eq!(seen[0].2, ["mul64".to_string(), "divrem64".to_string()]);
+        assert_eq!(seen[0].2, ["mulpair".to_string(), "divrempair".to_string()]);
         assert_eq!(seen[1].0, a20.image_id);
         assert_eq!(seen[1].1, 20);
     }

@@ -118,15 +118,16 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   - Pinned in-runtime binary64 softfloat: integer-bit-only add/sub/mul/div/sqrt/
     rem, comparisons, unary/sign/min/max, floor/ceil/trunc/nearest/round, integer
     conversions; canonical NaN `0x7FF8000000000000`; ±0 preserved.
-  - Integer-only `mul128_soft`/`div128_soft` primitives tested across edge and
-    200 deterministic random patterns against host `u128` arithmetic.
+  - Integer-only `mul128_soft`/`div128_soft` primitives: on RV64IM they use M
+    `mul`/`mulhu` and chunked `divu`/`remu` (F-26.6), tested across edges and
+deterministic random patterns against host `u128` arithmetic.
   - `zkvm-bridge/runtime/{softfloat.c,softint.S,softfloat_wrappers.c,softfloat_symbols.S}`
     provide the dotted `wasm_softfloat_f64.*` / `wasm_fcmp_f64.*` symbols; the
     `f64add` ELF differential leg in `zkvm-bridge/tests/differential.rs` is now
     enabled and runs through `om run` (no longer skipped).
   - Pinned library manifest: `tables/manifest.softfloat.json` records
     `softfloat.id = "zkvm-runtime/softfloat-v1"` and SHA-384
-    `5d53f5c…d06a0e` over the canonical Rust softfloat + bridge runtime sources.
+    `0ef0c44…c21d41` over the canonical Rust softfloat + bridge runtime sources.
 - **RT-5c (`src/faults.rs`, `tests/rt5c.rs`)**:
   - `Error` construction/throw, try/catch/finally helpers with catchable-fault
     restoration and finally ordering; terminal limits are never caught.

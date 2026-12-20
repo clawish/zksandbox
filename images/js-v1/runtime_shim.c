@@ -1,7 +1,7 @@
 /* F-12/F-23 production A=24 runtime image entry (0.1.x default).
  *
  * Drives the real zkvm-runtime staticlib through the linked C ABI
- * (images/js-v1/runtime-abi, compiled for RV64I-strict):
+ * (images/js-v1/runtime-abi, compiled for RV64IM):
  *  - zkrt_init parses the §3.5 bound region once (artifact field ignored) and
  *    backs Memory64 with the bridge linear memory at 0x80000000;
  *  - invokes the AOT-lowered script entry (ZKVM_ENTRY), whose readInput(),
@@ -82,7 +82,7 @@ void wasm_trap(unsigned long code) {
 }
 
 /* Single-threaded guest atomic builtins required by Rust core formatting paths
- * (RV64I-strict has no A extension; runtime is single-threaded). */
+ * (RV64IM has no A extension; runtime is single-threaded). */
 unsigned long __atomic_load_1(const volatile void *p) { return *(const volatile unsigned char *)p; }
 unsigned long __atomic_load_2(const volatile void *p) { return *(const volatile unsigned short *)p; }
 unsigned long __atomic_load_4(const volatile void *p) { return *(const volatile unsigned int *)p; }

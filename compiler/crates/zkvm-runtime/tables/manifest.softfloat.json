@@ -12,7 +12,7 @@
     "rounding": "round-to-nearest-ties-to-even; canonical NaN; no host FPU"
   },
   "softfloat": {
-    "hash": "5d53f5cedc759dc9a233c91027f3a15ff214124de0c92da7725185c1844d171e37249db85317b195d0a025a5f2d06a0e",
+    "hash": "0ef0c443b53448cce05c7b60c4885b1c1abdf795c77b418d5d12f17c34e15eb927c37c10b64638d386dfd3e659c21d41",
     "id": "zkvm-runtime/softfloat-v1"
   }
 }

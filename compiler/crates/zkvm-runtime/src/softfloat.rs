@@ -121,26 +121,39 @@ pub fn is_finite_bits(b: u64) -> bool {
 
 fn canonical_nan() -> u64 { NAN_BITS }
 
-/// Soft 64×64→128 multiply using only shifts/adds (no host multiply or FPU).
+/// 64×64→128 multiply. On the RV64IM guest this lowers to `mul`/`mulhu`; host
+/// tests use the same exact 128-bit arithmetic.
 pub fn mul128_soft(a: u64, b: u64) -> (u64, u64) {
-    let mut hi = 0u64;
-    let mut lo = 0u64;
-    for i in 0..64u32 {
-        if ((b >> i) & 1) != 0 {
-            let add_lo = a << i;
-            let add_hi = if i == 0 { 0 } else { a >> (64 - i) };
-            let (nlo, carry) = lo.overflowing_add(add_lo);
-            lo = nlo;
-            hi = hi.wrapping_add(add_hi).wrapping_add(carry as u64);
-        }
-    }
-    (hi, lo)
+    let p = (a as u128) * (b as u128);
+    ((p >> 64) as u64, p as u64)
 }
 
-/// Soft 128/64 unsigned divide with precondition `hi < d`; returns (q, rem).
+/// 128/64 unsigned divide with precondition `hi < d`; returns (q, rem).
+/// For the normal softfloat divisor range (d <= 2^53), consume the dividend as
+/// one 7-bit chunk plus eleven 11-bit chunks; `r*2048 + chunk < 2^64` never
+/// overflows and each partial division is an RV64M `divu`/`remu` pair. Wider
+/// divisors retain a shift-subtract fallback.
 pub fn div128_soft(hi: u64, lo: u64, d: u64) -> (u64, u64) {
     if d == 0 {
         return (0, 0);
+    }
+    if d <= (1u64 << 53) {
+        let mut xh = hi;
+        let mut xl = lo;
+        let mut q = xh >> 57;
+        let mut r = q;
+        xh = (xh << 7) | (xl >> 57);
+        xl <<= 7;
+        for _ in 0..11 {
+            let chunk = xh >> 53;
+            r = (r << 11) | chunk;
+            let qc = r / d;
+            r %= d;
+            q = (q << 11) | qc;
+            xh = (xh << 11) | (xl >> 53);
+            xl <<= 11;
+        }
+        return (q, r);
     }
     let mut q = 0u64;
     let mut r = hi;
@@ -296,9 +309,10 @@ pub fn f64_div_bits(a: u64, b: u64) -> u64 {
     };
     // Fold the exact fractional remainder into the 3 GRS bits below q, then
     // let pack do the single nearest-even rounding (including subnormals).
-    let rem8 = (rem as u128) * 8;
-    let mut grs = (rem8 / (mb as u128)) as u64;
-    if rem8 % (mb as u128) != 0 && (grs & 1) == 0 {
+    // rem < mb < 2^53, so rem*8 fits u64 and `/`/`%` are RV64M divu/remu.
+    let rem8 = rem << 3;
+    let mut grs = rem8 / mb;
+    if rem8 % mb != 0 && (grs & 1) == 0 {
         grs |= 1;
     }
     let s = (q << 3) | (grs & 7);

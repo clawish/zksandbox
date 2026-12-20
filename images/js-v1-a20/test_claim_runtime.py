@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """V-01a tests for the minimal attested-output js-v1-a20 runtime.
 
-Builds the real A=20 RV64I image/ELF from the shipping recipe, runs it under the
+Builds the real A=20 RV64IM image/ELF from the shipping recipe, runs it under the
 vendored backend and checks the §3.3.1 minimal binary attested output
 (`outbound_len || outbound_bytes || result_bytes`), deterministic
 repeat, alternate real script result, and that no module hashing/claim work is

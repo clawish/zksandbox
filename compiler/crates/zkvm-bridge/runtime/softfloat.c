@@ -1,8 +1,8 @@
-/* P-01 spike, part 1 — correctly-rounded binary64 arithmetic on RV64I strict (no M).
+/* Correctly-rounded binary64 arithmetic for the RV64IM runtime image.
  *
- * Every operation is integer arithmetic: no hardware multiply, no divide, no FPU.
- * The 64x64 and 128/64 primitives live in softint.S; their cost is part of the
- * measurement.
+ * Every operation is integer arithmetic: no FPU. The 64x64 and 128/64
+ * primitives live in softint.S and use RV64M multiply/divide instructions
+ * (F-26.6); no shift-and-add multiply loop remains on the active path.
  *
  * Internal form: value = m * 2^e with m an integer in [2^52, 2^53) (normalised).
  * Results are rounded to nearest, ties to even, NaN canonicalised to

@@ -67,13 +67,13 @@ fn registers_both_production_manifests_and_immutable_entries() {
     let reg = ImageRegistry::new();
     let a24 = reg.register(register_input("js-v1")).unwrap();
     let a20 = reg.register(register_input("js-v1-a20")).unwrap();
-    assert_eq!(a24.image_id, "e0d715b56304ad0d24648d9c026d6dc4a824570141a8280cefe4e70f156aa1a058b0342599d7476f987cc47b8bc4f0c4");
-    assert_eq!(a20.image_id, "71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d");
+    assert_eq!(a24.image_id, "f7bd23877c40593336ba50b335328b2f8eff2442f10e53082e7ee1ac8c04223907bddf31838f73ce39f4a5f126d2e0ce");
+    assert_eq!(a20.image_id, "c0fc137c3fd8e78c8fdcf4c4bafddb18e53aa406438b5839e279304a657ef31c6795eee9ab1d6e8800b35c4b80d3ad53");
     assert_eq!(a24.ram_log_words(), 24);
     assert_eq!(a20.ram_log_words(), 20);
     assert_eq!(a24.limits().max_image_memory_bytes, 100663296);
     assert_eq!(a20.limits().max_image_memory_bytes, 4194304);
-    assert_eq!(a24.precompiles(), ["mul64".to_string(), "divrem64".to_string()]);
+    assert_eq!(a24.precompiles(), ["mulpair".to_string(), "divrempair".to_string()]);
     assert_eq!(a24.manifest.backend.pcs, "ligerito");
     assert_eq!(a24.manifest.backend.pcs_profile, "provable-120");
     assert_eq!(a24.manifest.backend.hash_profile, PINNED_HASH_PROFILE);
@@ -101,7 +101,7 @@ fn current_rv64im_manifest_identity_is_accepted() {
     assert_eq!(zkvm_registry::SUPPORTED_BACKENDS, &["rv64im"]);
     // Historical pinned rv64i manifest parses for registry history, but is
     // not a current runnable backend id (see zkvm-backend boundary test).
-    let legacy = manifest("js-v1");
+    let legacy = manifest("js-v1-a28");
     let lm = zkvm_registry::parse_and_validate_manifest(&legacy).expect("historical manifest parses");
     assert_eq!(lm.backend.id, "rv64i");
     assert!(zkvm_registry::LEGACY_PARSE_ONLY_BACKENDS.contains(&lm.backend.id.as_str()));

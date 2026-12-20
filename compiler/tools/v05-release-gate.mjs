@@ -120,12 +120,12 @@ async function main() {
   // V-04 strict fuzz gate.
   step('V-04-negative-edge-fuzzing', () => {
     const out = run('V-04', 'node', ['compiler/tools/v04-gate.mjs'], { timeout: 180000 });
-    if (!out.includes('RESULT: PASS (V-04a 2420 cases, V-04b 14968 checks)')) {
+    if (!out.includes('RESULT: PASS (V-04a 2416 cases, V-04b 14968 checks)')) {
       throw new Error('V-04 gate summary mismatch');
     }
     requireTokens(path.join(REPO, 'spec/notes/v04-evidence.md'),
-      ['node compiler/tools/v04-gate.mjs', '2,420', '14,968', '0x5630344100000001', '0x5630344200000002'], 'V-04');
-    return 'V-04a 2420 cases; V-04b 14968 checks; 0 skips';
+      ['node compiler/tools/v04-gate.mjs', '2,416', '14,968', '0x5630344100000001', '0x5630344200000002'], 'V-04');
+    return 'V-04a 2416 cases; V-04b 14968 checks; 0 skips';
   });
 
   // V-05a cross-verifier matrix.

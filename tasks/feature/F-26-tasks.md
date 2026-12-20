@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 next (first RV64IM image carries both entries); F-26.7 remains.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 DONE (RV64IM M softfloat/softint, rebuilt A=24 production + A=20 low-A images, real A=24 hello/heavy JS proofs, evidence `spec/notes/f26.6-rv64im-image.md`); F-26.7 remains.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -278,7 +278,7 @@ unless noted):
     row/cost versus two separate M macros. No guest cycle meter is introduced;
     cost is public padded `T` (2026-12-20(e), F-27). Old names absent from the
     new manifest and active code.
-- [ ] **F-26.6 — RV64IM/c6 runtime + softfloat integration and new image.**
+- [x] **F-26.6 — RV64IM/c6 runtime + softfloat integration and new image.** **DONE 2026-12-21** (`spec/notes/f26.6-rv64im-image.md`): M `mul`/`mulhu`/`divu`/`remu` softint/softfloat paths, refreshed softfloat hash, rebuilt `images/js-v1` (`rv64im` 0.2.0, A=24, `["mulpair","divrempair"]`, `image_id=f7bd2387…e0ce`, `artifact_hash=fcd900df…c0dd`) and `images/js-v1-a20` (`image_id=c0fc137c…ad53`), V-01 fixtures/evidence refreshed; real A=24 hello proof T=8192/250,910 B/9.279 s/2,161,512 KiB and heavy JS text+mul/div proof T=1,048,576/570,758 B/63.28 s/2,937,916 KiB verify OK, output matches Node; F-07 100/100, V-03 39/39+77/81, V-04a 2,416/V-04b 14,968, V-05a/V-05b PASS; F-26.4 stays parked; no layout/wire/`backend.id` change.
   Rebuild the product runtime cleanly on the new structure (no c6 branches).
   - **Codegen/runtime:** replace soft-int helpers (`__muldi3`, `mul128`,
     `__udivdi3`, `__umoddi3`, etc.) and softfloat's multiply/divide paths with M

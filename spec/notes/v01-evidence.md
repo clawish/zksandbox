@@ -3,9 +3,10 @@
 Non-normative acceptance evidence for `spec/zksandbox.md` §7 V-01 / task
 `tasks/verify/V-01-tasks.md`. Commits: V-01a `64b5eca`, V-01b `8902547`,
 V-01c docs/CI in the commit that adds this note. Refreshed by F-23c for the §3.3.1 minimal binary attested output / native
-receipt derivation (no guest claim tuple or hashing), and by F-27 for receipt
+receipt derivation (no guest claim tuple or hashing), by F-27 for receipt
 `v=2`, the metering-free bound-input layout, and the `outbound_len || outbound_bytes ||
-result_bytes` attested envelope.
+result_bytes` attested envelope, and by F-26.6 for the RV64IM M softfloat/softint
+runtime (new ELF/vk/image identity).
 
 ## Command
 
@@ -26,9 +27,9 @@ changed result bytes inside the attested output and asserts `VR-B6`.
 
 ```json
 {
-  "image_id": "71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d",
+  "image_id": "c0fc137c3fd8e78c8fdcf4c4bafddb18e53aa406438b5839e279304a657ef31c6795eee9ab1d6e8800b35c4b80d3ad53",
   "compiler_image": "f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933",
-  "artifact_hash": "0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb",
+  "artifact_hash": "201ea1a98d8050027936088af2d3326dcc7932f9f858c9d4c713c416fe1afd3392190c6bdfa581e08b20ae23438963ea",
   "input_hash": "eee2d140adcda91f5e31ca9615398bbb88d77b04f846efb703f91caeb2799a46e4450c868f14dc8a697f558d9d1d7b5c",
   "output_hash": "f7b380da03a6bcf88bdd66d442589bc535224dd61004f8c598e48ab3722beb9d065063a533301ad8b46345c28970282b",
   "program_output_hex": "68656c6c6f",
@@ -37,30 +38,30 @@ changed result bytes inside the attested output and asserts `VR-B6`.
   "run_memory_limit": 4194304,
   "backend_T": 2048,
   "exit_code": 0,
-  "proof_bytes": 194678,
-  "prove_peak_rss_kib": 268232,
-  "prove_peak_rss_mib": 261.9,
-  "prove_wall_seconds": 3.035,
-  "proof_sha384": "7c3e831ce0e505d6bafe956d00a4a9a982742c30ef3687fd445d60943a87bbb0d47c718a17746ee92ad8b7e21016f198",
-  "instance_sha384": "b367026629d3afc9f6cf3b11bb2243528335213119f8b22b8ca873e37faa8289b14e5983b4aac429acfc9376a40582f4",
-  "receipt_bytes": 389983,
-  "receipt_sha384": "dc27f2bfdfd8a6e3179667e19069aab090fe0cc220a7c1a3cc8ffdb348b579bcd828ae86ca443ffe66129ee40778d4cb",
+  "proof_bytes": 194486,
+  "prove_peak_rss_kib": 270992,
+  "prove_peak_rss_mib": 264.6,
+  "prove_wall_seconds": 2.308,
+  "proof_sha384": "34d533b73ad91d316e181690050188d2e4b7341a3d1ab3f324f8a58398d898c8659f23099ff6fe3505e1a7cedbc63fbe",
+  "instance_sha384": "ce939d2466d43a39e6b06cd9d232cf272e5d676a0d583042a99afa11126702523dce1198707a2b21e35aa05254dfc2f1",
+  "receipt_bytes": 389599,
+  "receipt_sha384": "ed4548bc2379e7c58483708a606ed5a38329d380d0468cf2d5086833519e6ecd4db5d6e584d63c35f6bcd17a4b9f9960",
   "om_verify": "OK",
-  "zkvm_backend_verify": "OK input_len=8723 output_len=15 exit_code=0",
+  "zkvm_backend_verify": "OK input_len=8651 output_len=15 exit_code=0",
   "f08_verifier": "OK seal verified",
   "tamper_output_reject": "VR-B6 VR-B6: supplied output bytes do not hash to output_hash",
   "pack_output": [
-    "image_id: 71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d",
-    "artifact_hash: 0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb",
-    "artifact_bytes: 8657",
-    "region_bytes: 8723"
+    "image_id: c0fc137c3fd8e78c8fdcf4c4bafddb18e53aa406438b5839e279304a657ef31c6795eee9ab1d6e8800b35c4b80d3ad53",
+    "artifact_hash: 201ea1a98d8050027936088af2d3326dcc7932f9f858c9d4c713c416fe1afd3392190c6bdfa581e08b20ae23438963ea",
+    "artifact_bytes: 8585",
+    "region_bytes: 8651"
   ],
   "prove_summary": [
     "T: 2048",
     "exit_code: 0",
-    "input_len: 8723",
+    "input_len: 8651",
     "output_len: 15",
-    "proof_bytes: 194678"
+    "proof_bytes: 194486"
   ]
 }
 ```
