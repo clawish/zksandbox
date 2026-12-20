@@ -5,9 +5,10 @@ Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d). This brief is instructions; the spec is the contract.
 
 **Ruling summary (do not weaken):**
-- Runtime ISA target is **RV64IM** (`mul/mulh/mulhsu/mulhu/div/divu/rem/remu`).
-  RISC-V fixes instruction semantics; the circuit is ours. Every M instruction
-  expands to a multi-row macro; latency is not architecturally fixed.
+- Runtime ISA target is **RV64IM** — all 13 RV64M ops (`mul/mulh/mulhsu/mulhu/div/divu/rem/remu`
+  plus `mulw/divw/divuw/remw/remuw`). RISC-V fixes instruction semantics; the
+  circuit is ours. Every M instruction expands to a multi-row macro; latency is
+  not architecturally fixed.
 - Layout is **c=7**: 128 cycles/instance, `NW=262,144`, committed bits/cycle
   still 2,048. Ordinary fields 1,920 + the 120-bit/cycle `pw` reserve
   (`2,040×128=261,120`) + 512-bit instance state = **261,632 used**, leaving
@@ -80,46 +81,126 @@ unless noted):
     `om-prover` suites + layout test + c7 fixture/proof smoke pass; no M
     opcodes, no 64–80-row claim, no old `mul64` retention work. Tick only
     F-26.1; leave F-26.2…F-26.7 unchecked.
-- [ ] **F-26.2 — RV64IM toolchain + decoder identity.** Accept the eight M
-  opcodes in the assembler/decoder and ELF path; build the runtime target for
-  RV64IM (no soft-int fallback for ordinary `*`/`/`); set new manifest
-  `backend.id="rv64im"` with its own version. Confirm the compiler emits M
-  instructions instead of `__muldi3`/`mul128`/`__udivdi3` calls. Add decode/
-  round-trip tests and negative tests for reserved/unsupported encodings.
-- [ ] **F-26.3 — M macro expansion baseline (functional).** Expand all eight
-  M instructions to RV64IM architectural semantics, one 64-bit `rd` per
-  instruction. Build the new macro baseline (the old 230-row macro is
-  reference material only, not a compatibility target). Signed high multiplies
-  (`mulh`/`mulhsu`) and `div/rem` signed/unsigned, divide-by-zero, and
-  `MIN_INT / -1` must match the RISC-V M spec exactly. Add exhaustive edge
-  KATs plus proof smoke; measure rows per op. No claim of 64–80 yet.
-- [ ] **F-26.4 — row-level multiply optimization (the target).** Design and
-  build the new ≤128-row (goal 64–80) 64×64→128 multiply macro using the
-  120-bit/cycle reserve only (fused product+accumulate and/or Karatsuba
-  schedule; one 8×8 tile per 120-bit slot; no width expansion). Prove row-level
-  KATs and corrupted-witness rejection; measure `mul` and `mulh*` rows; record
-  T/proof/RSS effect on hello-like, float-math and numberToString workloads.
-  If ≤128 is not met, record the measured shortfall and do not claim the
-  target. Do not keep the old `mul64` macro as a compatibility path.
-- [ ] **F-26.5 — fused pair precompile ("glue mul") + compiler lowering.**
-  Build the approved new accelerator: one macro returns both halves (`lo,hi`)
-  for a matching `mul`+`mulh*` pair (and optionally quotient+remainder for
-  div/rem) so 128-bit operations do not run the multiply macro twice. This is
-  a new image-pinned precompile/ECALL selector contract (define name/selectors
-  in spec/ABI) or decoder peephole with one fixed result contract; add KATs,
-  cost, and no-double-write/no-aliasing tests. Ordinary M instructions remain
-  valid without it; old `mul64`/`divrem64` names/ABI are retired and not
-  reused as a compatibility layer.
-- [ ] **F-26.6 — runtime/softfloat integration.** Replace soft-int helpers
-  (`__muldi3`, `mul128`, `__udivdi3`, `__umoddi3`, etc.) and softfloat's
-  multiply/divide paths with M (or the new fused precompile where declared);
-  rebuild a new RV64IM/c7 runtime image + new keys/manifest/image_id. Run
-  vector/integration gates (102/102 and relevant runtime/fuzz/release gates)
-  and record real proof evidence at A=24 for the new image. Do not add old c6
-  backend compatibility branches; registry/tests should exercise the new
-  `rv64im` image cleanly.
-- [ ] **F-26.7 — evidence + close.** Add `spec/notes/rv64im-c7.md` (ruling,
-  layout arithmetic, c7 measurements, M KATs, multiply row count/proof
-  measurements, new fused-pair cost/ABI, new image id, acceptance results).
+- [ ] **F-26.2 — RV64IM ISA/toolchain identity + decoder (no M semantics in
+  the VM yet).** Make the machine accept and emit the full **RV64M** instruction
+  set. This is all 13 RV64M ops, not just eight: `mul`, `mulh`, `mulhsu`,
+  `mulhu`, `div`, `divu`, `rem`, `remu`, plus `mulw`, `divw`, `divuw`, `remw`,
+  `remuw` (RV64-only W forms). Keep RV64I; no A/F/D/C.
+  - **Decoder/reference:** `om-isa/riscv.rs` add `Op` variants and decode
+    `opcode=0x33`, `funct7=0000001` (`funct3` 000…111) and `opcode=0x3B`,
+    `funct7=0000001` (`funct3` 000/100/101/110/111); every other funct3/funct7
+    stays `Illegal`. Add `name()` and reference interpreter semantics in the
+    same file (or a helper) for all 13, including signed high halves and W
+    32-bit sign-extension. Decode/round-trip/negative tests (illegal encodings
+    still reject).
+  - **Toolchain/targets:** build/compile target becomes `rv64im`:
+    `compiler/crates/zkvm-bridge` mapping/emitter accepts M mnemonics;
+    `compiler/crates/zkvm-bridge/mapping.toml` maps `i32.mul` → `mulw`,
+    `i32.div_s/div_u/rem_s/rem_u` → `divw/divuw/remw/remuw`,
+    `i64.mul` → `mul`, `i64.div_s/div_u/rem_s/rem_u` → `div/divu/rem/remu`
+    with the existing ABI masking/sign-extension rules preserved; update the
+    totality/emitter tests and expected assembly goldens. Toolchain flags/target
+    configs: change the runtime custom target to M (features metadata `+m`) and
+    build scripts to `-march=rv64im` where the RV64IM image is built.
+  - **Identity:** new manifest `backend.id = "rv64im"` with its own version;
+    registry/backend/receipt checks use the new id for new images. Do not add
+    dual `rv64i`/c6 compatibility paths; old c6 ids/fixtures are historical, not
+    an acceptance requirement for the new backend.
+  - **Acceptance:** decoder/reference tests + mapping/emitter tests pass; no
+    end-to-end execution is required until F-26.3 macro rows exist. No old
+    ECALL precompile selectors in new mappings; do not touch F-26.1 layout math.
+- [ ] **F-26.3 — M macro expansion baseline (functional semantics).** Implement
+  all 13 M instructions as new c7 multi-row macros writing exactly one
+  architectural `rd` per instruction; build the functional baseline before
+  optimizing. The retired 230-row `mul64`/779-row `divrem64` precompile
+  structures are reference notes only, not compatibility targets.
+  - **Multiply family (`mul/mulh/mulhsu/mulhu/mulw`):** compute the 64×64→128
+    product core; write `lo` (mul), unsigned high (mulhu), signed×signed high
+    (mulh), signed×unsigned high (mulhsu, rs1 signed) with exact correction;
+    `mulw` writes `sext32(low32)` of the product. No trap for multiply.
+  - **Divide/remainder family (`div/divu/rem/remu/divw/divuw/remw/remuw`):**
+    match RISC-V M v2.0 exactly: truncate toward zero, quot/rem sign rules,
+    divide-by-zero returns all-ones quotient and dividend remainder, signed
+    `MIN_INT / -1` returns `MIN_INT` quotient and 0 remainder; W forms operate on
+    low 32 bits and sign-extend the 32-bit result. Only `div/rem` family may be
+    longer than multiply; record every row count.
+  - **Microcode/KATs:** emit through the normal `expand` path (not old ECALL
+    selectors), use virtual registers/temp rows as needed, preserve
+    architectural registers except `rd`; add exhaustive edge KATs plus seeded
+    random differential vs Rust `u64/u128/i64/i128` reference for every op and
+    both halves; corrupted-witness rejection tests and a tiny proof smoke.
+    Measure rows per op via VM/KAT (no prover needed for counts).
+  - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
+    honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
+    row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
+- [ ] **F-26.4 — row-level multiply optimization (the ≤128/64–80 target).**
+  Design and build the new multiply core under c7: 64×64→128 in at most one
+  128-cycle instance (**≤128 rows; design goal 64–80 rows**), using only the
+  120-bit/cycle `pw` reserve and no per-cycle width widening.
+  - **Design constraints:** one new-product row carries at most 120 bits of
+    `pw` witness; no added columns/fields and no reliance on legacy `mul64`/
+    `divrem64` or ECALL. Account for every tile/partial/carry, extraction,
+    accumulation and final 128-bit combine row; record per-row pw usage.
+    Explore fused product+accumulate and/or Karatsuba/other packed schedules;
+    macros may cross instance boundaries only as normal trace rows (the target
+    is a row bound, not alignment padding).
+  - **Deliver:** exact row schedule + KATs (`mul` all 64 bits, `mulh*`,
+    `mulw` derived from core) with corrupted-witness rejection and proof smoke;
+    measure `mul/mulh/mulhsu/mulhu/mulw` row counts. If ≤128 fails, record the
+    measured shortfall and do not claim the target (owner ruling needed before
+    any c8/other layout).
+  - **Workload check:** at small comparable T within local memory cap, record
+    row-count/T effect on hello-like, float-math and numberToString workloads;
+    do not run A=24 T=2^23 on this host. Update `spec/notes/rv64im-c7.md`
+    multiply section. No old macro retained as compatibility.
+- [ ] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering.**
+  Define and build the approved fresh accelerator so 128-bit/signed-high pairs
+  do not execute the multiply macro twice. Old `mul64`/`divrem64` names/ABIs
+  are retired and not reused as compatibility layers.
+  - **ABI first:** add a short spec subsection fixing the new closed menu entry
+    name, selector(s), operand/result registers, signed modes and whether div/rem
+    is included. Choose a fresh selector allocation avoiding `a7=0` (HALT) and
+    the Tier-2 reserved `a7=3/4/5`; do not reuse the retired `mul64`/`divrem64`
+    ABI. Image-pinned manifest `precompiles` lists only the new accepted entry
+    (or empty until accepted). Define exact semantics for `lo,hi` (including
+    signed high corrections or a mode argument) and optional `q,r`.
+  - **Implementation:** implement the new precompile macro/entry returning both
+    results in the defined registers in one call/macro; compiler lowering (or a
+    tightly-tested peephole on matching `mul`+`mulh*`/div+rem pairs) must emit it
+    only when semantics match; ordinary M instructions remain valid without it.
+    No double-write/alias/partial-result hazards when `rd` equals an operand.
+  - **Tests/evidence:** KATs for every supported mode and edge, selector/unknown
+    -selector traps, no-change to unrelated registers, proof smoke, measured
+    row/cost versus two separate M macros, and updated runtime metering cost.
+    Old names absent from the new manifest and active code.
+- [ ] **F-26.6 — RV64IM/c7 runtime + softfloat integration and new image.**
+  Rebuild the product runtime cleanly on the new structure (no c6 branches).
+  - **Codegen/runtime:** replace soft-int helpers (`__muldi3`, `mul128`,
+    `__udivdi3`, `__umoddi3`, etc.) and softfloat's multiply/divide paths with M
+    instructions (or the new F-26.5 precompile where appropriate), e.g. rewrite
+    `mul128` using `mul`/`mulhu` or the fused entry; build `images/js-v1` and
+    `runtime-abi` with `-march=rv64im` / target features `+m`; make sure mapping
+    and linker don't pull hand-written RV64I multiply/divide loops for normal
+    arithmetic. Update runtime conservative cycle-cost table (`cycle.rs` pins)
+    for the measured M/macro costs so `max_cycles` remains conservative;
+    update numeric/cycle-cost notes.
+  - **Image/manifest:** new c7/RV64IM manifest with `backend.id="rv64im"`,
+    new version, new precompile menu only (legacy c6 names gone), new ELF/vk/
+    image_id/artifact packaging; package scripts/build docs updated. Old c6
+    artifacts are historical only; do not add compatibility branches.
+  - **Gates:** F-07 v1 vector runner 102/102, runtime integration,
+    section-4.3 metering/limits, negative/fuzz/release gates; proof smoke on the
+    new image; record real A=24 proof evidence (or a named host-memory blocker
+    with exact command/size and no fabricated success). Registry tests exercise
+    the new `rv64im` image cleanly; no old `mul64`/`divrem64` active selector.
+  - **Acceptance:** new image runs real workload paths, all gates pass, real
+    proof evidence/blocker recorded. Do not alter layout arithmetic or claim
+    64–80 unless F-26.4 measured it.
+- [ ] **F-26.7 — evidence + close.** Add `spec/notes/rv64im-c7.md` containing:
+  ruling, layout arithmetic, c7 measurements (proof bytes/RSS/wall vs
+  historical c6 figures), M instruction KAT matrix, actual multiply/divide row
+  counts and proof costs, fused-pair ABI/cost and compiler lowering, new image
+  id/artifact hashes, and every gate result. Confirm no legacy c6 precompile
+  names remain active in new manifests/code (historical notes/changelog only).
   Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass; explicitly
-  state any unmet target instead of narrowing acceptance silently.
+  report any unmet target instead of narrowing acceptance silently.

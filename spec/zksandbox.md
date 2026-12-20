@@ -144,7 +144,7 @@ manifest = {
   "limits":    { "max_image_memory_bytes": n, "max_call_depth": 1024, "max_output_bytes": n,
                  "max_script_bytes": n, "max_artifact_bytes": n, "max_input_bytes": n },
   "slots":     [ "output.write", "crypto.sha256", "outbound.request" ],
-  "precompiles": [ "mul64", "divrem64" ],   // the image's precompile menu (§3.6)
+  "precompiles": [ ],   // the image's closed precompile menu (§3.6); legacy c6 entries retired
   "allocator": { "id": "<string>" },
   "softfloat": { "id": "<string>", "hash": "<hex>" },
   "tables":    { "case_mapping": "<hex>" }
@@ -525,8 +525,9 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
 - **RV64IM ISA with macro-expanded M; precompiles are accelerators (RULED 2026-12-20).**
   RISC-V fixes the instruction semantics; the backend circuit is ours. The runtime ISA
   target is **RV64IM**, and every M instruction (`mul`, `mulh`, `mulhsu`, `mulhu`,
-  `div`, `divu`, `rem`, `remu`) executes as a multi-row macro expansion with no
-  architecturally fixed latency. This supersedes the 2026-12-13 "M not planned" and
+  `div`, `divu`, `rem`, `remu`, `mulw`, `divw`, `divuw`, `remw`, `remuw`) executes
+  as a multi-row macro expansion with no architecturally fixed latency. This
+  supersedes the 2026-12-13 "M not planned" and
   the 2026-12-17 precompile-only v1 rulings for RV64IM images; existing RV64I `c=6`
   images and their receipts remain historical pinned artifacts (the new RV64IM/c7
   backend does not need to carry c6 layout compatibility branches). The old c6
@@ -544,9 +545,10 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   **Multiply target:** one 64×64→128 product within at most one 128-cycle instance's
   capacity (**≤128 trace rows**; design goal **64–80 rows**), using the 120-bit/cycle
   reserve with no per-cycle widening. This is a design/acceptance target, not yet a
-  measured result: the existing 230-row `mul64` remains the implementation until its
-  replacement passes KATs and proof measurement. Macros may cross SIMD-instance
-  boundaries; "one row capacity" is a row-count bound, not an alignment requirement.
+  measured result. The old 230-row `mul64` is historical reference only and is not
+  carried into the new backend; the new macro must be built and pass KATs/proof
+  measurement. Macros may cross SIMD-instance boundaries; "one row capacity" is a
+  row-count bound, not an alignment requirement.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
