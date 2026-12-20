@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* Minimal EVM interpreter guest + embedded ERC-20 transfer runtime.
  * This is a faithful-in-spirit port of the paper's evm-erc20-transfer
  * workload shape (an EVM interpreter as the guest). Simplifications vs
@@ -13,7 +13,8 @@
  *    CALLDATALOAD CALLDATASIZE MLOAD MSTORE SLOAD SSTORE JUMP JUMPI
  *    JUMPDEST PUSH1-PUSH32 DUP1-DUP4 SWAP1-SWAP2 RETURN REVERT.
  * Arithmetic is full 256-bit (4 u64 limbs); MUL is hand shift-and-add
- * (32-bit halves) because the guest target is strict RV64I (no M ops).
+ * (32-bit halves) because the example guest target uses the RV64I-compatible
+ * subset (no M ops).
  *
  * Input framing (exit 1 if malformed; this is guest framing, not EVM):
  *   u64 code_len; if 0, the embedded ERC-20 transfer runtime below is
@@ -317,10 +318,10 @@ static void run(void) {
 }
 
 int main(void) {
-    const uint8_t *in = om_input();
-    uint64_t len = om_input_len(), off = 0;
+    const uint8_t *in = zks_input();
+    uint64_t len = zks_input_len(), off = 0;
     if (len < 8) return 1;
-    uint64_t want_code = om_read_u64(0);
+    uint64_t want_code = zks_read_u64(0);
     off = 8;
     if (want_code == 0) {
         code_len = sizeof(ERC20_RUNTIME);
@@ -332,18 +333,18 @@ int main(void) {
         off += code_len;
     }
     if (off + 8 > len) return 1;
-    cd_len = om_read_u64(off);
+    cd_len = zks_read_u64(off);
     off += 8;
     if (cd_len > CD_CAP || off + cd_len > len) return 1;
     for (uint64_t i = 0; i < cd_len; i++) cd_buf[i] = in[off + i];
     off += cd_len;
     if (off + 8 > len) return 1;
-    uint64_t n_storage = om_read_u64(off);
+    uint64_t n_storage = zks_read_u64(off);
     off += 8;
     if (n_storage > SLOTS) return 1;
     for (uint64_t i = 0; i < n_storage; i++) {
         if (off + 40 > len) return 1;
-        uint64_t slot = om_read_u64(off);
+        uint64_t slot = zks_read_u64(off);
         if (slot >= SLOTS) return 1;
         from_be(evm_storage[slot], in + off + 8);
         off += 40;
@@ -363,18 +364,18 @@ int main(void) {
     if (!status)
         for (int i = 0; i < SLOTS; i++) cpy256(evm_storage[i], storage_snapshot[i]);
 
-    om_write_u64(status);
-    om_write_u64(halt == 3 ? 0 : ret_len);
-    if (halt != 3 && ret_len) om_write(evm_mem + ret_off, (size_t)ret_len);
+    zks_write_u64(status);
+    zks_write_u64(halt == 3 ? 0 : ret_len);
+    if (halt != 3 && ret_len) zks_write(evm_mem + ret_off, (size_t)ret_len);
     uint64_t nz = 0;
     for (int i = 0; i < SLOTS; i++) if (!is_zero256(evm_storage[i])) nz++;
-    om_write_u64(nz);
+    zks_write_u64(nz);
     uint8_t be[32];
     for (int i = 0; i < SLOTS; i++) {
         if (is_zero256(evm_storage[i])) continue;
-        om_write_u64((uint64_t)i);
+        zks_write_u64((uint64_t)i);
         to_be(be, evm_storage[i]);
-        om_write(be, 32);
+        zks_write(be, 32);
     }
     return 0;
 }

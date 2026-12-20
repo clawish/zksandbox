@@ -1,4 +1,4 @@
-//! F-05c — narrow backend boundary over the vendored Open Magnetar SDK.
+//! F-05c — narrow backend boundary over the vendored zksandbox backend SDK.
 //!
 //! This crate exposes **exactly four operations** — [`keygen`], [`execute`],
 //! [`prove`], and [`verify`] — and pins the security profile at the boundary:
@@ -10,7 +10,7 @@
 //! Error taxonomy (`spec/zksandbox.md` §3.3):
 //! - an unsound profile in a manifest name or verifying key is a boundary reject
 //!   [`BoundaryError::IoB8`] (`IO-B8`);
-//! - every `om_sdk::SdkError` / backend failure is mapped to
+//! - every `zks_sdk::SdkError` / backend failure is mapped to
 //!   [`BoundaryError::OutOfModel`], carrying an explicit failure log and **no
 //!   receipt and no runtime status**;
 //! - [`UnsupportedReceiptBackend`] is a separate error type for a receipt whose
@@ -21,7 +21,7 @@ use std::fmt;
 
 pub mod registry;
 
-use om_sdk::{
+use zks_sdk::{
     AbiParams, Hasher, PcsMode, PcsProfile, PcsProfile as SdkPcsProfile, SdkError, SdkParams,
 };
 
@@ -198,7 +198,7 @@ fn pinned_sdk_params(abi: ImageAbi) -> SdkParams {
     }
 }
 
-fn check_vk_profile(vk: &om_sdk::VerifyingKey) -> Result<(), IoB8Reject> {
+fn check_vk_profile(vk: &zks_sdk::VerifyingKey) -> Result<(), IoB8Reject> {
     if vk.pcs != PcsMode::Ligerito {
         return Err(IoB8Reject {
             field: "backend.pcs",
@@ -246,7 +246,7 @@ fn check_vk_profile(vk: &om_sdk::VerifyingKey) -> Result<(), IoB8Reject> {
     Ok(())
 }
 
-/// Category of an underlying `om_sdk::SdkError`, preserved for diagnostics
+/// Category of an underlying `zks_sdk::SdkError`, preserved for diagnostics
 /// without re-exporting the SDK error type across the boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutOfModelCategory {
@@ -462,8 +462,8 @@ pub struct VerifiedStatement {
     pub exit_code: u64,
 }
 
-fn decode_pinned_vk(vk_blob: &[u8]) -> Result<om_sdk::VerifyingKey, BoundaryError> {
-    let vk = om_sdk::decode_vk(vk_blob).map_err(|e| map_sdk_error(SdkError::from(e)))?;
+fn decode_pinned_vk(vk_blob: &[u8]) -> Result<zks_sdk::VerifyingKey, BoundaryError> {
+    let vk = zks_sdk::decode_vk(vk_blob).map_err(|e| map_sdk_error(SdkError::from(e)))?;
     check_vk_profile(&vk)?;
     Ok(vk)
 }
@@ -473,9 +473,9 @@ fn decode_pinned_vk(vk_blob: &[u8]) -> Result<om_sdk::VerifyingKey, BoundaryErro
 /// canonical `OMVK` blob. No caller-supplied PCS/profile/hash parameters exist.
 pub fn keygen(elf_bytes: &[u8], abi: ImageAbi) -> Result<Vec<u8>, BoundaryError> {
     let params = pinned_sdk_params(abi);
-    let vk = om_sdk::keygen_from_elf(elf_bytes, &params).map_err(map_sdk_error)?;
+    let vk = zks_sdk::keygen_from_elf(elf_bytes, &params).map_err(map_sdk_error)?;
     check_vk_profile(&vk)?;
-    Ok(om_sdk::encode_vk(&vk))
+    Ok(zks_sdk::encode_vk(&vk))
 }
 
 /// Operation 2/4 — execute the pinned-profile key's program without proving.
@@ -486,7 +486,7 @@ pub fn execute(
 ) -> Result<Executed, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
     let (output, exit_code) =
-        om_sdk::execute(&vk, elf_bytes, input).map_err(map_sdk_error)?;
+        zks_sdk::execute(&vk, elf_bytes, input).map_err(map_sdk_error)?;
     Ok(Executed { output, exit_code })
 }
 
@@ -499,9 +499,9 @@ pub fn prove(
 ) -> Result<Proved, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
     let (instance, proof_blob) =
-        om_sdk::prove(&vk, elf_bytes, input).map_err(map_sdk_error)?;
+        zks_sdk::prove(&vk, elf_bytes, input).map_err(map_sdk_error)?;
     Ok(Proved {
-        instance_blob: om_sdk::encode_instance(&instance),
+        instance_blob: zks_sdk::encode_instance(&instance),
         proof_blob,
         t: instance.t,
         exit_code: instance.exit_code,
@@ -519,10 +519,10 @@ pub fn prove_with_budget(
 ) -> Result<Proved, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
     let (instance, proof_blob) =
-        om_sdk::prove_with_budget(&vk, elf_bytes, input, max_memory_bytes)
+        zks_sdk::prove_with_budget(&vk, elf_bytes, input, max_memory_bytes)
             .map_err(map_sdk_error)?;
     Ok(Proved {
-        instance_blob: om_sdk::encode_instance(&instance),
+        instance_blob: zks_sdk::encode_instance(&instance),
         proof_blob,
         t: instance.t,
         exit_code: instance.exit_code,
@@ -538,8 +538,8 @@ pub fn verify(
     proof_blob: &[u8],
 ) -> Result<VerifiedStatement, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
-    let instance = om_sdk::decode_instance(instance_blob).map_err(|e| map_sdk_error(SdkError::from(e)))?;
-    om_sdk::verify(&vk, &instance, proof_blob).map_err(map_sdk_error)?;
+    let instance = zks_sdk::decode_instance(instance_blob).map_err(|e| map_sdk_error(SdkError::from(e)))?;
+    zks_sdk::verify(&vk, &instance, proof_blob).map_err(map_sdk_error)?;
     Ok(VerifiedStatement {
         input: instance.input,
         output: instance.output,

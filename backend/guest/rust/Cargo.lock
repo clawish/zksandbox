@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "om-guest"
+name = "zks-guest"
 version = "0.1.0"
 
 [[package]]
-name = "om-guest-fib"
+name = "zks-guest-fib"
 version = "0.1.0"
 dependencies = [
- "om-guest",
+ "zks-guest",
 ]

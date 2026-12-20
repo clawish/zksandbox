@@ -5,7 +5,7 @@ A self-contained provable execution unit — **zkVM + language engine** — that
 ```
 script ──> compile (publisher-side, deterministic) ──> artifact
 artifact + input ──> zksandbox ──> output + seal = receipt
-receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
+receipt ──> anyone verifies (no re-execution)
 ```
 
 ## Feature highlights
@@ -17,16 +17,16 @@ receipt ──> anyone verifies (~0.1–0.25 s, no re-execution)
 5. **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 6. **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 7. **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
-8. **Provable metering.** Each run is metered in cycles; trace bound in proof gives one attested measure for resource cost.
+8. **Public cost bound.** Each proof's cost is its public padded trace length `T`; there is no guest cycle meter. The host admits `(A,T)` against its prover memory budget before proving, and verifiers can enforce a `policy_max_T` from the proof itself.
 
 ## Status
 
-Spec-first: the contract is written and reviewed; the builder implementation starts at P-01 (see `TASKS.md`). The contract itself is ~94 KB across `spec/`; product code is not written yet.
+Spec-first implementation is underway across the compiler/runtime, verifier and proof backend; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md) for current state. User-facing guides are in [`docs/`](docs/) (start with [`docs/overview.md`](docs/overview.md)).
 
-- **Proving is heavy; verification is light.** Measured at T = 2¹⁷ → 2.9 s / 230 MiB, T = 2²¹ → 44 s / 3.3 GiB, T = 2²² → 95 s / 6.4 GiB. Receipts are ≈86 KB at T = 2⁸ and ≈400–605 KB at T = 2¹⁷–2²², plus a 2.8 KB `vk` and the artifact.
+- **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length `T`; measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
-- **Unaudited backend.** The proof backend is a module fork of open-magnetar — research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8).
-- **CI** is a placeholder until product code lands.
+- **Unaudited backend.** The proof backend is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`backend/PROVENANCE.md`](backend/PROVENANCE.md).
+- **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
 
 ## Layout
 
@@ -34,13 +34,27 @@ Spec-first: the contract is written and reviewed; the builder implementation sta
 |---|---|
 | `spec/` | normative specs (PRD-form for the builder; law for the verifier) |
 | `spec/language/` | language definitions — a language enters only via a spec here |
-| `compiler/` | Rust workspace: subset validator, wasm→RV64I bridge, receipt assembly |
+| `backend/` | Rust engine workspace `zks-*` + host CLI `zks` (RV64IM/c6) |
+| `compiler/` | Rust workspace: subset validator, wasm→RV64IM bridge, runtime and receipt assembly |
 | `images/` | pinned runtime images (image IDs, build recipes) — product |
-| `probes/` | non-product instruments: F-VS micro-guest, differential-test guests, NOTES.md |
+| `probes/` | non-product instruments: historical probes, differential-test guests, NOTES.md |
 | `vectors/` | conformance vectors — the determinism gate |
 | `verifier/` | seal-verification wasm for node/browser embedding |
 | `docs/` | user-facing guides (start with [`docs/README.md`](docs/README.md) and the primer) — separate from specs |
 | `spec/notes/` | non-normative technical notes: ADRs, design notes, measurements |
+
+## Host CLI (`zks`)
+
+Build and invoke the backend host CLI from `backend/`:
+
+```sh
+cargo build --release -p zks
+./target/release/zks --help
+./target/release/zks keygen|prove|verify|run ...
+```
+
+The production runtime images in `images/` use this `zks` binary; legacy
+`om` names are retired.
 
 ## Plan
 
@@ -48,4 +62,4 @@ The developer plan lives at [`tasks/PLAN.md`](tasks/PLAN.md) — major phases an
 
 ## License
 
-MIT. (open-magnetar lineage is dual MIT/Apache-2.0; we take the MIT arm.)
+MIT. Backend provenance/licensing details are recorded in [`backend/PROVENANCE.md`](backend/PROVENANCE.md) and `backend/LICENSE-*`.

@@ -104,6 +104,6 @@ loop:
 
     /* ---- halt with a0 = checksum ---- */
     add  x10, x5, x0
-    addi x17, x0, 0            /* a7 = 0: open-magnetar requires this for HALT */
+    addi x17, x0, 0            /* a7 = 0: zksandbox requires this for HALT */
     ecall
 1:  j    1b

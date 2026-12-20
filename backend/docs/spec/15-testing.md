@@ -3,9 +3,9 @@
 **Status:** draft · **Paper:** —
 
 ## Scope
-How open-magnetar is tested: the layers, the test-vector formats under `reference/vectors/`, how Rust crates consume
+How this backend is tested: the layers, the test-vector formats under `reference/vectors/`, how Rust crates consume
 them, RISC-V conformance, the negative-test catalogue, differential testing, fuzzing, and CI. Security accounting
-is in 13; the calculator `reference/openmagnetar/params.py` is tested by `reference/tests/test_params.py`.
+is in 13; the calculator `reference/zksref/params.py` is tested by `reference/tests/test_params.py`.
 
 ## 15.1 Resolved questions
 
@@ -121,12 +121,12 @@ The Rust emulator joins as a fourth executor, and the Rust and Python traces are
 
 ## 15.7 Fuzzing
 
-Targets (`crates/om-verifier/tests/fuzz.rs` in Rust; Python mirror in `reference/tests/`):
+Targets (`crates/zks-verifier/tests/fuzz.rs` in Rust; Python mirror in `reference/tests/`):
 
 1. **Proof parser** (12): arbitrary bytes into `decode_proof`: must never panic, allocate more than a bound derived
    from the vk, or loop; structured fuzzing by mutating a valid proof (bit flips, truncation, duplication, length-field
    edits). Valid-proof mutations must be rejected by `verify`, never accepted.
-2. **vk parser** and **ELF loader** (14): arbitrary bytes into `decode_vk`, `decode_instance`, and `om_elf::load`.
+2. **vk parser** and **ELF loader** (14): arbitrary bytes into `decode_vk`, `decode_instance`, and `zks_elf::load`.
 3. **Verifier, whole**: random vk-compatible proofs; invariant: reject.
 4. **Merkle multi-opening** (04 4.2): random index sets and `auth` lists, including non-ascending and duplicated indices.
 5. **Transcript**: encoding round trips and domain-separation (no two distinct operation lists give the same state).

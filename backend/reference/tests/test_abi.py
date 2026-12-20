@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from openmagnetar.abi import (AbiError, Params, RAM_BASE, build_m0, decode_region,
+from zksref.abi import (AbiError, Params, RAM_BASE, build_m0, decode_region,
                               encode_region, expected_output_mle_eval, extract_output,
                               input_words, memory_map, output_region_bits, program_digest)
 
@@ -67,7 +67,7 @@ class TestAbi(unittest.TestCase):
         import dataclasses
         import hashlib
 
-        from openmagnetar.abi import DIGEST_DOMAIN, Params
+        from zksref.abi import DIGEST_DOMAIN, Params
 
         c = {0x1000_0000: 0x93}
         for profile, name in (("sha256", "sha256"), ("sha3-256", "sha3_256"), ("sha384", "sha384")):
@@ -83,8 +83,8 @@ class TestAbi(unittest.TestCase):
 
     def test_output_mle(self):
         try:
-            from openmagnetar.field import K, random_k
-            from openmagnetar.mle import mle_eval  # noqa: F401
+            from zksref.field import K, random_k
+            from zksref.mle import mle_eval  # noqa: F401
         except ImportError:
             self.skipTest("mle/field not available")
         rng = random.Random(2)

@@ -8,11 +8,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from openmagnetar.field import K, random_k  # noqa: E402
-from openmagnetar.hashing import Hasher  # noqa: E402
-from openmagnetar.mle import eq_table, mle_eval  # noqa: E402
-from openmagnetar.sumcheck import sumcheck_prove, sumcheck_verify  # noqa: E402
-from openmagnetar.transcript import Transcript  # noqa: E402
+from zksref.field import K, random_k  # noqa: E402
+from zksref.hashing import Hasher  # noqa: E402
+from zksref.mle import eq_table, mle_eval  # noqa: E402
+from zksref.sumcheck import sumcheck_prove, sumcheck_verify  # noqa: E402
+from zksref.transcript import Transcript  # noqa: E402
 
 sys.path.insert(0, os.path.join(HERE, "tests"))
 from test_transcript import script  # noqa: E402

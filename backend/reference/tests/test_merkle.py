@@ -1,8 +1,8 @@
 import unittest
 
-from openmagnetar.hashing import Hasher
-from openmagnetar.merkle import MerkleTree, hash_leaf, hash_node, verify_multi
-from openmagnetar.sumcheck import VerificationError
+from zksref.hashing import Hasher
+from zksref.merkle import MerkleTree, hash_leaf, hash_node, verify_multi
+from zksref.sumcheck import VerificationError
 
 
 def leaves(n):

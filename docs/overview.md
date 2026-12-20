@@ -24,7 +24,7 @@ limits.
 | **script** | a program in the provable JS subset (see [`javascript-subset.md`](./javascript-subset.md)) — or any future language with its own spec |
 | **artifact** | compiled script: self-describing bytes carrying a canonical `meta` header and the compiled body; identified by `artifact_hash` |
 | **image** | the runtime image: manifest + verifying key + runtime library/fixtures. It pins the machine profile, language profile, limits, slot table, precompiles and tables. Its manifest hash is `image_id` |
-| **proof engine** | the backend engine: RV64IM vCPU, circuit, prover and verifier (being renamed from its inherited `om-*` names to `zks-*`) |
+| **proof engine** | the backend engine: RV64IM vCPU, circuit, prover and verifier (`zks-*` crate family, host CLI `zks`) |
 | **receipt** | the public result: receipt `v=2` fields + the seal (proof) — see [`receipts-and-verification.md`](./receipts-and-verification.md) |
 
 The **runtime** is the executable code of the image (runtime library + compiled artifact).
@@ -94,8 +94,9 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 
 ## Limits and non-goals
 
-- **The backend is unaudited research-grade code** (a fork of open-magnetar). Do not
-  rely on it for production security until the audit gate in the spec is met.
+- **The backend is unaudited research-grade code** (lineage/attribution in
+  [`../backend/PROVENANCE.md`](../backend/PROVENANCE.md)). Do not rely on it for
+  production security until the audit gate in the spec is met.
 - **No host I/O.** Scripts cannot reach the network, filesystem, clock or OS. Entropy comes
   only from `__seed()`; data comes only from `readInput()`. Everything leaving the script
   goes through the output region and the closed slot table.
@@ -110,9 +111,9 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   vectors (strict F-07 corpus: 100 vectors after the F-27 metering removal).
 - Production layout is **c6**: 64 cycles/instance, `NW=131,072`, 2,048 bits/cycle
   committed, 120-bit/cycle precompile reserve, minimum padded `T=64`.
-- RV64IM baseline + `mulpair`/`divrempair` precompiles are in the engine; the first
-  RV64IM product image rollout is in progress. Naming is transitioning to `zks` / `zks-*`
-  for the standalone release; npm packaging (`@zksandbox/cli`) follows.
+- RV64IM + `mulpair`/`divrempair` precompiles are in the engine; the first production
+  RV64IM A=24 image is `images/js-v1` (`image_id=f7bd2387…`). The host CLI and backend
+  crates use `zks` / `zks-*`; npm packaging (`@zksandbox/cli`) follows.
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
 
 ## Read next

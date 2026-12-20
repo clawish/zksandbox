@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["om-guest", "examples/fib"]
+members = ["zks-guest", "examples/fib"]
 
 [profile.release]
 panic = "abort"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 IMG = Path(__file__).resolve().parent
-OM = Path(os.environ.get("OM", ROOT / "backend/target/release/om"))
+ZKS = Path(os.environ.get("ZKS", ROOT / "backend/target/release/zks"))
 BASH = "bash"
 A, I, O = 20, 12, 8
 
@@ -34,7 +34,7 @@ def run_guest(tmp, elf, artifact, manifest_bytes, *, input_bytes, seed,
     rp = tmp / f"region-{len(region)}-{hash(input_bytes) & 0xffff}.bin"
     rp.write_bytes(region)
     r = subprocess.run([
-        str(OM), "run", "--elf", str(elf), "--input", str(rp),
+        str(ZKS), "run", "--elf", str(elf), "--input", str(rp),
         "--hash", "sha384", "--ram-log-words", str(A),
         "--input-log-words", str(I), "--output-log-words", str(O),
     ], check=True, capture_output=True, text=True)

@@ -57,12 +57,12 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let reference: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
     assert_eq!(reference, 42);
 
-    // Optional local end-to-end: requires clang-20 + the om-fork guest runtime and om binary.
-    let om_fork = std::path::PathBuf::from(std::env::var("OM_FORK_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
+    // Optional local end-to-end: requires clang-20 + the zks backend guest runtime and zks binary.
+    let backend_dir = std::path::PathBuf::from(std::env::var("ZKS_BACKEND_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
     let clang = std::process::Command::new("clang-20").arg("--version").output();
-    let om = om_fork.join("target/release/om");
-    if clang.is_err() || !om.exists() || !om_fork.join("guest/link.ld").exists() {
-        eprintln!("skipping bridge ELF differential (clang-20/om-fork not available)");
+    let om = backend_dir.join("target/release/zks");
+    if clang.is_err() || !om.exists() || !backend_dir.join("guest/link.ld").exists() {
+        eprintln!("skipping bridge ELF differential (clang-20/zks backend not available)");
         return;
     }
     let wasm2 = tiny_i32_module();
@@ -76,13 +76,13 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let status = std::process::Command::new("clang-20")
         .args(["--target=riscv64", "-march=rv64im", "-mabi=lp64", "-mcmodel=medany", "-mno-relax", "-O2",
                "-nostdlib", "-ffreestanding", "-fno-pic", "-fno-builtin", "-fuse-ld=lld", "-nostdlib", "-static"])
-        .arg(format!("-Wl,-T,{}", om_fork.join("guest/link.ld").display()))
+        .arg(format!("-Wl,-T,{}", backend_dir.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8 * inw))
         .arg(format!("-Wl,--defsym=__input_base={}", ram + 8 * inw))
         .arg(format!("-Wl,--defsym=__output_base={}", ram + 8 * outw))
         .args(["-Wl,--defsym=__stack_size=65536"])
-        .arg(om_fork.join("guest/rt/start.S"))
+        .arg(backend_dir.join("guest/rt/start.S"))
         .arg(&asm_path)
         .arg("-o").arg(&elf_path)
         .status().unwrap();
@@ -94,7 +94,7 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let _ = std::fs::remove_file(&asm_path);
     let _ = std::fs::remove_file(&elf_path);
     let so = String::from_utf8_lossy(&run.stdout);
-    assert!(so.contains(&format!("exit_code: {}", reference)), "om run output: {so}");
+    assert!(so.contains(&format!("exit_code: {}", reference)), "zks run output: {so}");
 }
 
 #[test]

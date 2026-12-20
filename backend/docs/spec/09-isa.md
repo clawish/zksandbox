@@ -7,8 +7,8 @@ Supported RV64I instructions and their exact semantics; ECALL/EBREAK handling; t
 the deterministic expansion of each RV64I instruction into virtual instructions; the micro-PC; the bytecode
 table ROM (its columns and encoding); virtual registers.
 
-Reference model: `reference/openmagnetar/riscv.py` (decoder, plain interpreter, the oracle) and
-`reference/openmagnetar/bytecode.py` (columns, `expand`, `datapath`, `VirtualMachine`).
+Reference model: `reference/zksref/riscv.py` (decoder, plain interpreter, the oracle) and
+`reference/zksref/bytecode.py` (columns, `expand`, `datapath`, `VirtualMachine`).
 
 ## 9.1 RV64I semantics (normative)
 

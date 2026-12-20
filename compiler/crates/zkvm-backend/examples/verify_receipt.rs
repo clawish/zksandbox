@@ -105,13 +105,13 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     let t = 1u64 << log_t;
-    let instance = om_sdk::PublicInstance {
+    let instance = zks_sdk::PublicInstance {
         t,
         input: region_bytes.clone(),
         output: attested_output.clone(),
         exit_code: receipt.status.exit_code(),
     };
-    let instance_blob = om_sdk::encode_instance(&instance);
+    let instance_blob = zks_sdk::encode_instance(&instance);
     let verified = match zkvm_backend::verify(&vk_blob, &instance_blob, &proof_blob) {
         Ok(st) => st,
         Err(e) => {

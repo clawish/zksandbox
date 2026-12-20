@@ -1,12 +1,12 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.ring_switch import (RingSwitchProof, a_eval, a_table, pack,
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.ring_switch import (RingSwitchProof, a_eval, a_table, pack,
                                       rs_prove, rs_verify)
-from openmagnetar.sumcheck import SumcheckProof, VerificationError
-from openmagnetar.transcript import Transcript
+from zksref.sumcheck import SumcheckProof, VerificationError
+from zksref.transcript import Transcript
 
 
 def setup(ell=10, seed=11):
@@ -48,7 +48,7 @@ class TestRingSwitch(unittest.TestCase):
     def test_tampered_s_rejected_or_output_wrong(self):
         # Change s_0 and s_1 so that check 1 still holds: the sum-check target then
         # disagrees with P, so either verify raises or the output claim is false.
-        from openmagnetar.mle import eq_table
+        from zksref.mle import eq_table
         rng, bits, r, y = setup()
         proof, _, _ = rs_prove(bits, r, y, Transcript(b"t"))
         e = eq_table(r[:7])

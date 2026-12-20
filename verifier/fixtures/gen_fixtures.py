@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the F-08 real-seal verifier fixtures (run once; checked in).
 
-Uses clang-20 + backend/target/release/om to build two minimal guest ELFs under
+Uses clang-20 + backend/target/release/zks to build two minimal guest ELFs under
 the pinned provable-120/sha384/ligerito profile (A=11,I=8,O=8), keygen, construct
 canonical manifest/artifact/bound-region, prove, and write:
   verifier/fixtures/<name>/{manifest.json,artifact.bin,receipt.json,output.bin,region.bin,guest.elf}
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-OM = Path(os.environ.get("OM", ROOT / "backend/target/release/om"))
+ZKS = Path(os.environ.get("ZKS", ROOT / "backend/target/release/zks"))
 CLANG = os.environ.get("CLANG", str(Path.home() / ".local/bin/clang-20"))
 A, I, O = 11, 8, 8
 RUN_MEMORY_LIMIT = 8192
@@ -54,7 +54,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     elf = build_elf(name, status_name, exit_code, outcome_mode)
     vk = out / "vk.bin"
     subprocess.run([
-        str(OM), "keygen", "--elf", str(elf), "--out", str(vk),
+        str(ZKS), "keygen", "--elf", str(elf), "--out", str(vk),
         "--pcs", "ligerito", "--profile", "provable-120", "--hash", "sha384",
         "--ram-log-words", str(A), "--input-log-words", str(I),
         "--output-log-words", str(O), "--max-code-words", "1048576",
@@ -107,7 +107,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     proof = out / "proof.bin"
     inst = out / "instance.bin"
     subprocess.run([
-        str(OM), "prove", "--vk", str(vk), "--elf", str(elf),
+        str(ZKS), "prove", "--vk", str(vk), "--elf", str(elf),
         "--input", str(out / "region.bin"), "--out", str(proof),
         "--instance", str(inst),
     ], check=True)

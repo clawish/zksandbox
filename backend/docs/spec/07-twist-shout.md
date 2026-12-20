@@ -407,7 +407,7 @@ available, with authors Setty and Thaler; section numbers below are of that revi
   most-significant differing bit ([55] Appendix B.1, `3T/2` multiplications; the `val` sum-check is §8.1).
 
 **Implementation status (Rust, 2026-10-16).** The `rw` sum-check of 7.5 is implemented sparsely
-in `crates/om-memcheck/src/twist.rs` (`rw_sumcheck_sparse`), following the third bullet: the cycle
+in `crates/zks-memcheck/src/twist.rs` (`rw_sumcheck_sparse`), following the third bullet: the cycle
 rounds keep one sparse group per remaining cycle suffix (the bound one-hot support, at most one
 address per original cycle in the group, plus the scalars `sum_k ra(k) V(k)`, `sum_k ra(k) Phi(k)`
 and `sum_k ra(k)` per access), the cross term needed when two sibling groups are bound is
@@ -418,7 +418,7 @@ proof bytes are unchanged: the crate's vector tests reproduce the dense referenc
 for byte, and workloads that previously ran out of memory at `T = 32768` (keccak-f1600,
 sha256-merkle-path) now prove in seconds. The Python reference model remains dense.
 
-Since then (still no transcript change) the whole of `crates/om-memcheck` follows the first three
+Since then (still no transcript change) the whole of `crates/zks-memcheck` follows the first three
 bullets: the witness is `onehot::AddrComps` (one `u32` address per cycle) and one `Inc` word per
 cycle; cell values in the `rw` cycle rounds come from a per-address write log (binary search for
 the segment, prefix sums of the bound cycle `eq` table for its weight), round 1 reads the
@@ -444,7 +444,7 @@ peak 6–8 MiB above the live heap (was about 50 MiB), and the RAM Twist takes a
 
 ### 7.12 Reference model
 
-Modules: `reference/openmagnetar/onehot.py` (`EvalClaim`, address decomposition, `onehot_*`, `virt_*`),
+Modules: `reference/zksref/onehot.py` (`EvalClaim`, address decomposition, `onehot_*`, `virt_*`),
 `shout.py` (`shout_prove/verify`, `shout_honest_claims`), `twist.py` (`twist_prove/verify`, `build_witness`,
 `honest_claims`, `lt_eval`). Tests: `test_onehot.py` (cube identity, Δ⋆ equals the collision polynomial,
 weight-2 rejected, `c_h = 0` detection, virtualization), `test_shout.py` (`d = 1,2,3`, multi-group, wrong

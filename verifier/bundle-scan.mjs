@@ -65,7 +65,7 @@ export function scanWasm(bytes) {
   const forbidden = [
     'prove_instance', 'prove_execution',
     'prove_detailed', 'ProverError', 'TraceHook', 'trace_hook', 'prove.rs',
-    'om-prover', 'prover', 'prove_', 'keygen_from_elf', 'prove_pre',
+    'zks-prover', 'prover', 'prove_', 'keygen_from_elf', 'prove_pre',
     '__wbindgen', 'wasm-bindgen', 'wasi_snapshot',
   ];
   // Check both raw bytes and ASCII strings; also reject a standalone "prove" token.

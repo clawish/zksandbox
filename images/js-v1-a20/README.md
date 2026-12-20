@@ -36,7 +36,7 @@ V-01 fixture/evidence hashes below are the refreshed post-F-26.6 values.
 
 | File | Role |
 |---|---|
-| `build.sh` | Deterministic local build: hello vector (or `ZKVM_SCRIPT=<path>` for a temp script/manifest) → `lower.mjs` WASM → RV64IM assembler (bridge) → ELF (A=20/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
+| `build.sh` | Deterministic local build: hello vector (or `ZKVM_SCRIPT=<path>` for a temp script/manifest) → `lower.mjs` WASM → RV64IM assembler (bridge) → ELF (A=20/I=12/O=8) → `zks keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager. |
 | `runtime_shim.c` | Minimal attested-output runtime entry: reads the receipt-v2 §3.5 bound region once (artifact ignored), runs the AOT-lowered script, captures program output separately, emits the §3.3.1 binary envelope (`outbound_len || outbound_bytes || result_bytes`) and status exit code; no guest step/cycle counter. |
 | `link-a20.ld` | A=20 link layout: C runtime data/rodata/bss are placed above the bridge linear-memory arena (`0x807C0000`) and below the stack/IO window, so the lowered script's memory writes cannot corrupt runtime constants. |
@@ -52,7 +52,7 @@ V-01 fixture/evidence hashes below are the refreshed post-F-26.6 values.
 python3 images/js-v1-a20/test_claim_runtime.py
 
 # V-01 full end-to-end artifact pipeline (A=20 only; real proof + receipt +
-# om verify + zkvm-backend verify + F-08 verifier.wasm + VR-B6 tamper reject)
+# zks verify + zkvm-backend verify + F-08 verifier.wasm + VR-B6 tamper reject)
 node verifier/v01-e2e.mjs
 
 # Deterministic image rebuild / manifest/image_id reproduction
@@ -61,7 +61,7 @@ bash images/js-v1-a20/build.sh
 
 The live pipeline requires `clang-20` (Ubuntu clang 20.1.2), Node per
 `compiler/tool-versions.json`, Rust pinned by root `rust-toolchain.toml`, and
-`backend/target/release/om` (`cargo build --locked --release -p om` in
+`backend/target/release/zks` (`cargo build --locked --release -p zks` in
 `backend/`). Evidence is recorded in [`spec/notes/v01-evidence.md`](../../spec/notes/v01-evidence.md)
 (F-23c minimal-attested refresh; production image evidence in
 [`spec/notes/f23-minimal-attested-output.md`](../../spec/notes/f23-minimal-attested-output.md)).

@@ -4,7 +4,7 @@
 
 ## Scope
 Byte-level canonical serialization of the verifying key, the public instance and the proof; versioning; length rules; the proof-size model.
-Reference model: `reference/openmagnetar/proof_format.py` (`encode_vk/decode_vk`, `encode_instance/decode_instance`, `encode_proof/decode_proof`,
+Reference model: `reference/zksref/proof_format.py` (`encode_vk/decode_vk`, `encode_instance/decode_instance`, `encode_proof/decode_proof`,
 `pcs_free_k_count`, `ligerito_expected_bytes`, `FormatError`); tests in `reference/tests/test_protocol.py`; vector `reference/vectors/11-12/fib_ligerito_test.json`.
 
 ## 12.1 Conventions
@@ -37,7 +37,7 @@ Reference model: `reference/openmagnetar/proof_format.py` (`encode_vk/decode_vk`
 
 Parameters derived from the vk are not stored: the ROM, `s_1`, `s_2`, `R_sh`, `R_st`, the layout, the component list, the Mosaic layout and the Ligerito parameters `(n, ks, rs, ts, gs)`
 (derived by `make_params` for `provable-120`, so `gs` need not be stored; 04 integration notes). **[OM-choice]** The vk carries the code and data images (11.2).
-`vk_digest = H("openmagnetar/vk/v1" ‖ encode_vk(vk))`.
+`vk_digest = H("zksref/vk/v1" ‖ encode_vk(vk))`.
 
 ## 12.3 Public instance (`OMIN`, version 1)
 
@@ -109,4 +109,4 @@ in `test_size_model`. The proof size is `4 + 2 + |digest| + 16·N_K + |Ligerito 
 
 * 2026-10-16: Concrete size paragraph updated for the gs > 1 composition of 04.4a (proof-size model no longer repeats a whole level `gs` times). The framing is unchanged: `gs` is re-derived, the final polynomial has `2^{n_L}` entries with `n_L` from `LigeritoParams.n_final` (6 + number of repeated levels for `provable-120`).
 
-* 2026-10-16 (Rust `om-format` port): row 10 of 12.4 now states explicitly that the Ligerito fields are grouped (all roots, then all sum-checks, then all openings), matching `proof_format.py` and the 11-12 vector; the earlier wording could be read as interleaved per level. No format change. Also recorded from the port: the `sha384` hash profile is rejected only when the hasher is built, not restricted by the vk grammar (any profile id of 02.1 parses); the 13.8 pre-allocation bound `MAX_BYTES` exists in the reference constants but the binding parser bounds are the per-field count checks of 12.4.
+* 2026-10-16 (Rust `zks-format` port): row 10 of 12.4 now states explicitly that the Ligerito fields are grouped (all roots, then all sum-checks, then all openings), matching `proof_format.py` and the 11-12 vector; the earlier wording could be read as interleaved per level. No format change. Also recorded from the port: the `sha384` hash profile is rejected only when the hasher is built, not restricted by the vk grammar (any profile id of 02.1 parses); the 13.8 pre-allocation bound `MAX_BYTES` exists in the reference constants but the binding parser bounds are the per-field count checks of 12.4.

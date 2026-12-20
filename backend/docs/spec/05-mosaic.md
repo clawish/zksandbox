@@ -205,7 +205,7 @@ lifted claim to hold for it.
 
 ### 5.9 Reference model and tests
 
-`reference/openmagnetar/mosaic.py`: `compute_layout`, `Layout`, `Placement`,
+`reference/zksref/mosaic.py`: `compute_layout`, `Layout`, `Placement`,
 `build_G`, `lift_point`, `batch_prove`, `batch_verify`, `Claim`, `BatchProof`,
 `eq_sum_table`. It uses `sumcheck_prove` / `sumcheck_verify` and the transcript
 of 02, 03. Tests (`reference/tests/test_mosaic.py`): sorted order, alignment,
@@ -234,6 +234,6 @@ test_vectors_05_06.py`.
 
 ## Integration notes
 
-* 2026-10-16 (13): added the normative cap `n ≤ 256` for the powers-of-`γ` batching to 5.4 step 2 (13.2 note 3). `reference/openmagnetar/mosaic.py` gains `MAX_CLAIMS = 256`, enforced in `batch_prove` (ValueError) and `batch_verify` (VerificationError). 11 cites the actual claim count.
+* 2026-10-16 (13): added the normative cap `n ≤ 256` for the powers-of-`γ` batching to 5.4 step 2 (13.2 note 3). `reference/zksref/mosaic.py` gains `MAX_CLAIMS = 256`, enforced in `batch_prove` (ValueError) and `batch_verify` (VerificationError). 11 cites the actual claim count.
 
-* 2026-10-16 (Rust `om-mosaic` port): clarified in 5.1 that the shared `Claim` type's id is signed only to carry 06's whole-`W` sentinel `−1`, which never enters a layout. No behavior change; the Python model already works this way (`spartan.py` emits `Claim(-1, …)`, `compute_layout` enforces `[0, 2^32)`).
+* 2026-10-16 (Rust `zks-mosaic` port): clarified in 5.1 that the shared `Claim` type's id is signed only to carry 06's whole-`W` sentinel `−1`, which never enters a layout. No behavior change; the Python model already works this way (`spartan.py` emits `Claim(-1, …)`, `compute_layout` enforces `[0, 2^32)`).

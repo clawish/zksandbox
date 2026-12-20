@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/om-field", "crates/om-transcript", "crates/om-sumcheck", "crates/om-pcs", "crates/om-mosaic", "crates/om-spartan", "crates/om-memcheck", "crates/om-router", "crates/om-isa", "crates/om-circuit", "crates/om-elf", "crates/om-format", "crates/om-protocol", "crates/om-prover", "crates/om-verifier", "crates/om-sdk", "crates/om"]
+members = ["crates/zks-field", "crates/zks-transcript", "crates/zks-sumcheck", "crates/zks-pcs", "crates/zks-mosaic", "crates/zks-spartan", "crates/zks-memcheck", "crates/zks-router", "crates/zks-isa", "crates/zks-circuit", "crates/zks-elf", "crates/zks-format", "crates/zks-protocol", "crates/zks-prover", "crates/zks-verifier", "crates/zks-sdk", "crates/zks"]
 
 [workspace.dependencies]
 rayon = "1"
@@ -8,7 +8,6 @@ rayon = "1"
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Lulzx/open-magnetar"
 rust-version = "1.90"
 
 [profile.release]

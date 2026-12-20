@@ -8,7 +8,7 @@ witness layout `W` partitioned into aligned segments, each marked direct or virt
 (Twist-reg, Twist-RAM, Shout-bytecode, Router-shift, MosaicPCS); constraint-by-constraint datapath (adder,
 comparator, logic, branch, PC update, load extract, store-copy binding); cross-step state and public binding.
 
-Reference model: `reference/openmagnetar/cpu_circuit.py` (`layout`, `build_s1`, `build_s2`, `witness`, `check`,
+Reference model: `reference/zksref/cpu_circuit.py` (`layout`, `build_s1`, `build_s2`, `witness`, `check`,
 `violations`, `stats`). The checker evaluates both relations on every instance directly, plus relations (X1)-(X3)
 of section 06 6.6 and, if given the program, that the ROM-owned virtual segments equal the ROM row at the
 claimed micro-PC. Constants below are for the default parameters (`Params(ram_log_words = A, log_cycles = 2)`).
@@ -346,4 +346,4 @@ truncated trace that does not end in `HALTED`; ROM-field tampering is caught whe
   `store/a_b` are claims on this segment, so the prover's offset tables for the router are the `off` bits of all cycles, not only of stores (the
   router's selector zero kills the non-store cycles). Implemented in `protocol.py`.
 
-* 2026-10-16 (Rust `om-circuit` port): corrected the `s_2` non-zero count in 10.2 from 15961 to 16089 (the value in `cpu_circuit.stats()` and `vectors/10-cpu/cpu.json`; the spec prose was stale, behavior unchanged).
+* 2026-10-16 (Rust `zks-circuit` port): corrected the `s_2` non-zero count in 10.2 from 15961 to 16089 (the value in `cpu_circuit.stats()` and `vectors/10-cpu/cpu.json`; the spec prose was stale, behavior unchanged).

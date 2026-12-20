@@ -26,9 +26,9 @@ always the manifest hash — never `vk.digest()`.
 
 | File | Role |
 |---|---|
-| `build.sh` | Deterministic local image build: lower the hello vector → RV64I assembler → ELF (A=28/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → artifact/input-region packaging. |
+| `build.sh` | Deterministic local image build: lower the hello vector → RV64I assembler → ELF (A=28/I=12/O=8) → `zks keygen` (pinned profile) → canonical manifest/image_id → artifact/input-region packaging. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager (`hashes.json` records all commitments). |
-| `runtime_shim.c` | Minimal F-05a local runtime entry shim: reads the bound input at step 0, invokes the AOT-lowered `_start`, appends captured `output.write` bytes to the `om` output region. |
+| `runtime_shim.c` | Minimal F-05a local runtime entry shim: reads the bound input at step 0, invokes the AOT-lowered `_start`, appends captured `output.write` bytes to the backend output region. |
 | `link-a28.ld` | A=28 link layout (code below `RAM_BASE` within `auipc` range; stack/input/output in the high A=28 RAM window). |
 | `manifest.json` | Canonical image manifest (`image_id` pinned above). |
 
@@ -38,7 +38,7 @@ byte-for-byte.
 ## Local reproduction
 
 Requirements: the vendored backend release binary
-(`backend/target/release/om`; built from `backend/`), `clang-20`/`lld` for
+(`backend/target/release/zks`; built from `backend/`), `clang-20`/`lld` for
 `riscv64`, Rust `1.100.1`, Node (see `compiler/tool-versions.json`), Python 3.
 
 ```bash
@@ -56,7 +56,7 @@ for f in hello.wasm hello.s runtime.elf vk.bin vk.hex image_id.txt \
 done
 
 # Execute the pinned A=28 image against its bound input region (no proof):
-backend/target/release/om run \
+backend/target/release/zks run \
   --elf images/js-v1-a28/build/runtime.elf \
   --input images/js-v1-a28/build/region.bin \
   --ram-log-words 28 --input-log-words 12 --output-log-words 8 \
@@ -66,14 +66,14 @@ backend/target/release/om run \
 # output: 68656c6c6f          ("hello")
 
 # Prove + verify (requires a machine with enough RAM; see the limitation below):
-OM_TRACE=1 backend/target/release/om prove \
+ZKS_TRACE=1 backend/target/release/zks prove \
   --vk images/js-v1-a28/build/vk.bin \
   --elf images/js-v1-a28/build/runtime.elf \
   --input images/js-v1-a28/build/region.bin \
   --out images/js-v1-a28/build/proof.bin \
   --instance images/js-v1-a28/build/instance.bin \
   --max-cycles 262144
-backend/target/release/om verify \
+backend/target/release/zks verify \
   --vk images/js-v1-a28/build/vk.bin \
   --instance images/js-v1-a28/build/instance.bin \
   --proof images/js-v1-a28/build/proof.bin
@@ -103,12 +103,12 @@ artifact_bytes 9336   region_bytes 9408   payload_len 8928
 step_limit 10000000   run_memory_limit 67108864   max_cycles 262144
 ```
 
-`om run` with the pinned A=28/I=12/O=8 ABI returns `exit_code: 0`,
+`zks run` with the pinned A=28/I=12/O=8 ABI returns `exit_code: 0`,
 `output_len: 5`, `output: 68656c6c6f` (the hello vector's `hello`).
 
 ### Prover-residency limitation (F-05a seal NOT produced on this WSL machine)
 
-The pinned A=28 image requirements are not a local WSL memory fit. `om prove`
+The pinned A=28 image requirements are not a local WSL memory fit. `zks prove`
 materializes the full `2^28`-entry RAM witness/domain (dense prover, unmodified
 vendored backend), so even at the minimal T=64 hello trace it exceeds this
 machine's 12 GiB WSL limit + 8 GiB swap. The 2026-12-19 02:51:30 previous-boot
@@ -121,14 +121,14 @@ kernel: Out of memory: Killed process 454001 (om) total-vm:19753288kB,
         anon-rss:10728428kB, file-rss:384kB ... UID:1000
 ```
 
-`OM_TRACE=1` on the same run also shows the growth path before the OOM:
+`ZKS_TRACE=1` on the same run also shows the growth path before the OOM:
 `execute` 61.6 MiB → `witness` 61.6 MiB → `component witnesses` 4,148 MiB
 → `register twist` (and then the `2^28` RAM twist domain exhausts swap).
 The host has 16 GiB physical RAM, so raising the WSL cap is not possible here.
 Per the F-05a/F-05b rule we do **not** substitute an unsound profile or fake a
-seal: the `om prove`/`om verify` commands above are the exact reproduction
+seal: the `zks prove`/`zks verify` commands above are the exact reproduction
 procedure to run on a machine with enough RAM (≥32 GiB recommended), and
-`OM_TRACE=1` is mandatory so residency stays measurable. The local build,
-`image_id`, deterministic recipe, and `om run` integration are green; the
+`ZKS_TRACE=1` is mandatory so residency stays measurable. The local build,
+`image_id`, deterministic recipe, and `zks run` integration are green; the
 single real A=28 seal + verifier transcript remain the only F-05a item blocked
 by this machine, and are not claimed done in `TASKS.md`.

@@ -1,9 +1,9 @@
 import json
 import unittest
 
-from openmagnetar.field import K
-from openmagnetar.hashing import Hasher
-from openmagnetar.transcript import Transcript, enc, u64le
+from zksref.field import K
+from zksref.hashing import Hasher
+from zksref.transcript import Transcript, enc, u64le
 
 
 def script(t):

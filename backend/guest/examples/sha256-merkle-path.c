@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* SHA-256 Merkle path verification: fold a leaf up to its root.
  * Input: 32-byte leaf hash, u64 LE leaf index, u64 LE depth (<= 64),
  * then depth sibling hashes of 32 bytes each, leaf level first.
@@ -62,11 +62,11 @@ static void sha256_64(const uint8_t in[64], uint8_t out[32]) {
 }
 
 int main(void) {
-    const uint8_t *in = om_input();
-    uint64_t len = om_input_len();
+    const uint8_t *in = zks_input();
+    uint64_t len = zks_input_len();
     if (len < 48) return 1;
-    uint64_t index = om_read_u64(32);
-    uint64_t depth = om_read_u64(40);
+    uint64_t index = zks_read_u64(32);
+    uint64_t depth = zks_read_u64(40);
     if (depth > 64 || len < 48 + (depth << 5)) return 1;
     uint8_t cur[32];
     for (int i = 0; i < 32; i++) cur[i] = in[i];
@@ -79,6 +79,6 @@ int main(void) {
         sha256_64(pair, nxt);
         for (int i = 0; i < 32; i++) cur[i] = nxt[i];
     }
-    om_write(cur, 32);
+    zks_write(cur, 32);
     return 0;
 }

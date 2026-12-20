@@ -1,8 +1,8 @@
 import struct
 import unittest
 
-from openmagnetar.abi import RAM_BASE, Params
-from openmagnetar.elf import ElfError, load, PF_R, PF_W, PF_X
+from zksref.abi import RAM_BASE, Params
+from zksref.elf import ElfError, load, PF_R, PF_W, PF_X
 
 P = Params(ram_log_words=12, input_log_words=4, output_log_words=4)
 ADDI = 0x00100093  # addi x1,x0,1
@@ -78,7 +78,7 @@ class TestElf(unittest.TestCase):
             load(make_elf([code_seg()]), Params(12, 4, 4, max_code_words=1))
 
     def test_deterministic_digest(self):
-        from openmagnetar.abi import program_digest
+        from zksref.abi import program_digest
         e = make_elf([code_seg(), (RAM_BASE, PF_R, b"\x05", 8)])
         a, b = load(e, P), load(e, P)
         self.assertEqual(program_digest(*a, P), program_digest(*b, P))

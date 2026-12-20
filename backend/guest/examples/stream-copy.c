@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* Stream copy: output = input bytes verbatim.
  * Input: arbitrary bytes. Output: the same bytes.
  * Copies word-wise (8 bytes) then the byte tail. Assumes the output
@@ -6,12 +6,12 @@
  * Exit code 0 always. */
 
 int main(void) {
-    uint64_t len = om_input_len();
+    uint64_t len = zks_input_len();
     uint64_t off = 0;
     while (off + 8 <= len) {
-        om_write_u64(om_read_u64(off));
+        zks_write_u64(zks_read_u64(off));
         off += 8;
     }
-    if (off < len) om_write(om_input() + off, (size_t)(len - off));
+    if (off < len) zks_write(zks_input() + off, (size_t)(len - off));
     return 0;
 }

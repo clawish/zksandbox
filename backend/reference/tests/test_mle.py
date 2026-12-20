@@ -1,8 +1,8 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import bind_low, eq_eval, eq_table, mle_eval
+from zksref.field import K, random_k
+from zksref.mle import bind_low, eq_eval, eq_table, mle_eval
 
 
 def brute(table, r):

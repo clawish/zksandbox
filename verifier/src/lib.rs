@@ -1,6 +1,6 @@
 //! F-08 verifier core + wasm ABI.
 //!
-//! Verifies a real Open Magnetar seal the public instance reconstructed from the
+//! Verifies a real zksandbox backend seal the public instance reconstructed from the
 //! receipt claim tuple, the bound input region, and the receipt status, then
 //! applies the `spec/zksandbox.md` §3.4 verify rules `VR-B1…VR-B8`.  This crate
 //! depends only on the verifier/format crates (and `zkvm-receipt` checks) and
@@ -8,8 +8,8 @@
 
 use std::cell::RefCell;
 
-use om_format::{PcsMode, PcsProfile, PublicInstance, VerifyingKey};
-use om_transcript::Hasher;
+use zks_format::{PcsMode, PcsProfile, PublicInstance, VerifyingKey};
+use zks_transcript::Hasher;
 use zkvm_receipt::canonical;
 use zkvm_receipt::hash::{self, hex_decode, hex_encode};
 use zkvm_receipt::{
@@ -160,7 +160,7 @@ fn extract_vk(manifest: &[u8]) -> Result<VerifyingKey, VerifyFailure> {
             "manifest verifying_key is not lowercase hex",
         )
     })?;
-    let vk = om_format::decode_vk(&vk_blob)
+    let vk = zks_format::decode_vk(&vk_blob)
         .map_err(|e| VerifyFailure::new(VerifyCode::Malformed, format!("verifying key: {e}")))?;
     // Pinned profile check (F-05c): unsound keys are not accepted by the verifier.
     if vk.pcs != PcsMode::Ligerito
@@ -294,7 +294,7 @@ pub fn verify_seal_with_policy(
         output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
-    om_verifier::verify_bytes_strict(&vk, &instance, &proof_blob).map_err(|e| {
+    zks_verifier::verify_bytes_strict(&vk, &instance, &proof_blob).map_err(|e| {
         VerifyFailure::new(VerifyCode::VrB1, format!("seal does not validate: {e}"))
     })?;
     let statement = SealStatement {

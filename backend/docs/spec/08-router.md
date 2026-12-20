@@ -160,7 +160,7 @@ Each router instance is one sum-check, so the error is `D·m_total/F` with `(D, 
 
 ### 8.6 Reference model
 
-`reference/openmagnetar/router.py`: `shift_entries`, `store_entries`, `apply_shift`, `apply_store`, `shift_R_eval`, `store_R_eval`,
+`reference/zksref/router.py`: `shift_entries`, `store_entries`, `apply_shift`, `apply_store`, `shift_R_eval`, `store_R_eval`,
 `shift_witness`, `store_witness`, `shift_prove/verify`, `store_prove/verify`, with `wbits` (6 is the specification).
 Tests: `reference/tests/test_router.py` (R against integer semantics for all kinds and widths; `R~` against the brute-force MLE; honest
 proofs with `wbits = 3, 4, 5, 6`; wrong shift output, wrong store increment, wrong offset witness, non-zero output or `Inc` on a zero-selector cycle).

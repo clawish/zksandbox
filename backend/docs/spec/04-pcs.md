@@ -273,7 +273,7 @@ The final-level inner-product check and the final column checks are exact (no er
 
 ### 4.8 Reference model
 
-Modules (all in `reference/openmagnetar/`, pure Python, stdlib only, coded against the shared API of C8):
+Modules (all in `reference/zksref/`, pure Python, stdlib only, coded against the shared API of C8):
 
 | module | content |
 |---|---|
@@ -297,7 +297,7 @@ Tests: `tests/test_merkle.py`, `test_ntt.py`, `test_ligerito.py`, `test_ring_swi
 
 ## Integration notes
 
-* 2026-10-16 (agent for 13/15): replaced the "Known gap" paragraph, the table and the gap column of 4.7 by the gap-amplification text above; added the optional `gs` field to `LigeritoParams` (4.6) and `reference/openmagnetar/ligerito.py` (`gs`, `reps`, `gap_reps`, `make_params`, `soundness_bits`, `encode`; `open_`/`verify` raised `NotImplementedError` when `gs_i > 1`, superseded by the 2026-10-16 note below). Existing vectors are unchanged (`gs` is absent from `encode()` when all 1). The `soundness_bits()` gap column now includes the repetition factor. Request to 12: serialize `gs` in the verifying key when present.
+* 2026-10-16 (agent for 13/15): replaced the "Known gap" paragraph, the table and the gap column of 4.7 by the gap-amplification text above; added the optional `gs` field to `LigeritoParams` (4.6) and `reference/zksref/ligerito.py` (`gs`, `reps`, `gap_reps`, `make_params`, `soundness_bits`, `encode`; `open_`/`verify` raised `NotImplementedError` when `gs_i > 1`, superseded by the 2026-10-16 note below). Existing vectors are unchanged (`gs` is absent from `encode()` when all 1). The `soundness_bits()` gap column now includes the repetition factor. Request to 12: serialize `gs` in the verifying key when present.
 
 * **Proof framing (12).** The Ligerito openings are serialized with a `u32` count of columns and a `u32` count of authentication hashes per level, instead of deriving
   the path length from the query set while parsing as the request to 12 above suggests; this keeps the parser independent of the transcript. `gs` is not stored in the vk: the vk holds

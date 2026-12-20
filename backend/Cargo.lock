@@ -106,207 +106,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "om"
-version = "0.1.0"
-dependencies = [
- "om-sdk",
-]
-
-[[package]]
-name = "om-circuit"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-isa",
- "om-spartan",
- "om-sumcheck",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-elf"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-sumcheck",
- "om-transcript",
-]
-
-[[package]]
-name = "om-field"
-version = "0.1.0"
-
-[[package]]
-name = "om-format"
-version = "0.1.0"
-dependencies = [
- "om-circuit",
- "om-elf",
- "om-field",
- "om-isa",
- "om-memcheck",
- "om-mosaic",
- "om-pcs",
- "om-router",
- "om-spartan",
- "om-sumcheck",
- "om-transcript",
- "serde_json",
-]
-
-[[package]]
-name = "om-isa"
-version = "0.1.0"
-
-[[package]]
-name = "om-memcheck"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-mosaic",
- "om-sumcheck",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-mosaic"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-sumcheck",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-pcs"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-sumcheck",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-protocol"
-version = "0.1.0"
-dependencies = [
- "om-circuit",
- "om-elf",
- "om-field",
- "om-format",
- "om-isa",
- "om-memcheck",
- "om-mosaic",
- "om-pcs",
- "om-router",
- "om-spartan",
- "om-sumcheck",
- "om-transcript",
-]
-
-[[package]]
-name = "om-prover"
-version = "0.1.0"
-dependencies = [
- "om-circuit",
- "om-elf",
- "om-field",
- "om-format",
- "om-isa",
- "om-memcheck",
- "om-mosaic",
- "om-pcs",
- "om-protocol",
- "om-router",
- "om-spartan",
- "om-sumcheck",
- "om-transcript",
- "serde_json",
-]
-
-[[package]]
-name = "om-router"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-memcheck",
- "om-sumcheck",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-sdk"
-version = "0.1.0"
-dependencies = [
- "om-elf",
- "om-format",
- "om-prover",
- "om-transcript",
- "om-verifier",
- "zkvm-receipt",
-]
-
-[[package]]
-name = "om-spartan"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-mosaic",
- "om-sumcheck",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-sumcheck"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "om-transcript",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "om-transcript"
-version = "0.1.0"
-dependencies = [
- "om-field",
- "serde_json",
-]
-
-[[package]]
-name = "om-verifier"
-version = "0.1.0"
-dependencies = [
- "om-circuit",
- "om-elf",
- "om-field",
- "om-format",
- "om-isa",
- "om-memcheck",
- "om-mosaic",
- "om-pcs",
- "om-protocol",
- "om-prover",
- "om-router",
- "om-spartan",
- "om-sumcheck",
- "om-transcript",
- "serde_json",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -425,6 +224,207 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "zks"
+version = "0.1.0"
+dependencies = [
+ "zks-sdk",
+]
+
+[[package]]
+name = "zks-circuit"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-isa",
+ "zks-spartan",
+ "zks-sumcheck",
+]
+
+[[package]]
+name = "zks-elf"
+version = "0.1.0"
+dependencies = [
+ "zks-field",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-field"
+version = "0.1.0"
+
+[[package]]
+name = "zks-format"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zks-circuit",
+ "zks-elf",
+ "zks-field",
+ "zks-isa",
+ "zks-memcheck",
+ "zks-mosaic",
+ "zks-pcs",
+ "zks-router",
+ "zks-spartan",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-isa"
+version = "0.1.0"
+
+[[package]]
+name = "zks-memcheck"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-mosaic",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-mosaic"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-pcs"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-protocol"
+version = "0.1.0"
+dependencies = [
+ "zks-circuit",
+ "zks-elf",
+ "zks-field",
+ "zks-format",
+ "zks-isa",
+ "zks-memcheck",
+ "zks-mosaic",
+ "zks-pcs",
+ "zks-router",
+ "zks-spartan",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-prover"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zks-circuit",
+ "zks-elf",
+ "zks-field",
+ "zks-format",
+ "zks-isa",
+ "zks-memcheck",
+ "zks-mosaic",
+ "zks-pcs",
+ "zks-protocol",
+ "zks-router",
+ "zks-spartan",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-router"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-memcheck",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-sdk"
+version = "0.1.0"
+dependencies = [
+ "zks-elf",
+ "zks-format",
+ "zks-prover",
+ "zks-transcript",
+ "zks-verifier",
+ "zkvm-receipt",
+]
+
+[[package]]
+name = "zks-spartan"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-mosaic",
+ "zks-sumcheck",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-sumcheck"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "zks-field",
+ "zks-transcript",
+]
+
+[[package]]
+name = "zks-transcript"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zks-field",
+]
+
+[[package]]
+name = "zks-verifier"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zks-circuit",
+ "zks-elf",
+ "zks-field",
+ "zks-format",
+ "zks-isa",
+ "zks-memcheck",
+ "zks-mosaic",
+ "zks-pcs",
+ "zks-protocol",
+ "zks-prover",
+ "zks-router",
+ "zks-spartan",
+ "zks-sumcheck",
+ "zks-transcript",
+]
 
 [[package]]
 name = "zkvm-receipt"

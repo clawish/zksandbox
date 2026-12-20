@@ -15,7 +15,7 @@
  *    and returns the status exit code. All module commitments/hashes are
  *    derived natively by the host/verifier (no SHA/claim work in the guest).
  */
-#include "om.h"
+#include "zks.h"
 
 #ifndef ZKVM_ENTRY
 #define ZKVM_ENTRY zf_f0
@@ -50,8 +50,8 @@ extern unsigned long zf_mem_pages;
 #endif
 
 int main(void) {
-    const u64 input_region_len = om_input_len();
-    const u8 *reg = (const u8 *)om_input();
+    const u64 input_region_len = zks_input_len();
+    const u8 *reg = (const u8 *)zks_input();
     if (!zkrt_init(reg, input_region_len, MANIFEST_MAX_OUTPUT_BYTES, MANIFEST_MAX_CALL_DEPTH)) {
         return 9;
     }
@@ -68,9 +68,9 @@ int main(void) {
 
     u8 hdr[8];
     put_be64(hdr, ob_len);
-    om_write(hdr, 8);
-    if (ob_len) om_write(ob, (size_t)ob_len);
-    if (out_len) om_write(out, (size_t)out_len);
+    zks_write(hdr, 8);
+    if (ob_len) zks_write(ob, (size_t)ob_len);
+    if (out_len) zks_write(out, (size_t)out_len);
     return (int)status_code;
 }
 

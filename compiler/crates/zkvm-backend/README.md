@@ -1,6 +1,6 @@
 # zkvm-backend (F-05c) — narrow backend boundary
 
-Thin host-facing wrapper over the vendored Open Magnetar SDK (`backend/crates/om-sdk`)
+Thin host-facing wrapper over the vendored zksandbox backend SDK (`backend/crates/zks-sdk`)
 for `spec/zksandbox.md` §3.1 / §3.3.
 
 ## Boundary surface (exactly four operations)
@@ -53,7 +53,7 @@ through this crate.
 
 - **`BoundaryError::IoB8(IoB8Reject)`** — profile/key boundary reject. Carries
   `rule_id() == Some("IO-B8")`, no receipt, no status.
-- **`BoundaryError::OutOfModel(OutOfModelError)`** — every `om_sdk::SdkError` /
+- **`BoundaryError::OutOfModel(OutOfModelError)`** — every `zks_sdk::SdkError` /
   backend failure (keygen, execute, prove, or verification failure, traps,
   malformed blobs, program mismatch, internal panic caught by the SDK) is mapped
   to an out-of-model error. `failure_log()` returns an explicit host log line

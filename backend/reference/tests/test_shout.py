@@ -1,13 +1,13 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.onehot import comp_tables
-from openmagnetar.shout import (ShoutClaims, ShoutParams, shout_honest_claims, shout_prove,
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.onehot import comp_tables
+from zksref.shout import (ShoutClaims, ShoutParams, shout_honest_claims, shout_prove,
                                 shout_verify)
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 
 def tr():

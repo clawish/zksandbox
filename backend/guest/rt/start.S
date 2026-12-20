@@ -1,4 +1,4 @@
-/* open-magnetar guest entry (informative tooling).
+/* zksandbox guest entry (informative tooling).
  * Initial register file is all zero (spec 09). RAM_BASE >= 2^31 cannot be formed
  * by lui+addi on RV64 (lui sign-extends), so all RAM addresses are pc-relative
  * (-mcmodel=medany); `la` below expands to auipc+addi. */
@@ -6,7 +6,7 @@
     .globl _start
 _start:
     la   sp, __stack_top
-#ifdef OM_ZERO_BSS
+#ifdef ZKS_ZERO_BSS
     /* Not needed: RAM is zero-initialised by M_0. Costs cycles. */
     la   t0, __bss_start
     la   t1, __bss_end

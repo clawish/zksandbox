@@ -89,7 +89,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 |---|---|---|---|
 | F-27 | Remove guest metering; charge public padded `T` | `spec/zksandbox.md` §4.3, §1.1, §3.3–§3.5; `tasks/feature/F-27-tasks.md`; `spec/notes/t-cost-metering-removal.md` | **DONE 2026-12-20/21** — receipt v2/region/envelope/status map, `zkrt_op`/cycle/meters removed, semantic limits kept, host `(A,T)` admission/refusal + verifier `POLICY-T`, vectors 100/100, F08/V01 refreshed, before/after measurements |
 | F-29 | npm packaging + first `@zksandbox` publish (later; standalone project) | `tasks/feature/F-29-tasks.md`; `README.md`; `verifier/README.md` | OPEN — later; org `zksandbox` created; `@zksandbox/cli` first (bin `zks`), no publish without owner GO; depends on F-26.6/F-28 |
-| F-28 | Backend host-tool naming + RV64IM surface alignment (later; no protocol change) | `README.md`; `backend/README.md`; `backend/crates/om/src/main.rs`; `tasks/feature/F-28-tasks.md` | OPEN — later; owner ruling 2026-12-21: `om-*`→`zks-*`, binary `om`→`zks`, standalone/no claw branding, `zkvm-*` unchanged; execute after F-26.6 |
+| F-28 | Backend host-tool naming + RV64IM surface alignment | `README.md`; `backend/README.md`; `zks --help`; `tasks/feature/F-28-tasks.md`; `spec/notes/f28-naming-cleanup.md` | **DONE 2026-12-21** — 17 crates `om-*`→`zks-*`, binary `om`→`zks` (no alias), scripts/CI/imports/env/guest/reference/docs updated, repository metadata removed, RV64IM/c6 active README/help truth; image rebuilds byte-identical; deterministic verifier wasm refreshed (756,088 B sha256 `72ac32a9…`); protocol IDs/historical lineage preserved; release gate PASS; F-29 next |
 
 ### Phase 4 — 0.2.x backlog (parked)
 

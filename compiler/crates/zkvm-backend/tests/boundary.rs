@@ -2,7 +2,7 @@
 //! out-of-model error taxonomy (no receipt/status), and distinct
 //! unsupported-receipt-backend error.
 
-use om_sdk::{
+use zks_sdk::{
     AbiParams, Hasher, PcsMode, PcsProfile, SdkParams, encode_vk, keygen_from_elf,
 };
 use zkvm_backend::{
@@ -123,7 +123,7 @@ fn sdk_abi() -> AbiParams {
 fn keygen_pins_profile_and_four_operations_roundtrip() {
     let elf = make_elf(&fib_program());
     let vk_blob = keygen(&elf, test_image_abi()).expect("pinned keygen");
-    let vk = om_sdk::decode_vk(&vk_blob).expect("decode pinned vk");
+    let vk = zks_sdk::decode_vk(&vk_blob).expect("decode pinned vk");
     assert_eq!(vk.pcs, PcsMode::Ligerito);
     assert_eq!(vk.pcs_profile, PcsProfile::Provable120);
     assert_eq!(vk.abi.hash_profile, Hasher::Sha384);

@@ -12,17 +12,17 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.onehot import (comp_tables, onehot_aux, onehot_prove, virt_prove,
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.onehot import (comp_tables, onehot_aux, onehot_prove, virt_prove,
                                  VirtGroup, VirtTerm)
-from openmagnetar.router import (shift_R_eval, shift_prove, shift_witness, shift_valid,
+from zksref.router import (shift_R_eval, shift_prove, shift_witness, shift_valid,
                                  store_R_eval, store_prove, store_valid, store_witness)
-from openmagnetar.shout import ShoutParams, shout_honest_claims, shout_prove
-from openmagnetar.transcript import Transcript
-from openmagnetar.twist import (FinalMem, TwistParams, build_witness, honest_claims, m0_table,
+from zksref.shout import ShoutParams, shout_honest_claims, shout_prove
+from zksref.transcript import Transcript
+from zksref.twist import (FinalMem, TwistParams, build_witness, honest_claims, m0_table,
                                 twist_prove, lt_eval)
-from openmagnetar.onehot import bits_of
+from zksref.onehot import bits_of
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors")
 

@@ -25,7 +25,7 @@ LDFLAGS := -fuse-ld=lld -nostdlib -static -Wl,-T,link.ld -Wl,-z,max-page-size=8 
   -Wl,--defsym=__stack_size=$(STACK_SIZE)
 
 all: $(patsubst %.c,%.elf,$(wildcard examples/*.c))
-%.elf: %.c rt/start.S rt/om.h link.ld
+%.elf: %.c rt/start.S rt/zks.h link.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) rt/start.S $< -o $@
 clean:
 	rm -f examples/*.elf

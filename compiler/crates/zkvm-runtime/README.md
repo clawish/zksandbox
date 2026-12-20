@@ -124,7 +124,7 @@ deterministic random patterns against host `u128` arithmetic.
   - `zkvm-bridge/runtime/{softfloat.c,softint.S,softfloat_wrappers.c,softfloat_symbols.S}`
     provide the dotted `wasm_softfloat_f64.*` / `wasm_fcmp_f64.*` symbols; the
     `f64add` ELF differential leg in `zkvm-bridge/tests/differential.rs` is now
-    enabled and runs through `om run` (no longer skipped).
+    enabled and runs through `zks run` (no longer skipped).
   - Pinned library manifest: `tables/manifest.softfloat.json` records
     `softfloat.id = "zkvm-runtime/softfloat-v1"` and SHA-384
     `0ef0c44…c21d41` over the canonical Rust softfloat + bridge runtime sources.
@@ -144,7 +144,7 @@ deterministic random patterns against host `u128` arithmetic.
 - **RT-6a:** `hello/build_hello.sh <N> <prefix>` builds a minimal hello-world
   AOT artifact (stage-3 lowering -> `zkvm-bridge` RV64I asm -> clang/lld ELF with
   `backend/guest/rt/start.S`, `runtime_shim.c`, and the pinned softfloat runtime).
-  `hello/measure_cycles.py` bisects `om run --max-cycles` to obtain exact cycle
+  `hello/measure_cycles.py` bisects `zks run --max-cycles` to obtain exact cycle
   thresholds. Reproducible measurements in `spec/notes/runtime-costs.md`: startup
   (N=0) = 104 cycles, N=100 = 27663, N=1000 = 277008, steady-state ≈276.9
   cycles/iteration.

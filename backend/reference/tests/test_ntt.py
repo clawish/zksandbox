@@ -1,8 +1,8 @@
 import random
 import unittest
 
-from openmagnetar import ntt
-from openmagnetar.field import K, random_k
+from zksref import ntt
+from zksref.field import K, random_k
 
 
 class TestNTT(unittest.TestCase):

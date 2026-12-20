@@ -46,7 +46,7 @@ changed result bytes inside the attested output and asserts `VR-B6`.
   "instance_sha384": "ce939d2466d43a39e6b06cd9d232cf272e5d676a0d583042a99afa11126702523dce1198707a2b21e35aa05254dfc2f1",
   "receipt_bytes": 389599,
   "receipt_sha384": "ed4548bc2379e7c58483708a606ed5a38329d380d0468cf2d5086833519e6ecd4db5d6e584d63c35f6bcd17a4b9f9960",
-  "om_verify": "OK",
+  "zks_verify": "OK",
   "zkvm_backend_verify": "OK input_len=8651 output_len=15 exit_code=0",
   "f08_verifier": "OK seal verified",
   "tamper_output_reject": "VR-B6 VR-B6: supplied output bytes do not hash to output_hash",

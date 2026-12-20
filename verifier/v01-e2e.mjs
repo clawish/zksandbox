@@ -4,7 +4,7 @@
 // Real path only: script -> lower.mjs -> canonical WASM -> RV64I ELF/runtime
 // (images/js-v1-a20 recipe, A=20) -> keygen/manifest -> §3.2 artifact ->
 // §3.5 bound region -> real provable-120 proof -> canonical receipt derived
-// from the actual proof instance/seal -> verified by om verify, zkvm-backend,
+// from the actual proof instance/seal -> verified by zks verify, zkvm-backend,
 // and the shipping F-08 verifier.wasm; includes the required VR-B6 tamper test.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +17,7 @@ import { instantiateVerifier } from './verifier.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '..');
 const IMG = process.env.V01_IMAGE_DIR ? path.resolve(REPO, process.env.V01_IMAGE_DIR) : path.join(REPO, 'images/js-v1-a20');
-const OM = process.env.OM || path.join(REPO, 'backend/target/release/om');
+const ZKS = process.env.ZKS || path.join(REPO, 'backend/target/release/zks');
 const SCRIPT = process.env.V01_SCRIPT || path.join(REPO, 'vectors/string/string-ascii-hello/script.js');
 const INPUT = Buffer.from(process.env.V01_INPUT || 'V-01 input');
 const SEED = process.env.V01_SEED ? Buffer.from(process.env.V01_SEED, 'hex') : Buffer.from(Array.from({ length: 32 }, (_, i) => i));
@@ -133,8 +133,8 @@ async function main() {
     ];
     const proveStart = Date.now();
     const prove = haveGnuTime
-      ? run('/usr/bin/time', ['-v', '-o', proveTimeFile, OM, ...proveArgs])
-      : run(OM, proveArgs);
+      ? run('/usr/bin/time', ['-v', '-o', proveTimeFile, ZKS, ...proveArgs])
+      : run(ZKS, proveArgs);
     const proveWallSeconds = (Date.now() - proveStart) / 1000;
     let provePeakRssKib = null;
     if (haveGnuTime && fs.existsSync(proveTimeFile)) {
@@ -210,10 +210,10 @@ async function main() {
       fs.writeFileSync(path.join(early, 'instance.bin'), fs.readFileSync(instPath));
     }
 
-    // 6. Verify both ways: direct backend `om verify`, `zkvm-backend::verify`,
+    // 6. Verify both ways: direct backend `zks verify`, `zkvm-backend::verify`,
     // and the shipping F-08 verifier.wasm.
-    const omVerify = run(OM, ['verify', '--vk', vkPath, '--instance', instPath, '--proof', proofPath]);
-    if (omVerify.stdout.trim() !== 'OK') throw new Error(`om verify unexpected: ${omVerify.stdout}`);
+    const zksVerify = run(ZKS, ['verify', '--vk', vkPath, '--instance', instPath, '--proof', proofPath]);
+    if (zksVerify.stdout.trim() !== 'OK') throw new Error(`zks verify unexpected: ${zksVerify.stdout}`);
     const zbVerify = run('cargo', [
       'run', '--quiet', '--locked', '-p', 'zkvm-backend', '--example', 'verify', '--',
       vkPath, instPath, proofPath,
@@ -260,7 +260,7 @@ async function main() {
       instance_sha384: hex(sha384(fs.readFileSync(instPath))),
       receipt_bytes: receiptBytes.length,
       receipt_sha384: hex(sha384(receiptBytes)),
-      om_verify: omVerify.stdout.trim(),
+      zks_verify: zksVerify.stdout.trim(),
       zkvm_backend_verify: zbVerify.stdout.trim(),
       f08_verifier: `${f08.code} ${f08.message}`,
       tamper_output_reject: `${tampered.code} ${tampered.message}`,

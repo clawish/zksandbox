@@ -4,12 +4,12 @@ import dataclasses
 import random
 import unittest
 
-from openmagnetar import abi, keygen, protocol, router as rt
-from openmagnetar import proof_format as pf
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.riscv import Machine
-from openmagnetar.transcript import Transcript
+from zksref import abi, keygen, protocol, router as rt
+from zksref import proof_format as pf
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.riscv import Machine
+from zksref.transcript import Transcript
 
 from .asm import HALT, li32, program
 

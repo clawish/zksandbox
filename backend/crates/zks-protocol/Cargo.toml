@@ -1,0 +1,21 @@
+[package]
+name = "zks-protocol"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Verifier-safe protocol derivation and shared prover/verifier composition helpers (spec 11)"
+
+[dependencies]
+zks-circuit = { path = "../zks-circuit" }
+zks-elf = { path = "../zks-elf" }
+zks-field = { path = "../zks-field" }
+zks-format = { path = "../zks-format" }
+zks-isa = { path = "../zks-isa" }
+zks-memcheck = { path = "../zks-memcheck" }
+zks-mosaic = { path = "../zks-mosaic" }
+zks-pcs = { path = "../zks-pcs" }
+zks-router = { path = "../zks-router" }
+zks-spartan = { path = "../zks-spartan" }
+zks-sumcheck = { path = "../zks-sumcheck" }
+zks-transcript = { path = "../zks-transcript" }

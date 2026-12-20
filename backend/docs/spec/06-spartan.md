@@ -105,7 +105,7 @@ bit vectors, embedded in `K`.
 of x_i]`, `C = Σ_i X^i · [column of y_i]`. Then `(Az)(Bz) = c · pack(x)` and
 `Cz = pack(y)`, where `pack` is the C1 packing, so the row holds iff all `b`
 bit equations hold (the `X^i` are linearly independent over B, and `c, x_i,
-y_i ∈ B`). Section 10 owns the actual K relation; `reference/openmagnetar/
+y_i ∈ B`). Section 10 owns the actual K relation; `reference/zksref/
 toy_cpu.py` has this row and a variant with a K-valued coefficient in `A` and
 `C`.
 
@@ -526,7 +526,7 @@ uncovered columns are zero padding (6.5).
 
 ### 6.11 Reference model and tests
 
-Modules: `reference/openmagnetar/r1cs.py` (sparse matrices over B/K,
+Modules: `reference/zksref/r1cs.py` (sparse matrices over B/K,
 `mul_vec`, `mle`, `fold_rows`, `build_z`, `simd_satisfied`), `spartan.py`
 (`prove`, `verify`, `Segment`, `CrossStep`, `next_mle`, `xs_weights`,
 `check_layout`), `toy_cpu.py` (the toy two-relation example below), and

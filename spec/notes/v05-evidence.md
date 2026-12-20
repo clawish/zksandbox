@@ -168,3 +168,17 @@ Node/browser 20/20, deterministic verifier gate PASS. New V-05b line:
 ```
 V05B PASS builds=2 clean_checkout=true image_id=c0fc137c3fd8e78c8fdcf4c4bafddb18e53aa406438b5839e279304a657ef31c6795eee9ab1d6e8800b35c4b80d3ad53 artifact_hash=201ea1a98d8050027936088af2d3326dcc7932f9f858c9d4c713c416fe1afd3392190c6bdfa581e08b20ae23438963ea compiler_image=f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933 payload_len=8176 payload_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 elf_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 vk_sha384=cae9309f1fa6b098ee292f2378bc31b8881bca42f3f7bd4aeb1bc1bf63feac93cc068d0b3a1ee6e2d2567f82456b746b
 ```
+
+
+## F-28 update (backend `om-*` → `zks-*`, `om` → `zks`)
+
+No protocol/layout/wire/receipt change; protocol domains/test labels and
+historical pins unchanged. Image rebuilds remain byte-identical (A24
+`f7bd2387…`/`fcd900df…`/ELF `396831c8…`; A20 `c0fc137c…`/`201ea1a9…`/ELF
+`c3056028…`). Deterministic verifier wasm refreshed to **756,088 B**, sha256
+**`72ac32a9a05c7031874b16c26eaaa6d8162ded3ac08a727f3038bb098b942116`** because
+crate/package names changed embedded Rust path metadata (semantics/exports
+unchanged; Node/browser 20/20, dep-check/bundle-scan PASS). Final F-28 release
+gate rerun on the committed tree: **PASS mandatory 10/10** (V-01/V-02 100/100,
+V-03 39/39 + 77/81 + 4 skips, V-04a 2,416/V-04b 14,968, V-05a/V-05b PASS, F-08
+deterministic PASS).

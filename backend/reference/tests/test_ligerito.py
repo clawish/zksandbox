@@ -2,12 +2,12 @@ import dataclasses
 import random
 import unittest
 
-from openmagnetar import ligerito as lg
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.pcs import BitPCS, LigeritoPCS
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref import ligerito as lg
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.pcs import BitPCS, LigeritoPCS
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 
 def run(p, seed=1):
@@ -158,9 +158,9 @@ class TestLigerito(unittest.TestCase):
         b.pcs.absorb_commitment(cm, tr)
         st_bad = (st[0], bits2)  # claims bits2 but commitment/state is of bits
         y2 = mle_eval(bits2, r)
-        from openmagnetar import ring_switch as rsw
+        from zksref import ring_switch as rsw
         rs_proof, r_s, v = rsw.rs_prove(bits2, r, y2, tr)
-        from openmagnetar.mle import mle_eval as me
+        from zksref.mle import mle_eval as me
         yp = me(st[0].f, r_s)
         pf2 = lg.open_(p, b.pcs.h, st[0], r_s, yp, tr)
         tv = Transcript(b"t")

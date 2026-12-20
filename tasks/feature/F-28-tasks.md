@@ -1,6 +1,8 @@
 # F-28 — backend host-tool naming + RV64IM surface alignment (later)
 
-**Status:** OPEN — later feature cleanup; **owner naming ruling 2026-12-21**.
+**Status:** DONE 2026-12-21 — owner naming ruling 2026-12-21 executed; evidence `spec/notes/f28-naming-cleanup.md` (slices F-28a–F-28d complete; no protocol/layout/wire change).
+**Done summary:** renamed all 17 backend crates `om-*`→`zks-*` and binary `om`→`zks` (no alias), updated Cargo deps/imports/locks, scripts, CI, tests, image/verifier/compiler tools, env vars (`ZKS`, `ZKS_TRACE`, `ZKS_BACKEND_DIR`), guest example API/header/target and Python reference package (`zksref`), removed upstream `repository` metadata, rewrote `backend/README.md`/`zks --help`/root README/docs for RV64IM/c6; image rebuilds unchanged (A24 `f7bd2387…`/`fcd900df…`, A20 `c0fc137c…`/`201ea1a9…`); deterministic verifier wasm refreshed to 756,088 B sha256 `72ac32a9…`; protocol IDs/test labels/historical lineage preserved; verification in note.
+
 **Owner ruling (2026-12-21):** rename the backend engine crate family `om-*`
 → **`zks-*`** and the host binary `om` → **`zks`** (`zks keygen|prove|verify|run`).
 Standalone project: do **not** mix Clawish/claw branding into these names.

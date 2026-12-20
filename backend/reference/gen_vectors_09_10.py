@@ -10,9 +10,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "tests"))
 
-from openmagnetar import bytecode as bc          # noqa: E402
-from openmagnetar import cpu_circuit as cpu      # noqa: E402
-from openmagnetar.riscv import decode, Machine   # noqa: E402
+from zksref import bytecode as bc          # noqa: E402
+from zksref import cpu_circuit as cpu      # noqa: E402
+from zksref.riscv import decode, Machine   # noqa: E402
 from tests.asm import HALT, asm, program, li32   # noqa: E402
 
 OUT = os.path.join(HERE, "vectors", "10-cpu")

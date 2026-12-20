@@ -4,15 +4,15 @@ import hashlib
 import json
 import os
 
-from openmagnetar import ligerito as lg
-from openmagnetar import ntt
-from openmagnetar import ring_switch as rsw
-from openmagnetar.field import K
-from openmagnetar.hashing import Hasher
-from openmagnetar.merkle import MerkleTree
-from openmagnetar.mle import mle_eval
-from openmagnetar.pcs import BitPCS, LigeritoPCS
-from openmagnetar.transcript import Transcript
+from zksref import ligerito as lg
+from zksref import ntt
+from zksref import ring_switch as rsw
+from zksref.field import K
+from zksref.hashing import Hasher
+from zksref.merkle import MerkleTree
+from zksref.mle import mle_eval
+from zksref.pcs import BitPCS, LigeritoPCS
+from zksref.transcript import Transcript
 
 OUT = os.path.join(os.path.dirname(__file__), "vectors", "04-pcs")
 

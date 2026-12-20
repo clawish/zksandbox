@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // F-08d dependency-level boundary check: the verifier normal dependency graph
-// must contain no om-prover or om-sdk. (om-verifier's own dev-dependencies may
-// still use om-prover for its test suite.)
+// must contain no zks-prover or zks-sdk. (zks-verifier's own dev-dependencies may
+// still use zks-prover for its test suite.)
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -22,12 +22,12 @@ function check(label, out) {
   const problems = [];
   const lines = out.split('\n').filter(Boolean);
   for (const line of lines) {
-    if (/(^|[^A-Za-z0-9_-])(om-prover|om-sdk) v/.test(line)) {
+    if (/(^|[^A-Za-z0-9_-])(zks-prover|zks-sdk) v/.test(line)) {
       problems.push(`${label} contains forbidden package: ${line.trim()}`);
     }
   }
-  if (label === 'zksandbox-verifier' && !lines.some((l) => /(^|[^A-Za-z0-9_-])om-protocol v/.test(l))) {
-    problems.push(`${label} missing verifier-safe om-protocol dependency`);
+  if (label === 'zksandbox-verifier' && !lines.some((l) => /(^|[^A-Za-z0-9_-])zks-protocol v/.test(l))) {
+    problems.push(`${label} missing verifier-safe zks-protocol dependency`);
   }
   return problems;
 }
@@ -35,14 +35,14 @@ function check(label, out) {
 try {
   const problems = [];
   problems.push(...check('zksandbox-verifier', tree(path.join(REPO, 'verifier/Cargo.toml'))));
-  problems.push(...check('om-verifier', tree(path.join(REPO, 'backend/Cargo.toml'), ['-p', 'om-verifier'])));
+  problems.push(...check('zks-verifier', tree(path.join(REPO, 'backend/Cargo.toml'), ['-p', 'zks-verifier'])));
   if (problems.length) {
     for (const p of problems) console.log(`FAIL [dep-check] ${p}`);
     console.log('RESULT [dep-check]: FAIL');
     process.exitCode = 1;
   } else {
-    console.log('ok   [dep-check] zksandbox-verifier normal tree: no om-prover, no om-sdk (om-protocol present)');
-    console.log('ok   [dep-check] om-verifier normal tree: no om-prover, no om-sdk');
+    console.log('ok   [dep-check] zksandbox-verifier normal tree: no zks-prover, no zks-sdk (zks-protocol present)');
+    console.log('ok   [dep-check] zks-verifier normal tree: no zks-prover, no zks-sdk');
     console.log('RESULT [dep-check]: PASS');
   }
 } catch (e) {

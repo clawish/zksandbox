@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* Unsigned LEB128 (varint) stream decoder.
  * Input: concatenated unsigned LEB128 encodings of u64 values.
  * Output: the decoded values, 8 bytes LE each.
@@ -25,8 +25,8 @@ static int validate(const uint8_t *in, uint64_t len) {
 }
 
 int main(void) {
-    const uint8_t *in = om_input();
-    uint64_t len = om_input_len();
+    const uint8_t *in = zks_input();
+    uint64_t len = zks_input_len();
     if (!validate(in, len)) return 1;
     uint64_t pos = 0;
     while (pos < len) {
@@ -38,7 +38,7 @@ int main(void) {
             if (!(b & 0x80)) break;
             shift += 7;
         }
-        om_write_u64(v);
+        zks_write_u64(v);
     }
     return 0;
 }

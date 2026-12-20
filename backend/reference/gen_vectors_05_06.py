@@ -8,12 +8,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from openmagnetar import mosaic as M
-from openmagnetar import spartan as S
-from openmagnetar import toy_cpu as T
-from openmagnetar.field import K
-from openmagnetar.mle import mle_eval
-from openmagnetar.transcript import Transcript
+from zksref import mosaic as M
+from zksref import spartan as S
+from zksref import toy_cpu as T
+from zksref.field import K
+from zksref.mle import mle_eval
+from zksref.transcript import Transcript
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

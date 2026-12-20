@@ -19,7 +19,7 @@ bottom. All items here are **[OM-choice]** unless noted.
   `w_j`.
 - Small integers as field points: `t_k` is the K element with integer value
   `k`. For example `t_2 = X` and `t_3 = X + 1`.
-- Reference implementation: `reference/openmagnetar/field.py` (class `K`).
+- Reference implementation: `reference/zksref/field.py` (class `K`).
 
 ## C2. Indexing, hypercube and MLE conventions
 
@@ -67,7 +67,9 @@ bottom. All items here are **[OM-choice]** unless noted.
 
 ## C5. Machine model
 
-- ISA: strict RV64I. Harvard architecture: code is public and read-only, and
+- ISA: guest example baseline is the RV64I-compatible subset; the production
+  backend executes RV64IM (all 13 M ops macro-expanded). Harvard architecture:
+  code is public and read-only, and
   lives in the bytecode table, never in RAM.
 - Registers: 32 architectural registers, indices 0–31, plus up to 32
   **virtual registers**, indices 32–63. A register index is 6 bits. `x0` reads
@@ -134,7 +136,7 @@ bottom. All items here are **[OM-choice]** unless noted.
 ## C8. Reference model
 
 - Pure Python 3.12+ using only the standard library. Package
-  `reference/openmagnetar/`, tests in `reference/tests/test_*.py`.
+  `reference/zksref/`, tests in `reference/tests/test_*.py`.
 - Run with `python3 -m unittest discover -s reference/tests -t reference`.
 - Each spec section owns specific modules, listed in its "Reference model"
   subsection. A section MUST NOT edit modules owned by another section. If a

@@ -1,13 +1,13 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import eq_eval, eq_table, mle_eval
-from openmagnetar.onehot import (comp_tables, full_table, onehot_aux, onehot_prove,
+from zksref.field import K, random_k
+from zksref.mle import eq_eval, eq_table, mle_eval
+from zksref.onehot import (comp_tables, full_table, onehot_aux, onehot_prove,
                                  onehot_verify, sample_onehot_point, split_addr, virt_prove,
                                  virt_verify, VirtGroup, VirtTerm)
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 
 def tr():

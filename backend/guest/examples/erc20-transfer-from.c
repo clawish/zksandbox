@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* ERC-20 transferFrom over account/allowance tables (u64 model).
  * Input (u64 LE): n (<= 64), balances[n], allowances[n*n] row-major
  * (allowance[owner][spender]), spender, from, to, amount.
@@ -16,31 +16,31 @@ static uint64_t balances[MAXN];
 static uint64_t allowances[MAXN][MAXN];
 
 int main(void) {
-    uint64_t len = om_input_len();
+    uint64_t len = zks_input_len();
     if (len < 8) return 1;
-    uint64_t n = om_read_u64(0);
+    uint64_t n = zks_read_u64(0);
     if (n > MAXN) return 1;
     uint64_t off = 8;
     for (uint64_t i = 0; i < n; i++) {
         if (off + 8 > len) return 1;
-        balances[i] = om_read_u64(off);
+        balances[i] = zks_read_u64(off);
         off += 8;
     }
     for (uint64_t i = 0; i < n; i++)
         for (uint64_t j = 0; j < n; j++) {
             if (off + 8 > len) return 1;
-            allowances[i][j] = om_read_u64(off);
+            allowances[i][j] = zks_read_u64(off);
             off += 8;
         }
     if (off + 32 > len) return 1;
-    uint64_t spender = om_read_u64(off);
-    uint64_t from = om_read_u64(off + 8);
-    uint64_t to = om_read_u64(off + 16);
-    uint64_t amount = om_read_u64(off + 24);
+    uint64_t spender = zks_read_u64(off);
+    uint64_t from = zks_read_u64(off + 8);
+    uint64_t to = zks_read_u64(off + 16);
+    uint64_t amount = zks_read_u64(off + 24);
 
     uint64_t ok = (spender < n) & (from < n) & (to < n);
     if (!ok) {
-        om_write_u64(0); om_write_u64(0); om_write_u64(0); om_write_u64(0);
+        zks_write_u64(0); zks_write_u64(0); zks_write_u64(0); zks_write_u64(0);
         return 0;
     }
     ok = (allowances[from][spender] >= amount) & (balances[from] >= amount);
@@ -51,9 +51,9 @@ int main(void) {
             balances[to] += amount;
         }
     }
-    om_write_u64(ok);
-    om_write_u64(balances[from]);
-    om_write_u64(balances[to]);
-    om_write_u64(allowances[from][spender]);
+    zks_write_u64(ok);
+    zks_write_u64(balances[from]);
+    zks_write_u64(balances[to]);
+    zks_write_u64(allowances[from][spender]);
     return 0;
 }

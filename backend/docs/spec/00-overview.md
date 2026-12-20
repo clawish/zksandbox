@@ -2,7 +2,7 @@
 
 **Status:** draft · **Paper:** §2
 
-This section is informative. It explains how the pieces fit together, collects every **[OM-choice]** of the other sections in one place, and lists where open-magnetar differs from the paper
+This section is informative. It explains how the pieces fit together, collects every **[OM-choice]** of the other sections in one place, and lists where this backend differs from the paper
 (Setty, *Magnetar*, ePrint 2026/2423). The normative text is in the numbered sections and in [CONVENTIONS.md](CONVENTIONS.md); if this page disagrees with them, they win.
 
 ## 0.1 What the system proves
@@ -150,7 +150,7 @@ Grouped by section; each item points at the section that justifies it. Cross-cut
 ## 0.8 Where to go next
 
 Reading order for a new implementer: CONVENTIONS, 01-03, then 11 (the claim graph) for the map, then 06, 07, 08, 10 in that order, 05 and 04 last. The Python reference model
-(`reference/openmagnetar/`, run with `python3 -m unittest discover -s reference/tests -t reference`) is executable documentation; `protocol.py` composes everything.
+(`reference/zksref/`, run with `python3 -m unittest discover -s reference/tests -t reference`) is executable documentation; `protocol.py` composes everything.
 
 ## Resolved questions
 

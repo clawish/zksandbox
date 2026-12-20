@@ -2,15 +2,15 @@ import os
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import eq_table, mle_eval
-from openmagnetar.router import (KIND_NAMES, RouterProof, apply_shift, apply_store,
+from zksref.field import K, random_k
+from zksref.mle import eq_table, mle_eval
+from zksref.router import (KIND_NAMES, RouterProof, apply_shift, apply_store,
                                  shift_R_eval, shift_entries, shift_prove, shift_source,
                                  shift_valid, shift_verify, shift_witness, store_entries,
                                  store_R_eval, store_prove, store_valid, store_verify,
                                  store_witness)
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 
 def tr():

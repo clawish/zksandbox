@@ -1,6 +1,6 @@
 //! F-19b adapter seam: routes the existing zkvm-backend prove/verify paths
 //! (and zkvm-receipt receipt rules) through `zkvm-registry` entry snapshots.
-//! The registry core remains independent of `om`/backend crates.
+//! The registry core remains independent of `zks`/backend crates.
 
 use zkvm_receipt::{
     verify_receipt_with_policy, ParseError, Receipt, SealStatement, VerifyError,
@@ -118,13 +118,13 @@ pub fn verify_entry_with_policy(
         return Err(VerifyReject::new("VR-B1", "seal T is outside the backend range"));
     }
     let t = 1u64 << log_t;
-    let instance = om_sdk::PublicInstance {
+    let instance = zks_sdk::PublicInstance {
         t,
         input: region.to_vec(),
         output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
-    let instance_blob = om_sdk::encode_instance(&instance);
+    let instance_blob = zks_sdk::encode_instance(&instance);
     let verified = crate::verify(entry.verifying_key(), &instance_blob, &proof_blob).map_err(
         |e| match e {
             crate::BoundaryError::IoB8(io) => VerifyReject::new("IO-B8", io.to_string()),

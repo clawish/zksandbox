@@ -1,6 +1,6 @@
 //! F-19 — host image registry and per-run dispatch (`spec/zksandbox.md` §8.1).
 //!
-//! This crate is a host library, independent of the temporary `om` CLI: it
+//! This crate is a host library, independent of the `zks` CLI: it
 //! stores immutable image entries keyed by `image_id` and validates manifests,
 //! verifying keys, language/profile support, limit coherence and artifact
 //! templates at load time. Entries are never mutated; a new image is a new key.

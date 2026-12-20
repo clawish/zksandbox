@@ -1,6 +1,8 @@
-# open-magnetar specification
+# Historical upstream protocol specification
 
-This directory is the normative specification for open-magnetar. Code in
+This directory preserves the historical upstream protocol specification used as
+the engineering reference for the `zks-*` backend. The current product contract
+is `spec/zksandbox.md` at the repository root. Code in
 `crates/` and the reference model in `reference/` MUST agree with it. If they
 disagree, the spec is the source of truth, or the spec is fixed first.
 

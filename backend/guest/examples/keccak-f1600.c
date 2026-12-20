@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* Keccak-f[1600] permutation, applied once (24 rounds).
  * Input: 200 bytes = 25 u64 lanes, little-endian, lane index x + 5*y.
  * Output: the permuted state, same encoding. Exit 1 if input < 200 bytes.
@@ -57,10 +57,10 @@ static void keccak_f1600(uint64_t st[25]) {
 }
 
 int main(void) {
-    if (om_input_len() < 200) return 1;
+    if (zks_input_len() < 200) return 1;
     uint64_t st[25];
-    for (int i = 0; i < 25; i++) st[i] = om_read_u64((uint64_t)i << 3);
+    for (int i = 0; i < 25; i++) st[i] = zks_read_u64((uint64_t)i << 3);
     keccak_f1600(st);
-    for (int i = 0; i < 25; i++) om_write_u64(st[i]);
+    for (int i = 0; i < 25; i++) zks_write_u64(st[i]);
     return 0;
 }

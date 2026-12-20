@@ -1,9 +1,9 @@
 [package]
-name = "om-guest-fib"
+name = "zks-guest-fib"
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-om-guest = { path = "../../om-guest" }
+zks-guest = { path = "../../zks-guest" }
 

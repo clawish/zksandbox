@@ -48,7 +48,7 @@ SHA-256: 248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1
 ```
 
 For each case, the serialized public instance contained the original input,
-the expected 32-byte digest, and exit code zero. Execution through `om run`
+the expected 32-byte digest, and exit code zero. Execution through `zks run`
 also produced the expected digest.
 
 ## Rejection checks
@@ -79,7 +79,7 @@ The following command also passed all five tests: SHA-256, SHA3-256,
 SHA-384, padding/block boundaries, and hash-profile handling.
 
 ```sh
-cargo test -p om-transcript --release --offline --test hashing
+cargo test -p zks-transcript --release --offline --test hashing
 ```
 
 These test the host hash implementations. The guest proven above computes
@@ -92,7 +92,7 @@ installed. On the macOS/Homebrew setup used for this run, first set:
 
 ```sh
 export PATH=/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH
-cargo build -p om --release --offline
+cargo build -p zks --release --offline
 ```
 
 The script below builds both guest ELFs into a new temporary directory,
@@ -111,10 +111,10 @@ import tempfile
 
 root = Path.cwd()
 sys.path.insert(0, str(root / "reference"))
-from openmagnetar.proof_format import decode_instance, encode_instance
+from zksref.proof_format import decode_instance, encode_instance
 
 out = Path(tempfile.mkdtemp(prefix="magnetar-public-vectors-"))
-om = root / "target/release/om"
+zks = root / "target/release/zks"
 abi = ["--ram-log-words", "16", "--input-log-words", "14",
        "--output-log-words", "14"]
 
@@ -125,7 +125,7 @@ def run(args, expected=0, cwd=root):
     return p
 
 def keygen(name):
-    run([om, "keygen", "--elf", out / f"{name}.elf", "--out",
+    run([zks, "keygen", "--elf", out / f"{name}.elf", "--out",
          out / f"{name}.vk", "--profile", "provable-120", *abi])
 
 for name in ("sha256", "fib"):
@@ -149,20 +149,20 @@ vectors = [
 for name, message, digest in vectors:
     assert hashlib.sha256(message).hexdigest() == digest
     (out / f"{name}.input").write_bytes(message)
-    p = run([om, "run", "--elf", out / "sha256.elf", "--input",
+    p = run([zks, "run", "--elf", out / "sha256.elf", "--input",
              out / f"{name}.input", *abi])
     assert f"output: {digest}" in p.stdout
-    run([om, "prove", "--vk", out / "sha256.vk", "--elf", out / "sha256.elf",
+    run([zks, "prove", "--vk", out / "sha256.vk", "--elf", out / "sha256.elf",
          "--input", out / f"{name}.input", "--out", out / f"{name}.proof",
          "--instance", out / f"{name}.instance"])
     inst = decode_instance((out / f"{name}.instance").read_bytes())
     assert (inst.input, inst.output.hex(), inst.exit_code) == (message, digest, 0)
-    run([om, "verify", "--vk", out / "sha256.vk", "--instance",
+    run([zks, "verify", "--vk", out / "sha256.vk", "--instance",
          out / f"{name}.instance", "--proof", out / f"{name}.proof"])
     print("PASS", name, inst.T, (out / f"{name}.proof").stat().st_size)
 
 def reject(name, vk="sha256", instance="abc", proof="abc"):
-    p = run([om, "verify", "--vk", out / f"{vk}.vk", "--instance",
+    p = run([zks, "verify", "--vk", out / f"{vk}.vk", "--instance",
              out / f"{instance}.instance", "--proof", out / f"{proof}.proof"],
             expected=1)
     print("PASS rejection", name, p.stderr.strip())
@@ -192,7 +192,7 @@ assert elf.count(marker) == 1  # First four K256 words, little endian.
 elf[elf.index(marker)] ^= 1
 (out / "changed.elf").write_bytes(elf)
 keygen("changed")
-p = run([om, "run", "--elf", out / "changed.elf", "--input",
+p = run([zks, "run", "--elf", out / "changed.elf", "--input",
          out / "abc.input", *abi])
 assert f"output: {base.output.hex()}" not in p.stdout
 p = reject("different-program-image-same-layout", vk="changed")

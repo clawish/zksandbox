@@ -1,5 +1,5 @@
 //! V-05a native host verifier path: same shipping verifier crate source as the
-//! wasm, compiled as a host binary over `zkvm-receipt` + `om-verifier`.
+//! wasm, compiled as a host binary over `zkvm-receipt` + `zks-verifier`.
 use std::process::ExitCode;
 
 fn read(path: &str) -> Vec<u8> {

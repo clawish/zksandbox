@@ -2,12 +2,12 @@ import json
 import os
 import unittest
 
-from openmagnetar import mosaic as M
-from openmagnetar import spartan as S
-from openmagnetar import toy_cpu as T
-from openmagnetar.field import K
-from openmagnetar.sumcheck import SumcheckProof
-from openmagnetar.transcript import Transcript
+from zksref import mosaic as M
+from zksref import spartan as S
+from zksref import toy_cpu as T
+from zksref.field import K
+from zksref.sumcheck import SumcheckProof
+from zksref.transcript import Transcript
 
 V = os.path.join(os.path.dirname(__file__), "..", "vectors")
 

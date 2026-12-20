@@ -1,4 +1,4 @@
-# Build Rust guests for open-magnetar (spec 14.5).
+# Build Rust guests for zksandbox (spec 14.5).
 #
 #   make -C guest/rust              # builds examples/fib (A=16, I=O=14)
 #   make -C guest/rust A=20         # match another verifying key
@@ -8,7 +8,7 @@
 #
 #   make -C guest/rust BOOTSTRAP=1
 #
-# The A/I/O values must match the ones passed to `om keygen`, exactly as
+# The A/I/O values must match the ones passed to `zks keygen`, exactly as
 # with the C guests (see guest/Makefile). The resulting ELF is copied to
 # examples/<name>.elf, next to the C guests.
 A ?= 16
@@ -34,7 +34,7 @@ CARGO_BUILD := cargo +nightly build
 endif
 
 ROOT := $(abspath ../..)
-TARGET_JSON := guest/rust/riscv64i-open-magnetar-none-elf.json
+TARGET_JSON := guest/rust/riscv64i-zks-none-elf.json
 TARGET_DIR := $(ROOT)/target/rust-guest
 
 .PHONY: all fib clean
@@ -42,11 +42,11 @@ all: fib
 
 fib:
 	cd $(ROOT) && RUSTFLAGS="$(LINK_ARGS)" $(CARGO_BUILD) --release \
-	  -p om-guest-fib --manifest-path guest/rust/Cargo.toml \
+	  -p zks-guest-fib --manifest-path guest/rust/Cargo.toml \
 	  --target $(TARGET_JSON) --target-dir $(TARGET_DIR) \
 	  -Zjson-target-spec -Zbuild-std=core,alloc,compiler_builtins \
 	  -Zbuild-std-features=compiler-builtins-mem
-	cp $(TARGET_DIR)/riscv64i-open-magnetar-none-elf/release/om-guest-fib examples/fib-rust.elf
+	cp $(TARGET_DIR)/riscv64i-zks-none-elf/release/zks-guest-fib examples/fib-rust.elf
 
 clean:
 	rm -rf $(TARGET_DIR) examples/fib-rust.elf

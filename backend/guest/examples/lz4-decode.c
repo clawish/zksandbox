@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* LZ4 block-format decoder (raw block, no frame header / no content size).
  * Per sequence: token byte; literal length = high nibble (15 => extension
  * bytes follow, summed, a byte < 255 ends the run); that many literal
@@ -26,8 +26,8 @@ static int read_ext(const uint8_t *in, uint64_t len, uint64_t *pos, uint64_t *ac
 }
 
 int main(void) {
-    const uint8_t *in = om_input();
-    uint64_t len = om_input_len();
+    const uint8_t *in = zks_input();
+    uint64_t len = zks_input_len();
     uint64_t pos = 0, opos = 0;
     while (pos < len) {
         uint8_t token = in[pos++];
@@ -47,6 +47,6 @@ int main(void) {
         uint64_t mstart = opos - offset;
         for (uint64_t i = 0; i < matchlen; i++) outbuf[opos++] = outbuf[mstart++];
     }
-    om_write(outbuf, (size_t)opos);
+    zks_write(outbuf, (size_t)opos);
     return 0;
 }

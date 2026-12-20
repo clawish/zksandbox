@@ -2,11 +2,11 @@ import copy
 import random
 import unittest
 
-from openmagnetar import mosaic as M
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref import mosaic as M
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 R = random.Random(77)
 COMPS = [(5, 3), (2, 4), (9, 3), (1, 0), (7, 1), (3, 4), (4, 2)]

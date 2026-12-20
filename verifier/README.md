@@ -30,17 +30,17 @@ The verifier wasm export `zks_verify` takes five byte buffers:
    `output_hash` over result bytes (`VR-B6`), outbound digest, and non-`OK`
    outcome-document status (`VR-B7`) natively;
 5. feeds the public instance `(T_from_seal_header, bound_input_region, attested
-   output envelope, status.exit_code())` to the strict Open Magnetar verifier
-   (`om_verifier::verify_bytes_strict`), rejects seal/key/proof failures as
+   output envelope, status.exit_code())` to the zksandbox backend verifier
+   (`zks_verifier::verify_bytes_strict`), rejects seal/key/proof failures as
    **`VR-B1`**, and re-runs the shared `zkvm_receipt::verify_receipt` rules.
 
 `verifier.wasm` imports **nothing** and exports only `memory`, `zks_alloc`,
 `zks_free`, `zks_verify`, `zks_result_ptr`, `zks_result_len`. The verifier
-crate depends on `om-verifier`/`om-format`/`zkvm-receipt`; `om-verifier` now
-depends on the verifier-safe `om-protocol` crate (`Derived`, shared `common`
-helpers, `params` ledger) and has **no `om-prover` normal dependency**. The
+crate depends on `zks-verifier`/`zks-format`/`zkvm-receipt`; `zks-verifier` now
+depends on the verifier-safe `zks-protocol` crate (`Derived`, shared `common`
+helpers, `params` ledger) and has **no `zks-prover` normal dependency**. The
 dependency boundary is enforced by `dep-check.mjs` (`cargo tree --edges
-normal` has no `om-prover`/`om-sdk`), and `bundle-scan.mjs` asserts no
+normal` has no `zks-prover`/`zks-sdk`), and `bundle-scan.mjs` asserts no
 prover-only WASM imports/exports/symbols/strings.
 
 ## Checked-in fixtures (real seals)
@@ -60,7 +60,7 @@ profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `internal_fault` T=1024 and 148,614 B proof (F-27 receipt-v2/metering-removal refresh;
 production c=6 layout). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
-and the backend release `om` CLI; fixtures are checked in so tests need neither
+and the backend release `zks` CLI; fixtures are checked in so tests need neither
 prover nor `clang`).
 
 ## Reproducible build (checkout-path independent)
@@ -88,9 +88,9 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   d0167e75bb86a595a801ec1c1cc11c5ed1eea31040a1c323e741b1ab92ed898a
+#   72ac32a9a05c7031874b16c26eaaa6d8162ded3ac08a727f3038bb098b942116
 
-# dependency boundary: no om-prover/om-sdk in the verifier normal tree
+# dependency boundary: no zks-prover/zks-sdk in the verifier normal tree
 node verifier/dep-check.mjs
 
 # bundle scan: no prover-only imports/symbols/markers

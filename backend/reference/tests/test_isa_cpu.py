@@ -1,10 +1,10 @@
 import random
 import unittest
 
-from openmagnetar import bytecode as bc
-from openmagnetar import cpu_circuit as cpu
-from openmagnetar import riscv
-from openmagnetar.riscv import Machine, Trap, decode
+from zksref import bytecode as bc
+from zksref import cpu_circuit as cpu
+from zksref import riscv
+from zksref.riscv import Machine, Trap, decode
 
 from .asm import HALT, asm, li32, program
 

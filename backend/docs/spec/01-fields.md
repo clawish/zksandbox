@@ -134,7 +134,7 @@ if `b = 1` and `0` otherwise (one AND-mask in fast code).
 
 ### 1.7 Reference model
 
-`reference/openmagnetar/field.py` (class `K`; its API is fixed by C8 and is not
+`reference/zksref/field.py` (class `K`; its API is fixed by C8 and is not
 changed here). Packing is `K.pack`/`K.unpack`; encodings are
 `to_bytes`/`from_bytes`. The identities of 1.4 are tested in
 `reference/tests/test_mle.py`.

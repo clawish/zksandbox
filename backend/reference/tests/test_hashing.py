@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 
-from openmagnetar.hashing import Hasher
+from zksref.hashing import Hasher
 
 
 class HasherTest(unittest.TestCase):

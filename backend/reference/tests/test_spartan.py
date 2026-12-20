@@ -2,13 +2,13 @@ import copy
 import random
 import unittest
 
-from openmagnetar import spartan as S
-from openmagnetar import toy_cpu as T
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import eq_table, mle_eval
-from openmagnetar.r1cs import R1CS, SparseMatrix, build_z, flatten_W, simd_satisfied
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref import spartan as S
+from zksref import toy_cpu as T
+from zksref.field import K, random_k
+from zksref.mle import eq_table, mle_eval
+from zksref.r1cs import R1CS, SparseMatrix, build_z, flatten_W, simd_satisfied
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 R = random.Random(2024)
 

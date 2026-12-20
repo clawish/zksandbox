@@ -3,13 +3,13 @@ import json
 import os
 import unittest
 
-from openmagnetar import ligerito as lg
-from openmagnetar import ntt
-from openmagnetar.field import K
-from openmagnetar.hashing import Hasher
-from openmagnetar.merkle import MerkleTree
-from openmagnetar.pcs import LigeritoPCS
-from openmagnetar.transcript import Transcript
+from zksref import ligerito as lg
+from zksref import ntt
+from zksref.field import K
+from zksref.hashing import Hasher
+from zksref.merkle import MerkleTree
+from zksref.pcs import LigeritoPCS
+from zksref.transcript import Transcript
 
 D = os.path.join(os.path.dirname(__file__), "..", "vectors", "04-pcs")
 

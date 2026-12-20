@@ -1,0 +1,9 @@
+[package]
+name = "zks-isa"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "RV64IM decoder, interpreter, virtual-instruction expansion and bytecode ROM for zksandbox (spec 09)"
+
+[dependencies]

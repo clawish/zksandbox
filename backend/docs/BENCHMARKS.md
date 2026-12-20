@@ -1,13 +1,17 @@
+> **Historical benchmark record (upstream/fork lineage):** measurements below were
+> captured on earlier RV64I-era revisions/builds and are retained for engineering
+> history. Current RV64IM/c6 production evidence is in `spec/notes/`.
+
 # Benchmarks
 
 Measured 2026-10-16 on an Apple M4 Pro (24 GiB RAM), Rust release build
-(`cargo build -p om --release`, thin LTO), unless stated otherwise. These
+(`cargo build -p zks --release`, thin LTO), unless stated otherwise. These
 numbers are for the implementation as it stands: correct and byte-compatible
 with the Python reference model, with a bounded-memory parallel prover
 (see "Side-by-side comparison with the Magnetar paper (§6) at T = 2^22" below).
 
 Guests were built with the Homebrew LLVM toolchain (`brew install llvm lld`,
-see `guest/Makefile`) and proved through the `om` CLI with
+see `guest/Makefile`) and proved through the `zks` CLI with
 `Params(ram_log_words=16, input=14, output=14)` (spec 14 defaults; the guest
 ELFs for these runs were linked with `A=16` region bases to match).
 
@@ -27,8 +31,8 @@ post-transfer balances 70/80, Keccak-f[1600] state).
 
 ### Further Table 1 workloads proved 2026-10-16
 
-Eight more guests were proved and verified end to end through the `om` CLI
-(test profile, `A = 16`), with outputs checked against `om run`:
+Eight more guests were proved and verified end to end through the `zks` CLI
+(test profile, `A = 16`), with outputs checked against `zks run`:
 
 | Guest | T (cycles) | Proof size |
 |---|---|---|
@@ -46,7 +50,7 @@ That made 11 of the 15 Table 1 workloads proved end to end.
 ### After the sparse Twist prover (2026-10-16)
 
 The sparse `rw` prover of spec 07.10 was then implemented in the Rust
-prover (`om-memcheck`), with proof bytes unchanged. Three of the four
+prover (`zks-memcheck`), with proof bytes unchanged. Three of the four
 remaining workloads then proved at `A = 16`, test profile:
 
 | Guest | T (cycles) | Prove | Proof size |
@@ -67,7 +71,7 @@ killed by the OS at 10.2 and 12.6 GiB resident memory.
 
 ## Bounded-memory prover and throughput optimizations at T = 2^22 (2026-10-16)
 
-The prover was profiled per phase (`OM_TRACE=1` prints time, RSS
+The prover was profiled per phase (`ZKS_TRACE=1` prints time, RSS
 and the heap peak of every phase; it costs nothing when unset). Every
 phase was first rewritten to work from packed bits or compact per-cycle
 data (bringing `T = 2^22` to 107 s and 10.1 GiB RSS), then optimized
@@ -78,8 +82,8 @@ profile and **8.82 s** at `provable-120` (a **12.5× speedup** over the
 vector still reproduces, and `T = 2^22` proofs are byte-identical before
 and after.
 
-- **Field, hashing, and sum-check primitives (`om-field`, `om-transcript`,
-  `om-sumcheck`).** Compile-time `PMULL` / `PCLMULQDQ` dispatch and inlining
+- **Field, hashing, and sum-check primitives (`zks-field`, `zks-transcript`,
+  `zks-sumcheck`).** Compile-time `PMULL` / `PCLMULQDQ` dispatch and inlining
   in `K::mul`, shift-and-XOR `K::mul_x` / `K::mul_t` for small sum-check
   evaluation points, hardware AArch64 SHA-256 (`vsha256hq_u32` /
   `vsha256su0q_u32`), and zero-allocation slice-streaming `digest_slices` in
@@ -87,13 +91,13 @@ and after.
   row-chunked tensor products, `bind_low_in_place` folds in 8192-element chunks
   with contiguous `copy_within`, and degree-2 product sum-checks use the 3-mul
   characteristic-2 quadratic identity over unreduced `U256` accumulators.
-- **Bitwise witness and `G` construction (`om-circuit`, `om-mosaic`,
-  `om-spartan`).** `witness_packed` packs `u64` words directly into
+- **Bitwise witness and `G` construction (`zks-circuit`, `zks-mosaic`,
+  `zks-spartan`).** `witness_packed` packs `u64` words directly into
   `PackedBits` without string lookups or per-bit loops (cutting witness
   packing at `T = 2^22` from 16.9 s to 0.13 s), and `build_g_packed` /
   `segment_table_packed` copy aligned `u64` word slices directly (cutting
   `build G` from 7.2 s to 0.09 s).
-- **PCS (`om-pcs`).** `commit_stripped` encodes one coset at a time in
+- **PCS (`zks-pcs`).** `commit_stripped` encodes one coset at a time in
   column-major layout (`encode_coset_col_major`) with L2 cache-tiled bottom
   butterfly stages (`TILE_ELEMS = 2^15`), hashing leaves from a stack buffer
   without retaining all `2^r` cosets in memory (cutting `commit` at `T = 2^22`
@@ -105,7 +109,7 @@ and after.
   multiplications with zero-word skipping in `partial_evals_packed` and uses
   $\mathbb{F}_2$-linear 16-byte lookup tables per `v_hi` in `a_table` (eliminating
   all $2^{26}$ field multiplications).
-- **Virtual Spartan (`om-spartan`).** Purely $\text{GF}(2)$ relations (`bin` /
+- **Virtual Spartan (`zks-spartan`).** Purely $\text{GF}(2)$ relations (`bin` /
   R1CS 1) pre-evaluate bit-packed `a_bits` and `b_bits` words (`FlatGf2Mat`,
   `Gf2RelCache`) once before Round 0 while checking satisfiability and
   accumulating Round 0 bitmasks, then evaluate Rounds $1\dots 9$ and the final
@@ -116,7 +120,7 @@ and after.
   (`fld`) use flattened `CompiledRow` word-level evaluators, and `cross_prove`
   evaluates segments via byte subset-sum LUTs (cutting Spartan at `T = 2^22`
   from 51.6 s → 9.33 s → **1.54 s**).
-- **Twist/Shout (`om-memcheck`).** Witnesses are one address or word per
+- **Twist/Shout (`zks-memcheck`).** Witnesses are one address or word per
   cycle; `AddrComps::packed` and `inc_packed` operate on `u64` words;
   `lazy::sumcheck_prove_rows` switches from packed bits to dense tables after
   1 direct round (`DIRECT_ROUNDS = 1`) with hoisted split-`eq` outer factors;
@@ -124,7 +128,7 @@ and after.
   evaluates Round 0 `aval` and `cross` in $O(1)$ without binary searches, and
   binds write groups in place after each cycle round (cutting Twist + Shout at
   `T = 2^22` from 7.9 s → 3.68 s → **2.38 s**).
-- **Mosaic batch (`om-mosaic`).** Phase 1 computes `region_sums` over the 1 GiB
+- **Mosaic batch (`zks-mosaic`).** Phase 1 computes `region_sums` over the 1 GiB
   packed `G` in a **single pass** before Round 0 and binds each claim's
   $2^{10}$-entry table in place across the first 10 rounds, then binds `G`
   into dense tables using word-aligned zero-skipping byte-LUTs and runs the
@@ -133,7 +137,7 @@ and after.
 
 ### radix-sort-u64 at T = 2^22 (`provable-120` and `test` profiles)
 
-Proved and verified with the `om` CLI at both the full-security
+Proved and verified with the `zks` CLI at both the full-security
 `provable-120` profile (`t = 177`, `gs = 2`) and the `test` profile
 (`t = 8`), `A = 17`, `I = O = 14`, `--max-cycles 16777216`, input of
 8,192 random keys. The public instance carries the 64 KiB sorted output,
@@ -147,7 +151,7 @@ which matches an independent sort of the input.
 | Verify | 50 ms wall, 50 ms CPU, 47.9 MiB RSS | 10 ms wall, 20 ms CPU, 26.8 MiB RSS | 50 ms / 10 ms | 0.42 s wall, 67 MiB RSS |
 | Proof size | 603,942 B (589.8 KiB) | 60,806 B | 603,942 B / 60,806 B | 61,446 B |
 
-Per phase at `T = 2^22` (`provable-120` profile, from `OM_TRACE`):
+Per phase at `T = 2^22` (`provable-120` profile, from `ZKS_TRACE`):
 
 | Phase | Ends at | Phase duration | Heap peak | Previous (`provable-120`) | Initial (`test`) |
 |---|---|---|---|---|---|
@@ -208,7 +212,7 @@ queries, and below the paper's ≤ 599 KiB figure.
 
 ## Side-by-side comparison with the Magnetar paper (§6) at T = 2^22
 
-| Metric | Magnetar Paper (§6) | `open-magnetar` (`provable-120`) | `open-magnetar` (`test`) | Gap / Status |
+| Metric | Magnetar Paper (§6) | `zks` backend (`provable-120`) | `zks` backend (`test`) | Gap / Status |
 |---|---|---|---|---|
 | **Proof size** | ≤ 599 KiB | **589.8 KiB (603,942 B)** | **59.4 KiB (60,806 B)** | **Ahead of paper** (~9 KiB smaller than the paper's 599 KiB figure) |
 | **Verifier time** | ~13 ms | **50 ms** (47.9 MiB RSS) | **10 ms** (26.8 MiB RSS) | **Same order of magnitude** (~3.8× at `provable-120` due to $g_s = 2$ gap-amplification repetitions; faster at `test`) |
@@ -217,16 +221,16 @@ queries, and below the paper's ≤ 599 KiB figure.
 | **Prover peak memory** | Not reported | **5.8 GiB heap / 8.4 GiB footprint** | **5.7 GiB heap / 8.3 GiB footprint** | **Fits comfortably** on a 16–24 GiB laptop |
 | **120-bit RBR soundness** | Claimed 120-bit provable | **Enforced ≥ 120.0 bits** on all 40 ledger rows ($g_s = 2, t = 177$) | N/A ($t = 8$) | **Strictly stronger accounting**: includes $g_s = 2$ repetition to close the tensor-fold proximity-gap loss |
 
-### Breakdown of Prover Wall Time at T = 2^22 (8.76 s total in `OM_TRACE=1`)
+### Breakdown of Prover Wall Time at T = 2^22 (8.76 s total in `ZKS_TRACE=1`)
 
 | Phase | Wall Time ($T = 2^{22}$) | Share | Previous (20.62 s) | Speedup | Notes on Remaining Gap |
 |---|---:|---:|---:|---:|---|
-| **Twist & Shout (`om-memcheck`)** | **2.38 s** | 27% | 3.68 s | **1.55×** | Register Twist (0.79 s), RAM Twist (1.39 s), and Bytecode Shout (0.20 s) fold dense $K = \text{GF}(2^{128})$ tables over $n = 22$ cycle variables after the initial bit-table/sparse rounds. |
-| **Ligerito Open + Ring Switching (`om-pcs`)** | **1.66 s** | 19% | 2.28 s | **1.37×** | To keep peak heap under 6 GiB on a laptop, `open_owned_repack` discards the 16 GiB level-0 codeword during commit and re-encodes only queried cosets + folds on the fly, plus runs $g_s = 2$ gap-amplification repetitions per level. |
+| **Twist & Shout (`zks-memcheck`)** | **2.38 s** | 27% | 3.68 s | **1.55×** | Register Twist (0.79 s), RAM Twist (1.39 s), and Bytecode Shout (0.20 s) fold dense $K = \text{GF}(2^{128})$ tables over $n = 22$ cycle variables after the initial bit-table/sparse rounds. |
+| **Ligerito Open + Ring Switching (`zks-pcs`)** | **1.66 s** | 19% | 2.28 s | **1.37×** | To keep peak heap under 6 GiB on a laptop, `open_owned_repack` discards the 16 GiB level-0 codeword during commit and re-encodes only queried cosets + folds on the fly, plus runs $g_s = 2$ gap-amplification repetitions per level. |
 | **Execute + Witness + Routers** | **1.69 s** | 19% | 1.63 s | ~1.0× | Single-threaded RV64I interpretation + trace recording (0.76 s), witness + component packing + `build G` (0.51 s), and shift/store routers (0.42 s). |
-| **Virtual Spartan (`om-spartan`)** | **1.54 s** | 18% | 9.33 s | **6.06×** | Multi-round bit-table deferral (`Gf2RelCache` + `Gf2RoundLut`) and pre-folded linear $C$ sums (`c_sums`) reduced Spartan by 6.1×; remaining time is R1CS 2 (`fld`) word-level evaluation and the $s = 20$ dense instance rounds. |
-| **PCS Commit (`om-pcs`)** | **1.22 s** | 14% | 1.49 s | **1.22×** | Encodes $2^{26}$ packed $K$ elements (1 GiB) at rate $1/4$ (4 GiB codeword) via L2-tiled additive LCH NTT and hashes $2^{22}$ columns of 16 KiB each with hardware SHA-256. |
-| **Mosaic Batch (`om-mosaic`)** | **0.27 s** | 3% | 2.21 s | **8.19×** | Single-pass `region_sums` + zero-skipping byte-LUT binding reduced 68-claim batching over $\ell = 33$ variables to 0.27 s. |
+| **Virtual Spartan (`zks-spartan`)** | **1.54 s** | 18% | 9.33 s | **6.06×** | Multi-round bit-table deferral (`Gf2RelCache` + `Gf2RoundLut`) and pre-folded linear $C$ sums (`c_sums`) reduced Spartan by 6.1×; remaining time is R1CS 2 (`fld`) word-level evaluation and the $s = 20$ dense instance rounds. |
+| **PCS Commit (`zks-pcs`)** | **1.22 s** | 14% | 1.49 s | **1.22×** | Encodes $2^{26}$ packed $K$ elements (1 GiB) at rate $1/4$ (4 GiB codeword) via L2-tiled additive LCH NTT and hashes $2^{22}$ columns of 16 KiB each with hardware SHA-256. |
+| **Mosaic Batch (`zks-mosaic`)** | **0.27 s** | 3% | 2.21 s | **8.19×** | Single-pass `region_sums` + zero-skipping byte-LUT binding reduced 68-claim batching over $\ell = 33$ variables to 0.27 s. |
 
 Other paper comparisons: security is the 120-bit provable profile by default
 (no conjectured proximity gaps, no grinding), SHA-256 by default, strict

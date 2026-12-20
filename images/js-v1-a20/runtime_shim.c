@@ -13,7 +13,7 @@
  *
  * No guest step/cycle meter exists (2026-12-20(e)); proof cost is public padded T.
  */
-#include "om.h"
+#include "zks.h"
 
 #ifndef ZKVM_ENTRY
 #define ZKVM_ENTRY zf_f0
@@ -84,8 +84,8 @@ static u32 build_outcome(char *out, int code) {
 }
 
 int main(void) {
-    const u64 input_region_len = om_input_len();
-    const u8 *reg = (const u8 *)om_input();
+    const u64 input_region_len = zks_input_len();
+    const u8 *reg = (const u8 *)zks_input();
     if (input_region_len < 8) return 9;
 
     /* §3.5 bound region (receipt v2): u64be(artifact_len)||artifact||
@@ -125,9 +125,9 @@ int main(void) {
      * The A=20 shim supports no outbound declarations, so outbound is "[]". */
     u8 hdr[8];
     put_be64(hdr, 2);
-    om_write(hdr, 8);
-    om_write("[]", 2);
-    om_write(out_bytes, (size_t)out_bytes_len);
+    zks_write(hdr, 8);
+    zks_write("[]", 2);
+    zks_write(out_bytes, (size_t)out_bytes_len);
     return status_code;
 }
 

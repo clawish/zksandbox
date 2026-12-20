@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
+from zksref.field import K, random_k
 
 
 class FieldTest(unittest.TestCase):

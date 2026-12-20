@@ -1,8 +1,8 @@
 import math
 import unittest
 
-from openmagnetar import ligerito as lg
-from openmagnetar import params as P
+from zksref import ligerito as lg
+from zksref import params as P
 
 LOG_TS = (16, 20, 22, 24)
 

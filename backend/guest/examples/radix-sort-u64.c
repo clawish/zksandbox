@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* LSD radix sort of u64 keys, base 2^16 (4 passes, masks/shifts only).
  * Input (u64 LE): n (<= 8192), keys[n]. Output (u64 LE): keys sorted
  * ascending, n entries. Exit 1 on short input or n above the cap.
@@ -12,11 +12,11 @@ static uint64_t buf_a[MAXN], buf_b[MAXN];
 static uint32_t cnt[RADIX];
 
 int main(void) {
-    uint64_t len = om_input_len();
+    uint64_t len = zks_input_len();
     if (len < 8) return 1;
-    uint64_t n = om_read_u64(0);
+    uint64_t n = zks_read_u64(0);
     if (n > MAXN || len < 8 + (n << 3)) return 1;
-    for (uint64_t i = 0; i < n; i++) buf_a[i] = om_read_u64(8 + (i << 3));
+    for (uint64_t i = 0; i < n; i++) buf_a[i] = zks_read_u64(8 + (i << 3));
 
     uint64_t *src = buf_a, *dst = buf_b;
     for (uint64_t pass = 0; pass < 4; pass++) {
@@ -36,6 +36,6 @@ int main(void) {
         uint64_t *tmp = src; src = dst; dst = tmp;
     }
     /* 4 (even) passes: result is back in buf_a == src. */
-    for (uint64_t i = 0; i < n; i++) om_write_u64(src[i]);
+    for (uint64_t i = 0; i < n; i++) zks_write_u64(src[i]);
     return 0;
 }

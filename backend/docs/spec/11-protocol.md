@@ -5,7 +5,7 @@
 ## Scope
 Key generation, the exact statement that is bound into the transcript, prover and verifier pseudo-code for
 Construction 3 with every transcript interaction in order, the claim graph, the list of committed components,
-and the resolution of the requests other sections made to this one. Reference model: `reference/openmagnetar/keygen.py`
+and the resolution of the requests other sections made to this one. Reference model: `reference/zksref/keygen.py`
 (`keygen`, `VerifyingKey`, `Derived`, `Instance`), `protocol.py` (`prove`, `prove_instance`, `verify`, `execute`),
 tests `reference/tests/test_protocol.py`, vector `reference/vectors/11-12/fib_ligerito_test.json`
 (`reference/gen_vectors_11_12.py`).
@@ -38,7 +38,7 @@ the code image `{pc ↦ word}`; the data image `m0_program` (non-zero words of t
 verifier must derive the ROM (09 9.7) and evaluate `M̃_0` (07, C6) itself, both in time linear in the program (07's request); a vk with only a
 digest would need a committed ROM, which is out of scope for v1. `program_digest` is recomputed by the parser and must match.
 
-**vk digest.** `vk_digest = H("openmagnetar/vk/v1" ‖ encode_vk(vk))` with `H` the configured hash (C4). It is absorbed first (11.3).
+**vk digest.** `vk_digest = H("zksref/vk/v1" ‖ encode_vk(vk))` with `H` the configured hash (C4). It is absorbed first (11.3).
 
 **Derived objects** (functions of the vk, and of `T` for the last three; every party recomputes them, none is transmitted):
 
@@ -68,7 +68,7 @@ The verifier accepts any `T` that makes the checks pass; nothing in the key boun
 
 The public instance is `(T, input, output, exit_code)` (14.3 plus `T`). Transcript:
 
-    tr = Transcript(b"openmagnetar/zkvm/v1")                       # 02.3
+    tr = Transcript(b"zksref/zkvm/v1")                       # 02.3
     tr.absorb_bytes(b"vk/digest",   vk_digest)                     # 32 bytes, FIRST
     tr.absorb_bytes(b"stmt/T",      u64le(T))
     tr.absorb_bytes(b"stmt/input",  input)
@@ -200,7 +200,7 @@ A sub-protocol appends its own suffixes to its base label; the sum-check helper 
 
 | Step | Base label | Operations and suffixes |
 |---|---|---|
-| init | protocol label `openmagnetar/zkvm/v1` | 02.3 |
+| init | protocol label `zksref/zkvm/v1` | 02.3 |
 | 1 | — | `vk/digest`, `stmt/T`, `stmt/input`, `stmt/output`, `stmt/exit` [abs]; `pcs/params`, `pcs/root` [abs] |
 | 2 | `vsp` | `shape`, `pub`; `tau/bin`, `tau/fld` [sq]; `outer/bin/msg`, `outer/bin/row`, `outer/fld/msg`, `outer/fld/row`, `outer/inst`, `outer/<t>/final`; `alpha`; `inner` (sum-check); `vw`; `seg` ×37; `xs/init`, `xs/fin`, `xs/tau`, `xs/gamma`, `xs/sc` (sum-check), `xs/final` (06.7) |
 | 3 | `twist/reg` | `point_o`, `point_c`, `rv`, `wv`, `bits`; `alpha0`, `alpha`, `beta`; `rw` (sum-check), `rw/evals`; `val`, `val/evals`; `virt/nu`, `virt/sc`, `virt/evals`; `onehot/r`, `onehot/rho`, `onehot/lambda`, `onehot/sc`, `onehot/evals` |

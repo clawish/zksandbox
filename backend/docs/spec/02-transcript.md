@@ -45,12 +45,12 @@ integer). Rationale: the same construction works for every hash profile, it is
 a few lines of code, and it is cheap to verify inside the zkVM guest.
 
     Transcript(protocol_label):
-        S ← H( 0x00 ‖ enc(b"openmagnetar/transcript/v1") ‖ enc(profile_id) ‖ enc(protocol_label) )
+        S ← H( 0x00 ‖ enc(b"zksref/transcript/v1") ‖ enc(profile_id) ‖ enc(protocol_label) )
         c ← 0
 
 `protocol_label` is a label (2.7) naming the protocol instance, for example
-`b"openmagnetar/zkvm/v1"` for the top-level proof (11). The version string
-`openmagnetar/transcript/v1` is fixed by this section; any change of the
+`b"zksref/zkvm/v1"` for the top-level proof (11). The version string
+`zksref/transcript/v1` is fixed by this section; any change of the
 construction MUST change it.
 
 **[OM-choice]** (Q2) What is bound at init is only the protocol label and the
@@ -136,7 +136,7 @@ label. Labels are hierarchical, with `/` as separator and lowercase
 
 | Example | Meaning |
 |---|---|
-| `openmagnetar/zkvm/v1` | protocol label at init |
+| `zksref/zkvm/v1` | protocol label at init |
 | `vk/digest` | verifying-key digest |
 | `pcs/root` | Merkle root (commitment) |
 | `spartan/outer/claim` | absorbed claim |
@@ -194,8 +194,8 @@ by `reference/gen_vectors_01_03.py`. `sha3-256` init state:
 
 ### 2.9 Reference model
 
-`reference/openmagnetar/hashing.py` (`Hasher`) and
-`reference/openmagnetar/transcript.py` (`Transcript`, plus the helpers `enc`
+`reference/zksref/hashing.py` (`Hasher`) and
+`reference/zksref/transcript.py` (`Transcript`, plus the helpers `enc`
 and `u64le`) with the signatures of C8. `Transcript.clone()` and the public
 attributes `state` and `counter` exist for tests and for the grinding
 procedure. Tests: `reference/tests/test_hashing.py`,
@@ -224,8 +224,8 @@ determinism, framing, counter, retry loop, index range, and the JSON vectors).
   from 04 4.4a) to the table in 2.7; previously only `pcs/root` and
   `pcs/query/idx` were listed. The labels themselves and all transcripts are
   unchanged, so existing vectors still pass.
-- 2026-10-16 (Rust `om-transcript` port): the Python `_check_label` did not
+- 2026-10-16 (Rust `zks-transcript` port): the Python `_check_label` did not
   enforce the 255-byte cap of 2.7 (a 300-byte label was accepted). Fixed in
-  `reference/openmagnetar/transcript.py` with a regression test
+  `reference/zksref/transcript.py` with a regression test
   (`test_label_rules`); no label in use exceeds 255 bytes, so transcripts and
   vectors are unchanged. The spec was already correct.

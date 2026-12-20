@@ -1,4 +1,4 @@
-#include "../rt/om.h"
+#include "../rt/zks.h"
 /* SHA-256 (FIPS 180-4) of the input bytes.
  * Input: message bytes (any length that fits the input region).
  * Output: the 32-byte digest. Exit code 0.
@@ -42,8 +42,8 @@ static void block(uint32_t st[8], const uint8_t *p) {
 }
 
 int main(void) {
-    const uint8_t *msg = om_input();
-    uint64_t len = om_input_len();
+    const uint8_t *msg = zks_input();
+    uint64_t len = zks_input_len();
     uint32_t st[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                       0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     uint64_t off = 0;
@@ -61,6 +61,6 @@ int main(void) {
     uint8_t out[32];
     for (int i = 0; i < 8; i++)
         for (int j = 0; j < 4; j++) out[4 * i + j] = (uint8_t)(st[i] >> (24 - 8 * j));
-    om_write(out, 32);
+    zks_write(out, 32);
     return 0;
 }

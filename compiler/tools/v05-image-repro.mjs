@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
 const IMG = path.join(REPO, 'images/js-v1-a20');
-const OM = process.env.OM || path.join(REPO, 'backend/target/release/om');
+const ZKS = process.env.ZKS || path.join(REPO, 'backend/target/release/zks');
 
 function sha384(buf) { return crypto.createHash('sha384').update(buf).digest('hex'); }
 function fail(msg) { console.error(`V05B FAIL ${msg}`); process.exit(1); }
@@ -29,7 +29,7 @@ function eqBytes(label, a, b) {
   if (!Buffer.from(a).equals(Buffer.from(b))) fail(`${label} differs`);
 }
 
-if (!fs.existsSync(OM)) fail(`backend om binary missing at ${OM} (build backend release om first)`);
+if (!fs.existsSync(ZKS)) fail(`backend zks binary missing at ${ZKS} (build backend release zks first)`);
 const manifestBytes = fs.readFileSync(path.join(IMG, 'manifest.json'));
 const manifest = JSON.parse(manifestBytes.toString('utf8'));
 const evidenceText = fs.readFileSync(path.join(REPO, 'spec/notes/v01-evidence.md'), 'utf8');
@@ -61,7 +61,7 @@ try {
   const targetA = path.join(tmp, 'targetA');
   run('bash', [path.join(IMG, 'build.sh'), outA], {
     cwd: REPO,
-    env: { ...process.env, CARGO_TARGET_DIR: targetA, OM },
+    env: { ...process.env, CARGO_TARGET_DIR: targetA, ZKS },
     timeout: 300000,
   });
   // Build B: clean archive checkout at a different path + fresh target dir.
@@ -80,7 +80,7 @@ try {
   const targetB = path.join(tmp, 'targetB');
   run('bash', [path.join(checkout2, 'images/js-v1-a20/build.sh'), outB], {
     cwd: checkout2,
-    env: { ...process.env, CARGO_TARGET_DIR: targetB, OM },
+    env: { ...process.env, CARGO_TARGET_DIR: targetB, ZKS },
     timeout: 300000,
   });
   // Compare every deterministic rebuild artifact byte-for-byte.

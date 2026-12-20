@@ -1,0 +1,12 @@
+[package]
+name = "zks-elf"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Guest ABI and ELF64 loader for zksandbox (spec 14, CONVENTIONS C5/C6)"
+
+[dependencies]
+zks-field = { path = "../zks-field" }
+zks-sumcheck = { path = "../zks-sumcheck" }
+zks-transcript = { path = "../zks-transcript" }

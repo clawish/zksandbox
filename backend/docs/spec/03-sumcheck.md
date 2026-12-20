@@ -236,12 +236,12 @@ uses it, `k ≤ m`):
   `(L_a(r_0))_a` replaces `eq_table(r_low)` on the low `k` index bits).
 * Soundness error becomes `(d·(2^k−1) + d·(m−k)) / |K|`.
 
-Both `reference/openmagnetar/sumcheck.py` and `crates/om-sumcheck` implement the standalone univariate-skip prover and verifier (`UnivariateSkipProof`, `lagrange_subspace_weights`, `bind_low_subspace`, `sumcheck_prove_skip`, `sumcheck_verify_skip`).
+Both `reference/zksref/sumcheck.py` and `crates/zks-sumcheck` implement the standalone univariate-skip prover and verifier (`UnivariateSkipProof`, `lagrange_subspace_weights`, `bind_low_subspace`, `sumcheck_prove_skip`, `sumcheck_verify_skip`).
 
 ### 3.10 Reference model
 
-`reference/openmagnetar/mle.py` (`eq_table`, `eq_eval`, `bind_low`, `mle_eval`)
-and `reference/openmagnetar/sumcheck.py` (`SumcheckProof`, `sumcheck_prove`,
+`reference/zksref/mle.py` (`eq_table`, `eq_eval`, `bind_low`, `mle_eval`)
+and `reference/zksref/sumcheck.py` (`SumcheckProof`, `sumcheck_prove`,
 `sumcheck_verify`, `UnivariateSkipProof`, `sumcheck_prove_skip`, `sumcheck_verify_skip`,
 `lagrange_subspace_weights`, `bind_low_subspace`, `VerificationError`, plus `interpolate_eval`, `batch_claims`,
 `batched_combine`) with the signatures of C8. Labels appended to the caller's

@@ -42,13 +42,13 @@ hosts. The low-A A=20 integration image remains in
 
 | File | Role |
 |---|---|
-| `build.sh` | Deterministic local build: hello script (or `ZKVM_SCRIPT=<path>`) → runtime-ABI `lower.mjs` (`ZKVM_RUNTIME_ABI=1`) → canonical WASM → RV64IM assembler → real `zkvm-runtime` ABI staticlib (RV64IM custom target `+m`) → RV64M-based softint/softfloat → ELF (A=24/I=18/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id (`precompiles: ["mulpair","divrempair"]`) → package artifact/region. Default build verifies the tracked manifest. |
+| `build.sh` | Deterministic local build: hello script (or `ZKVM_SCRIPT=<path>`) → runtime-ABI `lower.mjs` (`ZKVM_RUNTIME_ABI=1`) → canonical WASM → RV64IM assembler → real `zkvm-runtime` ABI staticlib (RV64IM custom target `+m`) → RV64M-based softint/softfloat → ELF (A=24/I=18/O=8) → `zks keygen` (pinned profile) → canonical manifest/image_id (`precompiles: ["mulpair","divrempair"]`) → package artifact/region. Default build verifies the tracked manifest. |
 | `runtime-abi/` | `no_std` staticlib crate (`zkvm-runtime-abi`) linked into the image; exposes the C ABI (`zkrt_init`, call-depth, `readInput`/`__seed`/slots/getters) over the actual `compiler/crates/zkvm-runtime` library, plus RV64IM target spec (`+m`) and softfloat/symbol trampolines. No `zkrt_op`/metering entry. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 receipt-v2 bound input-region packager (`run_memory_limit=min(64MiB, image ceiling)`). |
 | `runtime_shim.c` | Production runtime entry: parses the bound region once via `zkrt_init` (artifact field ignored), runs the AOT-lowered script (real `readInput`, `__seed`, `output.write`, `crypto.sha256`, `outbound.request` imports), emits the §3.3.1 minimal binary attested output (`outbound_len || outbound_bytes || result_bytes`), and returns the status exit code. No SHA/claim work in the guest. |
 | `link-a24.ld` | A=24 link layout: code `0x10000000`, Rust heap `0x87000000..0x87800000`, runtime data `0x87900000`, stack `0x87B00000..0x87C00000`, input region at `0x87C00000`, output at `0x87E00000`. |
 | `manifest.json` | Canonical A=24 production manifest. |
-| `test_runtime_integration.py` | F-12b `om run` integration suite: real input/seed/sha256/outbound paths, no guest meter, no literal pre-binding, and clean `MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT` faults. |
+| `test_runtime_integration.py` | F-12b `zks run` integration suite: real input/seed/sha256/outbound paths, no guest meter, no literal pre-binding, and clean `MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT` faults. |
 | Clean-tree reproducibility | `build.sh` remaps Rust panic-location source paths for the runtime-ABI staticlib to the pinned build-location strings, so a clean checkout at any path with fresh Rust/compiler targets reproduces the tracked `manifest.json`, ELF, vk, artifact, and region byte-identically without `--write-manifest`. |
 
 ## Commands
@@ -60,7 +60,7 @@ bash images/js-v1/build.sh /tmp/js-v1-a24
 # F-12b runtime semantics / semantic limit faults
 python3 images/js-v1/test_runtime_integration.py
 
-# real A=24 proof + canonical receipt, verified by om verify +
+# real A=24 proof + canonical receipt, verified by zks verify +
 # zkvm-backend::verify + F-08 verifier.wasm (VR-B6 tamper check)
 V01_IMAGE_DIR=images/js-v1 V01_A=24 V01_CAPTURE_DEFAULT_LOWER=1 \
   node verifier/v01-e2e.mjs

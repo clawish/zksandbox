@@ -35,6 +35,6 @@ bash images/js-v1-bigint/build.sh --write-manifest
 bash images/js-v1-bigint/build.sh /tmp/js-v1-bigint  # verify manifest
 ```
 
-On the 12 GiB WSL host `om run` for this image was run under a 7 GB virtual
+On the 12 GiB WSL host `zks run` for this image was run under a 7 GB virtual
 memory cap (peak RSS ≈ 6.49 GiB, ~16.6 s) to avoid host OOM. Evidence/commands:
 [`spec/notes/f15-bigint.md`](../../spec/notes/f15-bigint.md).

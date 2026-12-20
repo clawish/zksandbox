@@ -1,14 +1,14 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import eq_table, mle_eval
-from openmagnetar.sumcheck import (SumcheckProof, UnivariateSkipProof, VerificationError,
+from zksref.field import K, random_k
+from zksref.mle import eq_table, mle_eval
+from zksref.sumcheck import (SumcheckProof, UnivariateSkipProof, VerificationError,
                                    batch_claims, batched_combine, bind_low_subspace,
                                    interpolate_eval, lagrange_subspace_weights,
                                    sumcheck_prove, sumcheck_prove_skip,
                                    sumcheck_verify, sumcheck_verify_skip)
-from openmagnetar.transcript import Transcript
+from zksref.transcript import Transcript
 
 COMBINES = {
     1: (1, lambda v: v[0]),
@@ -99,7 +99,7 @@ class SumcheckTest(unittest.TestCase):
         proof, rs, ev = sumcheck_prove(claim, [e, a, b], f, 3, Transcript(b"x"), b"s")
         _, exp = sumcheck_verify(claim, m, 3, proof, Transcript(b"x"), b"s")
         self.assertEqual(exp, f(ev))
-        from openmagnetar.mle import eq_eval
+        from zksref.mle import eq_eval
         self.assertEqual(ev[0], eq_eval(tau, rs))
 
     def test_batching(self):

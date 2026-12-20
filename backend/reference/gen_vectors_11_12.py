@@ -11,8 +11,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from openmagnetar import keygen, protocol  # noqa: E402
-from openmagnetar import proof_format as pf  # noqa: E402
+from zksref import keygen, protocol  # noqa: E402
+from zksref import proof_format as pf  # noqa: E402
 from tests.test_protocol import AP, fib_program  # noqa: E402
 from tests.asm import program  # noqa: E402
 

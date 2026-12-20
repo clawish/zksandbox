@@ -1,14 +1,14 @@
 import random
 import unittest
 
-from openmagnetar.field import K, random_k
-from openmagnetar.mle import mle_eval
-from openmagnetar.twist import (FinalMem, TwistClaims, TwistParams, build_witness,
+from zksref.field import K, random_k
+from zksref.mle import mle_eval
+from zksref.twist import (FinalMem, TwistClaims, TwistParams, build_witness,
                                 honest_claims, lt_eval, lt_table, m0_table, out_table,
                                 twist_prove, twist_verify)
-from openmagnetar.onehot import bits_of
-from openmagnetar.sumcheck import VerificationError
-from openmagnetar.transcript import Transcript
+from zksref.onehot import bits_of
+from zksref.sumcheck import VerificationError
+from zksref.transcript import Transcript
 
 
 def tr():

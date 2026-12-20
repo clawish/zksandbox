@@ -44,7 +44,7 @@ jobs:
           node-version: '26.12.1'
       - name: Deterministic verifier build (repo + second checkout paths)
         run: ./verifier/check-deterministic.sh
-      - name: Dependency boundary check (no om-prover/om-sdk in verifier tree)
+      - name: Dependency boundary check (no zks-prover/zks-sdk in verifier tree)
         run: node verifier/dep-check.mjs
       - name: Bundle scan (no prover-only imports/symbols)
         run: node verifier/bundle-scan.mjs verifier/verifier.wasm
@@ -78,9 +78,9 @@ jobs:
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
-      - name: Build backend release om CLI
+      - name: Build backend release zks CLI
         working-directory: backend
-        run: cargo build --locked --release -p om
+        run: cargo build --locked --release -p zks
       - name: V-01a claim-runtime tests
         run: python3 images/js-v1-a20/test_claim_runtime.py
       - name: V-01 end-to-end artifact pipeline (A=20 low-A only)
@@ -111,7 +111,7 @@ jobs:
       - name: Vector runner positive/negative gate tests
         working-directory: compiler
         run: cargo test --locked -p zkvm-subset --test vector_runner
-      - name: Vector runner (strict, all seven classes, 102/102)
+      - name: Vector runner (strict, all seven classes, 100/100)
         run: node compiler/tools/vector-runner.mjs
 
   v03:
@@ -166,9 +166,9 @@ jobs:
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
-      - name: Build backend release om CLI
+      - name: Build backend release zks CLI
         working-directory: backend
-        run: cargo build --locked --release -p om
+        run: cargo build --locked --release -p zks
       - name: V-05 release-gate evidence negative tests
         run: node --test compiler/tools/v05-release-gate.test.mjs
       - name: V-05 release-readiness gate (V-01..V-05 + F-08)

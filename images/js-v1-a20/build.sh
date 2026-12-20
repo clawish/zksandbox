@@ -84,9 +84,9 @@ clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S" \
   "$ASM" -o "$ELF"
 
-OM="${OM:-$ROOT/backend/target/release/om}"
+ZKS="${ZKS:-$ROOT/backend/target/release/zks}"
 VK="$OUT/vk.bin"
-"$OM" keygen --elf "$ELF" --out "$VK" --hash sha384 \
+"$ZKS" keygen --elf "$ELF" --out "$VK" --hash sha384 \
   --ram-log-words "$A" --input-log-words "$I" --output-log-words "$O" \
   --pcs ligerito --profile provable-120 >/dev/null
 VK_HEX="$OUT/vk.hex"

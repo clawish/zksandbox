@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // V-05a — cross-verifier receipt/verifier mutation matrix + deterministic
 // malformed-input fuzzing. Runs the shipping F-08 verifier.wasm, the native
-// host verifier (zkvm-receipt + om-verifier), and the zkvm-backend + host
+// host verifier (zkvm-receipt + zks-verifier), and the zkvm-backend + host
 // zkvm-receipt example over real fixtures including the checked-in real V-01
 // A=20 receipt/seal.
 

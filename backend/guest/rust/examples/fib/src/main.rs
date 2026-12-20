@@ -8,22 +8,22 @@
 use core::panic::PanicInfo;
 
 #[no_mangle]
-pub extern "C" fn om_main() -> u64 {
-    if om_guest::input_len() < 8 {
+pub extern "C" fn zks_main() -> u64 {
+    if zks_guest::input_len() < 8 {
         return 1;
     }
-    let n = om_guest::read_u64(0);
+    let n = zks_guest::read_u64(0);
     let (mut a, mut b) = (0u64, 1u64);
     for _ in 0..n {
         let t = a.wrapping_add(b);
         a = b;
         b = t;
     }
-    om_guest::write_u64(a);
+    zks_guest::write_u64(a);
     0
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    om_guest::halt_panic()
+    zks_guest::halt_panic()
 }

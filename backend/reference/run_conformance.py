@@ -17,8 +17,8 @@ import os
 import sys
 from dataclasses import dataclass
 
-from openmagnetar import abi, bytecode as bc, cpu_circuit as cpu, elf as elfmod, keygen, protocol, riscv
-from openmagnetar.riscv import Machine, Trap
+from zksref import abi, bytecode as bc, cpu_circuit as cpu, elf as elfmod, keygen, protocol, riscv
+from zksref.riscv import Machine, Trap
 from tests.asm import HALT, li32, program
 
 DEFAULT_SKIPS = {
@@ -172,7 +172,7 @@ def run_elf_directory(elf_dir: str, skip_file: str | None = None, prove: bool = 
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Open Magnetar RV64I conformance runner (§15.5)")
+    ap = argparse.ArgumentParser(description="zksandbox backend reference conformance runner (§15.5)")
     ap.add_argument("--elf-dir", help="Directory of prebuilt RV64I ELF binaries")
     ap.add_argument("--skip-file", help="Optional skip list file (`name: reason` per line)")
     ap.add_argument("--prove", action="store_true", help="Also prove and verify each test case")

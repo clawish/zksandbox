@@ -1,4 +1,4 @@
-/* open-magnetar guest linker script (informative tooling; see spec 14 section 14.5).
+/* zksandbox guest linker script (informative tooling; see spec 14 section 14.5).
  * Required symbols, passed by the Makefile with --defsym:
  *   __stack_top   byte address of the initial sp (RAM_BASE + 8*in_base_word)
  *   __input_base  byte address of the input region

@@ -2,8 +2,8 @@
  * The bound input region is read once at entry (step 0); the AOT-lowered hello
  * vector script runs from its generated zf_fN entry symbol; output.write
  * capture bytes in bridge linear memory (MEM_BASE + 0x80000) are appended to the
- * om output region. */
-#include "om.h"
+ * backend output region. */
+#include "zks.h"
 
 #ifndef ZKVM_ENTRY
 #define ZKVM_ENTRY zf_f0
@@ -16,7 +16,7 @@ extern unsigned long ZKVM_ENTRY(void) __asm__(ZKVM_STR(ZKVM_ENTRY));
 #define OUTPUT_CAPTURE_OFFSET 0x180000ULL
 
 int main(void) {
-    volatile unsigned long input_len = om_input_len();
+    volatile unsigned long input_len = zks_input_len();
     (void)input_len;
     ZKVM_ENTRY();
     const volatile unsigned long *cap_len =
@@ -24,7 +24,7 @@ int main(void) {
     unsigned long n = *cap_len;
     if (n > 0) {
         const unsigned char *p = (const unsigned char *)(LINEAR_MEM_BASE + OUTPUT_CAPTURE_OFFSET + 8);
-        om_write(p, (size_t)n);
+        zks_write(p, (size_t)n);
     }
     return 0;
 }

@@ -12,7 +12,7 @@ vendored backend:
   - `run_memory_limit`, call-depth and output limits halt cleanly with the
     pinned status codes/outcome documents.
 
-This is a fast `om run` integration test; real proof verification on A=24 is
+This is a fast `zks run` integration test; real proof verification on A=24 is
 covered separately in `spec/notes/f12-runtime-integration.md` (F-12c).
 """
 import hashlib
@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 IMG = Path(__file__).resolve().parent
-OM = Path(os.environ.get("OM", ROOT / "backend/target/release/om"))
+ZKS = Path(os.environ.get("ZKS", ROOT / "backend/target/release/zks"))
 A, I, O = 24, 18, 8
 
 
@@ -96,7 +96,7 @@ def run_guest(tmp: Path, elf: Path, region: bytes):
     rp.write_bytes(region)
     r = subprocess.run(
         [
-            str(OM), "run", "--elf", str(elf), "--input", str(rp),
+            str(ZKS), "run", "--elf", str(elf), "--input", str(rp),
             "--hash", "sha384", "--ram-log-words", str(A),
             "--input-log-words", str(I), "--output-log-words", str(O),
         ],
@@ -104,7 +104,7 @@ def run_guest(tmp: Path, elf: Path, region: bytes):
         text=True,
     )
     if r.returncode != 0:
-        raise AssertionError(f"om run failed: {r.stdout}\n{r.stderr}")
+        raise AssertionError(f"zks run failed: {r.stdout}\n{r.stderr}")
     lines = r.stdout.splitlines()
     exit_code = int(next(l.split(":", 1)[1] for l in lines if l.startswith("exit_code:")))
     out_hex = next(l.split(":", 1)[1].strip() for l in lines if l.startswith("output:"))

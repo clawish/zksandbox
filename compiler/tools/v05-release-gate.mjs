@@ -88,7 +88,7 @@ async function main() {
     const fields = ['image_id', 'compiler_image', 'artifact_hash', 'input_hash', 'output_hash',
       'program_output_hex', 'status', 'run_memory_limit',
       'backend_T', 'exit_code', 'proof_bytes', 'proof_sha384', 'instance_sha384', 'receipt_bytes',
-      'receipt_sha384', 'om_verify', 'zkvm_backend_verify', 'f08_verifier', 'tamper_output_reject'];
+      'receipt_sha384', 'zks_verify', 'zkvm_backend_verify', 'f08_verifier', 'tamper_output_reject'];
     compareV01Evidence(liveV01, stored, fields);
     requireTokens(path.join(REPO, 'spec/notes/v01-evidence.md'),
       ['node verifier/v01-e2e.mjs', 'VR-B6', 'A=20'], 'V-01');
@@ -163,7 +163,7 @@ async function main() {
   step('F-08-dependency-boundary', () => {
     const out = run('F-08-dep', 'node', ['verifier/dep-check.mjs']);
     if (!out.includes('RESULT [dep-check]: PASS')) throw new Error('dep-check failed');
-    return 'no om-prover/om-sdk in verifier tree';
+    return 'no zks-prover/zks-sdk in verifier tree';
   });
   step('F-08-bundle-scan', () => {
     const out = run('F-08-scan', 'node', ['verifier/bundle-scan.mjs', 'verifier/verifier.wasm']);
