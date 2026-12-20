@@ -115,8 +115,8 @@ fn execute_fib_matches_isa_oracle() {
     let (vk, code, entry) = make_vk(&fib_program(), PcsMode::Ligerito);
     let ex = execute(&vk, b"", 1 << 20).expect("execute");
     // Python: T = 32, output 13, exit 0.
-    assert_eq!(ex.instance.t, 64);
-    assert_eq!(ex.trace.len(), 64);
+    assert_eq!(ex.instance.t, 128);
+    assert_eq!(ex.trace.len(), 128);
     assert_eq!(ex.exit_code, 0);
     assert_eq!(
         u64::from_le_bytes(ex.instance.output[..8].try_into().unwrap()),
@@ -141,8 +141,8 @@ fn execute_mem_shift_matches_isa_oracle() {
     let res = m.run(10_000).expect("plain run");
     assert_eq!(ex.exit_code, res.exit_code);
     assert_eq!(ex.exit_code, 3);
-    assert_eq!(ex.instance.t, 64);
-    assert_eq!(ex.trace.len(), 64);
+    assert_eq!(ex.instance.t, 128);
+    assert_eq!(ex.trace.len(), 128);
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn prove_transparent_fib_produces_proof() {
     // (acceptance is om-verifier's; here: it proves and encodes).
     let (vk, _, _) = make_vk(&fib_program(), PcsMode::Transparent);
     let (inst, proof) = prove_instance(&vk, b"", None).expect("prove transparent");
-    assert_eq!(inst.t, 64);
+    assert_eq!(inst.t, 128);
     let blob = encode_proof(&vk, &proof);
     assert!(!blob.is_empty());
     // prove() returns the same proof.
@@ -213,17 +213,18 @@ fn keygen_derived_shape() {
     // Python TestKeygen.test_derived.
     let (vk, _, _) = make_vk(&fib_program(), PcsMode::Transparent);
     let d = Derived::new(&vk);
-    assert_eq!((d.rho, d.nu), (15, 18));
+    assert_eq!((d.rho, d.nu), (16, 19));
     assert_eq!((d.ram_a, d.ram_d), (4, 1));
     assert_eq!(d.segments.len(), 41);
-    let di = d.instance(64).expect("instance(64)");
+    let di = d.instance(128).expect("instance(128)");
     assert_eq!(
         di.ids["twist/ram/wa/1"], di.ids["twist/ram/ra0/1"],
         "RAM wa aliases ra0"
     );
     assert!(d.instance(3).is_err());
     assert!(d.instance(48).is_err());
-    assert!(d.instance(64).is_ok());
+    assert!(d.instance(64).is_err());
+    assert!(d.instance(128).is_ok());
 }
 
 #[test]

@@ -107,7 +107,7 @@
 ## Implementation — active (ruled 2026-12-20)
 
 - [x] **P-06** — c=6 64-cycle multiply-fit probe — **DONE — no ≤64 construction found; owner ruling: c7 is a must**. Report `spec/notes/p06-c6-mul-fit.md`; legacy c6 macro/precompiles retired (no accommodation)
-- [ ] **F-26** — RV64IM M extension via macro rows + c=7 layout — **OPEN (architecture ruled 2026-12-20; implementation pending)**; target one 64×64→128 multiply ≤128 rows (goal 64–80) using the 120-bit/cycle reserve, no width expansion; brief in `tasks/feature/F-26-tasks.md`
+- [~] **F-26** — RV64IM M extension via macro rows + c=7 layout — **IN PROGRESS: F-26.1 DONE; F-26.2…F-26.7 open** (`spec/notes/rv64im-c7.md`, `tasks/feature/F-26-tasks.md`). F-26.1 clean c7 layout: `log_cycles=7`/`LOG_CYCLES=7`, 128 cycles/instance, ordinary 1,920 + pw 120 = 2,040/cycle, state 512 → `2,040×128+512=261,632` used, `NW=262,144`, **512 spare/instance**, committed bits/cycle 2,048, min T=128 (no c6 compatibility branch); c7 CPU/fib fixtures regenerated (`cpu.json`, fib T=128 / 21,726 B / ell 18); layout assertion + c7 proof smoke/CLI/SDK tests green; real c7 fixture T=256 proof 93,094 B vs historical c6 95,734 B, RSS 169,080 vs 95,880 KiB and wall 2.62 vs 1.60 s (not claimed memory-neutral end-to-end); verifier.wasm refreshed (`ab7eed2b…`) and F-08 fixtures c7 Node/browser 20/20; focused om-circuit/format/protocol/prover/verifier/sdk/CLI suites green; historical c6 A20/V-01/V-05b image-pin refresh remains for c7/RV64IM image work (F-26.6). No M opcodes, no 64–80-row claim, no old mul64 retention work; target one 64×64→128 multiply ≤128 rows (goal 64–80) using 120-bit/cycle reserve, no width expansion.
 
 ## Phase 4 — 0.2.x backlog (parked)
 

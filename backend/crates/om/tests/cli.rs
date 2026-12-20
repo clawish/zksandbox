@@ -127,7 +127,7 @@ fn keygen_prove_verify_roundtrip_and_run() {
     ]);
     assert!(out.status.success(), "prove: {}", stdout(&out));
     let s = stdout(&out);
-    assert!(s.contains("T: 64"), "{s}");
+    assert!(s.contains("T: 128"), "{s}");
     assert!(s.contains("exit_code: 0"), "{s}");
     assert!(s.contains("output_len: 8"), "{s}");
     assert!(s.contains("proof_bytes: "), "{s}");

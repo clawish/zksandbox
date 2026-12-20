@@ -154,7 +154,7 @@ fn fixture() -> &'static Fixture {
 #[test]
 fn fib_real_ligerito_accepts() {
     let f = fixture();
-    assert_eq!(f.inst.t, 64);
+    assert_eq!(f.inst.t, 128);
     assert_eq!(
         u64::from_le_bytes(f.inst.output[..8].try_into().unwrap()),
         13
@@ -202,7 +202,7 @@ fn wrong_public_data_rejects() {
             ..f.inst.clone()
         },
         PublicInstance {
-            t: 128,
+            t: 64,
             ..f.inst.clone()
         },
         PublicInstance {
@@ -223,7 +223,7 @@ fn wrong_public_data_rejects() {
         assert!(verify_strict_with_derived(&f.derived, bad, &f.proof).is_err());
     }
     // Non-power-of-two and out-of-range T (§11.3).
-    for t in [0, 3, 48, 1 << 41] {
+    for t in [0, 3, 48, 64, 1 << 41] {
         let bad = PublicInstance {
             t,
             ..f.inst.clone()
@@ -381,7 +381,7 @@ fn transparent_memory_and_shifts_accept() {
     let _ = (code, entry);
     let (inst, proof) = prove_instance(&vk, b"", None).expect("prove");
     assert_eq!(inst.exit_code, 3);
-    assert_eq!(inst.t, 64);
+    assert_eq!(inst.t, 128);
     assert!(verify(&vk, &inst, (&proof).into()));
     assert!(verify(
         &vk,
@@ -654,4 +654,15 @@ fn divrem64_precompile_proof_smoke() {
     assert_eq!(inst.exit_code, 14, "quotient in a0 at halt");
     assert!(verify_with_derived(&derived, &inst, (&proof).into()));
     assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
+}
+
+
+#[test]
+fn c7_layout_and_proof_smoke() {
+    let f = fixture();
+    assert_eq!(f.derived.cpu_params.log_cycles, 7);
+    assert_eq!(f.derived.cpu_params.cycles(), 128);
+    assert_eq!(f.inst.t, 128);
+    assert_eq!(f.inst.t / f.derived.cpu_params.cycles() as u64, 1);
+    assert!(verify(&f.vk, &f.inst, ProofRef::from(f.blob.as_slice())));
 }

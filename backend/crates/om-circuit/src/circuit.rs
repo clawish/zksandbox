@@ -32,8 +32,8 @@ use rayon::prelude::*;
 pub struct Params {
     /// `A`: RAM holds `2^A` 64-bit words. Must satisfy `3 <= A <= 28`.
     pub ram_log_words: u32,
-    /// `c`: `2^c` cycles per SIMD instance (module ruling 2026-12-17: `c = 6`,
-    /// 64 cycles, so 7,680 bits/instance are free for precompile witness).
+    /// `c`: `2^c` cycles per SIMD instance (2026-12-20 ruling: `c = 7`,
+    /// 128 cycles, `NW = 262,144`, 15,360 reserve bits/instance).
     pub log_cycles: u32,
 }
 
@@ -41,7 +41,7 @@ impl Default for Params {
     fn default() -> Self {
         Params {
             ram_log_words: 16,
-            log_cycles: 6,
+            log_cycles: 7,
         }
     }
 }
@@ -218,8 +218,8 @@ pub const FIELDS: [FieldDef; 41] = [
     fd("L", 64, Direct, Mosaic, "load result (zero on non-loads)"),
     fd("fl", 16, Direct, Mosaic, "single-bit witnesses (FL_POS)"),
     fd("dynu", 32, Direct, Mosaic, "dynamic JALR next micro-PC"),
-    // precompile gadget witness reserve (120 bits/cycle = 7,680 bits/instance
-    // at c=6; pairs with the c=6 layout so committed bits/cycle stays 2,048)
+    // precompile gadget witness reserve (120 bits/cycle = 15,360 bits/instance
+    // at c=7; committed bits/cycle stays 2,048)
     fd("pw64", 64, Direct, Mosaic, "precompile witness (64 bits)"),
     fd("pw32", 32, Direct, Mosaic, "precompile witness (32 bits)"),
     fd("pw16", 16, Direct, Mosaic, "precompile witness (16 bits)"),
@@ -1903,13 +1903,13 @@ mod mul8_tests {
     #[test]
     fn pmul8_row_trace_checks_and_rejects_corruption() {
         use om_isa::bytecode::VirtualMachine;
-        let params = Params { ram_log_words: 8, log_cycles: 6 };
+        let params = Params { ram_log_words: 8, log_cycles: 7 };
         let p = pmul8_program();
         for (a, b) in [(0u64, 0u64), (1, 1), (0xff, 0xff), (0x1280, 0x3402), (0xabcd, 0x00ef)] {
             let mut vm = VirtualMachine::new(p.clone(), &std::collections::BTreeMap::new(), 8);
             vm.regs[1] = a;
             vm.regs[2] = b;
-            let res = vm.run_padded_with_min(1000, 64).expect("vm");
+            let res = vm.run_padded_with_min(1000, 128).expect("vm");
             let want = (a & 0xff) * (b & 0xff);
             assert_eq!(res.regs[3], want, "a={a:#x} b={b:#x}");
             assert_eq!(res.trace[0].rd_val, want);

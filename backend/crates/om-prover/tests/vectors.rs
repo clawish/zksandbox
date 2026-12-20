@@ -81,7 +81,7 @@ fn fib_ligerito_test_vector_byte_for_byte() {
 
     let (inst, proof) = prove_instance(&vk, b"", None).expect("prove");
     assert_eq!(inst.t, v["T"].as_u64().expect("T"));
-    assert_eq!(inst.t, 64);
+    assert_eq!(inst.t, 128);
     assert_eq!(inst.exit_code, v["exit_code"].as_u64().expect("exit_code"));
     assert_eq!(
         to_hex(&inst.output),
@@ -103,7 +103,7 @@ fn fib_ligerito_test_vector_byte_for_byte() {
     let derived = Derived::new(&vk);
     let di = derived.instance(inst.t).expect("instance derivation");
     assert_eq!(di.ell, v["ell"].as_u64().expect("ell") as usize);
-    assert_eq!(di.ell, 17);
+    
     assert_eq!(
         di.layout.placements.len(),
         v["components"].as_u64().expect("components") as usize

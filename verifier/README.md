@@ -57,7 +57,7 @@ binary attested output envelope (no guest hashing/claim work). The pinned
 profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `step_limit=10_000_000`, `run_memory_limit=8192`, `max_cycles=4_194_304`,
 `steps_used=42`, `outbound_requests` = SHA-384("[]") digest; `ok` has T=256 and
-95,734 B proof, `internal_fault` T=1024 and 146,838 B proof. Fixture
+93,094 B proof, `internal_fault` T=1024 and 146,230 B proof (F-26.1 c7 refresh). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
 and the backend release `om` CLI; fixtures are checked in so tests need neither
 prover nor `clang`).
@@ -87,7 +87,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   d0f6ede8dfe5a478e11e1a2ac24bd5fbcdd79e177dafc0560c1eee528549a484
+#   ab7eed2b58cf7c8124dc563956c36aa6d3f4baaada98c32707bdd0112843b320
 
 # dependency boundary: no om-prover/om-sdk in the verifier normal tree
 node verifier/dep-check.mjs

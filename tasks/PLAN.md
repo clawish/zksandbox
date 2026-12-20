@@ -78,7 +78,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | P-06 | c=6 64-cycle multiply-fit probe (feasibility; report/gate) | `spec/zksandbox.md` §3.6; `spec/notes/mul64-design.md`; `tasks/probe/P-06-tasks.md` | DONE — owner ruling: c7 required; old c6 macro/precompiles retired (`spec/notes/p06-c6-mul-fit.md`) |
-| F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | OPEN — ruled 2026-12-20; implementation pending |
+| F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | IN PROGRESS — F-26.1 DONE (c=7 layout/fixtures/smoke/measurement `spec/notes/rv64im-c7.md`); F-26.2…F-26.7 open |
 
 ### Phase 4 — 0.2.x backlog (parked)
 

@@ -348,7 +348,7 @@ fn fuzz_differential_4way_random_programs_and_invalid_accesses() {
     let ram_log_words = 4u32;
     let cpu_par = cpu::Params {
         ram_log_words,
-        log_cycles: 2,
+        log_cycles: 7,
     };
 
     // Part A: 30 random valid RV64I programs (including loads into x0, sub-word stores/loads,
@@ -444,7 +444,7 @@ fn fuzz_differential_4way_random_programs_and_invalid_accesses() {
             .expect("Machine run");
         let expanded = expand(&code, entry);
         let vm = VirtualMachine::new(expanded.clone(), &BTreeMap::new(), ram_log_words)
-            .run_padded(10000)
+            .run_padded_with_min(10000, 128)
             .expect("VirtualMachine run");
 
         assert_eq!(m.exit_code, vm.exit_code, "trial {trial} exit_code");

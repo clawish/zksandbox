@@ -1,4 +1,4 @@
-// Regenerate reference/vectors/10-cpu/cpu.json for the vendored c=6 backend (F-04p.7).
+// Regenerate reference/vectors/10-cpu/cpu.json for the c=7 layout (F-26.1).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use om_circuit::circuit::{Params, check, layout, public_inputs, stats, witness};
@@ -16,8 +16,8 @@ fn main() {
     let entry = u64::from_str_radix(old["program"]["entry_pc"].as_str().unwrap(), 16).unwrap();
     let p = expand(&code, entry);
     let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 8);
-    let vm = vm.run_padded_with_min(1000, 64).expect("vm");
-    let par = Params { ram_log_words: 8, log_cycles: 6 };
+    let vm = vm.run_padded_with_min(1000, 128).expect("vm");
+    let par = Params { ram_log_words: 8, log_cycles: 7 };
     let w = witness(&vm.trace, &par, None);
     let pub_ = public_inputs(&p, vm.exit_code);
     assert!(check(&w, &pub_, &par, Some(&p)));

@@ -1,5 +1,5 @@
 {
-  "cycles": 64,
+  "cycles": 128,
   "decode": [
     {
       "imm": -1,
@@ -86,290 +86,290 @@
   "layout": [
     {
       "kind": "direct",
-      "log_size": 13,
+      "log_size": 14,
       "name": "stc",
       "offset": 0,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 12,
+      "log_size": 13,
       "name": "AND",
-      "offset": 8192,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "Bop",
-      "offset": 12288,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "Gs",
       "offset": 16384,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "L",
-      "offset": 20480,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "Q_lo",
+      "log_size": 13,
+      "name": "Bop",
       "offset": 24576,
-      "owner": "shout-bytecode"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "T0",
-      "offset": 28672,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "T1",
+      "log_size": 13,
+      "name": "Gs",
       "offset": 32768,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "T2",
-      "offset": 36864,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "Y",
+      "log_size": 13,
+      "name": "L",
       "offset": 40960,
-      "owner": "router-shift"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "cin",
-      "offset": 45056,
       "owner": "mosaic"
     },
     {
       "kind": "virtual",
-      "log_size": 12,
-      "name": "imm",
+      "log_size": 13,
+      "name": "Q_lo",
       "offset": 49152,
       "owner": "shout-bytecode"
     },
     {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "kc",
-      "offset": 53248,
-      "owner": "shout-bytecode"
-    },
-    {
       "kind": "direct",
-      "log_size": 12,
-      "name": "m",
+      "log_size": 13,
+      "name": "T0",
       "offset": 57344,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "nw",
-      "offset": 61440,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "pw64",
+      "log_size": 13,
+      "name": "T1",
       "offset": 65536,
       "owner": "mosaic"
     },
     {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "rdv",
-      "offset": 69632,
-      "owner": "twist-reg"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "rf",
+      "kind": "direct",
+      "log_size": 13,
+      "name": "T2",
       "offset": 73728,
-      "owner": "shout-bytecode"
+      "owner": "mosaic"
     },
     {
       "kind": "virtual",
-      "log_size": 12,
-      "name": "ridx",
-      "offset": 77824,
-      "owner": "twist-ram"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "rpc",
+      "log_size": 13,
+      "name": "Y",
       "offset": 81920,
-      "owner": "shout-bytecode"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 12,
-      "name": "rw",
-      "offset": 86016,
-      "owner": "twist-ram"
+      "owner": "router-shift"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "shsrc",
+      "log_size": 13,
+      "name": "cin",
       "offset": 90112,
       "owner": "mosaic"
     },
     {
       "kind": "virtual",
-      "log_size": 12,
-      "name": "v1",
-      "offset": 94208,
-      "owner": "twist-reg"
+      "log_size": 13,
+      "name": "imm",
+      "offset": 98304,
+      "owner": "shout-bytecode"
     },
     {
       "kind": "virtual",
-      "log_size": 12,
-      "name": "v2",
-      "offset": 98304,
-      "owner": "twist-reg"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "x1",
-      "offset": 102400,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 12,
-      "name": "x2",
+      "log_size": 13,
+      "name": "kc",
       "offset": 106496,
-      "owner": "mosaic"
+      "owner": "shout-bytecode"
     },
     {
       "kind": "direct",
-      "log_size": 12,
-      "name": "x3",
-      "offset": 110592,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 11,
-      "name": "Dw",
+      "log_size": 13,
+      "name": "m",
       "offset": 114688,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 11,
-      "name": "dynu",
-      "offset": 116736,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 11,
-      "name": "pw32",
-      "offset": 118784,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 11,
-      "name": "seq",
-      "offset": 120832,
-      "owner": "shout-bytecode"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 11,
-      "name": "tgt",
+      "log_size": 13,
+      "name": "nw",
       "offset": 122880,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 13,
+      "name": "pw64",
+      "offset": 131072,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "rdv",
+      "offset": 139264,
+      "owner": "twist-reg"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "rf",
+      "offset": 147456,
       "owner": "shout-bytecode"
     },
     {
       "kind": "virtual",
-      "log_size": 11,
+      "log_size": 13,
+      "name": "ridx",
+      "offset": 155648,
+      "owner": "twist-ram"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "rpc",
+      "offset": 163840,
+      "owner": "shout-bytecode"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "rw",
+      "offset": 172032,
+      "owner": "twist-ram"
+    },
+    {
+      "kind": "direct",
+      "log_size": 13,
+      "name": "shsrc",
+      "offset": 180224,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "v1",
+      "offset": 188416,
+      "owner": "twist-reg"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 13,
+      "name": "v2",
+      "offset": 196608,
+      "owner": "twist-reg"
+    },
+    {
+      "kind": "direct",
+      "log_size": 13,
+      "name": "x1",
+      "offset": 204800,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 13,
+      "name": "x2",
+      "offset": 212992,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 13,
+      "name": "x3",
+      "offset": 221184,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 12,
+      "name": "Dw",
+      "offset": 229376,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 12,
+      "name": "dynu",
+      "offset": 233472,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 12,
+      "name": "pw32",
+      "offset": 237568,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 12,
+      "name": "seq",
+      "offset": 241664,
+      "owner": "shout-bytecode"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 12,
+      "name": "tgt",
+      "offset": 245760,
+      "owner": "shout-bytecode"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 12,
       "name": "upc",
-      "offset": 124928,
+      "offset": 249856,
+      "owner": "shout-bytecode"
+    },
+    {
+      "kind": "direct",
+      "log_size": 11,
+      "name": "fl",
+      "offset": 253952,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "direct",
+      "log_size": 11,
+      "name": "pw16",
+      "offset": 256000,
+      "owner": "mosaic"
+    },
+    {
+      "kind": "virtual",
+      "log_size": 10,
+      "name": "Q_hi",
+      "offset": 258048,
       "owner": "shout-bytecode"
     },
     {
       "kind": "direct",
       "log_size": 10,
-      "name": "fl",
-      "offset": 126976,
+      "name": "pw8",
+      "offset": 259072,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
-      "log_size": 10,
-      "name": "pw16",
-      "offset": 128000,
+      "log_size": 9,
+      "name": "off",
+      "offset": 260096,
       "owner": "mosaic"
     },
     {
       "kind": "virtual",
       "log_size": 9,
-      "name": "Q_hi",
-      "offset": 129024,
+      "name": "st_w",
+      "offset": 260608,
       "owner": "shout-bytecode"
-    },
-    {
-      "kind": "direct",
-      "log_size": 9,
-      "name": "pw8",
-      "offset": 129536,
-      "owner": "mosaic"
     },
     {
       "kind": "direct",
       "log_size": 8,
       "name": "S_in",
-      "offset": 130048,
+      "offset": 261120,
       "owner": "mosaic"
     },
     {
       "kind": "direct",
       "log_size": 8,
       "name": "S_out",
-      "offset": 130304,
+      "offset": 261376,
       "owner": "mosaic"
-    },
-    {
-      "kind": "direct",
-      "log_size": 8,
-      "name": "off",
-      "offset": 130560,
-      "owner": "mosaic"
-    },
-    {
-      "kind": "virtual",
-      "log_size": 8,
-      "name": "st_w",
-      "offset": 130816,
-      "owner": "shout-bytecode"
     }
   ],
   "program": {
@@ -470,17 +470,17 @@
     }
   ],
   "stats": {
-    "NW": 131072,
-    "cycles_per_instance": 64,
+    "NW": 262144,
+    "cycles_per_instance": 128,
     "direct_bits_per_cycle": 1228,
     "direct_bits_per_instance_state": 512,
-    "s1_nnz": 158470,
-    "s1_rows": 25538,
+    "s1_nnz": 316934,
+    "s1_rows": 51074,
     "s1_rows_per_cycle": 399,
-    "s2_nnz": 252673,
-    "s2_rows": 1923,
+    "s2_nnz": 505025,
+    "s2_rows": 3843,
     "s2_rows_per_cycle": 30,
-    "used_bits": 131072,
+    "used_bits": 261632,
     "virtual_bits_per_cycle": 812
   },
   "trace_prefix": [
@@ -591,6 +591,6 @@
     "1018": 13
   },
   "witness_row_ones": [
-    11844
+    21700
   ]
 }

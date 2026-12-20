@@ -21,10 +21,10 @@ use om_spartan::spartan::Segment as SpartanSegment;
 pub const VK_VERSION: u8 = om_format::VK_VERSION;
 /// `keygen.MAX_LOG_T`: `T <= 2^40` (§11.3).
 pub const MAX_LOG_T: u32 = 40;
-/// `keygen.LOG_CYCLES`: `c = 6` cycles per SIMD instance (module ruling
-/// 2026-12-17: 64 cycles/instance, NW=131,072, 7,680 bits/instance free for
-/// precompile witness at the same 2,048 committed bits/cycle).
-pub const LOG_CYCLES: u32 = 6;
+/// `keygen.LOG_CYCLES`: `c = 7` cycles per SIMD instance (2026-12-20 ruling:
+/// 128 cycles/instance, `NW = 262,144`, 15,360 reserve bits/instance at 2,048
+/// committed bits/cycle).
+pub const LOG_CYCLES: u32 = 7;
 /// Register Twist address bits (`keygen.REG_A`).
 pub const REG_A: usize = 6;
 /// Register Twist address components (`keygen.REG_D`).
@@ -164,7 +164,7 @@ pub struct Instance {
     pub t: u64,
     /// `n = log2 T`.
     pub n: usize,
-    /// `s = n - 2` (SIMD-instance bits).
+    /// `s = n - LOG_CYCLES` (SIMD-instance bits).
     pub s: usize,
     /// Register Twist parameters `(6, 2, 2)`.
     pub reg: TwistParams,

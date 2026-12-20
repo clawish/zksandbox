@@ -39,7 +39,7 @@ RSS/proof-byte behavior is not yet measured; the new macro is not built; no
 Acceptance gates (each slice independently reviewable; one commit + tests
 unless noted):
 
-- [ ] **F-26.1 — c=7 layout + fixtures (START HERE; layout only — no M opcode
+- [x] **F-26.1 — c=7 layout + fixtures (DONE; layout only — no M opcode
   semantics yet).** Make the clean c7 layout real; nothing from c6 is carried
   forward as a compatibility branch.
   - **Goal / exact arithmetic.** Set `log_cycles = 7` (128 cycles/instance) and

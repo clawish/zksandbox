@@ -1,5 +1,4 @@
-// Regenerate reference/vectors/11-12/fib_ligerito_test.json using the
-// vendored c=6 backend (Rust generator route for F-04p.7).
+// Regenerate reference/vectors/11-12/fib_ligerito_test.json for c=7 (F-26.1).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
