@@ -133,35 +133,53 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [ ] **F-26.4 — row-level multiply optimization (the ≤128/64–80 target;
-  START HERE next).** Starting point is F-26.3's functional baseline:
-  `mul/mulhu/mulw` = **203 rows**, `mulh` = **209**, `mulhsu` = **206** (all
-  use the existing 64× `pmul8` tile + accumulation/combine structure). Design
-  and build a new multiply core under c7 that reduces the complete multiply
-  instruction to **≤128 rows, design goal 64–80 rows**, using only the
-  120-bit/cycle `pw` reserve and no per-cycle width widening. F-26.3 KATs/
-  semantics are the contract to preserve; this slice changes row count, not
-  architectural results.
-  - **Design constraints:** one row carries at most 120 bits of `pw` witness;
-    no added columns/fields and no reliance on legacy `mul64`/`divrem64` or
-    ECALL. Account for every tile/partial/carry, extraction, accumulation,
-    sign correction and final 128-bit combine row; record per-row pw usage.
-    Explore fused product+accumulate, Karatsuba, and/or other packed schedules;
-    the existing `pmul8` 8×8 m-tile uses all 120 bits, so reducing rows requires
-    fewer/tighter partial-product tiles or cheaper accumulation, not just
-    deleting setup. Macros may cross instance boundaries only as normal trace
-    rows (the target is a row bound, not alignment padding).
-  - **Deliver:** exact row schedule + KATs (`mul` all 64 bits, `mulh*`,
-    `mulw` derived from core) with corrupted-witness rejection and proof smoke;
-    measure `mul/mulh/mulhsu/mulhu/mulw` row counts and compare against the
-    203/209/206 baseline. If ≤128 fails, record the measured shortfall and
-    stop for owner ruling before widening/c8 or claiming a target; do not
-    silently keep the baseline as "optimized".
-  - **Workload check:** at small comparable T within local memory cap, record
-    row-count/T effect on hello-like, float-math and numberToString workloads;
-    do not run A=24 T=2^23 on this host. Update `spec/notes/rv64im-c7.md`
-    multiply section. No old macro retained as compatibility; F-26.5 fused
-    pair depends on this core but is a separate slice.
+- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open).**
+  **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128
+  (`mul` 93, `mulw` 31 vs 203 baseline; `mulw` should be **29** after fixing the
+  extraction bound below). High paths improved but still miss: `mulhu` 174,
+  `mulhsu` 177, `mulh` 180; current high floor is 14 extraction + 64 `pmul8`
+  tiles + 49 adds =127 rows before any combine. The 46-row optimized combine
+  is not the main problem; do not spend round 2 only shaving it.
+  - **Cleanup first:** `expand_mul_diagonals` extracts `1..=n.min(7)` bytes; for
+    `mulw` `n=4` this extracts unused byte 4 in both operands → two wasted rows
+    (31→29). Bound extraction to `1..=(n-1).min(7)` (for n=8 still 1..7) and
+    update row-count evidence/KAT expectation; keep correctness for `mulw`.
+  - **High target:** all high half ops `mulhu`/`mulhsu`/`mulh` must be ≤128
+    (leave sign-correction headroom: core `mulhu` ≤122 if 3/6 sign rows cannot
+    be fused). Existing row-interface evidence says simple carry/combine tweaks
+    cannot; round 2 must test an actual different schedule, record exact row
+    and pw-witness tables, and not merely assert impossibility.
+  - **Required design candidates (time-boxed, measure prototypes):**
+    1. **Fused product+accumulate / fewer add rows:** cut the 49 accumulation
+       adds. Investigate using existing ordinary ALU/adder fields gated on a new
+       pmul8 row flag (no added columns/fields), packing accumulator into spare
+       high bits of an operand register (operands only use low 8, leaving 56), or
+       another legal second-source mechanism. Count every carry witness and keep
+       per-row new pw ≤120; if a third register read or >120 new bits is truly
+       required, stop and report the exact interface request for owner ruling.
+    2. **Extraction elimination:** avoid 14 `srli` byte-extract rows (e.g. new
+       lane-select pmul8 row using existing `rf` free bits/unused flags, or packed
+       byte operands), with constraints costing no added columns; even if it
+       alone does not hit 128, combine savings with another candidate.
+    3. **Smaller/packed tiles or real Karatsuba/Toom schedule:** test whether
+       packing multiple smaller tiles (e.g. 4×4 tile witness ~28 bits, 4 tiles
+       ≤120) or a width-correct Karatsuba/Toom tree reduces the 64-tile/49-add
+       cost under the row interface. Produce a concrete schedule table/prototype
+       or a bounded blocker; do not repeat the unsupported assertion.
+    4. **Other low-path savings:** `mul` 93 is near the floor with 8×8 tiles
+       (36 tiles +28 adds+14 extract+14 combine+1); only lane-select/packed
+       tiles can reduce it further. Optimize only if shared with high path.
+  - **Deliver/acceptance:** implement best valid schedule(s); preserve F-26.3
+    KATs/all-13 edge semantics and corrupted-witness/proof smoke; measure row
+    counts and per-row pw usage. Success = `mul`, `mulw`, `mulhu`, `mulhsu`,
+    `mulh` all ≤128 (goal 64–80; if only `mulhu`≤128 and signed high >128 due
+    to sign rows, report exact numbers for owner ruling, do not silently redefine
+    target). If no candidate reaches target after the prototype/bounded search,
+    report measured best + blockers; do not widen layout (c8), add columns, or
+    retain old macro purely to hide a miss.
+  - **After success:** workload row-count/T measurements at small comparable T
+    (no A=24 T=2^23 locally), update `spec/notes/rv64im-c7.md`, then unblock
+    F-26.5. No old `mul64` compatibility retained; F-26.5 is separate.
 - [ ] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering.**
   Define and build the approved fresh accelerator so 128-bit/signed-high pairs
   do not execute the multiply macro twice. Old `mul64`/`divrem64` names/ABIs
