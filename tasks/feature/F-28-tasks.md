@@ -10,16 +10,16 @@ recorded; execute after the first RV64IM image lands (after F-26.6).
 **Type:** feature (naming/docs/CLI surface; no proof-circuit/layout/wire change).
 **Read first:** `README.md`; `backend/README.md`; `spec/zksandbox.md` §3.6 and
 backend identity notes; `backend/crates/om/src/main.rs` (CLI usage/help);
-`tasks/feature/F-26-tasks.md` (RV64IM/c7 changes); `images/js-v1/build.sh`
+`tasks/feature/F-26-tasks.md` (RV64IM/c6 changes); `images/js-v1/build.sh`
 and `images/*/build.sh`, `test_*` scripts; `.github/workflows/`.
 
 ## Job
 
 Clean up the stale backend naming and RV64I documentation left after the
-RV64IM/c7 fork. The current host binary is `om` ("Open Magnetar host tool")
+RV64IM/c6 fork. The current host binary is `om` ("Open Magnetar host tool")
 and `backend/README.md` still describes strict RV64I, although the current
 `backend/target/release/om` is the RV64IM backend (`backend.id="rv64im"`,
-v0.2.0, c7 layout, all 13 M ops macro-expanded).
+v0.2.0, c6 layout, all 13 M ops macro-expanded).
 
 This is a surface/naming feature task, not a protocol or proof change. It runs
 later; for now everything continues to invoke `om`.
@@ -44,7 +44,7 @@ when started.
      provenance, changelog rows, open-magnetar attribution).
 2. **RV64IM documentation alignment.** Update `backend/README.md`,
    `om --help`/usage text, backend overview docs and image READMEs so they
-   describe the current RV64IM/c7 backend truthfully instead of strict RV64I.
+   describe the current RV64IM/c6 backend truthfully instead of strict RV64I.
    Keep historical rv64i image documentation accurate.
 3. **Rename implementation (if ruled).** Rename the CLI binary/crate and any
    approved `om-*` crates/docs; update every call site:

@@ -292,7 +292,7 @@ unless noted):
     new version, new precompile menu only (legacy c6 names gone), new ELF/vk/
     image_id/artifact packaging; package scripts/build docs updated. Old c6
     artifacts are historical only; do not add compatibility branches.
-  - **Gates:** F-07 v1 vector runner 102/102, runtime integration,
+  - **Gates:** F-07 strict vector runner 100/100 (F-27 removed the two retired limit vectors), runtime integration,
     section-4.3 execution/limits, negative/fuzz/release gates; proof smoke on the
     new image; record real A=24 proof evidence (or a named host-memory blocker
     with exact command/size and no fabricated success). Coordinate with F-27:
@@ -314,14 +314,17 @@ unless noted):
   - preserve P-07–P-10 reports/results as historical evidence; archived probe code must be reproducible (document exact patch/commit/base and commands) but must not be compiled into production builds; do not delete probe results or rewrite evidence;
   - keep the existing P-09/P-10 evidence claims as historical; update TASKS/PLAN and note in `spec/notes/`.
 
-- [ ] **F-26.7 — evidence + close.** Add `spec/notes/rv64im-c7.md` containing:
-  ruling, layout arithmetic, c7 measurements (proof bytes/RSS/wall vs
-  historical c6 figures), M instruction KAT matrix, actual multiply/divide row
-  counts and proof costs, fused-pair ABI/cost and compiler lowering, new image
-  id/artifact hashes, and every gate result. Confirm no legacy c6 precompile
-  names remain active in new manifests/code (historical notes/changelog only).
-  Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass; explicitly
-  report any unmet target instead of narrowing acceptance silently.
+- [ ] **F-26.7 — evidence + close.** Finalize `spec/notes/rv64im-c6.md`
+  (currently the F-26.8 c6 layout note) with the full close evidence: c6
+  ruling/layout arithmetic, M instruction KAT matrix, actual multiply/divide
+  row counts and proof costs, `mulpair`/`divrempair` ABIs/costs and compiler
+  lowering, receipt-v2/F-27 state (no guest meter; host `(A,T)` admission),
+  new RV64IM image id/artifact hashes, JS heavy-workload result, and every gate
+  result (strict vectors 100/100, V-03/V-04/V-05, F-08, Node/browser,
+  deterministic verifier). Confirm no legacy precompile names or probe
+  features remain active in new manifests/code (historical notes/changelog
+  only). Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass;
+  explicitly report any unmet target instead of narrowing acceptance silently.
 
 - [x] **F-26.9 — legacy precompile cleanup + `mulpair` rename (DONE 2026-12-20; evidence `spec/notes/f26.9-f26.10-pairs.md`).**
   **Done summary:** active `glue_mul` → `mulpair` everywhere in spec §3.6, om-isa
