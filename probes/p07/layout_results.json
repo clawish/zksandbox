@@ -370,6 +370,48 @@
       "proof_bytes": 440958,
       "wall_s": 3.8,
       "rss_kib": 319680
+    },
+    {
+      "case": "m1_T2048_c6n",
+      "T": 2048,
+      "proof_bytes": 194374,
+      "wall_s": 2.63,
+      "rss_kib": 215532
+    },
+    {
+      "case": "m1_T2048_c6w",
+      "T": 2048,
+      "proof_bytes": 242022,
+      "wall_s": 2.79,
+      "rss_kib": 249824
+    },
+    {
+      "case": "m1_T2048_c5w8192",
+      "T": 2048,
+      "proof_bytes": 242302,
+      "wall_s": 1.33,
+      "rss_kib": 218488
+    },
+    {
+      "case": "m1_T2048_c6w8192",
+      "T": 2048,
+      "proof_bytes": 242894,
+      "wall_s": 2.79,
+      "rss_kib": 247032
+    },
+    {
+      "case": "m1_T2048_c7n",
+      "T": 2048,
+      "proof_bytes": 195206,
+      "wall_s": 9.04,
+      "rss_kib": 309796
+    },
+    {
+      "case": "m1_T2048_c7w",
+      "T": 2048,
+      "proof_bytes": 243814,
+      "wall_s": 9.32,
+      "rss_kib": 366116
     }
   ],
   "exact_workload_cycles": {
