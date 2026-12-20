@@ -1,4 +1,4 @@
-// Regenerate reference/vectors/11-12/fib_ligerito_test.json for c=7 (F-26.1).
+// Regenerate reference/vectors/11-12/fib_ligerito_test.json for production c=6 (F-26.8).
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

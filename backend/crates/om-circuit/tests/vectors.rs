@@ -95,7 +95,7 @@ fn cpu_vector_replay() {
     assert_eq!(p.upc_of_pc, want_upc);
 
     let vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), A)
-        .run_padded_with_min(1000, 128)
+        .run_padded_with_min(1000, 64)
         .expect("vm");
     assert_eq!(vm.trace.len() as u64, d["cycles"].as_u64().unwrap());
     assert_eq!(vm.exit_code, d["exit_code"].as_u64().unwrap());
@@ -113,7 +113,7 @@ fn cpu_vector_replay() {
     // Witness: accepted, and with the recorded per-row popcounts.
     let par = Params {
         ram_log_words: A,
-        log_cycles: 7,
+        log_cycles: 6,
     };
     let w = witness(&vm.trace, &par, None);
     let pub_ = public_inputs(&p, vm.exit_code);

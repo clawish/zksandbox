@@ -20,7 +20,7 @@ use om_isa::bytecode::{Program, TraceRecord, VMResult, VirtualMachine, expand};
 const A: u32 = 8;
 const PAR: Params = Params {
     ram_log_words: A,
-    log_cycles: 7,
+    log_cycles: 6,
 };
 
 fn with_halt(mut instrs: Vec<u32>) -> Vec<u32> {
@@ -33,7 +33,7 @@ fn make_trace(instrs: &[u32]) -> (Program, VMResult) {
     let (code, entry) = program(instrs);
     let p = expand(&code, entry);
     let vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), A)
-        .run_padded_with_min(100_000, 128)
+        .run_padded_with_min(100_000, 64)
         .expect("vm");
     (p, vm)
 }
@@ -269,8 +269,8 @@ fn not_halted_at_end_rejected() {
     let mut prog = vec![addi(5, 0, 1); 6];
     prog.push(addi(10, 0, 1));
     let (p, vm) = make_trace(&with_halt(prog));
-    let mut tr = vm.trace[..128].to_vec();
-    tr[127] = vm.trace[0].clone();
+    let mut tr = vm.trace[..64].to_vec();
+    tr[63] = vm.trace[0].clone();
     assert!(!tr.last().unwrap().rom.halted);
     let w = witness(&tr, &PAR, None);
     assert!(!check(&w, &public_inputs(&p, vm.exit_code), &PAR, Some(&p)));
@@ -300,12 +300,12 @@ fn jalr_at_every_slot_alignment() {
 
 #[test]
 fn relations_agree_with_checker() {
-    // The keygen conversion: rho = 16, nu = 19 (c=7), and the om-spartan
-    // SIMD checker (n_x = 0) accepts exactly what `check` accepts.
+    // The keygen conversion: rho = 15, nu = 18 (production c=6), and the
+    // om-spartan SIMD checker (n_x = 0) accepts exactly what `check` accepts.
     let (_p, _vm, w, _pub) = honest();
     let (s1, s2) = om_circuit::relations(&PAR);
-    assert_eq!((s1.rho, s1.nu), (16, 19));
-    assert_eq!((s2.rho, s2.nu), (16, 19));
+    assert_eq!((s1.rho, s1.nu), (15, 18));
+    assert_eq!((s2.rho, s2.nu), (15, 18));
     let x: Vec<Vec<om_field::K>> = vec![Vec::new(); w.len()];
     assert!(om_spartan::simd_satisfied(&[s1, s2], &w, &x));
 }
@@ -315,15 +315,17 @@ fn stats_counts() {
     let s = stats(&PAR);
     assert_eq!(s.direct_bits_per_cycle, 1228);
     assert_eq!(s.virtual_bits_per_cycle, 812);
-    assert_eq!(s.nw, 262_144);
-    assert_eq!(s.cycles_per_instance, 128);
+    assert_eq!(s.nw, 131_072);
+    assert_eq!(s.cycles_per_instance, 64);
 }
 
 #[test]
-fn c7_layout_arithmetic() {
+fn c6_layout_arithmetic() {
     use om_circuit::circuit::{FIELDS, Params, num_w_cols, stats};
-    assert_eq!(Params::default().log_cycles, 7);
-    let par = Params { ram_log_words: A, log_cycles: 7 };
+    assert_eq!(Params::default().log_cycles, 6);
+    assert_eq!(FIELDS.len(), 41);
+    assert!(!FIELDS.iter().any(|f| f.name.starts_with("pw_x")), "probe field leaked into default");
+    let par = Params { ram_log_words: A, log_cycles: 6 };
     let st = stats(&par);
     let pw: usize = FIELDS.iter().filter(|f| f.name.starts_with("pw")).map(|f| f.width).sum();
     let ordinary = st.direct_bits_per_cycle + st.virtual_bits_per_cycle - pw;
@@ -331,13 +333,16 @@ fn c7_layout_arithmetic() {
     assert_eq!(ordinary, 1_920);
     assert_eq!(st.direct_bits_per_cycle + st.virtual_bits_per_cycle, 2_040);
     assert_eq!(st.direct_bits_per_instance_state, 512);
-    assert_eq!(st.cycles_per_instance, 128);
-    assert_eq!(st.nw, 262_144);
-    assert_eq!(num_w_cols(&par), 262_144);
-    assert_eq!(st.used_bits, 261_632);
-    assert_eq!(st.nw - st.used_bits, 512);
-    assert_eq!((ordinary + pw) * 128 + 512, 261_632);
+    assert_eq!(st.cycles_per_instance, 64);
+    assert_eq!(st.nw, 131_072);
+    assert_eq!(num_w_cols(&par), 131_072);
+    assert_eq!(st.used_bits, 131_072);
+    assert_eq!(st.nw - st.used_bits, 0);
+    assert_eq!((ordinary + pw) * 64 + 512, 131_072);
     assert_eq!(st.nw / st.cycles_per_instance, 2_048);
+    assert_eq!(pw * 64, 7_680);
+    assert_eq!(st.s1_rows_per_cycle, 399);
+    assert_eq!(st.s2_rows_per_cycle, 30);
 }
 
 

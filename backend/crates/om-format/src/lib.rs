@@ -94,13 +94,13 @@ pub const REG_P: usize = 2;
 /// Number of bytecode Shout claim groups (§11.7, §12.4 field 8).
 pub const SHOUT_GROUPS: usize = 6;
 /// `T <= 2^MAX_LOG_T` (§11.3, `keygen.MAX_LOG_T`).
-/// SIMD instance log-cycles (`c = 7`: 128 cycles/instance, `NW = 262,144`).
+/// SIMD instance log-cycles (`c = 6`: 64 slots/instance, `NW = 131,072`).
 #[cfg(feature = "p09_w8192")]
 pub const LOG_CYCLES: usize = 5;
 #[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
 pub const LOG_CYCLES: usize = 6;
 #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
-pub const LOG_CYCLES: usize = 7;
+pub const LOG_CYCLES: usize = 6;
 pub const MAX_LOG_T: u32 = 40;
 
 /// A malformed or non-canonical encoding (Python `FormatError`, plus
@@ -1313,7 +1313,7 @@ mod tests {
         .expect("valid vk")
     }
 
-    /// A synthetic shape at c=7 (minimum T=128); rom_d=2 exercises Shout
+    /// A synthetic shape at c=6 (minimum T=64); rom_d=2 exercises Shout
     /// virtualization, ram choose_ad(4)=(4,1) the d=1 Twist branch.
     fn shape(ell: usize) -> ProofShape {
         ProofShape {
@@ -1327,7 +1327,7 @@ mod tests {
     }
 
     fn proof(vk: &VerifyingKey, shape: &ProofShape) -> Proof {
-        let (n, s) = (7usize, 0usize);
+        let (n, s) = (6usize, 0usize);
         let (ram_a, ram_d) = vk.ram_ad();
         let pcs_proof = match vk.pcs {
             PcsMode::Transparent => {
@@ -1427,14 +1427,14 @@ mod tests {
         let sh = shape(16);
         let pr = proof(&vk, &sh);
         let blob = encode_proof(&vk, &pr);
-        let back = decode_proof(&vk, &blob, 128, &sh).expect("decode proof");
+        let back = decode_proof(&vk, &blob, 64, &sh).expect("decode proof");
         assert_eq!(back, pr);
         assert_eq!(encode_proof(&vk, &back), blob);
         // Size model is exact outside the PCS opening (Python
         // test_size_model): total - ligerito = header + 16 * N_K.
         let (ram_a, ram_d) = vk.ram_ad();
         let k = pcs_free_k_count(
-            7,
+            6,
             ram_a,
             ram_d,
             sh.rom_a,
@@ -1459,7 +1459,7 @@ mod tests {
         let sh = shape(8);
         let pr = proof(&vk, &sh);
         let blob = encode_proof(&vk, &pr);
-        let back = decode_proof(&vk, &blob, 128, &sh).expect("decode proof");
+        let back = decode_proof(&vk, &blob, 64, &sh).expect("decode proof");
         assert_eq!(back, pr);
         assert_eq!(encode_proof(&vk, &back), blob);
     }
@@ -1556,30 +1556,30 @@ mod tests {
         let vk = vk(PcsMode::Ligerito);
         let sh = shape(16);
         let blob = encode_proof(&vk, &proof(&vk, &sh));
-        assert!(decode_proof(&vk, &blob[..blob.len() - 1], 128, &sh).is_err());
+        assert!(decode_proof(&vk, &blob[..blob.len() - 1], 64, &sh).is_err());
         let mut long = blob.clone();
         long.push(0);
         assert_eq!(
-            decode_proof(&vk, &long, 128, &sh),
+            decode_proof(&vk, &long, 64, &sh),
             Err(FormatError::TrailingBytes)
         );
         assert_eq!(
-            decode_proof(&vk, &blob, 256, &sh),
+            decode_proof(&vk, &blob, 128, &sh),
             Err(FormatError::ProofLogTMismatch)
         );
-        assert_eq!(decode_proof(&vk, &blob, 64, &sh), Err(FormatError::BadT));
+        assert_eq!(decode_proof(&vk, &blob, 32, &sh), Err(FormatError::BadT));
         let mut bad_ver = blob.clone();
         bad_ver[4] = 2;
         assert_eq!(
-            decode_proof(&vk, &bad_ver, 128, &sh),
+            decode_proof(&vk, &bad_ver, 64, &sh),
             Err(FormatError::BadProofMagicOrVersion)
         );
     }
 
     #[test]
     fn size_model_matches_python() {
-        // c=7 synthetic shape model (T=128, s=0).
-        assert_eq!(pcs_free_k_count(7, 4, 1, 4, 2, 16, 37, 10, 14, REG_D), 855);
+        // c=6 synthetic shape model (T=64, s=0).
+        assert_eq!(pcs_free_k_count(6, 4, 1, 4, 2, 16, 37, 10, 14, REG_D), 813);
         let p = LigeritoParams::new(9, vec![3], vec![2], vec![8]);
         let got = ligerito_expected_bytes(&p, 32);
         assert!((got - 3_201.436_712_470_223).abs() < 1e-6, "{got}");

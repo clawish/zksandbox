@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout updated to c=6 by owner ruling 2026-12-20(g); F-26.8 is the next slice.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 stopped pending owner ruling; F-26.5–7 remain.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -47,15 +47,15 @@ completed F-26.1–3 c7 snapshots as current production layout.
   its own ABI/name; do not reuse the retired `mul64`/`divrem64` structures as a
   compatibility requirement.
 
-**Non-claims until measured:** 64–80 slots is not achieved; production c6
-layout migrations/fixtures are pending F-26.8; c6 prover RSS/proof-byte
-behavior at production image scale is not yet measured; the optimized macro is
+**Non-claims until measured:** 64–80 slots is not achieved; F-26.8 c6
+production layout/fixtures are complete (see `spec/notes/rv64im-c6.md`); c6
+production A=24 image-scale proof/RSS is pending F-26.6; the optimized macro is
 not built; no memory-neutral claim beyond raw committed-bit arithmetic.
 
 Acceptance gates (each slice independently reviewable; one commit + tests
 unless noted):
 
-- [ ] **F-26.8 — migrate RV64IM production layout c7→c6 (NEXT; 2026-12-20(g)).**
+- [x] **F-26.8 — migrate RV64IM production layout c7→c6 (DONE; 2026-12-20(g)).**
   Make c6 the production default and refresh all layout-dependent fixtures/tests
   before any further F-26.4+ work; probe-only c5/c6/c7 wide features stay
   feature-gated and must keep working.
@@ -182,7 +182,7 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open; STOPPED pending F-26.8/c6 layout).**
+- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open; STOPPED pending owner ruling on c6 multiplier target; F-26.8 c6 layout landed).**
   **Layout update 2026-12-20(g):** production default is c6@2,048; target is ≤128 trace slots (goal64–80) across 64-slot instances, no one-instance containment and no width widening. Current c6 macro counts remain mul93/mulw29/high174–180; P-09/P-10 wide experiments (c6@4096 DIAG8/P10, c5@8192) are probe evidence only, not production. Do not resume F-26.4 until F-26.8 lands and owner confirms the multiplier target for c6.
   **Owner-authorized width probe DONE:** `spec/notes/p07-width-layout-probe.md` — `WIDTH_LOSES`; do not adopt W=4,096; width costs 17–24% proof bytes / 17–35% RSS at fixed T, wide prototype is 77–83 high-multiply rows (not ≤2) and added gadget rows worsen it. F-26.4 stays stopped pending owner ruling on its round-2 blocker; no width expansion.
   **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128

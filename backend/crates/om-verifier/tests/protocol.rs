@@ -154,7 +154,7 @@ fn fixture() -> &'static Fixture {
 #[test]
 fn fib_real_ligerito_accepts() {
     let f = fixture();
-    assert_eq!(f.inst.t, 128);
+    assert_eq!(f.inst.t, 64);
     assert_eq!(
         u64::from_le_bytes(f.inst.output[..8].try_into().unwrap()),
         13
@@ -167,9 +167,9 @@ fn fib_real_ligerito_accepts() {
     assert!(verify_with_derived(&f.derived, &f.inst, (&f.blob).into()));
     assert!(verify_strict_with_derived(&f.derived, &f.inst, &f.proof).is_ok());
     assert!(verify_bytes_strict_with_derived(&f.derived, &f.inst, &f.blob).is_ok());
-    // The reference layout assembles exactly 68 Mosaic claims.
+    // The c=6 production layout assembles exactly 70 Mosaic claims.
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
-    assert_eq!(v.mosaic_claims, 79);
+    assert_eq!(v.mosaic_claims, 70);
     assert!(v.mosaic_claims <= om_mosaic::MAX_CLAIMS);
 }
 
@@ -202,7 +202,7 @@ fn wrong_public_data_rejects() {
             ..f.inst.clone()
         },
         PublicInstance {
-            t: 64,
+            t: 128,
             ..f.inst.clone()
         },
         PublicInstance {
@@ -223,7 +223,7 @@ fn wrong_public_data_rejects() {
         assert!(verify_strict_with_derived(&f.derived, bad, &f.proof).is_err());
     }
     // Non-power-of-two and out-of-range T (§11.3).
-    for t in [0, 3, 48, 64, 1 << 41] {
+    for t in [0, 3, 48, 32, 1 << 41] {
         let bad = PublicInstance {
             t,
             ..f.inst.clone()
@@ -381,7 +381,7 @@ fn transparent_memory_and_shifts_accept() {
     let _ = (code, entry);
     let (inst, proof) = prove_instance(&vk, b"", None).expect("prove");
     assert_eq!(inst.exit_code, 3);
-    assert_eq!(inst.t, 128);
+    assert_eq!(inst.t, 64);
     assert!(verify(&vk, &inst, (&proof).into()));
     assert!(verify(
         &vk,
@@ -544,12 +544,12 @@ fn provable120_profile_is_the_provable_one() {
 }
 
 #[test]
-fn provable120_accepts_and_mosaic_claims_exactly_79() {
+fn provable120_accepts_and_mosaic_claims_exactly_70() {
     let f = p120();
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
     // §05.7 powers-of-gamma cap, and the exact §11.7/§13.2 count.
     assert!(v.mosaic_claims <= 256);
-    assert_eq!(v.mosaic_claims, 79);
+    assert_eq!(v.mosaic_claims, 70);
     assert!(verify_with_derived(
         &f.derived,
         &f.inst,
@@ -640,7 +640,7 @@ fn x0_load_invalid_or_misaligned_rejected_and_valid_accepted_in_ligerito() {
 fn rv64m_macro_proof_smoke() {
     // 123 * 7 = 861 (MUL macro); 861 /u 7 = 123 (DIVU macro); a0 = 123;
     // HALT. Exercises both the pmul8-tile multiply and restoring-divide
-    // macro paths under c=7 through a real Ligerito proof.
+    // macro paths under production c=6 through a real Ligerito proof.
     let mut prog = vec![
         addi(5, 0, 123),
         addi(6, 0, 7),
@@ -658,11 +658,11 @@ fn rv64m_macro_proof_smoke() {
 }
 
 #[test]
-fn c7_layout_and_proof_smoke() {
+fn c6_layout_and_proof_smoke() {
     let f = fixture();
-    assert_eq!(f.derived.cpu_params.log_cycles, 7);
-    assert_eq!(f.derived.cpu_params.cycles(), 128);
-    assert_eq!(f.inst.t, 128);
+    assert_eq!(f.derived.cpu_params.log_cycles, 6);
+    assert_eq!(f.derived.cpu_params.cycles(), 64);
+    assert_eq!(f.inst.t, 64);
     assert_eq!(f.inst.t / f.derived.cpu_params.cycles() as u64, 1);
     assert!(verify(&f.vk, &f.inst, ProofRef::from(f.blob.as_slice())));
 }
