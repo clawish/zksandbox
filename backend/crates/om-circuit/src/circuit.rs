@@ -297,7 +297,8 @@ pub fn field(name: &str) -> Option<&'static FieldDef> {
 /// Bit position of a flag in the packed ROM flag word `rf`
 /// (Python `FLAG_POS[name]`): the 26 flags in [`FLAG_NAMES`] order,
 /// then `bsel0..5`, `ln0..7`, `fill0..7` (48 used bits of 64), then the
-/// precompile selector bits 48..63 (`pmul`, `pmul_hi` take 48 and 49).
+/// precompile/probe selector bits 48..63 (48 and 49 are retired/unassigned;
+/// `pmul8` is bit 50).
 pub fn flag_pos(name: &str) -> Option<usize> {
     if let Some(i) = FLAG_NAMES.iter().position(|&n| n == name) {
         return Some(i);
@@ -316,8 +317,8 @@ pub fn flag_pos(name: &str) -> Option<usize> {
         return Some(FLAG_NAMES.len() + 6 + 8 + k);
     }
     Some(match name {
-        "pmul" => 48,
-        "pmul_hi" => 49,
+        // Bits 48 and 49 were the retired legacy multiply precompile flags
+        // and are intentionally left unassigned (no layout/wire change).
         "pmul8" => 50,
         #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
         "p09_mul_lo" => 51,
@@ -2593,8 +2594,6 @@ pub fn rom_fields(row: &Row) -> RomFields {
         | (u64::from(row.bsel & 0x3f) << 26)
         | (u64::from(row.ln) << 32)
         | (u64::from(row.fill) << 40)
-        | (u64::from(row.pmul) << 48)
-        | (u64::from(row.pmul_hi) << 49)
         | (u64::from(row.pmul8) << 50);
     #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
     let rf = rf

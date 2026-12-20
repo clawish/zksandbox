@@ -14,8 +14,8 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
 - All ten `Status` names, exit codes `0..9`, pinned messages, and canonical
   compact outcome document bytes (`outcome_document` / `Runtime::outcome_bytes`).
 
-`src/cycle.rs` costs are conservative upper bounds for emitted RV64I trace cycles:
-`mul64=256` (230 measured), `divrem64=800` (779 measured), f64 softfloat `2048`
+`src/cycle.rs` costs are conservative upper bounds for emitted trace cycles:
+integer multiply `256`, integer divide/remainder `800`, f64 softfloat `2048`
 (max 1688 measured), conversions `2048`, memory `64`, unknown `4096`.
 
 
@@ -121,8 +121,8 @@ Deterministic in-runtime library for zksandbox. RT-1 implements:
   - Pinned in-runtime binary64 softfloat: integer-bit-only add/sub/mul/div/sqrt/
     rem, comparisons, unary/sign/min/max, floor/ceil/trunc/nearest/round, integer
     conversions; canonical NaN `0x7FF8000000000000`; ±0 preserved.
-  - Soft `mul64`/`divrem64` shift/add-divide paths and ECALL-precompile contract
-    wrappers tested byte-identical (including 200 deterministic patterns).
+  - Integer-only `mul128_soft`/`div128_soft` primitives tested across edge and
+    200 deterministic random patterns against host `u128` arithmetic.
   - `zkvm-bridge/runtime/{softfloat.c,softint.S,softfloat_wrappers.c,softfloat_symbols.S}`
     provide the dotted `wasm_softfloat_f64.*` / `wasm_fcmp_f64.*` symbols; the
     `f64add` ELF differential leg in `zkvm-bridge/tests/differential.rs` is now

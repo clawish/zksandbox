@@ -501,11 +501,11 @@ pub fn decode(word: u32) -> Instr {
 ///
 /// # Panics
 /// On a non-ALU/non-M `op`, matching Python's `ValueError` programmer error.
-/// Fresh F-26.5 fused multiply-pair ABI (`glue_mul` selectors 7/8/9):
+/// Fresh F-26.5 fused multiply-pair ABI (`mulpair` selectors 7/8/9):
 /// `a0 = x`, `a1 = y` -> `a0 = lo64(x*y)`, `a1 = high64` with unsigned,
 /// signed-x/unsigned-y, or signed-x/signed-y semantics. Returns `None` for
 /// any other selector (unknown/retired/unsupported).
-pub fn glue_mul(x: u64, y: u64, selector: u64) -> Option<(u64, u64)> {
+pub fn mulpair(x: u64, y: u64, selector: u64) -> Option<(u64, u64)> {
     let lo = x.wrapping_mul(y);
     let hi = match selector {
         7 => (((x as u128) * (y as u128)) >> 64) as u64,
@@ -520,6 +520,20 @@ pub fn glue_mul(x: u64, y: u64, selector: u64) -> Option<(u64, u64)> {
         _ => return None,
     };
     Some((lo, hi))
+}
+
+/// Fresh F-26.10 fused div/rem pair ABI (`divrempair` selectors 10/11/12/13):
+/// `a0 = x`, `a1 = y` -> `a0 = q`, `a1 = r`, matching the RV64M div/rem pair
+/// for unsigned 64, signed 64, unsigned W, and signed W respectively.
+pub fn divrempair(x: u64, y: u64, selector: u64) -> Option<(u64, u64)> {
+    let pair = match selector {
+        10 => (Op::Divu, Op::Remu),
+        11 => (Op::Div, Op::Rem),
+        12 => (Op::Divuw, Op::Remuw),
+        13 => (Op::Divw, Op::Remw),
+        _ => return None,
+    };
+    Some((alu(pair.0, x, y), alu(pair.1, x, y)))
 }
 
 pub fn alu(op: Op, a: u64, b: u64) -> u64 {
@@ -761,10 +775,15 @@ impl Machine {
                     self.instret += 1;
                     return Ok(Some(r[10]));
                 }
-                let (lo, hi) = glue_mul(r[10], r[11], r[17])
-                    .ok_or(Trap::UnsupportedEcall)?;
-                self.wr(10, lo);
-                self.wr(11, hi);
+                if let Some((lo, hi)) = mulpair(r[10], r[11], r[17]) {
+                    self.wr(10, lo);
+                    self.wr(11, hi);
+                } else if let Some((q, rem)) = divrempair(r[10], r[11], r[17]) {
+                    self.wr(10, q);
+                    self.wr(11, rem);
+                } else {
+                    return Err(Trap::UnsupportedEcall);
+                }
             }
             op => {
                 if let Some((nb, sg)) = op.load_info() {

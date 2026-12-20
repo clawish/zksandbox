@@ -448,11 +448,11 @@ fn f264_round2_prototype_witness_counts() {
 }
 
 #[test]
-fn glue_mul_precompile_witness_honest_and_corruption_rejected() {
+fn mulpair_precompile_witness_honest_and_corruption_rejected() {
     let mut prog = vec![
         addi(10, 0, 7),
         addi(11, 0, -3),
-        addi(17, 0, 9), // glue_mul signed x signed
+        addi(17, 0, 9), // mulpair signed x signed
         ecall(),
         addi(17, 0, 0),
         addi(12, 0, 55),
@@ -465,7 +465,7 @@ fn glue_mul_precompile_witness_honest_and_corruption_rejected() {
     assert_eq!(vm.regs[12], 55, "unrelated register preserved");
     let w = witness(&vm.trace, &PAR, None);
     let pub_ = public_inputs(&p, vm.exit_code);
-    assert!(check(&w, &pub_, &PAR, Some(&p)), "honest glue_mul trace rejected");
+    assert!(check(&w, &pub_, &PAR, Some(&p)), "honest mulpair trace rejected");
     let cc = Cols::new(&PAR);
     let n = PAR.cycles();
     let kp = find(&vm.trace, |r| r.rom.pmul8);
@@ -483,5 +483,47 @@ fn glue_mul_precompile_witness_honest_and_corruption_rejected() {
     let mut w3 = w.clone();
     let col = cc.c("rdv", 0, tr);
     w3[jr][col] = !w3[jr][col];
-    assert!(!check(&w3, &pub_, &PAR, Some(&p)), "glue_mul result rdv corruption accepted");
+    assert!(!check(&w3, &pub_, &PAR, Some(&p)), "mulpair result rdv corruption accepted");
+}
+
+#[test]
+fn divrempair_precompile_witness_honest_and_corruption_rejected() {
+    let mut prog = vec![
+        addi(10, 0, -7),
+        addi(11, 0, 3),
+        addi(17, 0, 11), // divrempair signed 64: q=-2, r=-1
+        ecall(),
+        addi(17, 0, 0),
+        addi(12, 0, 55),
+    ];
+    prog.extend(halt());
+    let (p, vm) = make_trace(&prog);
+    assert_eq!(vm.regs[10], (-2i64) as u64);
+    assert_eq!(vm.regs[11], (-1i64) as u64);
+    assert_eq!(vm.regs[12], 55, "unrelated register preserved");
+    let w = witness(&vm.trace, &PAR, None);
+    let pub_ = public_inputs(&p, vm.exit_code);
+    assert!(check(&w, &pub_, &PAR, Some(&p)), "honest divrempair trace rejected");
+    let cc = Cols::new(&PAR);
+    let n = PAR.cycles();
+    // Corrupt the final quotient and remainder architectural copy rows.
+    for (rd, name) in [(10u8, "quotient"), (11u8, "remainder")] {
+        let k = vm.trace.iter().rposition(|r| r.rom.rd == rd).expect("final result row");
+        let (j, t) = (k / n, k % n);
+        let mut w2 = w.clone();
+        let col = cc.c("rdv", 0, t);
+        w2[j][col] = !w2[j][col];
+        assert!(!check(&w2, &pub_, &PAR, Some(&p)), "{name} rdv corruption accepted");
+    }
+    // Corrupt an intermediate divider-core row's micro-PC chain field.
+    let kcore = vm
+        .trace
+        .iter()
+        .position(|r| r.rom.sh_imm)
+        .expect("divider core shift row");
+    let (jc, tc) = (kcore / n, kcore % n);
+    let mut w3 = w.clone();
+    let col = cc.c("upc", 0, tc);
+    w3[jc][col] = !w3[jc][col];
+    assert!(!check(&w3, &pub_, &PAR, Some(&p)), "divrempair core upc corruption accepted");
 }

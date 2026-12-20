@@ -1,7 +1,7 @@
 //! Pinned conservative per-WASM-op cycle cost table (RT-1).
-//! Values upper-bound the emitted RV64I trace cycles for one runtime op:
-//! mul64=256 (>230 measured), divrem64=800 (>779 measured), f64 softfloat=2048
-//! (>1688 measured max in P-01), conversions=2048, memory=64, default=4096.
+//! Values upper-bound the emitted trace cycles for one runtime op: integer
+//! multiply/divide 256/800, f64 softfloat=2048 (>1688 measured max in P-01),
+//! conversions=2048, memory=64, default=4096.
 
 pub const DEFAULT_CYCLE_COST: u64 = 4096;
 

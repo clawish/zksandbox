@@ -3,9 +3,8 @@
 //! Every operation is integer bit manipulation only: no host FPU, no f64 `+ - *
 //! / %` or comparison operators. All results are round-to-nearest-ties-to-even,
 //! NaN is canonicalized to `0x7FF8_0000_0000_0000`, and ±0 signs are preserved.
-//! The mul64/divrem64 helpers provide both the soft shift/add paths and the
-//! ECALL-precompile contract used by the RV64I bridge; tests assert byte-equal
-//! results on both paths.
+//! The `mul128_soft`/`div128_soft` helpers provide integer-only 128-bit
+//! multiply/divide primitives used internally by the soft-float operations.
 
 pub const NAN_BITS: u64 = 0x7FF8_0000_0000_0000;
 pub const POS_INF_BITS: u64 = 0x7FF0_0000_0000_0000;
@@ -155,31 +154,6 @@ pub fn div128_soft(hi: u64, lo: u64, d: u64) -> (u64, u64) {
         }
     }
     (q, r)
-}
-
-/// Conceptual soft mul64 primitive: returns (lo, hi) like the ECALL a7=1 macro.
-pub fn mul64_soft(a: u64, b: u64) -> (u64, u64) {
-    let (hi, lo) = mul128_soft(a, b);
-    (lo, hi)
-}
-
-/// ECALL a7=1 precompile contract result (same mathematical 128-bit product).
-pub fn mul64_precompile(a: u64, b: u64) -> (u64, u64) {
-    let (hi, lo) = mul128_soft(a, b);
-    (lo, hi)
-}
-
-/// Soft unsigned div/rem primitive (matches ECALL a7=2 contract).
-pub fn divrem64_soft(a: u64, b: u64) -> Option<(u64, u64)> {
-    if b == 0 {
-        return None;
-    }
-    Some(div128_soft(0, a, b))
-}
-
-/// ECALL a7=2 precompile contract (same result, divisor-zero trap represented as None).
-pub fn divrem64_precompile(a: u64, b: u64) -> Option<(u64, u64)> {
-    divrem64_soft(a, b)
 }
 
 pub fn f64_add_bits(a: u64, b: u64) -> u64 {

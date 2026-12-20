@@ -43,10 +43,10 @@ pub const PINNED_PCS_R: u8 = 2;
 pub const PINNED_PCS_T: u32 = 0;
 /// Closed v1 slot table (`spec/zksandbox.md` §3.1/§3.5).
 pub const CLOSED_SLOTS: &[&str] = &["output.write", "crypto.sha256", "outbound.request"];
-/// Current RV64IM closed-menu precompile entry admitted for new images
-/// (F-26.5 fresh fused multiply-pair; legacy `mul64`/`divrem64` are not
+/// Current RV64IM closed-menu precompile entries admitted for new images
+/// (F-26.5/F-26.10 fresh fused multiply/divide pairs; legacy names are not
 /// accepted on RV64IM manifests).
-pub const KNOWN_PRECOMPILES: &[&str] = &["glue_mul"];
+pub const KNOWN_PRECOMPILES: &[&str] = &["mulpair", "divrempair"];
 /// Historical RV64I pinned-image menu retained only for parsing old manifests.
 pub const HISTORICAL_RV64I_PRECOMPILES: &[&str] = &["mul64", "divrem64"];
 

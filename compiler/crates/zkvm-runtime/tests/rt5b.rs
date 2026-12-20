@@ -109,7 +109,7 @@ fn canonical_nan_signed_zero_minmax_and_conversions() {
 }
 
 #[test]
-fn soft_and_precompile_mul64_divrem64_paths_are_byte_identical() {
+fn soft_mul128_div128_paths_cover_edges_and_randoms() {
     let mut cases = vec![
         (0u64, 0u64), (1, 1), (u64::MAX, u64::MAX), (u64::MAX, 1),
         (0x0123456789ABCDEF, 0xFEDCBA9876543210), (1 << 63, 1 << 63),
@@ -121,17 +121,15 @@ fn soft_and_precompile_mul64_divrem64_paths_are_byte_identical() {
         cases.push((state, state.rotate_left(17)));
     }
     for (a, b) in cases {
-        assert_eq!(mul64_soft(a, b), mul64_precompile(a, b), "mul {a} {b}");
-        let (lo, hi) = mul64_soft(a, b);
+        let (hi, lo) = mul128_soft(a, b);
         let prod = (hi as u128) << 64 | lo as u128;
         assert_eq!(prod, (a as u128) * (b as u128));
-        assert_eq!(divrem64_soft(a, b), divrem64_precompile(a, b), "div {a} {b}");
         if b != 0 {
-            let (q, r) = divrem64_soft(a, b).unwrap();
+            let (q, r) = div128_soft(0, a, b);
             assert_eq!(q, a / b);
             assert_eq!(r, a % b);
         } else {
-            assert_eq!(divrem64_soft(a, b), None);
+            assert_eq!(div128_soft(0, a, b), (0, 0));
         }
     }
 }

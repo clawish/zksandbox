@@ -214,15 +214,25 @@ fn accepts_2_0_0_map_set_manifest_and_rejects_io_b11_extension_forms() {
 }
 
 #[test]
-fn rv64im_precompile_menu_admits_only_glue_mul() {
+fn rv64im_precompile_menu_admits_mulpair_and_divrempair() {
     let raw = fs::read(repo_root().join("verifier/fixtures/ok/manifest.json")).unwrap();
     let text = String::from_utf8(raw).unwrap();
-    let with_glue = text.replace("\"precompiles\":[]", "\"precompiles\":[\"glue_mul\"]");
-    let m = zkvm_registry::parse_and_validate_manifest(with_glue.as_bytes()).expect("glue_mul rv64im menu");
-    assert_eq!(m.precompiles, vec!["glue_mul".to_string()]);
-    for legacy in ["mul64", "divrem64"] {
-        let bad = text.replace("\"precompiles\":[]", &format!("\"precompiles\":[\"{legacy}\"]"));
-        let e = zkvm_registry::parse_and_validate_manifest(bad.as_bytes()).unwrap_err();
-        assert_eq!(e.rule_id(), "IO-B7", "legacy rv64im menu {legacy}");
+    for menu in [
+        vec!["mulpair"],
+        vec!["divrempair"],
+        vec!["mulpair", "divrempair"],
+    ] {
+        let encoded = menu.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(",");
+        let with_menu = text.replace("\"precompiles\":[]", &format!("\"precompiles\":[{encoded}]"));
+        let m = zkvm_registry::parse_and_validate_manifest(with_menu.as_bytes())
+            .unwrap_or_else(|e| panic!("rv64im menu {menu:?}: {e:?}"));
+        assert_eq!(m.precompiles, menu.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     }
+    for bad_name in ["mul64", "divrem64", "unknown"] {
+        let bad = text.replace("\"precompiles\":[]", &format!("\"precompiles\":[\"{bad_name}\"]"));
+        let e = zkvm_registry::parse_and_validate_manifest(bad.as_bytes()).unwrap_err();
+        assert_eq!(e.rule_id(), "IO-B7", "rejected rv64im menu {bad_name}");
+    }
+    let dup = text.replace("\"precompiles\":[]", "\"precompiles\":[\"mulpair\",\"mulpair\"]");
+    assert_eq!(zkvm_registry::parse_and_validate_manifest(dup.as_bytes()).unwrap_err().rule_id(), "IO-B7");
 }

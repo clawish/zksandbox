@@ -1,10 +1,11 @@
 # F-26.8 — RV64IM production layout c=6 evidence
 
-> **Later update (F-26.5):** ECALL expansion gained the fresh `glue_mul`
-> selectors (`a7=7/8/9`), which changed the CPU vector head row, fib test
+> **Later update (F-26.5):** ECALL expansion gained the fresh `mulpair`
+> (originally `glue_mul`) selectors (`a7=7/8/9`), which changed the CPU vector head row, fib test
 > proof, F-08 fixture proof sizes and `verifier.wasm` hash recorded below.
-> This note remains the F-26.8 layout-migration record; current hashes/fixture
-> evidence are in [`f26.5-glue-mul.md`](./f26.5-glue-mul.md).
+> This note remains the F-26.8 layout-migration record; later ECALL-expansion
+> refresh evidence is in [`f26.5-glue-mul.md`](./f26.5-glue-mul.md) and
+> [`f26.9-f26.10-pairs.md`](./f26.9-f26.10-pairs.md).
 
 **Status:** DONE 2026-12-20 — production RV64IM defaults migrated from historical
 c=7 to c=6 per owner ruling 2026-12-20(g). This note records the c6 layout

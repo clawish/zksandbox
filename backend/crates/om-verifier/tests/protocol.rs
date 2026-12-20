@@ -167,9 +167,10 @@ fn fib_real_ligerito_accepts() {
     assert!(verify_with_derived(&f.derived, &f.inst, (&f.blob).into()));
     assert!(verify_strict_with_derived(&f.derived, &f.inst, &f.proof).is_ok());
     assert!(verify_bytes_strict_with_derived(&f.derived, &f.inst, &f.blob).is_ok());
-    // The c=6 production layout assembles exactly 70 Mosaic claims.
+    // The c=6 production layout with the combined pair-pair ECALL expansion
+    // assembles exactly 73 Mosaic claims.
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
-    assert_eq!(v.mosaic_claims, 70);
+    assert_eq!(v.mosaic_claims, 73);
     assert!(v.mosaic_claims <= om_mosaic::MAX_CLAIMS);
 }
 
@@ -544,12 +545,12 @@ fn provable120_profile_is_the_provable_one() {
 }
 
 #[test]
-fn provable120_accepts_and_mosaic_claims_exactly_70() {
+fn provable120_accepts_and_mosaic_claims_exactly_73() {
     let f = p120();
     let v = verify_detailed_with_derived(&f.derived, &f.inst, &f.proof).expect("accepts");
     // §05.7 powers-of-gamma cap, and the exact §11.7/§13.2 count.
     assert!(v.mosaic_claims <= 256);
-    assert_eq!(v.mosaic_claims, 70);
+    assert_eq!(v.mosaic_claims, 73);
     assert!(verify_with_derived(
         &f.derived,
         &f.inst,
@@ -658,7 +659,7 @@ fn rv64m_macro_proof_smoke() {
 }
 
 #[test]
-fn glue_mul_precompile_proof_smoke() {
+fn mulpair_precompile_proof_smoke() {
     // Fresh fused pair selector a7=9 (signed x signed), inputs a0=7, a1=-3:
     // lo = -21, hi = -1; low result becomes exit code.
     let mut prog = vec![
@@ -671,8 +672,29 @@ fn glue_mul_precompile_proof_smoke() {
     prog.extend(halt());
     let (vk, _, _) = make_vk(&prog, PcsMode::Ligerito);
     let derived = Derived::new(&vk);
-    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove glue_mul");
+    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove mulpair");
     assert_eq!(inst.exit_code, (-21i64) as u64);
+    assert!(verify_with_derived(&derived, &inst, (&proof).into()));
+    assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
+}
+
+
+#[test]
+fn divrempair_precompile_proof_smoke() {
+    // Fresh fused pair selector a7=11 (signed 64), inputs a0=-7, a1=3:
+    // q=-2, r=-1; low result q becomes exit code.
+    let mut prog = vec![
+        addi(10, 0, -7),
+        addi(11, 0, 3),
+        addi(17, 0, 11),
+        ecall(),
+        addi(17, 0, 0),
+    ];
+    prog.extend(halt());
+    let (vk, _, _) = make_vk(&prog, PcsMode::Ligerito);
+    let derived = Derived::new(&vk);
+    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove divrempair");
+    assert_eq!(inst.exit_code, (-2i64) as u64);
     assert!(verify_with_derived(&derived, &inst, (&proof).into()));
     assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
 }

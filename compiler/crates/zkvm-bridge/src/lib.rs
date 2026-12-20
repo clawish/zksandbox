@@ -303,7 +303,7 @@ mod tests {
         bad4.insert("local.get".into(), "call wasm_other".into());
         assert!(validate_mapping(&bad4).is_err());
         let mut bad5 = map.clone();
-        bad5.insert("i64.mul".into(), "ecall a7=1 (mul64 macro)".into());
+        bad5.insert("i64.mul".into(), "ecall a7=10 (divrempair)".into());
         assert!(validate_mapping(&bad5).is_err());
         let mut bad6 = map.clone();
         bad6.insert("i32.mul".into(), "mulw a0, a0, a1".into());

@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `glue_mul` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`); F-26.9 legacy precompile cleanup and F-26.10 fused div/rem precompile (later in first batch) open; F-26.6–7 remain.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.6 next (first RV64IM image carries both entries); F-26.7 remains.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -239,22 +239,22 @@ unless noted):
   - **After success:** workload row-count/T measurements at small comparable T
     (no A=24 T=2^23 locally), update `spec/notes/rv64im-c7.md`, then unblock
     F-26.5. No old `mul64` compatibility retained; F-26.5 is separate.
-- [x] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering (DONE 2026-12-20; evidence `spec/notes/f26.5-glue-mul.md`).**
-  **Done summary:** spec §3.6 ABI entry `glue_mul` with fresh selectors
+- [x] **F-26.5 — new fused-pair precompile (`mulpair`, originally "glue mul") + compiler lowering (DONE 2026-12-20; renamed in F-26.9; evidence `spec/notes/f26.5-glue-mul.md`).**
+  **Done summary:** spec §3.6 ABI entry `mulpair` (originally `glue_mul`) with fresh selectors
   `a7=7` unsigned×unsigned, `a7=8` signed×unsigned, `a7=9` signed×signed;
   `a0=x,a1=y -> a0=lo64,a1=high64`; `a2–a6` and original `a7` preserved;
   unknown/retired/reserved selectors trap; fused div/rem explicitly deferred.
   Implementation reuses existing rows only: 194 static ECALL ROM rows / 192
   executed trace slots (5 dispatch + 173 full-product core + 12 branchless
   sign-correction + 2 copy rows), no new fields/columns/layout/width. Reference
-  oracle `riscv::glue_mul` matches all three modes. Compiler peephole
-  `peephole_glue_mul` rewrites only exact hazard-free canonical
+  oracle `riscv::mulpair` matches all three modes. Compiler peephole
+  `peephole_mulpair` rewrites only exact hazard-free canonical
   `mul t,a0,a1; mulh{u,su,h} a1,a0,a1; mv a0,t` triples, preserving original
   `a7`/temporary; everything else remains baseline M ops. Manifest menu admits
-  only `glue_mul` on RV64IM (existing fixtures stay empty; historical RV64I
+  only `mulpair` on RV64IM (existing fixtures stay empty; historical RV64I
   manifests parse-only). KATs for every mode/edge/selector trap/preservation,
   corrupted-witness rejection, c6 default proof smoke, CPU/fib/F-08/verifier
-  refresh, Node 20/20 and deterministic gate PASS. Measured glue_mul 192 slots
+  refresh, Node 20/20 and deterministic gate PASS. Measured mulpair 192 slots
   vs two M macros 267/270/273 (−75/−78/−81); production small guest signed×signed
   T=256/95,830 B/1.57 s/96,816 KiB vs T=512/119,510 B/1.55 s/108,804 KiB. No
   guest cycle meter/cost table, no new A24 image pin, no backend.id/wire change.
@@ -311,7 +311,17 @@ unless noted):
   Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass; explicitly
   report any unmet target instead of narrowing acceptance silently.
 
-- [ ] **F-26.9 — legacy precompile cleanup + `mulpair` rename (owner direction 2026-12-20).**
+- [x] **F-26.9 — legacy precompile cleanup + `mulpair` rename (DONE 2026-12-20; evidence `spec/notes/f26.9-f26.10-pairs.md`).**
+  **Done summary:** active `glue_mul` → `mulpair` everywhere in spec §3.6, om-isa
+  oracle/expander, manifest/registry (`KNOWN_PRECOMPILES` now `mulpair`+`divrempair`),
+  zkvm-bridge peephole (`peephole_mulpair`), tests/comments; selectors a7=7/8/9, ABI
+  and 192-slot behavior unchanged; historical F-26.5 note keeps old name with rename
+  note. Removed runtime aliases (`mul64_soft`/`mul64_precompile`/`divrem64_soft`/
+  `divrem64_precompile`), stale runtime cycle-cost comments/lists, old `om-isa`/circuit
+  `pmul`/`pmul_hi` rf fields/comments (bits 48/49 left unassigned; no layout/wire
+  change), and retired-selector test strings; historical RV64I manifests remain
+  parse-only and historical receipts/verifier behavior unchanged. No new ABI/selectors,
+  layout/wire/backend.id change, or compatibility path.
   Rename the F-26.5 entry `glue_mul` → `mulpair` (selectors a7=7/8/9, ABI and 192-slot
   behavior unchanged) in spec §3.6, om-isa, manifest/registry, zkvm-bridge peephole
   names, tests and fixtures; historical evidence note may retain the old name with a
@@ -323,7 +333,28 @@ unless noted):
   pinned manifests parse-only, historical receipts verifying, and historical
   artifacts/intact pins unchanged. No new selector/ABI, no layout/wire/
   `backend.id` change, no compatibility path reintroduced.
-- [ ] **F-26.10 — fused div/rem precompile + lowering (owner direction 2026-12-20; later in first batch).**
+- [x] **F-26.10 — fused div/rem precompile + lowering (DONE 2026-12-20; evidence `spec/notes/f26.9-f26.10-pairs.md`).**
+  **Done summary:** spec §3.6 ABI entry `divrempair` selectors a7=10 unsigned64,
+  11 signed64, 12 unsignedW, 13 signedW; `a0=x,a1=y -> a0=q,a1=r` matching RV64M
+  edge semantics (divide-by-zero q=allones/r=dividend, signed INT_MIN/-1 q=INT_MIN/r=0,
+  W sign-extended); a2–a6 and original a7 preserved; other selectors trap. One shared
+  divider core on existing rows only: 840 executed trace slots (7 dispatch + 40
+  branchless operand prep + 769 shared restoring core + 8 sign/zero correction + 10
+  W-select/copies; combined inline ECALL expansion 1029 static rows), within 120-bit/
+  cycle reserve, no new fields/columns/layout/width. Reference `riscv::divrempair`;
+  `zkvm-bridge` adds `peephole_divrempair`/`peephole_pairs` for only exact hazard-free
+  canonical matching div+rem / divw+remw etc triples, preserving a7/temp; everything
+  else baseline. Manifest admits `mulpair` + `divrempair` on RV64IM (historical RV64I
+  parse-only). KATs all modes/edges/traps/preservation, circuit corruption rejection,
+  c6 proof smoke, measured 840 slots vs two-M 1544/1568/1548/1572 (saves 704–732);
+  production signed64 guest T1024/146,774 B/1.98 s/130,240 KiB vs T2048/193,702 B/
+  2.25 s/159,124 KiB. Refreshed fib vector (T64/18,638 B/ell17/components37; model
+  14,182, Mosaic claims 73), F-08 fixtures (ok T256/95,158 B/190,999 receipt;
+  internal_fault T1024/148,598 B/297,891), verifier wasm 756,915 B sha256
+  `4c4acb7dcf854f8959f8ea79d5f58383bc4bace4dc908daaeecf125100dbf445`; Node/browser
+  20/20, dep-check/scan and deterministic gate PASS. No retired divrem64 name/ABI, no
+  new A24 image pin, no guest cycle meter/cost table; F-26.4 stays parked and F-26.6
+  next.
   Fresh fused q+r entry named `divrempair` (owner ruling 2026-12-20(j)) with fresh selectors (not retired a7=1/2; avoid a7=0/3/4/5/6/7/8/9):
   operands `a0=x`, `a1=y`, results `a0=q`, `a1=r`, preserving unrelated regs.
   Modes cover unsigned 64 (`divu`+`remu`), signed 64 (`div`+`rem`), unsigned W

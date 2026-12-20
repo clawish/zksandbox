@@ -545,8 +545,8 @@ backend circuit*: the proof covers it, it costs far less than the same operation
 runtime instructions, and it is not a host call (§3.5). The `ECALL` selector surface
 (F-04p) is the invocation mechanism. For RV64IM images, M instructions are the baseline;
 the old c6 `mul64`/`divrem64` precompiles are **retired** and need not be preserved or
-carried into the new backend. The approved new accelerator is a fused lo/hi
-multiply-pair ("glue mul") precompile, with an optional fused div/rem pair, plus
+carried into the new backend. The approved new accelerators are the fused lo/hi
+`mulpair` precompile and the fused quotient/remainder `divrempair` precompile, plus
 Tier-2/3 gadgets. The list below is the module's menu; everything outside it does not
 exist, and scripts must not be able to reach anything else.
 
@@ -576,8 +576,8 @@ exist, and scripts must not be able to reach anything else.
 
 | Precompile | Status |
 |---|---|
-| `mul64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (230 cycles/call; F-04p); not carried forward and not a compatibility requirement. The new fused lo/hi multiply-pair accelerator ("glue mul") is a fresh image-pinned entry, defined by new ABI/name in F-26.5. |
-| `divrem64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (779 cycles/call); new fused div/rem accelerator is a fresh optional entry if accepted. |
+| `mul64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (230 cycles/call; F-04p); not carried forward and not a compatibility requirement. The fresh fused lo/hi multiply-pair accelerator is `mulpair` (F-26.5/F-26.9), below. |
+| `divrem64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (779 cycles/call); the fresh fused quotient/remainder accelerator is `divrempair` (F-26.10), below. |
 
 **Fresh RV64IM fused multiply-pair entry — `mulpair` (F-26.5; named by owner ruling 2026-12-20(j)).** This is a
 new closed-menu Tier-1 entry for RV64IM images; the retired `mul64`/`divrem64` names,
@@ -589,20 +589,44 @@ selectors (`a7=1/2`), and ABIs are not reused. `ecall` with the selector in `a7`
 | `8` | `mulpair` (signed×unsigned) | `a0 = x` signed, `a1 = y` unsigned | `a0 = lo64(x*y)`, `a1 = mulhsu(x,y)` |
 | `9` | `mulpair` (signed×signed) | `a0 = x` signed, `a1 = y` signed | `a0 = lo64(x*y)`, `a1 = mulh(x,y)` |
 
-The manifest `precompiles` list for new RV64IM images uses the single entry name
-`"mulpair"` (or is empty if the image does not expose it); historical pinned RV64I
-manifests retain their old menu only for historical parsing. The invocation writes
-exactly `a0` (low) and `a1` (high), preserves `a2–a6` and the original selector value
-in `a7`, and leaves all other architectural registers unchanged. `a7=0` remains HALT;
-retired/reserved/unknown selectors (`1/2`, `3/4/5`, `6`, `10+`, etc.) trap cleanly.
-The macro uses the existing 120-bit/cycle `pw` reserve and existing rows only (no new
-fields/columns); on production c6 it executes **192 trace slots** per invocation
-(5 selector-dispatch + 173 full-product core + 12 branchless sign-correction + 2 result
-copies; 194 static ROM rows including local trap/HALT rows). Cost is public padded `T`
-(F-27), with no guest cycle meter/cost table. The fused div/rem pair is scheduled
-later in the first RV64IM batch (F-26.10); its entry name is `divrempair` (owner ruling
-2026-12-20(j)), with no selector/ABI allocated yet; a separate ruling will fix its
-selectors/modes. The `zkvm-bridge` lowering peephole matches only the exact hazard-free triple
+**Fresh RV64IM fused div/rem pair entry — `divrempair` (F-26.10; named by owner ruling 2026-12-20(j)).**
+This is a new closed-menu Tier-1 entry for RV64IM images; the retired `divrem64` name,
+selector (`a7=2`) and ABI are not reused. `ecall` with the selector in `a7`:
+
+| selector `a7` | entry | operands | results |
+|---|---|---|---|
+| `10` | `divrempair` (unsigned 64) | `a0 = x`, `a1 = y` | `a0 = divu(x,y)`, `a1 = remu(x,y)` |
+| `11` | `divrempair` (signed 64) | `a0 = x`, `a1 = y` | `a0 = div(x,y)`, `a1 = rem(x,y)` |
+| `12` | `divrempair` (unsigned W) | `a0 = x`, `a1 = y` (low 32 bits) | `a0 = divuw(x,y)`, `a1 = remuw(x,y)` |
+| `13` | `divrempair` (signed W) | `a0 = x`, `a1 = y` (low 32 bits) | `a0 = divw(x,y)`, `a1 = remw(x,y)` |
+
+Semantics match RV64M exactly: divide-by-zero yields `q = all ones`, `r = dividend`;
+signed `INT_MIN / -1` yields `q = INT_MIN`, `r = 0`; W results are sign-extended to
+64 bits. The invocation writes exactly `a0` (quotient) and `a1` (remainder), preserves
+`a2–a6` and the original selector value in `a7`, and leaves all other architectural
+registers unchanged. It uses one shared branchless restoring divider core over
+existing rows only (no new fields/columns, within the 120-bit/cycle `pw` reserve); on
+production c6 it executes **840 trace slots** per invocation (7 selector-dispatch +
+40 branchless operand prep + 769 divider core + 8 signed/zero correction + 10 W-select
+and result copies). Cost is public padded `T` (F-27), with no guest cycle meter/cost
+table. Its `zkvm-bridge` peephole matches only the exact hazard-free canonical triple
+`div{u,w,uw} t, a0, a1; rem{u,w,uw} a1, a0, a1; mv a0, t` with matching width/signedness
+(selectors `10/11/12/13`), preserving the original `a7` and temporary's final value;
+mismatched pairs, aliasing/partial/reversed patterns and ordinary M instructions remain
+baseline RV64M instructions.
+
+The manifest `precompiles` list for new RV64IM images uses the accepted entry names
+`"mulpair"` and `"divrempair"` (or is empty until an image exposes them); historical
+pinned RV64I manifests retain their old menu only for historical parsing. The invocation
+of `mulpair` writes exactly `a0` (low) and `a1` (high), preserves `a2–a6` and the
+original selector value in `a7`, and leaves all other architectural registers unchanged.
+`a7=0` remains HALT; retired/reserved/unknown selectors (`1/2`, `3/4/5`, `6`, `14+`,
+etc.) trap cleanly. `mulpair` uses the existing 120-bit/cycle `pw` reserve and existing
+rows only (no new fields/columns); on production c6 it executes **192 trace slots** per
+invocation (5 selector-dispatch + 173 full-product core + 12 branchless sign-correction
++ 2 result copies). The combined inline ECALL expansion (HALT + `mulpair` + `divrempair`)
+is 1029 static ROM rows including local trap/HALT rows. The `zkvm-bridge` lowering
+peephole for `mulpair` matches only the exact hazard-free triple
 `mul t, a0, a1; mulh{u,su,h} a1, a0, a1; mv a0, t` (with `t` not aliasing sources/x0/sp)
 and emits the corresponding `a7=7/8/9` selector while preserving the original `a7` and
 temporary's final value; partial pairs, mixed source registers, aliasing/partial result
@@ -1374,3 +1398,5 @@ Rules:
 
 | 2026-12-20 (i) | **Owner direction: fused div/rem precompile added later in the first RV64IM batch; legacy precompile cleanup scheduled.** F-26.10 will define/accept a fresh fused quotient+remainder entry (working name `divrempair64`, no selector/ABI yet) sharing one divider core across RV64M div/rem modes, with a separate lowering slice; F-26.9 removes remaining retired `mul64`/`divrem64` active code/names outside historical pinned-image parsing. No layout, wire, backend-id, or image-pin change; no retired selector/compatibility path reintroduced. |
 | 2026-12-20 (j) | **Owner naming ruling: fused entries are `mulpair` and `divrempair`.** Renames F-26.5 `glue_mul` → `mulpair` (same ABI, selectors a7=7/8/9); reserves `divrempair` as the F-26.10 entry name (selectors/ABI to be fixed when built). No layout, wire, backend-id, or behavior change. |
+| 2026-12-20 (k) | **F-26.9 legacy precompile cleanup + rename `glue_mul` → `mulpair`.** Active spec/code/manifest/tests use `mulpair` everywhere (selectors `a7=7/8/9`, ABI and 192 executed slots unchanged); the historical F-26.5 note keeps the old working name with a rename note. Removed retired `mul64`/`divrem64` residue from active code: `zkvm-runtime` soft/precompile aliases, stale runtime cycle-cost comments, obsolete `om-isa`/circuit `pmul`/`pmul_hi` `rf` flag fields/comments, and active tests exercising retired selector aliases; historical RV64I pinned manifests remain parse-only and historical receipts/verifier behavior is unchanged. No layout, wire, `backend.id`, or compatibility-path change. |
+| 2026-12-20 (l) | **F-26.10 fused div/rem precompile `divrempair` accepted.** Added the fresh RV64IM closed-menu entry `divrempair` with persistent selectors `a7=10/11/12/13` (unsigned 64, signed 64, unsigned W, signed W matching RV64M div/rem pair semantics including divide-by-zero, signed overflow, W sign-extension), operands `a0=x`/`a1=y`, results `a0=q`/`a1=r`, preserving `a2–a6` and original `a7`; one shared restoring divider core on existing rows only (840 executed slots on c6: 7 dispatch + 40 operand prep + 769 core + 8 correction + 10 W/copy; combined ECALL expansion 1029 ROM rows), within the 120-bit/cycle reserve with no new fields/columns/layout/width change. `zkvm-bridge` adds a hazard-free canonical matching `div*`+`rem*`+low-move peephole for all four modes; mismatched/aliased/partial/ordinary M sequences remain baseline. Manifest validation admits `mulpair` and `divrempair` on RV64IM (historical RV64I manifests parse-only); no retired `divrem64` name/ABI, no new A24 image pin, and no guest cycle meter/cost table. |

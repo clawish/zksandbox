@@ -185,5 +185,5 @@ fn fib_ligerito_test_vector() {
         shape.nu,
         REG_D,
     );
-    assert_eq!(4 + 2 + 32 + 16 * k, 13_910);
+    assert_eq!(4 + 2 + 32 + 16 * k, 14_182);
 }

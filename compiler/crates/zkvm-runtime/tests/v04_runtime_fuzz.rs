@@ -248,19 +248,19 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "softfloat_edges", 1);
     }
 
-    // ---- i64 / mul64 / divrem64 boundaries against host u128 arithmetic ----
+    // ---- mul128 / div128 boundaries against host u128 arithmetic ----
     let mut uvals: Vec<u64> = vec![0, 1, 2, 3, 5, 7, 10, 100, u64::MAX, u64::MAX - 1, u64::MAX / 2, 1 << 63, (1 << 63) - 1, 0x0123_4567_89AB_CDEF, 0xFEDC_BA98_7654_3210];
     for _ in 0..30 { uvals.push(rng.next()); }
     for &a in &uvals[..24] {
         for &b in &uvals[..12] {
             let prod = (a as u128) * (b as u128);
-            let want_mul = (prod as u64, (prod >> 64) as u64);
-            if mul64_soft(a, b) != want_mul || mul64_precompile(a, b) != want_mul {
-                repro("mul64", &format!("a={a:#018x} b={b:#018x}"));
+            let want_mul = ((prod >> 64) as u64, prod as u64);
+            if mul128_soft(a, b) != want_mul {
+                repro("mul128", &format!("a={a:#018x} b={b:#018x}"));
             }
-            let want_div = if b == 0 { None } else { Some((a / b, a % b)) };
-            if divrem64_soft(a, b) != want_div || divrem64_precompile(a, b) != want_div {
-                repro("divrem64", &format!("a={a:#018x} b={b:#018x}"));
+            let want_div = if b == 0 { (0, 0) } else { (a / b, a % b) };
+            if div128_soft(0, a, b) != want_div {
+                repro("div128", &format!("a={a:#018x} b={b:#018x}"));
             }
             count(&mut cats, "i64_divrem_boundaries", 1);
         }

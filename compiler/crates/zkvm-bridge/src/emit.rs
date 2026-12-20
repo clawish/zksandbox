@@ -351,13 +351,13 @@ fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
 pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
     match emit_i32_module_fast(bytes) {
         Ok(e) => Ok(Emitted {
-            asm: crate::peephole::peephole_glue_mul(&e.asm),
+            asm: crate::peephole::peephole_pairs(&e.asm),
             ops_used: e.ops_used,
         }),
         Err(_) => {
             let (asm, ops_used, _entry) = crate::generic::emit_generic(bytes)?;
             Ok(Emitted {
-                asm: crate::peephole::peephole_glue_mul(&asm),
+                asm: crate::peephole::peephole_pairs(&asm),
                 ops_used,
             })
         }

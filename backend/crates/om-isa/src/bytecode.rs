@@ -186,10 +186,6 @@ pub struct Row {
     pub ldsb: bool,
     pub ldsh: bool,
     pub ldsw: bool,
-    /// Precompile `mul64` result row (rf bit 48). Not set on ordinary rows.
-    pub pmul: bool,
-    /// Precompile `mul64` high-half phase row (rf bit 49).
-    pub pmul_hi: bool,
     /// Precompile 8x8 tile row (rf bit 50): rdv = (v1 & 0xff) * (v2 & 0xff).
     pub pmul8: bool,
     /// P-09 probe direct low64 multiply row (rf bit 51).
@@ -269,8 +265,6 @@ impl Row {
             "ldsb" => self.ldsb,
             "ldsh" => self.ldsh,
             "ldsw" => self.ldsw,
-            "pmul" => self.pmul,
-            "pmul_hi" => self.pmul_hi,
             "pmul8" => self.pmul8,
             #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
             "p09_mul_lo" => self.p09_mul_lo,
@@ -1304,28 +1298,128 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
     rows
 }
 
+/// Prepare one dividend/divisor operand for the fused `divrempair` macros:
+/// W modes select low-32 sign/zero extension, signed modes take magnitude,
+/// unsigned modes leave the value unchanged. `wm`/`sm` are all-ones masks.
+fn divrempair_prep(
+    rows: &mut Vec<(Row, Option<u32>)>,
+    rs: u8,
+    mag_rd: u8,
+    sign_rd: u8,
+    wm: u8,
+    sm: u8,
+) {
+    let t = 35u8;
+    let zext = 45u8;
+    let sext = 46u8;
+    let sign32 = 47u8;
+    let sign64 = 48u8;
+    rows.push(row_slli(rs, 32, t)); // low 32 bits into the high half
+    rows.push(row_srli(t, 32, zext)); // zero-extended low32
+    rows.push(row_srai(t, 32, sext)); // sign-extended low32
+    rows.push(row_srai(sext, 63, sign32)); // word-mode sign mask
+    rows.push(row_srai(rs, 63, sign64)); // 64-bit sign mask
+    // unsigned_base = rs in 64-bit modes, zext in W modes.
+    rows.push(row_r(0, 4, rs, zext, t)); // rs ^ zext
+    rows.push(row_r(0, 7, t, wm, t)); // & word mask
+    rows.push(row_r(0, 4, rs, t, zext)); // zext <- unsigned_base
+    // signed_base = rs in 64-bit modes, sext in W modes (into t).
+    rows.push(row_r(0, 4, rs, sext, t)); // rs ^ sext
+    rows.push(row_r(0, 7, t, wm, t)); // & word mask
+    rows.push(row_r(0, 4, rs, t, t)); // t <- signed_base
+    // base = unsigned_base or signed_base according to signed mask.
+    rows.push(row_r(0, 4, zext, t, sext)); // sext <- diff
+    rows.push(row_r(0, 7, sext, sm, sext)); // & signed mask
+    rows.push(row_r(0, 4, zext, sext, zext)); // zext <- base
+    // sign = sign64 or sign32 according to word mask, zeroed if unsigned.
+    rows.push(row_r(0, 4, sign64, sign32, t));
+    rows.push(row_r(0, 7, t, wm, t));
+    rows.push(row_r(0, 4, sign64, t, sign32)); // sign = sign64 or sign32
+    rows.push(row_r(0, 7, sign32, sm, sign_rd)); // 0 for unsigned modes
+    rows.push(row_r(0, 4, zext, sign_rd, zext)); // base ^ sign
+    rows.push(row_r(0x20, 0, zext, sign_rd, mag_rd)); // magnitude
+}
+
+/// Shared fused div/rem body (F-26.10): one restoring divider core computes
+/// quotient + remainder for all four modes; `mode` is `a7 - 7` in 3..6
+/// (unsigned 64, signed 64, unsigned W, signed W).
+fn expand_divrempair_body(
+    mode: u8,
+    next_upc: u32,
+) -> Vec<(Row, Option<u32>)> {
+    let q = 32u8; // prepared dividend -> unsigned quotient
+    let d = 33u8; // prepared divisor
+    let r = 34u8; // remainder
+    let wm = 41u8; // all-ones in unsigned/signed W modes
+    let sm = 42u8; // all-ones in signed modes
+    let sign_a = 43u8;
+    let sign_b = 44u8;
+    let mask_q = 49u8;
+    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
+    // Mode flags: signed = (mode - 3) & 1; word = mode >= 5.
+    rows.push(row_addi(35, mode, u32::MAX - 2, None)); // mode - 3
+    rows.push(row_i(7, 1, 35, 35)); // signed bit (0/1)
+    rows.push(row_r(0x20, 0, 0, 35, sm)); // 0 - bit -> signed mask
+    rows.push(row_i(3, 5, mode, wm)); // 1 if 64-bit mode
+    rows.push(row_i(4, 1, wm, wm)); // 1 if W mode
+    rows.push(row_r(0x20, 0, 0, wm, wm)); // 0 - bit -> word mask
+    // Prepare both operands branchlessly (sext/zext + signed magnitude).
+    divrempair_prep(&mut rows, 10, q, sign_a, wm, sm);
+    divrempair_prep(&mut rows, 11, d, sign_b, wm, sm);
+    // One shared restoring divider core (existing rows only).
+    expand_udiv_core(&mut rows, q, d, r);
+    // Signed quotient/remainder sign corrections (masks are zero unsigned).
+    rows.push(row_r(0, 4, sign_a, sign_b, mask_q));
+    rows.push(row_r(0, 4, q, mask_q, q));
+    rows.push(row_r(0x20, 0, q, mask_q, q));
+    rows.push(row_r(0, 4, r, sign_a, r));
+    rows.push(row_r(0x20, 0, r, sign_a, r));
+    // Divisor-zero edge: q = all ones; r already holds the dividend.
+    rows.push(row_i(3, 1, d, 35)); // d < 1 -> 1 iff divisor == 0
+    rows.push(row_r(0x20, 0, 0, 35, 35));
+    rows.push(row_r(0, 6, q, 35, q));
+    // W-mode result sign extension + final architectural writes a0=q, a1=r.
+    for (raw, dst) in [(q, 10u8), (r, 11u8)] {
+        rows.push(row_slli(raw, 32, 45));
+        rows.push(row_srai(45, 32, 46));
+        rows.push(row_r(0, 4, raw, 46, 45));
+        rows.push(row_r(0, 7, 45, wm, 45));
+        rows.push(row_r(0, 4, raw, 45, dst));
+    }
+    // The div path precedes the mul path in the inline ECALL expansion.
+    if let Some(last) = rows.last_mut() {
+        last.1 = Some(next_upc);
+    }
+    rows
+}
+
 /// Expand ECALL in the clean RV64IM target:
 /// - `a7 == 0`: HALT (3 executed slots: head, branch, ecall-halt);
-/// - `a7 == 7/8/9`: fresh fused multiply-pair `glue_mul`
+/// - `a7 == 7/8/9`: fresh fused multiply-pair `mulpair`
 ///   (unsigned×unsigned / signed×unsigned / signed×signed high);
-/// - any other `a7` (including retired 1/2 and reserved 3/4/5): trap.
+/// - `a7 == 10/11/12/13`: fresh fused div/rem pair `divrempair`
+///   (unsigned 64 / signed 64 / unsigned W / signed W);
+/// - any other `a7` (including retired 1/2 and reserved 3/4/5/6): trap.
 ///
-/// The glue path uses existing ALU/pmul8 rows only (no new fields/columns):
-/// 5 selector-dispatch slots + 173-slot full product core + 12 branchless
-/// sign-correction slots + 2 final result copies = 192 executed slots. The
-/// ROM expansion is 194 rows including the local trap and HALT rows.
+/// Both pair paths use existing ALU/pmul8 rows only (no new fields/columns).
+/// `mulpair` executes 192 slots (5 selector-dispatch + 173 product core + 12
+/// branchless sign correction + 2 copies); `divrempair` executes 840 slots
+/// (7 dispatch + 40 operand prep + 769 shared divider core + 8 sign/zero
+/// correction + 10 W-select/copy). The static ROM expansion is 1029 rows.
 fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
-    let _ = next_upc;
+    let div_rows = expand_divrempair_body(62, next_upc);
+    let div_len = div_rows.len() as u32;
     let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
-    // 0: head; x62 = 7 (fresh glue_mul selector base).
+    // 0: head; x62 = 7 (fresh selector base).
     rows.push(row_addi(62, 0, 7, None));
-    // 1: a7 == 0 -> HALT row 6.
-    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(6)));
-    // 2: x62 = a7 - 7 (mode 0/1/2 for selectors 7/8/9).
+    // 1: a7 == 0 -> HALT row 8.
+    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(8)));
+    // 2: x62 = a7 - 7 (modes 0..6 for selectors 7..13).
     rows.push(row_r(0x20, 0, 17, 62, 62));
-    // 3: x63 = (a7 - 7 < 3) unsigned.
+    // 3: x63 = (mode < 3) => mulpair selector.
     rows.push(row_i(3, 3, 62, 63));
-    // 4: valid selector (x63 != 0) -> glue start row 7; else fall to trap 5.
+    // 4: valid mulpair selector -> mul path after the div path; else fallthrough.
+    let mul_start = 9 + div_len;
     rows.push((
         Row {
             rs1: 63,
@@ -1334,14 +1428,30 @@ fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
             br: true,
             f_eq: true,
             inv: true,
-            tgt: LOCAL_TGT_BASE | 7,
+            tgt: LOCAL_TGT_BASE | mul_start,
             ..Row::default()
         },
         None,
     ));
-    // 5: trap row.
+    // 5: x63 = (mode < 7) => divrempair selector.
+    rows.push(row_i(3, 7, 62, 63));
+    // 6: valid divrempair selector -> div path row 9; else fall to trap 7.
+    rows.push((
+        Row {
+            rs1: 63,
+            rs2: 0,
+            sub: true,
+            br: true,
+            f_eq: true,
+            inv: true,
+            tgt: LOCAL_TGT_BASE | 9,
+            ..Row::default()
+        },
+        None,
+    ));
+    // 7: trap row.
     rows.push((Row { trap: true, ..Row::default() }, None));
-    // 6: HALT ecall row (a7 == 0, a0 exit code).
+    // 8: HALT ecall row (a7 == 0, a0 exit code).
     rows.push((
         Row {
             ecall: true,
@@ -1352,7 +1462,17 @@ fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
         },
         Some(HALTED_UPC),
     ));
-    // 7..: full unsigned 64x64 product (lo in S0/46, hi in 33).
+    // 9..: shared fused div/rem path (ends with explicit seq=next_upc).
+    rows.extend(div_rows);
+    // Mul path starts after the div path; executes the same 192 slots as F-26.5.
+    rows.extend(expand_mulpair_body());
+    rows
+}
+
+/// Fresh fused mulpair body (selectors a7=7/8/9; mode in x62 0..2, set by
+/// the combined ECALL dispatch).
+fn expand_mulpair_body() -> Vec<(Row, Option<u32>)> {
+    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
     rows.extend(expand_mul_full(10, 11));
     // Branchless signed-high correction from mode x62 in 0/1/2.
     rows.push(row_srai(10, 63, 32)); // signA
@@ -2197,9 +2317,9 @@ mod m_macro_tests {
         let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
         let r = vm.run(1000).expect("halt");
         assert_eq!(r.exit_code, 7);
-        // Unknown/retired/reserved selectors trap; 7/8/9 are the fresh
-        // glue_mul selectors handled in dedicated KATs below.
-        for sel in [1u32, 2, 3, 4, 5, 6, 10, 0xffff_ffff] {
+        // Unknown/retired/reserved selectors trap; 7..=13 are handled in
+        // dedicated KATs below.
+        for sel in [1u32, 2, 3, 4, 5, 6, 14, 15, 0xffff_ffff] {
             let mut code = BTreeMap::new();
             code.insert(0, enc_i(sel, 0, 0, 17, 0x13));
             code.insert(4, 0x0000_0073);
@@ -2211,8 +2331,8 @@ mod m_macro_tests {
         }
     }
     #[test]
-    fn glue_mul_precompile_kats_selectors_traps_and_preservation() {
-        // Program: glue ECALL; copy a7 to x5 (prove selector preserved);
+    fn mulpair_precompile_kats_selectors_traps_and_preservation() {
+        // Program: mulpair ECALL; copy a7 to x5 (prove selector preserved);
         // clear a7; HALT.
         let mut code = BTreeMap::new();
         code.insert(0, 0x0000_0073); // ecall
@@ -2220,7 +2340,7 @@ mod m_macro_tests {
         code.insert(8, enc_i(0, 0, 0, 17, 0x13)); // addi a7, x0, 0
         code.insert(12, 0x0000_0073); // halt ecall
         let p = expand(&code, 0);
-        assert_eq!(p.cycles_of_pc[&0], 194, "static ecall expansion rows");
+        assert_eq!(p.cycles_of_pc[&0], 1029, "static ecall expansion rows");
         let mut edges = vec![
             0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
             u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
@@ -2235,7 +2355,7 @@ mod m_macro_tests {
         for &sel in &[7u64, 8, 9] {
             for &a in &edges {
                 for &b in &edges[..8] {
-                    let (lo, hi) = crate::riscv::glue_mul(a, b, sel).unwrap();
+                    let (lo, hi) = crate::riscv::mulpair(a, b, sel).unwrap();
                     let (want_lo, want_hi) = match sel {
                         7 => (alu(Op::Mul, a, b), alu(Op::Mulhu, a, b)),
                         8 => (alu(Op::Mul, a, b), alu(Op::Mulhsu, a, b)),
@@ -2248,7 +2368,7 @@ mod m_macro_tests {
                     vm.regs[12] = 0x1234_5678_9abc_def0;
                     vm.regs[3] = 0xdead_beef;
                     vm.regs[17] = sel;
-                    let r = vm.run(1000).expect("glue ecall");
+                    let r = vm.run(2000).expect("mulpair ecall");
                     assert_eq!(r.regs[10], want_lo, "lo {sel} {a:#x} {b:#x}");
                     assert_eq!(r.regs[11], want_hi, "hi {sel} {a:#x} {b:#x}");
                     assert_eq!(r.regs[5], sel, "a7 preserved");
@@ -2256,13 +2376,13 @@ mod m_macro_tests {
                     assert_eq!(r.regs[3], 0xdead_beef, "unrelated register preserved");
                     assert_eq!(r.regs[0], 0);
                     if a == 0 && b == 0 {
-                        let glue_rows = r.trace.iter().filter(|t| t.rom.rpc == 0).count();
-                        assert_eq!(glue_rows, 192, "executed glue_mul trace slots");
+                        let mulpair_rows = r.trace.iter().filter(|t| t.rom.rpc == 0).count();
+                        assert_eq!(mulpair_rows, 192, "executed mulpair trace slots");
                     }
                     let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
                     m.regs[10] = a; m.regs[11] = b; m.regs[12] = 0x1234_5678_9abc_def0;
                     m.regs[3] = 0xdead_beef; m.regs[17] = sel;
-                    let mr = m.run(1000).expect("machine glue ecall");
+                    let mr = m.run(1000).expect("machine mulpair ecall");
                     assert_eq!((mr.regs[10], mr.regs[11]), (want_lo, want_hi));
                     assert_eq!(mr.regs[5], sel);
                     assert_eq!(mr.regs[12], 0x1234_5678_9abc_def0);
@@ -2271,12 +2391,119 @@ mod m_macro_tests {
             }
         }
         // Unknown selectors trap cleanly in both VM (TrapRow) and Machine.
-        for sel in [1u64, 2, 3, 4, 5, 6, 10, 11, u64::MAX] {
+        for sel in [1u64, 2, 3, 4, 5, 6, 14, 15, u64::MAX] {
             let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
             m.regs[10] = 3; m.regs[11] = 5; m.regs[17] = sel;
             assert_eq!(m.run(100).unwrap_err(), Trap::UnsupportedEcall, "sel {sel}");
             let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 16);
             vm.regs[10] = 3; vm.regs[11] = 5; vm.regs[17] = sel;
+            assert_eq!(vm.run(100).unwrap_err(), Trap::TrapRow, "sel {sel}");
+        }
+    }
+
+
+    #[test]
+    fn divrempair_precompile_kats_selectors_traps_and_preservation() {
+        // Program: divrempair ECALL; copy a7 to x5 (prove selector preserved);
+        // clear a7; HALT.
+        let mut code = BTreeMap::new();
+        code.insert(0, 0x0000_0073); // ecall
+        code.insert(4, enc_i(0, 17, 0, 5, 0x13)); // addi x5, a7, 0
+        code.insert(8, enc_i(0, 0, 0, 17, 0x13)); // addi a7, x0, 0
+        code.insert(12, 0x0000_0073); // halt ecall
+        let p = expand(&code, 0);
+        assert_eq!(p.cycles_of_pc[&0], 1029, "static ecall expansion rows");
+        let edges = [
+            0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
+            u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
+            0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef,
+            0xfedc_ba98_7654_3210, 0xffff_ffff_ffff_fffe,
+            0x1234_5678_9abc_def0, 0xdead_beef_cafe_babe,
+            0x9e37_79b9_7f4a_7c15, 0x1234_5678_8000_0000,
+            0x0000_0000_8000_0000, 0x0000_0000_ffff_ffff,
+            0xffff_ffff_0000_0000, 0xffff_ffff_7fff_ffff,
+        ];
+        let b_edges = [
+            edges[0], edges[1], edges[2], edges[3], edges[5], edges[6],
+            edges[7], edges[8], edges[9], edges[10], edges[11],
+            edges[15], edges[17], edges[19], edges[20], edges[21],
+        ];
+        for &sel in &[10u64, 11, 12, 13] {
+            for &a in &edges {
+                for &b in &b_edges {
+                    let (q, r) = crate::riscv::divrempair(a, b, sel).unwrap();
+                    let (want_q, want_r) = match sel {
+                        10 => (alu(Op::Divu, a, b), alu(Op::Remu, a, b)),
+                        11 => (alu(Op::Div, a, b), alu(Op::Rem, a, b)),
+                        12 => (alu(Op::Divuw, a, b), alu(Op::Remuw, a, b)),
+                        _ => (alu(Op::Divw, a, b), alu(Op::Remw, a, b)),
+                    };
+                    assert_eq!((q, r), (want_q, want_r), "ref {sel} {a:#x} {b:#x}");
+                    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 16);
+                    vm.regs[10] = a;
+                    vm.regs[11] = b;
+                    vm.regs[12] = 0x1234_5678_9abc_def0;
+                    vm.regs[3] = 0xdead_beef;
+                    vm.regs[17] = sel;
+                    let res = vm.run(3000).expect("divrempair ecall");
+                    assert_eq!(res.regs[10], want_q, "q {sel} {a:#x} {b:#x}");
+                    assert_eq!(res.regs[11], want_r, "r {sel} {a:#x} {b:#x}");
+                    assert_eq!(res.regs[5], sel, "a7 preserved");
+                    assert_eq!(res.regs[12], 0x1234_5678_9abc_def0, "a2 preserved");
+                    assert_eq!(res.regs[3], 0xdead_beef, "unrelated register preserved");
+                    assert_eq!(res.regs[0], 0);
+                    if a == 0 && b == 0 {
+                        let div_rows = res.trace.iter().filter(|t| t.rom.rpc == 0).count();
+                        assert_eq!(div_rows, 840, "executed divrempair trace slots");
+                    }
+                    let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
+                    m.regs[10] = a;
+                    m.regs[11] = b;
+                    m.regs[12] = 0x1234_5678_9abc_def0;
+                    m.regs[3] = 0xdead_beef;
+                    m.regs[17] = sel;
+                    let mr = m.run(1000).expect("machine divrempair ecall");
+                    assert_eq!((mr.regs[10], mr.regs[11]), (want_q, want_r));
+                    assert_eq!(mr.regs[5], sel);
+                    assert_eq!(mr.regs[12], 0x1234_5678_9abc_def0);
+                    assert_eq!(mr.regs[3], 0xdead_beef);
+                }
+            }
+        }
+        // Explicit RV64M edge checks: divide-by-zero and signed overflow.
+        for &sel in &[10u64, 11, 12, 13] {
+            let want = crate::riscv::divrempair(0x1234_5678_9abc_def0, 0, sel).unwrap();
+            if sel == 11 || sel == 10 {
+                assert_eq!(want.0, u64::MAX, "div-by-zero q all ones {sel}");
+                assert_eq!(want.1, 0x1234_5678_9abc_def0, "div-by-zero r dividend {sel}");
+            }
+        }
+        assert_eq!(
+            crate::riscv::divrempair(1u64 << 63, u64::MAX, 11).unwrap(),
+            (1u64 << 63, 0),
+            "signed 64 overflow"
+        );
+        assert_eq!(
+            crate::riscv::divrempair(0xffff_ffff_8000_0000, u64::MAX, 13).unwrap(),
+            (0xffff_ffff_8000_0000, 0),
+            "signed W overflow sign-extended"
+        );
+        assert_eq!(
+            crate::riscv::divrempair(u64::MAX, 0, 12).unwrap(),
+            (u64::MAX, u64::MAX),
+            "unsigned W zero divisor sign-extends low-32 dividend"
+        );
+        // Unknown selectors trap cleanly in both VM (TrapRow) and Machine.
+        for sel in [1u64, 2, 3, 4, 5, 6, 14, 15, u64::MAX] {
+            let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
+            m.regs[10] = 3;
+            m.regs[11] = 5;
+            m.regs[17] = sel;
+            assert_eq!(m.run(100).unwrap_err(), Trap::UnsupportedEcall, "sel {sel}");
+            let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 16);
+            vm.regs[10] = 3;
+            vm.regs[11] = 5;
+            vm.regs[17] = sel;
             assert_eq!(vm.run(100).unwrap_err(), Trap::TrapRow, "sel {sel}");
         }
     }
