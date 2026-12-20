@@ -1,6 +1,6 @@
 # P-07 — c/W layout width probe (W=2,048 vs 4,096; proof cost + wide multiply)
 
-**Status:** OPEN 2026-12-20 — owner-authorized probe; report/gate only, no layout ruling.
+**Status:** DONE 2026-12-20 — **`WIDTH_LOSES`**; no production layout change. Report: [`../../spec/notes/p07-width-layout-probe.md`](../../spec/notes/p07-width-layout-probe.md).
 **Type:** probe (measurement/feasibility → report, not production feature work).
 **Read first:** `spec/zksandbox.md` §3.6, §3.1, §4.3; `spec/notes/rv64im-c7.md`
 ("Terminology" and layout arithmetic); `tasks/feature/F-26-tasks.md` F-26.4;

@@ -141,7 +141,7 @@ unless noted):
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
 - [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open).**
-  **Owner-authorized width probe:** `tasks/probe/P-07-tasks.md` (W=2,048 vs 4,096 across c5–c7; proof cost + wide multiply). It runs separately; F-26.4 stays stopped pending owner ruling on its round-2 blocker and does not adopt width expansion.
+  **Owner-authorized width probe DONE:** `spec/notes/p07-width-layout-probe.md` — `WIDTH_LOSES`; do not adopt W=4,096; width costs 17–24% proof bytes / 17–35% RSS at fixed T, wide prototype is 77–83 high-multiply rows (not ≤2) and added gadget rows worsen it. F-26.4 stays stopped pending owner ruling on its round-2 blocker; no width expansion.
   **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128
   (`mul` 93, `mulw` 31 vs 203 baseline; `mulw` should be **29** after fixing the
   extraction bound below). High paths improved but still miss: `mulhu` 174,
