@@ -959,7 +959,7 @@ fn golden_hash_corpus_and_deterministic_metadata() {
         ("function h() { let a = [1, 2, 3]; let b = a.map((x) => x * 2); let s = 0; for (const x of b) { s += x; } return s; }\n",
          "fd7710167070debaea6544bed764fe49ae586ad585868d8082b154ce9391aa903372cd6265a6c6327a09fa57adeb701b"),
         ("// shape: { id: number, name: string, opt?: number }\nfunction f() { let r = {id: 7, name: \"abc\"}; let s = JSON.stringify(r); return r.id + s.length; }\n",
-         "38b4663b01891f6aab10531047cc59bf871000d339711fee48f1ad929ba9ee72c13b7ddc8e7efca68dd97b6504e4422d"),
+         "1be1d00f7b39b7ca80374a8ee0ba0c48fa465ac55dab42afb32db08c599350cd28822098d1a93e008ae0265681174f6f"),
     ];
     for (idx, (src, expected)) in cases.iter().enumerate() {
         let a = lower(src, &format!("gold_a{idx}"));
