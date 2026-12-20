@@ -13,3 +13,8 @@ path = "src/main.rs"
 
 [dependencies]
 om-sdk = { path = "../om-sdk" }
+
+[features]
+p09_w8192 = ["om-sdk/p09_w8192"]
+p09_w8192_full = ["p09_w8192", "om-sdk/p09_w8192_full"]
+p09_w4096 = ["om-sdk/p09_w4096"]

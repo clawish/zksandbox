@@ -1,0 +1,367 @@
+{
+  "divider_capacity_supporting_model": {
+    "c5_w8192_added_pw_bits": 6136,
+    "c5_w8192_total_pw_bits": 6256,
+    "div32_wform": {
+      "borrow_witness_bits": 1024,
+      "conditional_and_witness_bits": 1024,
+      "quotient_bits_linear": 32,
+      "stages": 32,
+      "total_pw_witness_bits": 2048,
+      "width": 32
+    },
+    "div64": {
+      "borrow_witness_bits": 4096,
+      "conditional_and_witness_bits": 4096,
+      "over_added_by": 2056,
+      "over_total_by": 1936,
+      "quotient_bits_linear": 64,
+      "stages": 64,
+      "total_pw_witness_bits": 8192,
+      "width": 64
+    },
+    "note": "supporting capacity model only; no divider circuit/proof built"
+  },
+  "layout_stats": {
+    "c5_8192_full_probe": {
+      "cycles": 32,
+      "direct_bits_per_cycle": 7364,
+      "fields": 50,
+      "log_cycles": 5,
+      "nw": 262144,
+      "rho": 18,
+      "s1_nnz": 6026822,
+      "s1_rows": 218146,
+      "s1_rows_per_cycle": 6817,
+      "s2_nnz": 126657,
+      "s2_rows": 963,
+      "s2_rows_per_cycle": 30,
+      "state_bits": 512,
+      "used_bits": 262144,
+      "virtual_bits_per_cycle": 812
+    },
+    "c5_8192_low_probe": {
+      "cycles": 32,
+      "direct_bits_per_cycle": 7364,
+      "fields": 50,
+      "log_cycles": 5,
+      "nw": 262144,
+      "rho": 18,
+      "s1_nnz": 2281414,
+      "s1_rows": 145922,
+      "s1_rows_per_cycle": 4560,
+      "s2_nnz": 126561,
+      "s2_rows": 963,
+      "s2_rows_per_cycle": 30,
+      "state_bits": 512,
+      "used_bits": 262144,
+      "virtual_bits_per_cycle": 812
+    },
+    "c6_2048_baseline": {
+      "cycles": 64,
+      "direct_bits_per_cycle": 1228,
+      "fields": 41,
+      "log_cycles": 6,
+      "note": "baseline constants with log_cycles=6; rows inferred from 399/cycle baseline and checked against P-07 rho 15",
+      "nw": 131072,
+      "rho": 15,
+      "s1_rows": 25538,
+      "s1_rows_per_cycle": 399,
+      "s2_rows": 1923,
+      "s2_rows_per_cycle": 30,
+      "state_bits": 512,
+      "used_bits": 131072,
+      "virtual_bits_per_cycle": 812
+    },
+    "c6_4096_probe": {
+      "cycles": 64,
+      "direct_bits_per_cycle": 3276,
+      "fields": 42,
+      "log_cycles": 6,
+      "nw": 262144,
+      "rho": 17,
+      "s1_nnz": 1140934,
+      "s1_rows": 98754,
+      "s1_rows_per_cycle": 1543,
+      "s2_nnz": 252801,
+      "s2_rows": 1923,
+      "s2_rows_per_cycle": 30,
+      "state_bits": 512,
+      "used_bits": 262144,
+      "virtual_bits_per_cycle": 812
+    },
+    "c7_2048_prod": {
+      "cycles": 128,
+      "direct_bits_per_cycle": 1228,
+      "fields": 41,
+      "log_cycles": 7,
+      "nw": 262144,
+      "rho": 16,
+      "s1_nnz": 316934,
+      "s1_rows": 51074,
+      "s1_rows_per_cycle": 399,
+      "s2_nnz": 505025,
+      "s2_rows": 3843,
+      "s2_rows_per_cycle": 30,
+      "state_bits": 512,
+      "used_bits": 261632,
+      "virtual_bits_per_cycle": 812
+    }
+  },
+  "m_op_trace_rows_from_vm": {
+    "default_c7_2048": {
+      "div": 784,
+      "divu": 772,
+      "divuw": 774,
+      "divw": 786,
+      "mul": 93,
+      "mulh": 180,
+      "mulhsu": 177,
+      "mulhu": 174,
+      "mulw": 29,
+      "rem": 784,
+      "remu": 772,
+      "remuw": 774,
+      "remw": 786
+    },
+    "p09_w4096_diag8_probe": {
+      "div": 784,
+      "divu": 772,
+      "divuw": 774,
+      "divw": 786,
+      "mul": 31,
+      "mulh": 83,
+      "mulhsu": 80,
+      "mulhu": 77,
+      "mulw": 16,
+      "rem": 784,
+      "remu": 772,
+      "remuw": 774,
+      "remw": 786
+    },
+    "p09_w8192_full_probe": {
+      "div": 784,
+      "divu": 772,
+      "divuw": 774,
+      "divw": 786,
+      "mul": 1,
+      "mulh": 1,
+      "mulhsu": 1,
+      "mulhu": 1,
+      "mulw": 1,
+      "rem": 784,
+      "remu": 772,
+      "remuw": 774,
+      "remw": 786
+    },
+    "p09_w8192_low_probe": {
+      "div": 784,
+      "divu": 772,
+      "divuw": 774,
+      "divw": 786,
+      "mul": 1,
+      "mulh": 180,
+      "mulhsu": 177,
+      "mulhu": 174,
+      "mulw": 1,
+      "rem": 784,
+      "remu": 772,
+      "remuw": 774,
+      "remw": 786
+    }
+  },
+  "note": "P-09 measured probe results; all proofs provable-120/sha384, ligerito, A=11/I=8/O=8, verify OK",
+  "p09_gadget_counts": {
+    "w4096_diag8": {
+      "bswap_rows": 64,
+      "carry_bits": 504,
+      "diag8_constraints": 1080,
+      "diag8_result_rows": 64,
+      "fixed_rows_per_cycle": 1144,
+      "partial_bits": 512,
+      "pw_bits": 1016
+    },
+    "w8192_karatsuba_full": {
+      "added_field_capacity": 6136,
+      "fa_ha_carry_constraints": 3499,
+      "fixed_rows_per_cycle": 6418,
+      "partial_and_constraints": 2599,
+      "pw_bits": 6098,
+      "result_rows": 320,
+      "total_network_constraints": 6098
+    },
+    "w8192_low64": {
+      "carry_bits": 1953,
+      "fixed_rows_per_cycle": 4161,
+      "network_constraint_rows": 4033,
+      "partial_bits": 2080,
+      "pw_bits": 4033,
+      "result_rows": 128
+    }
+  },
+  "proofs": {
+    "c5full": {
+      "alu": {
+        "T": 128,
+        "exit_code": "34",
+        "proof_bytes": 118118,
+        "rss_kib": 1021500,
+        "verify": "OK",
+        "wall": "1:31.79",
+        "wall_s": 91.79
+      },
+      "div": {
+        "T": 1024,
+        "exit_code": "248",
+        "proof_bytes": 241206,
+        "rss_kib": 1205184,
+        "verify": "OK",
+        "wall": "1:34.49",
+        "wall_s": 94.49
+      },
+      "guest_full": {
+        "T": 64,
+        "exit_code": "2465601950545873235",
+        "proof_bytes": 95462,
+        "rss_kib": 1021640,
+        "verify": "OK",
+        "wall": "2:24.53",
+        "wall_s": 144.53
+      },
+      "mul": {
+        "T": 32,
+        "exit_code": "248",
+        "proof_bytes": 88174,
+        "rss_kib": 1029164,
+        "verify": "OK",
+        "wall": "1:26.10",
+        "wall_s": 86.1
+      }
+    },
+    "c5low": {
+      "alu": {
+        "T": 128,
+        "exit_code": "34",
+        "proof_bytes": 117798,
+        "rss_kib": 488620,
+        "verify": "OK",
+        "wall": "0:34.99",
+        "wall_s": 34.99
+      },
+      "div": {
+        "T": 1024,
+        "exit_code": "248",
+        "proof_bytes": 237382,
+        "rss_kib": 666436,
+        "verify": "OK",
+        "wall": "0:38.35",
+        "wall_s": 38.35
+      },
+      "guest_low": {
+        "T": 64,
+        "exit_code": "7",
+        "proof_bytes": 95670,
+        "rss_kib": 488648,
+        "verify": "OK",
+        "wall": "0:41.96",
+        "wall_s": 41.96
+      },
+      "mul": {
+        "T": 256,
+        "exit_code": "248",
+        "proof_bytes": 147846,
+        "rss_kib": 513604,
+        "verify": "OK",
+        "wall": "0:36.46",
+        "wall_s": 36.46
+      }
+    },
+    "c6n": {
+      "alu": {
+        "T": 128,
+        "exit_code": "34",
+        "proof_bytes": 88558,
+        "rss_kib": 87880,
+        "verify": "OK",
+        "wall": "0:02.26",
+        "wall_s": 2.26
+      },
+      "div": {
+        "T": 1024,
+        "exit_code": "248",
+        "proof_bytes": 146054,
+        "rss_kib": 132444,
+        "verify": "OK",
+        "wall": "0:02.39",
+        "wall_s": 2.39
+      },
+      "mul": {
+        "T": 512,
+        "exit_code": "248",
+        "proof_bytes": 118726,
+        "rss_kib": 111088,
+        "verify": "OK",
+        "wall": "0:02.24",
+        "wall_s": 2.24
+      }
+    },
+    "c7": {
+      "alu": {
+        "T": 128,
+        "exit_code": "34",
+        "proof_bytes": 86878,
+        "rss_kib": 166000,
+        "verify": "OK",
+        "wall": "0:06.80",
+        "wall_s": 6.8
+      },
+      "div": {
+        "T": 1024,
+        "exit_code": "248",
+        "proof_bytes": 147286,
+        "rss_kib": 210584,
+        "verify": "OK",
+        "wall": "0:06.77",
+        "wall_s": 6.77
+      },
+      "mul": {
+        "T": 512,
+        "exit_code": "248",
+        "proof_bytes": 118662,
+        "rss_kib": 190948,
+        "verify": "OK",
+        "wall": "0:07.40",
+        "wall_s": 7.4
+      }
+    },
+    "w4096": {
+      "alu": {
+        "T": 128,
+        "exit_code": "34",
+        "proof_bytes": 93046,
+        "rss_kib": 301184,
+        "verify": "OK",
+        "wall": "0:15.81",
+        "wall_s": 15.81
+      },
+      "div": {
+        "T": 1024,
+        "exit_code": "248",
+        "proof_bytes": 189990,
+        "rss_kib": 364848,
+        "verify": "OK",
+        "wall": "0:14.58",
+        "wall_s": 14.58
+      },
+      "mul": {
+        "T": 128,
+        "exit_code": "248",
+        "proof_bytes": 94326,
+        "rss_kib": 301016,
+        "verify": "OK",
+        "wall": "0:13.90",
+        "wall_s": 13.9
+      }
+    }
+  }
+}

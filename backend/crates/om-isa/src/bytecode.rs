@@ -192,6 +192,27 @@ pub struct Row {
     pub pmul_hi: bool,
     /// Precompile 8x8 tile row (rf bit 50): rdv = (v1 & 0xff) * (v2 & 0xff).
     pub pmul8: bool,
+    /// P-09 probe direct low64 multiply row (rf bit 51).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_mul_lo: bool,
+    /// P-09 probe direct low32 sign-extended multiply row (rf bit 52).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_mulw: bool,
+    /// P-09 probe DIAG8 diagonal gadget row (rf bit 53).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_diag8: bool,
+    /// P-09 probe byte-reverse row (rf bit 54).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_bswap: bool,
+    /// P-09 probe direct unsigned-high multiply row (rf bit 55).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_mulhu: bool,
+    /// P-09 probe direct signed-unsigned-high multiply row (rf bit 56).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_mulhsu: bool,
+    /// P-09 probe direct signed-signed-high multiply row (rf bit 57).
+    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+    pub p09_mulh: bool,
     /// 6-bit one-hot (or zero): which bit of `rs2` conditions a shift stage.
     pub bsel: u8,
     /// Load: byte lanes copied from the extracted word.
@@ -239,6 +260,20 @@ impl Row {
             "pmul" => self.pmul,
             "pmul_hi" => self.pmul_hi,
             "pmul8" => self.pmul8,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_mul_lo" => self.p09_mul_lo,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_mulw" => self.p09_mulw,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_diag8" => self.p09_diag8,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_bswap" => self.p09_bswap,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_mulhu" => self.p09_mulhu,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_mulhsu" => self.p09_mulhsu,
+            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
+            "p09_mulh" => self.p09_mulh,
             _ => return None,
         })
     }
@@ -806,26 +841,21 @@ fn expand_mul_low(a: u8, b: u8, max_k: u32) -> Vec<(Row, Option<u32>)> {
     rows
 }
 
-/// Full 64x64 -> 128 schedule; returns the row list with the high half in
-/// [`MUL_HI`] and low half in S_0.
-fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
-    let mut rows = Vec::new();
-    expand_mul_diagonals(&mut rows, a, b, 14);
+/// Existing F-26.4 full combine over S_0..S_14 in virtual regs 46..60:
+/// returns high half in [`MUL_HI`] (33) and low half in S_0 (46).
+fn expand_mul_full_combine(rows: &mut Vec<(Row, Option<u32>)>) {
     let lo = mul_s(0);
     let hi = MUL_HI;
-    let tmp = 32u8; // dead A_1 scratch after tiles
+    let tmp = 32u8;
     let carry = 34u8;
     let high_part = 35u8;
     rows.push(row_addi(hi, 0, 0, None));
-    // k = 1..5: each shifted S_k fits in 64 bits by itself; track carry into
-    // hi from the running low sum.
     for k in 1..=5u32 {
         rows.push(row_slli(mul_s(k), 8 * k, tmp));
         rows.push(row_r(0, 0, lo, tmp, lo));
-        rows.push(row_r(0, 3, lo, tmp, carry)); // SLTU lo, tmp
+        rows.push(row_r(0, 3, lo, tmp, carry));
         rows.push(row_r(0, 0, hi, carry, hi));
     }
-    // k = 6, 7: individual shifted S_k can spill above bit 63.
     for k in 6..=7u32 {
         let sh = 8 * k;
         rows.push(row_slli(mul_s(k), sh, tmp));
@@ -835,13 +865,108 @@ fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
         rows.push(row_r(0, 0, hi, high_part, hi));
         rows.push(row_r(0, 0, hi, carry, hi));
     }
-    // k = 8..14 contribute directly to the high half (weights 2^0..2^48
-    // relative to bit 64); their sum fits in 64 bits because the full high
-    // half is < 2^64.
     rows.push(row_r(0, 0, hi, mul_s(8), hi));
     for k in 9..=14u32 {
         rows.push(row_slli(mul_s(k), 8 * (k - 8), tmp));
         rows.push(row_r(0, 0, hi, tmp, hi));
+    }
+}
+
+/// Full 64x64 -> 128 schedule; returns the row list with the high half in
+/// [`MUL_HI`] and low half in S_0.
+fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
+    let mut rows = Vec::new();
+    expand_mul_diagonals(&mut rows, a, b, 14);
+    expand_mul_full_combine(&mut rows);
+    rows
+}
+
+/// P-09 W=4096 DIAG8 multiply schedule: one bswap row + byte shifts +
+/// one 8-lane diagonal gadget row per diagonal. Reuses the existing direct
+/// low64 combine or the 46-row full combine.
+#[cfg(feature = "p09_w4096")]
+fn expand_p09_diag_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
+    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
+    let b_rev = 33u8;
+    let vtmp = 34u8;
+    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
+    rows.push((
+        Row {
+            rs1: rs2,
+            rd: b_rev,
+            p09_bswap: true,
+            ..Row::default()
+        },
+        None,
+    ));
+    let mut add_diag = |rows: &mut Vec<(Row, Option<u32>)>, k: u32| {
+        let vreg = if k == 7 {
+            b_rev
+        } else if k < 7 {
+            let sh = 8 * (7 - k);
+            rows.push(row_srli(b_rev, sh, vtmp));
+            vtmp
+        } else {
+            let sh = 8 * (k - 7);
+            rows.push(row_slli(b_rev, sh, vtmp));
+            vtmp
+        };
+        rows.push((
+            Row {
+                rs1,
+                rs2: vreg,
+                rd: mul_s(k),
+                p09_diag8: true,
+                ..Row::default()
+            },
+            None,
+        ));
+    };
+    match i.op {
+        Op::Mul => {
+            for k in 0..=7u32 { add_diag(&mut rows, k); }
+            let lo = mul_s(0);
+            let tmp = MUL_TILE_TMP;
+            for k in 1..=7u32 {
+                rows.push(row_slli(mul_s(k), 8 * k, tmp));
+                rows.push(row_r(0, 0, lo, tmp, lo));
+            }
+            rows.push(row_addi(rd, lo, 0, None));
+        }
+        Op::Mulw => {
+            for k in 0..=3u32 { add_diag(&mut rows, k); }
+            let lo = mul_s(0);
+            let tmp = MUL_TILE_TMP;
+            for k in 1..=3u32 {
+                rows.push(row_slli(mul_s(k), 8 * k, tmp));
+                rows.push(row_r(0, 0, lo, tmp, lo));
+            }
+            rows.push(row_addiw(lo, rd));
+        }
+        Op::Mulhu | Op::Mulh | Op::Mulhsu => {
+            for k in 0..=14u32 { add_diag(&mut rows, k); }
+            expand_mul_full_combine(&mut rows);
+            match i.op {
+                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
+                Op::Mulhsu => {
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                Op::Mulh => {
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_srai(rs2, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs1, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                _ => unreachable!(),
+            }
+        }
+        _ => unreachable!(),
     }
     rows
 }
@@ -885,39 +1010,78 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
     }
     let mut rows = match i.op {
         Op::Mul => {
-            let mut rows = expand_mul_low(rs1, rs2, 7);
-            rows.push(row_addi(rd, mul_s(0), 0, None));
-            rows
+            #[cfg(feature = "p09_w8192")]
+            {
+                vec![(Row { rs1, rs2, rd, p09_mul_lo: true, ..Row::default() }, None)]
+            }
+            #[cfg(feature = "p09_w4096")]
+            {
+                expand_p09_diag_m(i)
+            }
+            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+            {
+                let mut rows = expand_mul_low(rs1, rs2, 7);
+                rows.push(row_addi(rd, mul_s(0), 0, None));
+                rows
+            }
         }
         Op::Mulw => {
-            let mut rows = expand_mul_low(rs1, rs2, 3);
-            rows.push(row_addiw(mul_s(0), rd));
-            rows
+            #[cfg(feature = "p09_w8192")]
+            {
+                vec![(Row { rs1, rs2, rd, p09_mulw: true, ..Row::default() }, None)]
+            }
+            #[cfg(feature = "p09_w4096")]
+            {
+                expand_p09_diag_m(i)
+            }
+            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
+            {
+                let mut rows = expand_mul_low(rs1, rs2, 3);
+                rows.push(row_addiw(mul_s(0), rd));
+                rows
+            }
         }
         Op::Mulhu | Op::Mulh | Op::Mulhsu => {
-            let mut rows = expand_mul_full(rs1, rs2);
-            match i.op {
-                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
-                Op::Mulhsu => {
-                    // rs1 signed, rs2 unsigned: hi -= s_a*b
-                    rows.push(row_srai(rs1, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs2, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_addi(rd, MUL_HI, 0, None));
-                }
-                Op::Mulh => {
-                    // hi -= s_a*b + s_b*a
-                    rows.push(row_srai(rs1, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs2, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_srai(rs2, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs1, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_addi(rd, MUL_HI, 0, None));
-                }
-                _ => unreachable!(),
+            #[cfg(feature = "p09_w8192_full")]
+            {
+                let row = match i.op {
+                    Op::Mulhu => Row { rs1, rs2, rd, p09_mulhu: true, ..Row::default() },
+                    Op::Mulhsu => Row { rs1, rs2, rd, p09_mulhsu: true, ..Row::default() },
+                    Op::Mulh => Row { rs1, rs2, rd, p09_mulh: true, ..Row::default() },
+                    _ => unreachable!(),
+                };
+                return vec![(row, None)];
             }
-            rows
+            #[cfg(not(feature = "p09_w8192_full"))]
+            {
+                #[cfg(feature = "p09_w4096")]
+                let mut rows = expand_p09_diag_m(i);
+                #[cfg(not(feature = "p09_w4096"))]
+                let mut rows = expand_mul_full(rs1, rs2);
+                #[cfg(not(feature = "p09_w4096"))]
+                {
+                    match i.op {
+                        Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
+                        Op::Mulhsu => {
+                            rows.push(row_srai(rs1, 63, 34));
+                            rows.push(row_r(0, 7, 34, rs2, 35));
+                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                            rows.push(row_addi(rd, MUL_HI, 0, None));
+                        }
+                        Op::Mulh => {
+                            rows.push(row_srai(rs1, 63, 34));
+                            rows.push(row_r(0, 7, 34, rs2, 35));
+                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                            rows.push(row_srai(rs2, 63, 34));
+                            rows.push(row_r(0, 7, 34, rs1, 35));
+                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                            rows.push(row_addi(rd, MUL_HI, 0, None));
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                rows
+            }
         }
         Op::Div | Op::Divu | Op::Rem | Op::Remu | Op::Divw | Op::Divuw | Op::Remw
         | Op::Remuw => {
@@ -1531,7 +1695,41 @@ impl VirtualMachine {
         let rdv = if row.pmul8 {
             (v1 & 0xff) * (v2 & 0xff)
         } else {
-            d.rdv
+            #[allow(unused_mut)]
+            let mut v = d.rdv;
+            #[cfg(feature = "p09_w8192")]
+            {
+                if row.p09_mul_lo {
+                    v = v1.wrapping_mul(v2);
+                } else if row.p09_mulw {
+                    v = sext(v1.wrapping_mul(v2) & M32, 32) as u64;
+                }
+            }
+            #[cfg(feature = "p09_w4096")]
+            {
+                if row.p09_diag8 {
+                    let mut sum = 0u64;
+                    for lane in 0..8u32 {
+                        let a = (v1 >> (8 * lane)) & 0xff;
+                        let b = (v2 >> (8 * lane)) & 0xff;
+                        sum += a * b;
+                    }
+                    v = sum;
+                } else if row.p09_bswap {
+                    v = v1.swap_bytes();
+                }
+            }
+            #[cfg(feature = "p09_w8192_full")]
+            {
+                if row.p09_mulhu {
+                    v = crate::riscv::alu(Op::Mulhu, v1, v2);
+                } else if row.p09_mulhsu {
+                    v = crate::riscv::alu(Op::Mulhsu, v1, v2);
+                } else if row.p09_mulh {
+                    v = crate::riscv::alu(Op::Mulh, v1, v2);
+                }
+            }
+            v
         };
         let rd = row.rd;
         if rd == 0 {
@@ -1692,6 +1890,26 @@ mod m_macro_tests {
             }
             let (rows, trace) = cycles.unwrap();
             println!("{op:?}: rows={rows} min_trace={trace}");
+            #[cfg(feature = "p09_w8192_full")]
+            let expected = match op {
+                Op::Mul | Op::Mulw | Op::Mulhu | Op::Mulhsu | Op::Mulh => Some(1),
+                _ => None,
+            };
+            #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
+            let expected = match op {
+                Op::Mul | Op::Mulw => Some(1),
+                _ => None,
+            };
+            #[cfg(feature = "p09_w4096")]
+            let expected = match op {
+                Op::Mul => Some(31),
+                Op::Mulw => Some(16),
+                Op::Mulhu => Some(77),
+                Op::Mulhsu => Some(80),
+                Op::Mulh => Some(83),
+                _ => None,
+            };
+            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
             let expected = match op {
                 Op::Mul => Some(93),
                 Op::Mulw => Some(29),

@@ -1,6 +1,14 @@
 # P-09 — direct wide-row RV64IM M-instruction circuit probe (W=4,096 / 8,192)
 
-**Status:** OPEN 2026-12-20 — owner-requested actual-circuit validation follow-up to P-07/P-08.
+**Status:** DONE 2026-12-20 — actual probe circuits/witnesses/proofs built and
+verified. Report: [`../../spec/notes/p09-wide-row-m-circuit.md`](../../spec/notes/p09-wide-row-m-circuit.md).
+**Verdicts:** c5@8,192 `mul`/`mulw` **`DIRECT_ROW_FITS`** (1 row each); c5@8,192
+full Karatsuba `mul/mulw/mulhu/mulhsu/mulh` **`DIRECT_ROW_FITS`** (1 row each,
+6,098 pw bits); c6@4,096 `DIAG8` **`MIN_ROWS_ONLY`** (actual rows
+31/16/77/80/83); 64-bit divider direct row **`BLOCKED`** by 8,192-bit pw
+capacity (macro baseline 784/772/786/774 retained). All 17 measured proof cells
+(`om verify` OK) are recorded with T/bytes/wall/RSS/rho; production layout/
+fields/constants are unchanged and probe code is opt-in feature-gated.
 **Type:** probe (real constraint-circuit feasibility/measurement → report/gate;
 probe-only code, no production layout/spec change).
 **Read first:** `spec/zksandbox.md` §3.6, §3.1, §4.3; `spec/notes/rv64im-c7.md`;

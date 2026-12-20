@@ -30,3 +30,8 @@ om-mosaic = { path = "../om-mosaic" }
 om-prover = { path = "../om-prover" }
 om-transcript = { path = "../om-transcript" }
 serde_json = "1"
+
+[features]
+p09_w8192 = ["om-circuit/p09_w8192", "om-format/p09_w8192", "om-isa/p09_w8192", "om-protocol/p09_w8192"]
+p09_w8192_full = ["p09_w8192", "om-circuit/p09_w8192_full", "om-format/p09_w8192_full", "om-isa/p09_w8192_full", "om-protocol/p09_w8192_full"]
+p09_w4096 = ["om-circuit/p09_w4096", "om-format/p09_w4096", "om-isa/p09_w4096", "om-protocol/p09_w4096"]

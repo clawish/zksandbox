@@ -24,6 +24,11 @@ pub const MAX_LOG_T: u32 = 40;
 /// `keygen.LOG_CYCLES`: `c = 7` cycles per SIMD instance (2026-12-20 ruling:
 /// 128 cycles/instance, `NW = 262,144`, 15,360 reserve bits/instance at 2,048
 /// committed bits/cycle).
+#[cfg(feature = "p09_w8192")]
+pub const LOG_CYCLES: u32 = 5;
+#[cfg(feature = "p09_w4096")]
+pub const LOG_CYCLES: u32 = 6;
+#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096")))]
 pub const LOG_CYCLES: u32 = 7;
 /// Register Twist address bits (`keygen.REG_A`).
 pub const REG_A: usize = 6;
