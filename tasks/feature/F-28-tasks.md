@@ -1,7 +1,12 @@
 # F-28 — backend host-tool naming + RV64IM surface alignment (later)
 
-**Status:** OPEN — later feature cleanup; owner naming ruling required before
-implementation. Use the current `om` command for now.
+**Status:** OPEN — later feature cleanup; **owner naming ruling 2026-12-21**.
+**Owner ruling (2026-12-21):** rename the backend engine crate family `om-*`
+→ **`zks-*`** and the host binary `om` → **`zks`** (`zks keygen|prove|verify|run`).
+Standalone project: do **not** mix Clawish/claw branding into these names.
+Keep compiler/runtime crates `zkvm-*` unchanged. Keep open-magnetar lineage
+only in LICENSE/NOTICE/provenance/changelog, not in identifiers. Ruling
+recorded; execute after the first RV64IM image lands (after F-26.6).
 **Type:** feature (naming/docs/CLI surface; no proof-circuit/layout/wire change).
 **Read first:** `README.md`; `backend/README.md`; `spec/zksandbox.md` §3.6 and
 backend identity notes; `backend/crates/om/src/main.rs` (CLI usage/help);
