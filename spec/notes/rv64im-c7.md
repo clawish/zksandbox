@@ -1,5 +1,7 @@
 # F-26 evidence — c=7 layout, RV64IM identity and M macro baseline
 
+**Historical notice (2026-12-20(g)):** The owner ruling changed production layout to **c6@2,048** (64 cycles/instance, NW=131,072, 7,680-bit reserve, 0 spare) after P-07–P-10 evidence (`spec/notes/layout-instance-comparison.md`). This c7 note remains historical evidence for the earlier F-26.1–F-26.3 layout work and P-09/P-10 probe features; production rollout is F-26.8.
+
 Evidence for `tasks/feature/F-26-tasks.md` F-26.1, F-26.2 and F-26.3 and
 `spec/zksandbox.md` §3.6 / changelog 2026-12-20(c)/(d). No 64–80-row multiply
 claim is made yet (that is F-26.4); no legacy c6 precompile path is retained.

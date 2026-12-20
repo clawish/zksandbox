@@ -1,53 +1,95 @@
-# F-26 — RV64IM M extension and c=7 layout (task brief)
+# F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — architecture ruled 2026-12-20; implementation pending.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout updated to c=6 by owner ruling 2026-12-20(g); F-26.8 is the next slice.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
-2026-12-20 (c)/(d). This brief is instructions; the spec is the contract.
+2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
+is instructions; the spec is the contract.
+
+**Owner update 2026-12-20(g) — layout c=6, supersedes c7 production ruling:**
+P-07–P-10 measured c5–c7 × W=2,048–8,192. c6@2,048 matches c7's multiply slot
+counts (93/29/174–180) with half NW and lower rho and measured faster/lower
+RSS at comparable proof bytes; W=4,096/8,192 lose globally outside
+multiply-only. Production layout is therefore **c6**: 64 cycles/instance,
+`NW=131,072`, ordinary 1,920 + reserve 120 = 2,040/cycle (`2,040×64=130,560`)
++ 512-bit instance state = **131,072 used, 0 spare/instance**, committed
+2,048 bits/cycle (`131,072/64`), reserve **7,680 bits/instance** (120/cycle),
+minimum padded `T=64` cycles. c7 remains historical probe layout only; old
+c6/RV64I precompiles and compatibility branches remain retired. Execute
+**F-26.8** first to migrate production defaults/fixtures; do not treat the
+completed F-26.1–3 c7 snapshots as current production layout.
 
 **Ruling summary (do not weaken):**
 - Runtime ISA target is **RV64IM** — all 13 RV64M ops (`mul/mulh/mulhsu/mulhu/div/divu/rem/remu`
   plus `mulw/divw/divuw/remw/remuw`). RISC-V fixes instruction semantics; the
   circuit is ours. Every M instruction expands to a multi-row macro; latency is
   not architecturally fixed.
-- Layout is **c=7**: 128 cycles/instance, `NW=262,144`, committed bits/cycle
-  still 2,048. Ordinary fields 1,920 + the 120-bit/cycle `pw` reserve
-  (`2,040×128=261,120`) + 512-bit instance state = **261,632 used**, leaving
-  512 bits/instance (4 bits/cycle) spare. The reserve is 15,360 bits/instance
-  (120 bits/cycle; unchanged per cycle). Raw-memory-neutral versus c6.
-- **Multiply target:** one 64×64→128 product in at most one 128-cycle
-  instance's capacity (**≤128 trace rows; design goal 64–80 rows**), using the
-  120-bit/cycle reserve and **no per-cycle width widening**. P-06 found no
-  ≤64-row c6 construction, so c7 (128 cycles) is required; 64–80 is still a
-  design goal, not a built result.
-- **Terms:** a **cycle** (slot) is one VM step and its record is a **trace
-  row**; a **SIMD instance** is `2^c` consecutive cycles packed into one
-  `NW`-bit witness vector (one row of `W`); an **R1CS constraint row** is one
-  equation. `c = log2(cycles/instance)` (c5=32, c6=64, c7=128 cycles); do not
-  write "64 rows" for c6 capacity. `W = NW / 2^c` is committed bits/cycle; `T`
-  is padded total trace cycles. Do not say "c6 is 32 cycles" — that is c5. See
-  `spec/notes/rv64im-c7.md` "Terminology".
+- **Multiply target:** one 64×64→128 product within **≤128 trace slots** (design
+  goal **64–80 slots**), using the 120-bit/cycle reserve and **no per-cycle
+  width widening**. Macros may cross the 64-slot c6 SIMD-instance boundary;
+  one-instance containment is not required. Current narrow macro counts:
+  `mul`93, `mulw`29, `mulhu`174, `mulhsu`177, `mulh`180; high ops still miss
+  ≤128. 64–80 is a design goal, not a built result.
+- **Terms:** a **cycle** (slot) is one VM step and its record is a **slot
+  record** (avoid “row”); a **SIMD instance** is `2^c` consecutive cycles packed
+  into one `NW`-bit witness vector; an **R1CS constraint row** is one equation.
+  `c = log2(cycles/instance)` (c5=32, c6=64, c7=128 cycles). `W = NW / 2^c` is
+  committed bits/cycle; `T` is padded total trace cycles. See
+  `spec/notes/rv64im-c7.md` "Terminology" (historical note; c6 is current).
 - **New structure only — no legacy accommodation.** The old c6/RV64I
   `mul64`/`divrem64` 230/779-row precompile structure and the 230-row macro
-  are retired for the RV64IM target. Do not carry dual c6/c7 layout branches
-  or preserve the old macro path in the new backend; old c6 artifacts remain
-  historical pins, not a compatibility constraint on the new c7/RV64IM backend.
-  New RV64IM images use `backend.id="rv64im"`, `backend.id="rv64i"` remains
-  only the legacy id.
+  are retired for the RV64IM target. Sharing the numeric c6 layout does not
+  restore old c6 precompiles or compatibility branches. Old c6 artifacts
+  remain historical pins under `backend.id="rv64i"`; new RV64IM images use
+  `backend.id="rv64im"`.
 - **Approved accelerator:** build a new fused lo/hi multiply-pair precompile
   ("glue mul") and optionally a fused div/rem pair so 128-bit operations do
   not run the multiply/divide macro twice. It is a new image-pinned entry with
   its own ABI/name; do not reuse the retired `mul64`/`divrem64` structures as a
   compatibility requirement.
 
-**Non-claims until measured:** 64–80 rows is not achieved yet; c7 prover
-RSS/proof-byte behavior is not yet measured; the new macro is not built; no
-"memory-neutral" claim beyond raw committed-bit arithmetic.
+**Non-claims until measured:** 64–80 slots is not achieved; production c6
+layout migrations/fixtures are pending F-26.8; c6 prover RSS/proof-byte
+behavior at production image scale is not yet measured; the optimized macro is
+not built; no memory-neutral claim beyond raw committed-bit arithmetic.
 
 Acceptance gates (each slice independently reviewable; one commit + tests
 unless noted):
 
-- [x] **F-26.1 — c=7 layout + fixtures (DONE; layout only — no M opcode
-  semantics yet).** Make the clean c7 layout real; nothing from c6 is carried
+- [ ] **F-26.8 — migrate RV64IM production layout c7→c6 (NEXT; 2026-12-20(g)).**
+  Make c6 the production default and refresh all layout-dependent fixtures/tests
+  before any further F-26.4+ work; probe-only c5/c6/c7 wide features stay
+  feature-gated and must keep working.
+  - **Constants/defaults:** set `om-circuit::Params::default.log_cycles=6`,
+    `om-protocol::keygen::LOG_CYCLES=6`, `om-format::LOG_CYCLES=6`; update all
+    non-feature cfg branches from7→6. Preserve P-09/P-10 feature branches
+    (`p09_w8192` c5, `p09_w4096`/`p10_w4096_direct` c6) and do not add old
+    c6/RV64I compatibility branches. Verify `c6` production default has FIELDS=41
+    (41 normal fields, no probe `pw_wide`), and P-09/P-10 feature builds still
+    compile/test.
+  - **Exact layout arithmetic:** 64 cycles/instance, NW=131,072, ordinary1,920
+    + reserve120 =2,040/cycle (`2,040×64=130,560`) + 512 state =131,072 used,
+    **0 spare/instance**; committed bits/cycle 2,048; reserve7,680/instance;
+    min padded T=64 (2^6). Update layout assertions/stats/range checks to these
+    exact values.
+  - **Fixture/reference/test sweep:** grep all `log_cycles`/`LOG_CYCLES`,
+    hardcoded minT=128, NW262,144/used261,632/spare512, cycles128 assumptions
+    in backend crates/tests/examples/generators and reference vectors. Regenerate
+    `backend/reference/vectors/10-cpu/cpu.json` and
+    `backend/reference/vectors/11-12/fib_ligerito_test.json` with c6 generators;
+    keep old c7 values only in historical notes/reports. Update verifier wasm
+    deterministic build / F-08 fixtures if layout-dependent (do not silently
+    change production image pins; new image keys remain F-26.6).
+  - **Verification:** c6 layout/test proof smoke verifies; focused
+    om-circuit/format/protocol/prover/verifier/sdk/CLI suites and deterministic
+    verifier/F-08 checks green; existing P-09/P-10 feature tests still pass;
+    default build has no P-09/P-10 fields/constraints. Record measured default
+    c6 stats and proof smoke metrics in `spec/notes/rv64im-c6.md`.
+  - **Deliverable:** one clear commit (plus evidence note); do not create new
+    A24 image/artifact pins yet (F-26.6), do not change backend.id/version/wire
+    format, do not reintroduce retired c6 precompiles. Mark F-26.8 done in this
+    brief and TASKS/PLAN; report remaining c7 historical references.
+
+- [x] **F-26.1 — c=7 layout + fixtures (DONE historical; superseded by F-26.8 c6 migration; layout only — no M opcode semantics yet).** Make the clean c7 layout real; nothing from c6 is carried
   forward as a compatibility branch.
   - **Goal / exact arithmetic.** Set `log_cycles = 7` (128 cycles/instance) and
     `NW = 262,144`; keep ordinary per-cycle fields 1,920 + `pw64/pw32/pw16/pw8`
@@ -140,7 +182,8 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open).**
+- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open; STOPPED pending F-26.8/c6 layout).**
+  **Layout update 2026-12-20(g):** production default is c6@2,048; target is ≤128 trace slots (goal64–80) across 64-slot instances, no one-instance containment and no width widening. Current c6 macro counts remain mul93/mulw29/high174–180; P-09/P-10 wide experiments (c6@4096 DIAG8/P10, c5@8192) are probe evidence only, not production. Do not resume F-26.4 until F-26.8 lands and owner confirms the multiplier target for c6.
   **Owner-authorized width probe DONE:** `spec/notes/p07-width-layout-probe.md` — `WIDTH_LOSES`; do not adopt W=4,096; width costs 17–24% proof bytes / 17–35% RSS at fixed T, wide prototype is 77–83 high-multiply rows (not ≤2) and added gadget rows worsen it. F-26.4 stays stopped pending owner ruling on its round-2 blocker; no width expansion.
   **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128
   (`mul` 93, `mulw` 31 vs 203 baseline; `mulw` should be **29** after fixing the
@@ -209,7 +252,7 @@ unless noted):
     row/cost versus two separate M macros. No guest cycle meter is introduced;
     cost is public padded `T` (2026-12-20(e), F-27). Old names absent from the
     new manifest and active code.
-- [ ] **F-26.6 — RV64IM/c7 runtime + softfloat integration and new image.**
+- [ ] **F-26.6 — RV64IM/c6 runtime + softfloat integration and new image.**
   Rebuild the product runtime cleanly on the new structure (no c6 branches).
   - **Codegen/runtime:** replace soft-int helpers (`__muldi3`, `mul128`,
     `__udivdi3`, `__umoddi3`, etc.) and softfloat's multiply/divide paths with M
@@ -219,7 +262,7 @@ unless noted):
     and linker don't pull hand-written RV64I multiply/divide loops for normal
     arithmetic. Do not update/create a guest cycle-cost table or `max_cycles`
     (removed by 2026-12-20(e); see F-27); cost is measured from real trace rows/T.
-  - **Image/manifest:** new c7/RV64IM manifest with `backend.id="rv64im"`,
+  - **Image/manifest:** new c6/RV64IM manifest with `backend.id="rv64im"`,
     new version, new precompile menu only (legacy c6 names gone), new ELF/vk/
     image_id/artifact packaging; package scripts/build docs updated. Old c6
     artifacts are historical only; do not add compatibility branches.

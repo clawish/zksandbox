@@ -507,33 +507,34 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   as a multi-row macro expansion with no architecturally fixed latency. This
   supersedes the 2026-12-13 "M not planned" and
   the 2026-12-17 precompile-only v1 rulings for RV64IM images; existing RV64I `c=6`
-  images and their receipts remain historical pinned artifacts (the new RV64IM/c7
-  backend does not need to carry c6 layout compatibility branches). The old c6
-  `mul64`/`divrem64` precompile structures are retired and are not carried into the
-  new target. Precompiles remain the mechanism for the new fused two-result
-  accelerators (a lo/hi multiply-pair "glue" precompile, optionally a div/rem pair)
-  and Tier-2/3 gadgets, all closed and image-pinned.
-  **RULED 2026-12-20 (layout `c=7`):** a SIMD instance covers **128 cycles** (`c=7`)
-  with **`NW = 262,144` bits**. Per-cycle ordinary fields `1,920` plus the
-  **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) are `2,040×128 = 261,120`, plus the
-  fixed 512-bit instance state (`S_in`/`S_out`, 256 bits each) = `261,632` used,
-  leaving **512 bits/instance (4 bits/cycle)** spare. Committed bits per cycle stays
-  **2,048** (`262,144/128`), so the layout is raw-memory-neutral versus `c=6`. The
-  reserve is `15,360 bits/instance` (120 bits/cycle) — unchanged per cycle.
-  **Layout/instance selection evidence (P-07–P-10):** see
-  `spec/notes/layout-instance-comparison.md` for the c5–c7 × W=2,048–8,192
-  arithmetic, built-circuit slot counts and production-profile proofs.
-  Production remains c7@2,048; probes show c6@2,048 is faster/lower-RSS at
-  comparable proof bytes (not adopted), and W=4,096/8,192 lose globally outside
-  multiply-only workloads. Changing the layout requires a new owner ruling and
-  production proof/reproducibility measurements.
-  **Multiply target:** one 64×64→128 product within at most one 128-cycle instance's
-  capacity (**≤128 trace rows**; design goal **64–80 rows**), using the 120-bit/cycle
-  reserve with no per-cycle widening. This is a design/acceptance target, not yet a
-  measured result. The old 230-row `mul64` is historical reference only and is not
+  images and their receipts remain historical pinned artifacts with their own
+  `backend.id="rv64i"`. The old c6 `mul64`/`divrem64` precompile structures are
+  retired and are not carried into the new RV64IM target (sharing the numeric c6
+  layout does not restore those precompiles or compatibility branches). Precompiles
+  remain the mechanism for the new fused two-result accelerators (a lo/hi
+  multiply-pair "glue" precompile, optionally a div/rem pair) and Tier-2/3 gadgets,
+  all closed and image-pinned.
+  **RULED 2026-12-20(g) (production layout `c=6`):** a SIMD instance covers **64
+  cycles** (`c=6`) with **`NW = 131,072` bits**. Per-cycle ordinary fields `1,920`
+  plus the **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) are `2,040×64 =
+  130,560`, plus the fixed 512-bit instance state (`S_in`/`S_out`, 256 bits each) =
+  **131,072 used**, **0 spare/instance**. Committed bits per cycle stays **2,048**
+  (`131,072/64`); reserve is **7,680 bits/instance** (120 bits/cycle). This
+  supersedes the 2026-12-20(c) c7 production layout (c7 remains the historical P-07
+  to P-10 probe layout only). P-07–P-10 evidence is recorded in
+  `spec/notes/layout-instance-comparison.md`: c6@2,048 matches c7's multiply slot
+  counts (93/29/174–180) with half the NW and lower rho, and measured faster/lower
+  RSS at comparable proof bytes; W=4,096/8,192 lose globally outside multiply-only
+  workloads. Owner ruling chosen for mixed/general performance; layout change is
+  implemented by F-26.8.
+  **Multiply target:** one 64×64→128 product within **≤128 trace slots** (design goal
+  **64–80 slots**), using the 120-bit/cycle reserve with **no per-cycle width
+  widening**. A macro may cross the 64-slot c6 SIMD-instance boundary; fitting one
+  c6 instance is not required. This is a design/acceptance target, not yet a
+  measured result: the current narrow macro is 174–180 slots for high ops and 93/29
+  for `mul`/`mulw`. The old 230-row `mul64` is historical reference only and is not
   carried into the new backend; the new macro must be built and pass KATs/proof
-  measurement. Macros may cross SIMD-instance boundaries; "one row capacity" is a
-  row-count bound, not an alignment requirement.
+  measurement.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
@@ -555,17 +556,17 @@ exist, and scripts must not be able to reach anything else.
    `a0`/`a1`, result where the selector was — the shape zkDTVM's `syscalls.rs` already
    uses, so the design is a known-good reference rather than an invention.
 2. **Gadgets use the reserved witness pool, paid per use — no unbounded per-cycle
-   widening.** **RULED 2026-12-20 (layout c=7):** a SIMD instance covers **128 cycles**
-   (`c=7`) with **`NW = 262,144` bits**; per-cycle ordinary fields `1,920` + the
-   **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) = `2,040×128 = 261,120`, plus the
-   fixed 512-bit instance state (`261,632` used), leaving **512 bits/instance (4
-   bits/cycle)** spare. Committed bits per cycle stays **2,048** (`262,144/128`), so the
-   layout is raw-memory-neutral versus `c=6`; the reserve is `15,360 bits/instance`.
-   Legacy c=6/RV64I images remain historical records under their old pinned verifier
-   version; the new target does not carry their 64-cycle layout. A gadget may not
-   exceed the 120-bit/cycle pool; if it needs more, it requires a separately ruled
-   layout change (raising `c` with `NW` doubles keeps 2,048 bits/cycle) or a measured
-   wider-witness ruling. Decode selectors live in the 16 free bits of `rf` (48..63).
+   widening.** **RULED 2026-12-20(g) (production layout c=6):** a SIMD instance covers
+   **64 cycles** (`c=6`) with **`NW = 131,072` bits**; per-cycle ordinary fields
+   `1,920` + the **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) = `2,040×64 =
+   130,560`, plus the fixed 512-bit instance state = **131,072 used**, **0
+   spare/instance**. Committed bits per cycle stays **2,048** (`131,072/64`); reserve
+   is **7,680 bits/instance**. Legacy c=6/RV64I images remain historical records under
+   their old pinned verifier version; the new RV64IM target uses c6 numerically but
+   does not carry old c6 precompiles/compatibility branches. A gadget may not exceed
+   the 120-bit/cycle pool; if it needs more, it requires a separately ruled layout
+   change or a measured wider-witness ruling (P-07–P-10 found W=4,096/8,192 lose
+   globally). Decode selectors live in the 16 free bits of `rf` (48..63).
 3. **Each one is a separately-accepted feature** with its own KAT vectors and its own
    measured cycle cost. A precompile is never bundled in silently.
 4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
@@ -603,10 +604,11 @@ port them speculatively — each is a circuit component someone must justify wit
 **Explicitly excluded.** Private-input channels (zkDTVM's `HINT_*`) — they are unproven
 inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum-specific
 helpers (jumpdest scan, RLP branch scan, …). A general-purpose runtime has no use for
-them. The 2026-12-20 c=7 / `NW = 262,144` ruling gives 120 bits/cycle (15,360/instance) of
-precompile/gadget witness headroom at 2,048 committed bits/cycle; the legacy c=6 layout
-keeps its 7,680 bits/instance for pinned RV64I images, and the old "zero-headroom"
-constraint applies only to the fixed c=2 layout it replaced.
+them. The 2026-12-20(g) production c=6 layout gives 120 bits/cycle (7,680/instance) of
+precompile/gadget witness headroom at 2,048 committed bits/cycle (the earlier c=7 probe
+layout had 15,360/instance, now historical); pinned RV64I c=6 images keep their own
+historical verifier version, and the old "zero-headroom" constraint applies only to the
+fixed c=2 layout it replaced.
 
 ### 3.7 Verification paths
 
@@ -1139,7 +1141,7 @@ on the registry without changing this contract.
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | **closed 2026-12-19: pinned esbuild 0.28.2 is byte-stable** — repeated local bundle of the fixture entry is byte-identical (sha256 `ee16fc3c22d1adac1ab141fcce9f555622f7cfd5e4a2f1c7b1d7ed3d5d3644dd`), and F-02.3-ci runs the two-runner hash-comparison job; Rust in-crate fallback not needed. |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
-| 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14; updated 2026-12-20) | **M extension adopted; precompiles remain optional accelerators.** RV64IM executes M instructions as macro expansions (c=7, `NW=262,144`, 2,048 bits/cycle, 120 bits/cycle reserve); fused lo/hi multiply and div/rem precompiles are permitted optional accelerators, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred, private-input and EVM helpers excluded. Legacy c=6/RV64I images retain `mul64`+`divrem64`; the 2026-12-17 decode answer (120 bits/cycle reserve) carries forward. |
+| 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14; updated 2026-12-20) | **M extension adopted; precompiles remain optional accelerators.** RV64IM executes M instructions as macro expansions (production c=6, `NW=131,072`, 2,048 bits/cycle, 120 bits/cycle reserve; c=7 is historical probe layout); fused lo/hi multiply and div/rem precompiles are permitted optional accelerators, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred, private-input and EVM helpers excluded. Legacy c=6/RV64I images retain `mul64`+`divrem64`; the 2026-12-17 decode answer (120 bits/cycle reserve) carries forward. |
 | 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
 | 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
@@ -1338,3 +1340,4 @@ Rules:
 | 2026-12-20 (d) | **Owner clarification: retire legacy c6 multiply precompiles; new structure only.** The old c6/RV64I `mul64`/`divrem64` precompiles and the 230-row macro are retired for the RV64IM/c7 target and need not be accommodated in the new backend (no dual-layout/c6 compatibility branches; old c6 artifacts remain historical pins). The approved new accelerator is a fresh image-pinned **fused lo/hi multiply-pair ("glue mul") precompile**, plus optional fused div/rem; exact ABI/name in F-26.5. c7 is required after P-06 found no ≤64-row c6 construction. |
 | 2026-12-20 (e) | **Ruling: remove guest metering/step-cycle limits; charge public padded `T`.** Removed our wrapper layer, not OM core: `zkrt_op`, `cycle_cost`, guest step/cycle counters, `steps_used`, `step_limit`, `max_cycles`, guest `STEP_LIMIT`/cycle-budget outcomes. Host executes/traces first, then knows `T`; it admits `(A,T)` against prover memory/scratch and refuses pre-proof if insufficient (out-of-model, no receipt); another host with enough capacity can prove. Verifier may cap `T ≤ policy_max_T` from proof `log_t`; no host-reported cost field is trusted. Receipt, bound region, and attested envelope shrink (no step_limit/max_cycles/steps_used; envelope `outbound_len||outbound_bytes||result_bytes`); exit code 5 (`STEP_LIMIT`) retired. Keep guest semantic limits: `run_memory_limit`, `max_call_depth`, `max_output_bytes`. Need format-version/task rollout (F-27) and cleanup of tests/fixtures. |
 | 2026-12-20 (f) | **Layout/instance comparison evidence documented (no ruling change).** Added `spec/notes/layout-instance-comparison.md` with c5–c7 × W=2,048–8,192 arithmetic, P-07–P-10 built-circuit slot counts and production-profile proof measurements, and the rationale for current c7@2,048 vs empirical c6@2,048 and wide layouts. Production remains c7@2,048; c6@2,048 is faster/lower-RSS at comparable bytes in probes but was not adopted; W=4,096/8,192 lose globally outside multiply-only workloads; a layout change requires an owner ruling plus production measurement. |
+| 2026-12-20 (g) | **Owner ruling: production layout returns to c=6 (64 cycles/instance, `NW=131,072`, 2,048 bits/cycle, 120-bit/cycle reserve = 7,680 bits/instance, 0 spare) for RV64IM.** Supersedes 2026-12-20(c) c7 production layout; c7 remains historical P-07–P-10 probe layout (`spec/notes/layout-instance-comparison.md`). c6@2,048 matches c7 multiply slot counts (93/29/174–180), half NW/lower rho, measured faster/lower RSS at comparable bytes; W=4,096/8,192 lose globally outside multiply-only. Multiply target remains ≤128 trace slots (goal64–80) but no longer requires one-instance containment; macros may cross 64-slot c6 instances; no per-cycle width widening. Existing RV64I c6 images/precompiles remain historical; new RV64IM images use backend.id=rv64im and new fixtures. Layout migration task: F-26.8. |
