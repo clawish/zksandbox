@@ -1,0 +1,123 @@
+# zksandbox — overview
+
+> User guide. Normative contract: [`../spec/zksandbox.md`](../spec/zksandbox.md).
+> Language law: [`../spec/language/js.md`](../spec/language/js.md).
+
+zksandbox is a **provable execution unit**: it runs a compatible program and returns the
+result together with a receipt. Bytes in, receipt out. Anyone can verify the receipt
+without re-running the program.
+
+```
+script ──compile (publisher, deterministic)──▶ artifact
+artifact + input ──run/prove (host + prover)──▶ output + seal = receipt
+receipt ──verify (anyone)──▶ accept / reject
+```
+
+The script does not need to be trusted to be useful: the proof attests that the output
+came from executing **that** artifact under **that** image with **those** inputs and
+limits.
+
+## The pieces
+
+| piece | what it is |
+|---|---|
+| **script** | a program in the provable JS subset (see [`javascript-subset.md`](./javascript-subset.md)) — or any future language with its own spec |
+| **artifact** | compiled script: self-describing bytes carrying a canonical `meta` header and the compiled body; identified by `artifact_hash` |
+| **image** | the runtime image: manifest + verifying key + runtime library/fixtures. It pins the machine profile, language profile, limits, slot table, precompiles and tables. Its manifest hash is `image_id` |
+| **proof engine** | the backend engine: RV64IM vCPU, circuit, prover and verifier (being renamed from its inherited `om-*` names to `zks-*`) |
+| **receipt** | the public result: receipt `v=2` fields + the seal (proof) — see [`receipts-and-verification.md`](./receipts-and-verification.md) |
+
+The **runtime** is the executable code of the image (runtime library + compiled artifact).
+The **host** is whatever embeds zksandbox: a CLI, a node, a wallet, a browser. The host
+supplies inputs and runs the prover; it supplies **no value the proof depends on**.
+
+## The lifecycle
+
+### 1. Compile (publisher side, deterministic)
+
+```
+script → bundle/normalise → language subset check → Wasm → Wasm→RV64IM emit → artifact
+```
+
+The compiler lowers the accepted script to Wasm, then the backend bridge emits RV64IM
+instructions (plus `ecall` shortcuts such as `mulpair`/`divrempair` where the pattern is
+exact and safe). The artifact is deterministic: the same script and compiler image produce
+the same bytes.
+
+### 2. Run and prove (host)
+
+Inputs to a run:
+
+- the artifact bytes,
+- `input_bytes` (public),
+- `seed` (32 bytes of caller entropy),
+- `run_memory_limit` (a ceiling no higher than the image's `max_image_memory_bytes`).
+
+The host loads the image and runs the machine. One virtual cycle is one trace row on
+production layout c6 (64 cycles per SIMD instance, 2,048 committed bits/cycle; 1,920
+ordinary bits + a 120-bit/cycle reserve for gadgets, plus 512 bits of instance state —
+`131,072` bits per instance, zero spare). After the trace is complete the host learns the
+public padded trace length **T** (the next power of two above the real cycle count).
+
+The host then admits `(A, T)` against its prover memory/scratch budget. If the run does
+not fit, it returns an out-of-model **resource refusal with no proof and no receipt** — a
+different host with enough capacity can prove the same run.
+
+### 3. Verify (anyone)
+
+Two paths:
+
+1. **Verify by proof** — check the seal against the image's verifying key and the receipt/
+   instance; no re-execution.
+2. **Verify by re-execution** — rerun the deterministic program and compare output/status;
+   needs no seal.
+
+A verifier never trusts a host-reported cost or step count. Proof cost is the public padded
+**T**, derived from the proof itself (`proof.log_t`).
+
+## What zksandbox guarantees
+
+- **Deterministic outputs.** For a fixed image/profile, `output_bytes` is a pure function
+  of `(artifact_hash, input_hash, run_memory_limit)`. Same bytes, same result, everywhere.
+- **Everything relevant is inside the proof.** There are no host functions, no host
+  softfloat, no host slot implementations. Values the script reads come from the input
+  region or are computed in the runtime; outputs and outbound declarations are attested.
+- **Integrity, not confidentiality.** Inputs are public to the prover and to anyone given
+  the proof/receipt evidence. It does not hide them.
+- **Pinned images and receipts.** Old receipts stay valid under their original image and
+  verifier pins; old artifacts are never reinterpreted by newer images.
+- **No guest meter.** The guest does not count steps or charge gas. Limits that remain are
+  semantic ceilings: memory, call depth, output size. The cost axis is padded `T`.
+- **Precompiles are in-circuit.** `mulpair` (fused lo/hi 64×64 multiply, 192 trace slots)
+  and `divrempair` (fused quotient/remainder, 840 slots) are gadgets proven inside the
+  backend circuit, not host calls.
+
+## Limits and non-goals
+
+- **The backend is unaudited research-grade code** (a fork of open-magnetar). Do not
+  rely on it for production security until the audit gate in the spec is met.
+- **No host I/O.** Scripts cannot reach the network, filesystem, clock or OS. Entropy comes
+  only from `__seed()`; data comes only from `readInput()`. Everything leaving the script
+  goes through the output region and the closed slot table.
+- **Not a privacy system.** The proof reveals the trace commitments and public inputs;
+  confidentiality belongs to a separate application layer.
+- **One VM, one thread.** The guest is a single-threaded RV64IM machine with no OS, no
+  atomics, no hardware floating point (floats are exact software IEEE-754).
+
+## Current status
+
+- The JS subset and deterministic runtime are implemented and covered by the conformance
+  vectors (strict F-07 corpus: 100 vectors after the F-27 metering removal).
+- Production layout is **c6**: 64 cycles/instance, `NW=131,072`, 2,048 bits/cycle
+  committed, 120-bit/cycle precompile reserve, minimum padded `T=64`.
+- RV64IM baseline + `mulpair`/`divrempair` precompiles are in the engine; the first
+  RV64IM product image rollout is in progress. Naming is transitioning to `zks` / `zks-*`
+  for the standalone release; npm packaging (`@zksandbox/cli`) follows.
+- Legacy RV64I images and receipts remain historical pins under their own verifiers.
+
+## Read next
+
+- [`javascript-subset.md`](./javascript-subset.md) — what you can write
+- [`receipts-and-verification.md`](./receipts-and-verification.md) — what a receipt says and
+  how to check it
+- [`zk-primer.md`](./zk-primer.md) — how the proof works, in plain language

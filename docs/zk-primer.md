@@ -21,7 +21,7 @@ some fixed width:
 | register values | `v1`, `v2`, `rdv` — 64 each |
 | memory | `rw`, `ridx` — 64 each |
 | witnesses | `Bop`, `cin`, `nw`, `AND`, `T0..T2`, `Gs`, `shsrc`, `stc`, `x1..x3`, `m`, `L`, `fl`, `dynu` … |
-| state | `S_in`, `S_out` — 256 bits each per 4-cycle SIMD instance |
+| state | `S_in`, `S_out` — 256 bits each per SIMD instance (c6 production: 64 cycles/instance) |
 
 Two facts about the shape of the table:
 
@@ -175,7 +175,7 @@ COMPILE  (publisher side, once per script — no input involved)
     → 1. bundle & prune        pinned bundler, normalized
     → 2. subset check          the language validator (JS-Bn, rule + location)
     → 3. WASM emission         canonical WASM 1.0 MVP + memory64
-    → 4. wasm → RV64I          the mapping table (data) → RV64I ELF
+    → 4. wasm → RV64IM         the mapping table (data) + ecall gadgets → RV64IM ELF
   → artifact = magic ‖ ver ‖ meta ‖ payload        artifact_hash = SHA-384(label ‖ bytes)
 ```
 
@@ -188,7 +188,7 @@ softfloat and case tables.
 RUN  (per input: artifact bytes, input_bytes, seed, run_memory_limit)
   boundary rejects IO-B1…B5, B7, B8
   → the backend's vCPU executes the artifact's instructions
-        one virtual cycle = one trace row (M instructions expand to macros)
+        one virtual cycle = one trace row (M instructions and ECALL precompiles expand to macros)
   → no guest step/cycle meter exists; proof cost is public padded T
   → memory ceiling (run_memory_limit) → MEMORY_LIMIT; frames → CALL_DEPTH_LIMIT;
         output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
@@ -200,7 +200,7 @@ RUN  (per input: artifact bytes, input_bytes, seed, run_memory_limit)
         out-of-model failure with no receipt
 ```
 
-Nobody in the guest reads a cycle counter — RV64I strict has no CSR and no `rdcycle`
+Nobody in the guest reads a cycle counter — the RV64IM guest has no CSR and no `rdcycle`
 (`0x73` accepts ECALL/EBREAK only) — so the exact cycle count is known only to the prover
 (the trace length before padding).
 

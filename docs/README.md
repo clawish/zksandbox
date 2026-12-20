@@ -11,8 +11,11 @@ User-facing documentation only. Developer material lives elsewhere:
 
 ## Guides
 
-- [How the proof works — a plain-language primer](./zk-primer.md): trace →
-  columns → commitments → opening proof → verification, without formulas.
+- [Overview — what zksandbox is and how a run works](./overview.md)
+- [The provable JavaScript subset](./javascript-subset.md) — what you can write
+- [Receipts and verification](./receipts-and-verification.md) — what a receipt means and
+  how to check it
+- [How the proof works — a plain-language primer](./zk-primer.md): trace → columns →
+  commitments → opening proof → verification, without formulas
 
-Project overview and quickstart commands are in the root
-[`README.md`](../README.md).
+Project overview and quickstart commands are in the root [`README.md`](../README.md).
