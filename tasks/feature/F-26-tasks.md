@@ -133,26 +133,35 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [ ] **F-26.4 — row-level multiply optimization (the ≤128/64–80 target).**
-  Design and build the new multiply core under c7: 64×64→128 in at most one
-  128-cycle instance (**≤128 rows; design goal 64–80 rows**), using only the
-  120-bit/cycle `pw` reserve and no per-cycle width widening.
-  - **Design constraints:** one new-product row carries at most 120 bits of
-    `pw` witness; no added columns/fields and no reliance on legacy `mul64`/
-    `divrem64` or ECALL. Account for every tile/partial/carry, extraction,
-    accumulation and final 128-bit combine row; record per-row pw usage.
-    Explore fused product+accumulate and/or Karatsuba/other packed schedules;
-    macros may cross instance boundaries only as normal trace rows (the target
-    is a row bound, not alignment padding).
+- [ ] **F-26.4 — row-level multiply optimization (the ≤128/64–80 target;
+  START HERE next).** Starting point is F-26.3's functional baseline:
+  `mul/mulhu/mulw` = **203 rows**, `mulh` = **209**, `mulhsu` = **206** (all
+  use the existing 64× `pmul8` tile + accumulation/combine structure). Design
+  and build a new multiply core under c7 that reduces the complete multiply
+  instruction to **≤128 rows, design goal 64–80 rows**, using only the
+  120-bit/cycle `pw` reserve and no per-cycle width widening. F-26.3 KATs/
+  semantics are the contract to preserve; this slice changes row count, not
+  architectural results.
+  - **Design constraints:** one row carries at most 120 bits of `pw` witness;
+    no added columns/fields and no reliance on legacy `mul64`/`divrem64` or
+    ECALL. Account for every tile/partial/carry, extraction, accumulation,
+    sign correction and final 128-bit combine row; record per-row pw usage.
+    Explore fused product+accumulate, Karatsuba, and/or other packed schedules;
+    the existing `pmul8` 8×8 m-tile uses all 120 bits, so reducing rows requires
+    fewer/tighter partial-product tiles or cheaper accumulation, not just
+    deleting setup. Macros may cross instance boundaries only as normal trace
+    rows (the target is a row bound, not alignment padding).
   - **Deliver:** exact row schedule + KATs (`mul` all 64 bits, `mulh*`,
     `mulw` derived from core) with corrupted-witness rejection and proof smoke;
-    measure `mul/mulh/mulhsu/mulhu/mulw` row counts. If ≤128 fails, record the
-    measured shortfall and do not claim the target (owner ruling needed before
-    any c8/other layout).
+    measure `mul/mulh/mulhsu/mulhu/mulw` row counts and compare against the
+    203/209/206 baseline. If ≤128 fails, record the measured shortfall and
+    stop for owner ruling before widening/c8 or claiming a target; do not
+    silently keep the baseline as "optimized".
   - **Workload check:** at small comparable T within local memory cap, record
     row-count/T effect on hello-like, float-math and numberToString workloads;
     do not run A=24 T=2^23 on this host. Update `spec/notes/rv64im-c7.md`
-    multiply section. No old macro retained as compatibility.
+    multiply section. No old macro retained as compatibility; F-26.5 fused
+    pair depends on this core but is a separate slice.
 - [ ] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering.**
   Define and build the approved fresh accelerator so 128-bit/signed-high pairs
   do not execute the multiply macro twice. Old `mul64`/`divrem64` names/ABIs
