@@ -5,12 +5,13 @@ F-26.8 c6 layout note and all later F-26 slices). This is the single F-26 close
 record. Earlier F-26.1–F-26.3 c7 layout/decoder work remains historical in
 [`rv64im-c7.md`](./rv64im-c7.md); production is c=6 throughout.
 
-**Explicit unmet target and non-claims:** F-26.4 is **PARKED by owner
-direction** at its measured c6 result (`mul` 93 / `mulw` 29 / high
-174–180 trace slots). The ≤128-slot single-multiply target is **not met** and
-the 64–80-slot design goal is **not claimed**. No workaround silently narrows
-acceptance; no c8/width/field/column/wire/`backend.id` change was made. No
-layout or code change is part of the F-26.7 close (docs/tasks/evidence only).
+**Owner update 2026-12-21(f) — target withdrawn:** the owner withdrew the
+≤128-slot (goal 64–80) multiply target after the measured c6 result and accepted
+the production counts (`mul` 93, `mulw` 29, `mulhu` 174, `mulhsu` 177, `mulh` 180
+trace slots; div/rem 772–786). F-26.4 is closed as target-withdrawn/accepted; no
+further optimization is required and no c8/width/field/column/wire/`backend.id`
+change was made. The earlier measurement record is retained below for history.
+No layout or code change is part of the F-26.7 close (docs/tasks/evidence only).
 
 ## 1. Owner ruling and production layout arithmetic (c=6)
 
@@ -109,8 +110,8 @@ Per-tile `pmul8` rows use the existing 120-bit/cycle `pw` reserve (64 partial +
 F-26.4 round-2 candidates (fused product+accumulate 139 pw bits >120;
 lane-select best high 167/170/173; 4×4/Karatsuba blocked) are recorded as
 blocked in [`rv64im-c7.md`](./rv64im-c7.md) and historical tasks. **Result:
-`mul` 93, `mulw` 29, `mulhu` 174, `mulhsu` 177, `mulh` 180; the multiply family
-does not meet ≤128 and the 64–80 goal is not claimed. F-26.4 is parked.**
+`mul` 93, `mulw` 29, `mulhu` 174, `mulhsu` 177, `mulh` 180. The ≤128/64–80 target
+was withdrawn by owner ruling 2026-12-21(f) and these counts are accepted.**
 
 ## 3. Accepted fused-pair precompiles and lowering
 
@@ -344,7 +345,7 @@ release gate; code/artifact state is unchanged from `71dad9f`.
 
 ## 9. Follow-ups and historical notes
 
-- F-26.4 remains parked; ≤128-slot miss and no 64–80 claim are recorded above.
+- F-26.4 was closed by owner ruling 2026-12-21(f): ≤128 target withdrawn, c6 counts accepted.
 - F-28 (`zks-*` backend naming) and F-29 (npm packaging) are later tasks and
   were not started in F-26.7.
 - Historical c7 work: [`rv64im-c7.md`](./rv64im-c7.md). Other historical

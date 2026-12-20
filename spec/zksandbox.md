@@ -527,14 +527,15 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   RSS at comparable proof bytes; W=4,096/8,192 lose globally outside multiply-only
   workloads. Owner ruling chosen for mixed/general performance; layout change is
   implemented by F-26.8.
-  **Multiply target:** one 64×64→128 product within **≤128 trace slots** (design goal
-  **64–80 slots**), using the 120-bit/cycle reserve with **no per-cycle width
-  widening**. A macro may cross the 64-slot c6 SIMD-instance boundary; fitting one
-  c6 instance is not required. This is a design/acceptance target, not yet a
-  measured result: the current narrow macro is 174–180 slots for high ops and 93/29
-  for `mul`/`mulw`. The old 230-row `mul64` is historical reference only and is not
-  carried into the new backend; the new macro must be built and pass KATs/proof
-  measurement.
+  **Multiply rows (owner-accepted 2026-12-21(f)):** the production c6 macros are
+  `mul` **93**, `mulw` **29**, `mulhu` **174**, `mulhsu` **177**, `mulh` **180** trace
+  slots, and `div`/`rem` **772–786** (all existing rows, within the 120-bit/cycle
+  reserve, no per-cycle width widening). The earlier ≤128-slot (goal 64–80) multiply
+  target is **withdrawn by owner ruling 2026-12-21(f)** after the measured c6 result;
+  F-26.4 is closed as accepted/withdrawn, with no further optimization required.
+  Macros may cross the 64-slot c6 SIMD-instance boundary. The old 230-row `mul64` is
+  historical reference only; fused pair accelerators are `mulpair` and `divrempair`
+  (§3.6 below).
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
@@ -1407,3 +1408,4 @@ Rules:
 | 2026-12-21 (c) | **F-26.11 probe-only P-09/P-10 code archived out of production.** Removed `p09_w8192`, `p09_w8192_full`, `p09_w4096`, `p10_w4096_direct` features/cfg sites from `om-isa`, `om-format`, `om-circuit`, `om-protocol`, `om-prover`, `om-sdk`, `om-verifier`, `om`; moved probe witness fields (`pw_x*`), row fields, expander/gadget/constraint/witness code, probe tests and `p09_stats` example into `probes/f26.11-p09-p10-circuit/` with an executable restore patch and reproduction notes (base `e5bc3f9`). Default c6 layout unchanged (FIELDS=41, NW=131,072, used 131,072, spare 0, reserve 7,680, rho 15, s1_rows 25,538); P-07–P-10 reports/results preserved unchanged; no wire/`backend.id` change. |
 | 2026-12-21 (d) | **F-26.6 RV64IM runtime + M softfloat integration and new production image.** Replaced the active RV64I soft-int/softfloat multiply/divide primitives with RV64M instructions (M `mul`/`mulhu` 128-bit multiply; chunked M `divu`/`remu` 128/64 divide for the softfloat divisor range; RV64I shift loops no longer on the active path), refreshed the pinned softfloat source hash, and rebuilt `images/js-v1` as the RV64IM 0.2.0 A=24 image with the fresh `["mulpair","divrempair"]` precompile menu (retired `mul64`/`divrem64` absent) plus the low-A A=20 integration image and V-01/F-08 fixtures/evidence; real A=24 hello proof (T=8,192, proof 250,910 B, RSS 2,110.9 MiB, wall 9.28 s) and JS-level heavy text + integer mul/div workload (T=1,048,576, proof 570,758 B, RSS 2,869.1 MiB, wall 63.28 s, output matches Node, verify OK) recorded in `spec/notes/f26.6-rv64im-image.md`. No layout/width/field/column/wire or `backend.id` change and no 64–80 claim; old RV64I A=24 image stays historical. |
 | 2026-12-21 (e) | **F-26 closed (F-26.7 evidence + close).** Full close evidence is `spec/notes/rv64im-c6.md` (single close record; merges F-26.8 c6 layout note): c6 layout arithmetic/ruling, all-13 RV64M KAT matrix and macro row counts (`mul`93/`mulw`29/`mulhu`174/`mulhsu`177/`mulh`180; div/rem 772–786), `mulpair` a7=7/8/9 192 slots and `divrempair` a7=10–13 840 slots with lowering peepholes, F-27 receipt-v2/no-guest-meter/host `(A,T)` state, new production A=24 image (`image_id=f7bd2387…`, artifact `fcd900df…`, payload 13,608 B, precompiles `["mulpair","divrempair"]`) and low-A image `c0fc137c…`, real A=24 hello/heavy-JS proofs and final gates. F-26.4 remains parked: the ≤128-slot multiply target is explicitly unmet and no 64–80 claim is made. No active legacy precompile/probe features in production code/new RV64IM manifests; no layout/code/wire/`backend.id` change. |
+| 2026-12-21 (f) | **Owner ruling: withdraw the ≤128-slot multiply target; accept measured c6 macro rows.** Production counts stand as measured (`mul`93, `mulw`29, `mulhu`174, `mulhsu`177, `mulh`180; div/rem 772–786). The 64–80 design goal is no longer an acceptance target; F-26.4 is closed (target withdrawn/accepted), no further optimization required. No code/layout/width/field/wire/`backend.id` change; fused `mulpair`/`divrempair` accelerators remain the pair path. |

@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **CLOSED / DONE 2026-12-21 — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet; 64–80 not claimed); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 DONE (RV64IM M softfloat/softint, rebuilt A=24 production + A=20 low-A images, real A=24 hello/heavy JS proofs, evidence `spec/notes/f26.6-rv64im-image.md`); F-26.7 DONE (full close evidence `spec/notes/rv64im-c6.md`).**
+Status: **CLOSED / DONE 2026-12-21 — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 CLOSED by owner ruling 2026-12-21(f) (≤128 target withdrawn; c6 counts accepted); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 DONE (RV64IM M softfloat/softint, rebuilt A=24 production + A=20 low-A images, real A=24 hello/heavy JS proofs, evidence `spec/notes/f26.6-rv64im-image.md`); F-26.7 DONE (full close evidence `spec/notes/rv64im-c6.md`).**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -18,12 +18,12 @@ c6/RV64I precompiles and compatibility branches remain retired. Execute
 **F-26.8** first to migrate production defaults/fixtures; do not treat the
 completed F-26.1–3 c7 snapshots as current production layout.
 
-**Owner direction 2026-12-20 — F-26.4 parked, F-26.5 proceeds:** F-26.4 is
-parked at its measured c6 counts (`mul` 93, `mulw` 29, high `174/177/180`;
-the ≤128-slot target remains unmet, goal 64–80 not achieved). Do not reopen
-F-26.4, do not widen width, and do not weaken the miss. F-26.5 proceeds
-separately with a fresh fused multiply-pair accelerator only; no retired
-`mul64`/`divrem64` compatibility path is restored.
+**Owner ruling 2026-12-21(f) — ≤128 target withdrawn; F-26.4 closed:** the owner
+withdrew the ≤128-slot (goal 64–80) multiply target after the measured c6 result
+and accepted the production counts (`mul` 93, `mulw` 29, high `174/177/180`).
+F-26.4 is closed (no further optimization required); no width/field/column/layout
+change was made. F-26.5 `mulpair` and F-26.10 `divrempair` remain the fused-pair
+path; no retired `mul64`/`divrem64` compatibility path is restored.
 
 **Ruling summary (do not weaken):**
 - Runtime ISA target is **RV64IM** — all 13 RV64M ops (`mul/mulh/mulhsu/mulhu/div/divu/rem/remu`
@@ -189,8 +189,8 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [~] **F-26.4 — row-level multiply optimization (≤128/64–80 target; PARKED by owner direction 2026-12-20; c6 result recorded, target still unmet).**
-  **Parked note:** F-26.4 remains parked at mul93/mulw29/high174–180; ≤128 is still not met and no width/field/column/layout change was made. F-26.5 proceeds independently; do not reopen F-26.4.
+- [x] **F-26.4 — row-level multiply optimization — CLOSED: target withdrawn by owner ruling 2026-12-21(f); production c6 counts accepted.**
+  **Close note (2026-12-21(f)):** owner withdrew the ≤128-slot/64–80 multiply target after the measured c6 result; `mul`93, `mulw`29, `mulhu`174, `mulhsu`177, `mulh`180 trace slots stand as the production counts (no width/field/column/layout change). F-26.5/F-26.10 fused pair accelerators remain the pair path; no further F-26.4 work required.
   **Layout update 2026-12-20(g):** production default is c6@2,048; target is ≤128 trace slots (goal64–80) across 64-slot instances, no one-instance containment and no width widening. Current c6 macro counts remain mul93/mulw29/high174–180; P-09/P-10 wide experiments (c6@4096 DIAG8/P10, c5@8192) are probe evidence only, not production. Do not resume F-26.4 until F-26.8 lands and owner confirms the multiplier target for c6.
   **Owner-authorized width probe DONE:** `spec/notes/p07-width-layout-probe.md` — `WIDTH_LOSES`; do not adopt W=4,096; width costs 17–24% proof bytes / 17–35% RSS at fixed T, wide prototype is 77–83 high-multiply rows (not ≤2) and added gadget rows worsen it. F-26.4 stays stopped pending owner ruling on its round-2 blocker; no width expansion.
   **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128
@@ -327,7 +327,7 @@ unless noted):
   explicitly report any unmet target instead of narrowing acceptance silently.
 
 
-  **F-26.7 close summary:** `spec/notes/rv64im-c6.md` is the full F-26 close evidence (status CLOSED, F-26.4 parked/≤128 unmet, no 64–80 claim); production code/new manifests confirmed free of active legacy/probe symbols; F-26 ticked DONE in `TASKS.md`/`tasks/PLAN.md`; final docs-only close commit reran release gate PASS (mandatory 10/10).
+  **F-26.7 close summary:** `spec/notes/rv64im-c6.md` is the full F-26 close evidence (status CLOSED; F-26.4 target withdrawn by owner 2026-12-21(f), production counts accepted); production code/new manifests confirmed free of active legacy/probe symbols; F-26 ticked DONE in `TASKS.md`/`tasks/PLAN.md`; final docs-only close commit reran release gate PASS (mandatory 10/10).
 
 - [x] **F-26.9 — legacy precompile cleanup + `mulpair` rename (DONE 2026-12-20; evidence `spec/notes/f26.9-f26.10-pairs.md`).**
   **Done summary:** active `glue_mul` → `mulpair` everywhere in spec §3.6, om-isa
