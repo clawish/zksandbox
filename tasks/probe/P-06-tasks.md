@@ -1,6 +1,6 @@
 # P-06 — c=6 64-cycle multiply-fit probe (feasibility report only)
 
-**Status:** DONE 2026-12-20 — verdict `INCONCLUSIVE` (no ≤64 construction found; c6 not proven impossible). Report: [`../../spec/notes/p06-c6-mul-fit.md`](../../spec/notes/p06-c6-mul-fit.md).
+**Status:** DONE 2026-12-20 — verdict `INCONCLUSIVE`; **owner ruling: c7 required, legacy c6 precompiles retired** (no ≤64 construction found; c6 not proven impossible). Report: [`../../spec/notes/p06-c6-mul-fit.md`](../../spec/notes/p06-c6-mul-fit.md).
 **Type:** probe (feasibility/measurement → report/gate, no production feature).
 **Read first:** `spec/zksandbox.md` §3.6, §3.1, §4.3 and 2026-12-20(c);
 `spec/notes/mul64-design.md`; `tasks/feature/F-26-tasks.md`;

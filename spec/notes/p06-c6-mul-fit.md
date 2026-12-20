@@ -1,5 +1,7 @@
 # P-06 — c=6 64-cycle multiply-fit probe (verdict: INCONCLUSIVE)
 
+**Owner ruling (2026-12-20, after this probe): c7 is required; old c6 `mul64`/`divrem64` precompiles and the 230-row macro are retired and need not be accommodated in the new RV64IM backend.** The formal verdict below remains INCONCLUSIVE as a proof of impossibility; the ruling proceeds with c7.
+
 **Verdict:** **INCONCLUSIVE** — no ≤64-row construction was found under the
 strict c6 probe envelope (64 cycles × 120 new witness bits/cycle, no width
 expansion, no new component/table), but c6 is **not proven impossible** for

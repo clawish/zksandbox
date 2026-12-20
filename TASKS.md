@@ -106,7 +106,7 @@
 
 ## Implementation — active (ruled 2026-12-20)
 
-- [x] **P-06** — c=6 64-cycle multiply-fit probe — **DONE — INCONCLUSIVE**: no ≤64-row construction found (current schoolbook 230 rows; fused/Karatsuba accounts >64; bit-level circuits unproven), c6 not proven impossible; report `spec/notes/p06-c6-mul-fit.md`; c7 remains prudent
+- [x] **P-06** — c=6 64-cycle multiply-fit probe — **DONE — no ≤64 construction found; owner ruling: c7 is a must**. Report `spec/notes/p06-c6-mul-fit.md`; legacy c6 macro/precompiles retired (no accommodation)
 - [ ] **F-26** — RV64IM M extension via macro rows + c=7 layout — **OPEN (architecture ruled 2026-12-20; implementation pending)**; target one 64×64→128 multiply ≤128 rows (goal 64–80) using the 120-bit/cycle reserve, no width expansion; brief in `tasks/feature/F-26-tasks.md`
 
 ## Phase 4 — 0.2.x backlog (parked)

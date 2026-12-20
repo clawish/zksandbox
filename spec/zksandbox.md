@@ -528,9 +528,12 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   `div`, `divu`, `rem`, `remu`) executes as a multi-row macro expansion with no
   architecturally fixed latency. This supersedes the 2026-12-13 "M not planned" and
   the 2026-12-17 precompile-only v1 rulings for RV64IM images; existing RV64I `c=6`
-  images and their receipts stay pinned/verifiable. Precompiles remain the mechanism
-  for fused two-result operations (the lo/hi multiply pair, the div/rem pair) and
-  Tier-2/3 gadgets, all closed and image-pinned.
+  images and their receipts remain historical pinned artifacts (the new RV64IM/c7
+  backend does not need to carry c6 layout compatibility branches). The old c6
+  `mul64`/`divrem64` precompile structures are retired and are not carried into the
+  new target. Precompiles remain the mechanism for the new fused two-result
+  accelerators (a lo/hi multiply-pair "glue" precompile, optionally a div/rem pair)
+  and Tier-2/3 gadgets, all closed and image-pinned.
   **RULED 2026-12-20 (layout `c=7`):** a SIMD instance covers **128 cycles** (`c=7`)
   with **`NW = 262,144` bits**. Per-cycle ordinary fields `1,920` plus the
   **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) are `2,040×128 = 261,120`, plus the
@@ -549,13 +552,15 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
 ### 3.6 Precompiles — the module's own set
 
 **Ruling 2026-12-14, updated 2026-12-20: we build our own, and only what our language
-needs.** A precompile is a gadget *inside the backend circuit*: the proof covers it, it
-costs far less than the same operation as runtime instructions, and it is not a host
-call (§3.5). The `ECALL` selector surface (F-04p) is the existing invocation mechanism;
-`mul64`/`divrem64` are the c=6 Tier-1 entries. For RV64IM images, M instructions are the
-baseline and precompiles remain optional accelerators (fused lo/hi or div/rem pairs, and
-Tier-2/3). The list below is the module's menu; everything outside it does not exist,
-and scripts must not be able to reach anything else.
+needs — new structure, no legacy accommodation.** A precompile is a gadget *inside the
+backend circuit*: the proof covers it, it costs far less than the same operation as
+runtime instructions, and it is not a host call (§3.5). The `ECALL` selector surface
+(F-04p) is the invocation mechanism. For RV64IM images, M instructions are the baseline;
+the old c6 `mul64`/`divrem64` precompiles are **retired** and need not be preserved or
+carried into the new backend. The approved new accelerator is a fused lo/hi
+multiply-pair ("glue mul") precompile, with an optional fused div/rem pair, plus
+Tier-2/3 gadgets. The list below is the module's menu; everything outside it does not
+exist, and scripts must not be able to reach anything else.
 
 **Design rules (apply to every entry).**
 
@@ -569,30 +574,31 @@ and scripts must not be able to reach anything else.
    fixed 512-bit instance state (`261,632` used), leaving **512 bits/instance (4
    bits/cycle)** spare. Committed bits per cycle stays **2,048** (`262,144/128`), so the
    layout is raw-memory-neutral versus `c=6`; the reserve is `15,360 bits/instance`.
-   The present c=6/RV64I images retain their **64-cycle, `NW=131,072`, 7,680-bit
-   reserve** layout. A gadget may not exceed the 120-bit/cycle pool; if it needs more,
-   it requires a separately ruled layout change (raising `c` with `NW` doubles keeps
-   2,048 bits/cycle) or a measured wider-witness ruling. Decode selectors live in the
-   16 free bits of `rf` (48..63).
+   Legacy c=6/RV64I images remain historical records under their old pinned verifier
+   version; the new target does not carry their 64-cycle layout. A gadget may not
+   exceed the 120-bit/cycle pool; if it needs more, it requires a separately ruled
+   layout change (raising `c` with `NW` doubles keeps 2,048 bits/cycle) or a measured
+   wider-witness ruling. Decode selectors live in the 16 free bits of `rf` (48..63).
 3. **Each one is a separately-accepted feature** with its own KAT vectors and its own
    measured cycle cost. A precompile is never bundled in silently.
 4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
    a script can call a precompile only if its image has it, exactly like a slot.
 
-**Tier 1 — legacy c=6/RV64I precompiles and optional RV64IM fused accelerators.**
+**Tier 1 — retired c=6 precompiles; new RV64IM fused accelerators.**
 
 | Precompile | Status |
 |---|---|
-| `mul64` — 64×64 → 128-bit product | Implemented for c=6/RV64I images (230 cycles/call; F-04p). On RV64IM, native M `mul`/`mulhu` macros are the baseline; `mul64` may remain as an optional **fused lo/hi accelerator** (one macro returning both halves) where the image declares it, subject to KATs and measured cost. |
-| `divrem64` — 64-bit quotient + remainder | Implemented for c=6/RV64I images (779 cycles/call). On RV64IM, native `div`/`rem` macros are the baseline; a fused div/rem accelerator may remain where declared and accepted. |
+| `mul64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (230 cycles/call; F-04p); not carried forward and not a compatibility requirement. The new fused lo/hi multiply-pair accelerator ("glue mul") is a fresh image-pinned entry, defined by new ABI/name in F-26.5. |
+| `divrem64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (779 cycles/call); new fused div/rem accelerator is a fresh optional entry if accepted. |
 
 **Tier composition (2026-12-20).** On RV64IM images, 256-bit arithmetic, field towers
 and curve operations compose as ordinary proven library code over the M instructions (or
-their fused precompiles); a new precompile is added only for a hot primitive that cannot
-be composed efficiently. SHA-256/Keccak remain the non-composable exception — their work
-is 32-bit add/XOR/rotate with no multiply — so their worthwhile precompiles are
-block-level (`sha256_compress`/`sha256_extend`, `keccak_permute` on demand), consuming
-the Tier-2 format. The 2026-12-17 tier rule for c=6 images is unchanged historically.
+the new fused pair precompiles); a new precompile is added only for a hot primitive that
+cannot be composed efficiently. SHA-256/Keccak remain the non-composable exception —
+their work is 32-bit add/XOR/rotate with no multiply — so their worthwhile precompiles
+are block-level (`sha256_compress`/`sha256_extend`, `keccak_permute` on demand),
+consuming the Tier-2 format. The 2026-12-17 tier rule for legacy c=6 images is
+historical only.
 
 **Tier 2 — cheap wins on the module's own hot paths.**
 
@@ -1347,3 +1353,4 @@ Rules:
 
 | 2026-12-20 (b) | **Clean spec: no legacy attestation format.** §3.3.1 is the single scheme — the interim v2/v1 dual versioning is dropped (no released history); receipt `v` stays `1` as format discriminator. §3.3 receipt field comments, the seal-coverage block and the field-authority table rewritten to the native-derivation rule; §3.4 `VR-B2`/`VR-B5`/`VR-B8` reworded, `VR-B9` added. Clarified scope: module-bookkeeping hashing leaves the guest; script-requested hashing (`crypto.sha256` etc.) remains traced and proven. F-23 brief updated. |
 | 2026-12-20 (c) | **Ruling: RV64IM via macro-expanded M; layout c=7; multiply target ≤128 rows (goal 64–80).** RISC-V is the instruction-set contract; the backend circuit is ours. The runtime target becomes **RV64IM** and all M instructions execute as multi-row macros (no architecturally fixed latency). Supersedes the 2026-12-13 "M not planned" and 2026-12-17 precompile-only rules for RV64IM images; existing c=6/RV64I images and receipts stay pinned (`backend.id="rv64i"` vs new `"rv64im"`). **Layout c=7:** 128 cycles/instance, `NW=262,144`, 2,048 bits/cycle — 1,920 ordinary fields + 120-bit reserve (`2,040×128=261,120`) + 512 state = 261,632 used, 512 spare/instance (raw-memory-neutral vs c6). One 64×64→128 multiply target ≤128 rows (goal 64–80) within the 120-bit/cycle reserve and no width widening; c=6's 64 rows cannot hold 80. Fused lo/hi and div/rem precompiles remain permitted as optional, separately accepted image-pinned accelerators; precompile-only Tier-1 mandate is superseded for RV64IM. Target is a ruling/acceptance goal, not yet measured — existing 230-row `mul64` stands until replaced by a KAT/proof-measured macro; signed M/div semantics, c7 prover RSS/proof-size measurement and new image keys are acceptance gates. Task F-26. |
+| 2026-12-20 (d) | **Owner clarification: retire legacy c6 multiply precompiles; new structure only.** The old c6/RV64I `mul64`/`divrem64` precompiles and the 230-row macro are retired for the RV64IM/c7 target and need not be accommodated in the new backend (no dual-layout/c6 compatibility branches; old c6 artifacts remain historical pins). The approved new accelerator is a fresh image-pinned **fused lo/hi multiply-pair ("glue mul") precompile**, plus optional fused div/rem; exact ABI/name in F-26.5. c7 is required after P-06 found no ≤64-row c6 construction. |
