@@ -106,6 +106,7 @@
 
 ## Implementation — active (ruled 2026-12-20)
 
+- [ ] **P-06** — c=6 64-cycle multiply-fit probe (feasibility report; decide whether c6 can hold a full multiply in 64 rows before F-26.1) — **OPEN next**; brief in `tasks/probe/P-06-tasks.md`
 - [ ] **F-26** — RV64IM M extension via macro rows + c=7 layout — **OPEN (architecture ruled 2026-12-20; implementation pending)**; target one 64×64→128 multiply ≤128 rows (goal 64–80) using the 120-bit/cycle reserve, no width expansion; brief in `tasks/feature/F-26-tasks.md`
 
 ## Phase 4 — 0.2.x backlog (parked)
