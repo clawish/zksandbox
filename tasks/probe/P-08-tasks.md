@@ -1,6 +1,6 @@
 # P-08 — W=8,192 two-row multiply probe (c5 vs c6) — report/gate
 
-**Status:** OPEN 2026-12-20 — owner-authorized follow-up to P-07.
+**Status:** DONE 2026-12-20 — **`TWO_ROW_BLOCKED`/`CURRENT_BETTER`**; no production change. Report: [`../../spec/notes/p08-w8192-two-row-probe.md`](../../spec/notes/p08-w8192-two-row-probe.md).
 **Type:** probe (feasibility/measurement → report/gate; no production layout or
 gadget change).
 **Read first:** `spec/zksandbox.md` §3.6, §3.1, §4.3; `spec/notes/rv64im-c7.md`;

@@ -1,0 +1,177 @@
+{
+  "model": {
+    "capacity": {
+      "c5": {
+        "NW": 262144,
+        "cycles": 32,
+        "pw_per_cycle": 6256,
+        "two_row_pw": 12512
+      },
+      "c6": {
+        "NW": 524288,
+        "cycles": 64,
+        "pw_per_cycle": 6264,
+        "two_row_pw": 12528
+      }
+    },
+    "self_test": {
+      "corruption_rejected": {
+        "full": [
+          0,
+          1,
+          4095,
+          4097,
+          8126,
+          8127
+        ],
+        "low": [
+          0,
+          1,
+          2079,
+          2081,
+          4031,
+          4032
+        ]
+      },
+      "full": {
+        "adder_rows": 4032,
+        "constraint_rows": 8256,
+        "partial_bits": 4096,
+        "product_rows": 128,
+        "pw_bits": 8128
+      },
+      "kat_pairs": 88,
+      "low": {
+        "adder_rows": 1953,
+        "constraint_rows": 4097,
+        "partial_bits": 2080,
+        "product_rows": 64,
+        "pw_bits": 4033
+      }
+    }
+  },
+  "production_provable_120": {
+    "c5_w8192": [
+      {
+        "case": "ok",
+        "T": 256,
+        "proof_bytes": 146582,
+        "wall_s": 1.04,
+        "rss_kib": 205944
+      },
+      {
+        "case": "m1_T2048",
+        "T": 2048,
+        "proof_bytes": 242302,
+        "wall_s": 1.33,
+        "rss_kib": 218488
+      },
+      {
+        "case": "m2big",
+        "T": 32768,
+        "proof_bytes": 440958,
+        "wall_s": 3.8,
+        "rss_kib": 319680
+      },
+      {
+        "case": "m1big",
+        "T": 65536,
+        "proof_bytes": 467878,
+        "wall_s": 7.05,
+        "rss_kib": 584212
+      }
+    ],
+    "c6_w8192": [
+      {
+        "case": "ok",
+        "T": 256,
+        "proof_bytes": 146710,
+        "wall_s": 2.5,
+        "rss_kib": 246076
+      },
+      {
+        "case": "m2big",
+        "T": 32768,
+        "proof_bytes": 443454,
+        "wall_s": 5.56,
+        "rss_kib": 426632
+      },
+      {
+        "case": "m1big",
+        "T": 65536,
+        "proof_bytes": 465878,
+        "wall_s": 9.35,
+        "rss_kib": 600740
+      }
+    ]
+  },
+  "baselines_from_p07_prod": {
+    "c6_w2048": [
+      {
+        "case": "ok",
+        "T": 256,
+        "proof_bytes": 95606,
+        "wall_s": 2.38,
+        "rss_kib": 204796
+      },
+      {
+        "case": "m2big",
+        "T": 32768,
+        "proof_bytes": 331582,
+        "wall_s": 4.77,
+        "rss_kib": 240144
+      },
+      {
+        "case": "m1big",
+        "T": 65536,
+        "proof_bytes": 383982,
+        "wall_s": 6.66,
+        "rss_kib": 263328
+      }
+    ],
+    "c6_w4096": [
+      {
+        "case": "ok",
+        "T": 256,
+        "proof_bytes": 118262,
+        "wall_s": 2.37,
+        "rss_kib": 212608
+      },
+      {
+        "case": "m2big",
+        "T": 32768,
+        "proof_bytes": 385214,
+        "wall_s": 4.96,
+        "rss_kib": 291484
+      },
+      {
+        "case": "m1big",
+        "T": 65536,
+        "proof_bytes": 448926,
+        "wall_s": 7.12,
+        "rss_kib": 345460
+      }
+    ]
+  },
+  "hypothetical_2row_T": {
+    "m3_n20": {
+      "current_cycles": 5582,
+      "current_T": 8192,
+      "new_cycles_if_mul1_high2": 302,
+      "new_T": 512
+    },
+    "m3big_n160": {
+      "current_cycles": 43802,
+      "current_T": 65536,
+      "new_cycles_if_mul1_high2": 1562,
+      "new_T": 2048
+    },
+    "m4big_n40": {
+      "current_cycles": 34885,
+      "current_T": 65536,
+      "new_cycles_if_mul1_div_unchanged": 31282,
+      "new_T": 32768
+    }
+  },
+  "layout_note": "c5/c6 W8192 modelled with one 4096-bit pw_wide probe field (NW=262144/524288 respectively); exact pw fill needs split power-of-two fields, spare capacity covers it."
+}
