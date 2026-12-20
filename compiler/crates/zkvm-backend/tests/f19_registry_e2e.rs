@@ -251,7 +251,7 @@ fn two_images_dispatch_f08_verify_hot_remove_and_pairing_rejects() {
     assert_eq!(reg.resolve_compile(&a20_id, 1).unwrap_err().rule_id(), "IO-B7");
     let executed = zkvm_backend::registry::execute_plan(&inflight).unwrap();
     assert_eq!(executed.exit_code, 0);
-    assert_eq!(executed.output.len(), 23);
+    assert_eq!(executed.output.len(), 15); // v2 attested envelope
     let e = reg.verify(&receipt, &a20_artifact, &output, &region, &verifier).unwrap_err();
     assert_eq!(e.rule_id(), "VR-B3");
     assert_eq!(verifier.calls.load(Ordering::SeqCst), 2, "removed image must not invoke verifier");

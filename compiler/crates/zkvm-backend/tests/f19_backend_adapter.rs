@@ -39,7 +39,7 @@ fn backend_adapter_dispatches_real_v01_receipt_and_execute_path() {
     assert_eq!(plan.entry.ram_log_words(), 20);
     let executed = zkvm_backend::registry::execute_plan(&plan).unwrap();
     assert_eq!(executed.exit_code, 0);
-    assert_eq!(executed.output.len(), 23); // attested envelope for hello
+    assert_eq!(executed.output.len(), 15); // v2 attested envelope: outbound_len(0)+outbound+result(hello)
 
     // Real verify adapter resolves the entry by receipt image_id and verifies
     // the fixture under exactly that entry's manifest/vk.
