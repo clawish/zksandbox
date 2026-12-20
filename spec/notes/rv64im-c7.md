@@ -6,6 +6,19 @@ claim is made yet (that is F-26.4); no legacy c6 precompile path is retained.
 The old c6 constants are replaced cleanly with c7; no dual-layout or c6
 compatibility branch is carried.
 
+## Terminology (c, W, NW, T)
+
+- `c` is **log2(cycles per SIMD instance)**: one instance has `2^c` rows
+  (`c=5`: 32, `c=6`: 64, `c=7`: 128). It is not total run cycles and does not
+  encode row width.
+- `NW` is the committed bits (columns) per instance; `W = NW / 2^c` is committed
+  bits per cycle. Name a layout by `(c, W)`: c7 at W=2,048 is `NW=262,144`;
+  doubling per-cycle width at c7 (W=4,096) gives `NW=524,288`.
+- Holding `NW` fixed and doubling `W` halves the rows: the old c6 box
+  (`NW=131,072`) at W=4,096 is `c=5` (32 cycles), not "c6 at 32 cycles".
+- `T` is the public padded trace length in cycles (`T >= 2^c`). Witness cost
+  scales with `T x W`, independent of the layout label.
+
 ## Layout arithmetic (c=7)
 
 - `om-circuit::Params::default().log_cycles = 7` (128 cycles/instance),
