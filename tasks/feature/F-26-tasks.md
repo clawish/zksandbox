@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `glue_mul` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`); F-26.6–7 remain.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `glue_mul` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`); F-26.9 legacy precompile cleanup and F-26.10 fused div/rem precompile (later in first batch) open; F-26.6–7 remain.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -310,3 +310,28 @@ unless noted):
   names remain active in new manifests/code (historical notes/changelog only).
   Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass; explicitly
   report any unmet target instead of narrowing acceptance silently.
+
+- [ ] **F-26.9 — legacy precompile cleanup (owner direction 2026-12-20).**
+  Remove remaining retired `mul64`/`divrem64` active code and names outside
+  historical pinned-image data/parsing: `zkvm-runtime` soft/precompile aliases
+  (`mul64_soft`, `mul64_precompile`, `divrem64_soft`, `divrem64_precompile`),
+  old cycle-cost comments/lists, stale `om-isa` `rf` precompile comments/flags,
+  and active tests that exercise retired selectors. Keep historical RV64I
+  pinned manifests parse-only, historical receipts verifying, and historical
+  artifacts/intact pins unchanged. No new selector/ABI, no layout/wire/
+  `backend.id` change, no compatibility path reintroduced.
+- [ ] **F-26.10 — fused div/rem precompile + lowering (owner direction 2026-12-20; later in first batch).**
+  Fresh fused q+r entry (working name `divrempair64`; final name pending owner
+  ruling) with fresh selectors (not retired a7=1/2; avoid a7=0/3/4/5/6/7/8/9):
+  operands `a0=x`, `a1=y`, results `a0=q`, `a1=r`, preserving unrelated regs.
+  Modes cover unsigned 64 (`divu`+`remu`), signed 64 (`div`+`rem`), unsigned W
+  (`divuw`+`remuw`), signed W (`divw`+`remw`), matching RV64M edge semantics
+  (divide-by-zero: q=all ones, r=dividend; signed overflow INT_MIN/-1:
+  q=INT_MIN, r=0; W sign-extension). Share one divider core on existing rows
+  only (≤120 pw/cycle reserve, no width/columns/layout change); add reference
+  oracle + branchless hazard-free lowering peephole for canonical matching
+  `div`+`rem` (and W) pairs; KATs for all modes/edges/selector traps,
+  corrupted-witness rejection, proof smoke, measured trace slots/cost vs two M
+  macros. Manifest lists only accepted entries; no retired `divrem64` name/ABI
+  reused; no guest cycle meter/cost table (cost is public padded `T`, F-27).
+  Do not pin a new A24 image here; coordinate the new image/F-26.6 manifest.
