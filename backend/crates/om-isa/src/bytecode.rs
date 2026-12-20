@@ -701,8 +701,8 @@ fn row_addi(rd: u8, rs1: u8, imm: u32, tgt: Option<u32>) -> (Row, Option<u32>) {
 // branchless restoring core. Both are functional baselines; multiply row
 // optimization to the F-26.4 target is separate.
 
-/// Register carrying the low/high halves after [`expand_mul_product`].
-const MUL_LO: u8 = 32;
+/// High-half result register after [`expand_mul_full`]; low-half results stay
+/// in the S0 diagonal accumulator.
 const MUL_HI: u8 = 33;
 /// Scratch for a non-first pmul8 tile before accumulation.
 const MUL_TILE_TMP: u8 = 61;
@@ -745,83 +745,104 @@ fn row_pmul8(rs1: u8, rs2: u8, rd: u8) -> (Row, Option<u32>) {
     )
 }
 
-/// Compute unsigned 64x64 -> 128 product in virtual regs [`MUL_LO`]/[`MUL_HI`].
-///
-/// Decompose both operands into eight bytes, compute all 64 8x8 tile products
-/// with `pmul8`, sum each byte-convolution diagonal S_k (k = 0..14), then
-/// normalize the 15 base-256 digits with carries into the 16 output bytes.
-fn expand_mul_product(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
-    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
-    // A_i = a >> 8*i (i=1..7) in regs 32..38; A_0 is `a` directly.
-    // B_j = b >> 8*j (j=1..7) in regs 39..45; B_0 is `b` directly.
-    let a_byte = |i: u32| -> u8 {
-        if i == 0 {
-            a
-        } else {
-            32 + (i as u8 - 1)
-        }
-    };
-    let b_byte = |j: u32| -> u8 {
-        if j == 0 {
-            b
-        } else {
-            39 + (j as u8 - 1)
-        }
-    };
-    for i in 1..8u32 {
-        rows.push(row_srli(a, 8 * i, a_byte(i)));
+/// Register layout shared by the byte-tile multiply schedules:
+/// A_1..A_7 = 32..38, B_1..B_7 = 39..45, diagonal sums S_0..S_14 = 46..60.
+fn mul_a_byte(a: u8, i: u32) -> u8 {
+    if i == 0 { a } else { 32 + (i as u8 - 1) }
+}
+fn mul_b_byte(b: u8, j: u32) -> u8 {
+    if j == 0 { b } else { 39 + (j as u8 - 1) }
+}
+fn mul_s(k: u32) -> u8 {
+    46 + k as u8
+}
+
+/// Extract byte-shifted copies and compute diagonal sums S_0..S_max_k using
+/// pmul8 tiles plus minimum add rows. Only the low `n = max_k + 1` operand
+/// bytes (up to 8) participate.
+fn expand_mul_diagonals(
+    rows: &mut Vec<(Row, Option<u32>)>,
+    a: u8,
+    b: u8,
+    max_k: u32,
+) {
+    let n = (max_k + 1).min(8);
+    for i in 1..=n.min(7) {
+        rows.push(row_srli(a, 8 * i, mul_a_byte(a, i)));
     }
-    for j in 1..8u32 {
-        rows.push(row_srli(b, 8 * j, b_byte(j)));
+    for j in 1..=n.min(7) {
+        rows.push(row_srli(b, 8 * j, mul_b_byte(b, j)));
     }
-    // Diagonal sums S_k in regs 46..60.
-    let s_reg = |k: u32| -> u8 { 46 + k as u8 };
-    for k in 0..15u32 {
-        let i0 = k.saturating_sub(7);
-        let i1 = k.min(7);
+    for k in 0..=max_k {
+        let i0 = k.saturating_sub(n - 1);
+        let i1 = k.min(n - 1);
         let mut first = true;
         for i in i0..=i1 {
             let j = k - i;
             if first {
-                rows.push(row_pmul8(a_byte(i), b_byte(j), s_reg(k)));
+                rows.push(row_pmul8(mul_a_byte(a, i), mul_b_byte(b, j), mul_s(k)));
                 first = false;
             } else {
-                rows.push(row_pmul8(a_byte(i), b_byte(j), MUL_TILE_TMP));
-                // S_k += tile (ADD)
-                rows.push(row_r(0, 0, s_reg(k), MUL_TILE_TMP, s_reg(k)));
+                rows.push(row_pmul8(mul_a_byte(a, i), mul_b_byte(b, j), MUL_TILE_TMP));
+                rows.push(row_r(0, 0, mul_s(k), MUL_TILE_TMP, mul_s(k)));
             }
         }
     }
-    // Combine diagonals into base-256 digits. Reuse temp regs 32..36 now that
-    // the byte copies are dead.
-    let lo = MUL_LO; // 32
-    let hi = MUL_HI; // 33
-    let carry = 34u8;
-    let byte = 35u8;
-    let tmp = 36u8;
-    rows.push(row_addi(hi, 0, 0, None)); // hi = 0
-    // k = 0: digit low byte directly initializes lo; carry = S0 >> 8.
-    rows.push(row_i(7, 255, s_reg(0), lo)); // ANDI lo, S0, 255
-    rows.push(row_srli(s_reg(0), 8, carry));
-    for k in 1..15u32 {
-        let sk = s_reg(k);
-        rows.push(row_r(0, 0, sk, carry, sk)); // S_k += carry
-        rows.push(row_i(7, 255, sk, byte)); // byte = S_k & 255
-        rows.push(row_srli(sk, 8, carry)); // carry = S_k >> 8
-        if k < 8 {
-            rows.push(row_slli(byte, 8 * k, tmp));
-            rows.push(row_r(0, 6, lo, tmp, lo)); // OR
-        } else if k == 8 {
-            rows.push(row_r(0, 6, hi, byte, hi));
-        } else {
-            rows.push(row_slli(byte, 8 * (k - 8), tmp));
-            rows.push(row_r(0, 6, hi, tmp, hi));
-        }
+}
+
+/// Low-half baseline optimized schedule: only diagonals k <= max_k are
+/// computed, and the low 64 bits are formed directly as
+/// `sum_k S_k << 8k (mod 2^64)` with one shift + one add per diagonal.
+/// Result is left in S_0.
+fn expand_mul_low(a: u8, b: u8, max_k: u32) -> Vec<(Row, Option<u32>)> {
+    let mut rows = Vec::new();
+    expand_mul_diagonals(&mut rows, a, b, max_k);
+    let lo = mul_s(0);
+    let tmp = MUL_TILE_TMP;
+    for k in 1..=max_k {
+        rows.push(row_slli(mul_s(k), 8 * k, tmp));
+        rows.push(row_r(0, 0, lo, tmp, lo));
     }
-    // k = 15: final carry byte (bounded < 256 for a 64x64 product).
-    rows.push(row_i(7, 255, carry, byte));
-    rows.push(row_slli(byte, 56, tmp));
-    rows.push(row_r(0, 6, hi, tmp, hi));
+    rows
+}
+
+/// Full 64x64 -> 128 schedule; returns the row list with the high half in
+/// [`MUL_HI`] and low half in S_0.
+fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
+    let mut rows = Vec::new();
+    expand_mul_diagonals(&mut rows, a, b, 14);
+    let lo = mul_s(0);
+    let hi = MUL_HI;
+    let tmp = 32u8; // dead A_1 scratch after tiles
+    let carry = 34u8;
+    let high_part = 35u8;
+    rows.push(row_addi(hi, 0, 0, None));
+    // k = 1..5: each shifted S_k fits in 64 bits by itself; track carry into
+    // hi from the running low sum.
+    for k in 1..=5u32 {
+        rows.push(row_slli(mul_s(k), 8 * k, tmp));
+        rows.push(row_r(0, 0, lo, tmp, lo));
+        rows.push(row_r(0, 3, lo, tmp, carry)); // SLTU lo, tmp
+        rows.push(row_r(0, 0, hi, carry, hi));
+    }
+    // k = 6, 7: individual shifted S_k can spill above bit 63.
+    for k in 6..=7u32 {
+        let sh = 8 * k;
+        rows.push(row_slli(mul_s(k), sh, tmp));
+        rows.push(row_srli(mul_s(k), 64 - sh, high_part));
+        rows.push(row_r(0, 0, lo, tmp, lo));
+        rows.push(row_r(0, 3, lo, tmp, carry));
+        rows.push(row_r(0, 0, hi, high_part, hi));
+        rows.push(row_r(0, 0, hi, carry, hi));
+    }
+    // k = 8..14 contribute directly to the high half (weights 2^0..2^48
+    // relative to bit 64); their sum fits in 64 bits because the full high
+    // half is < 2^64.
+    rows.push(row_r(0, 0, hi, mul_s(8), hi));
+    for k in 9..=14u32 {
+        rows.push(row_slli(mul_s(k), 8 * (k - 8), tmp));
+        rows.push(row_r(0, 0, hi, tmp, hi));
+    }
     rows
 }
 
@@ -863,26 +884,34 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
         return vec![(Row::default(), None)];
     }
     let mut rows = match i.op {
-        Op::Mul | Op::Mulh | Op::Mulhsu | Op::Mulhu | Op::Mulw => {
-            let mut rows = expand_mul_product(rs1, rs2);
+        Op::Mul => {
+            let mut rows = expand_mul_low(rs1, rs2, 7);
+            rows.push(row_addi(rd, mul_s(0), 0, None));
+            rows
+        }
+        Op::Mulw => {
+            let mut rows = expand_mul_low(rs1, rs2, 3);
+            rows.push(row_addiw(mul_s(0), rd));
+            rows
+        }
+        Op::Mulhu | Op::Mulh | Op::Mulhsu => {
+            let mut rows = expand_mul_full(rs1, rs2);
             match i.op {
-                Op::Mul => rows.push(row_addi(rd, MUL_LO, 0, None)),
                 Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
-                Op::Mulw => rows.push(row_addiw(MUL_LO, rd)),
-                Op::Mulh => {
-                    // hi -= s_a*b + s_b*a (s = sign mask from arithmetic shift)
-                    rows.push(row_srai(rs1, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs2, 35)); // mask_a & b
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_srai(rs2, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs1, 35)); // mask_b & a
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_addi(rd, MUL_HI, 0, None));
-                }
                 Op::Mulhsu => {
                     // rs1 signed, rs2 unsigned: hi -= s_a*b
                     rows.push(row_srai(rs1, 63, 34));
                     rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                Op::Mulh => {
+                    // hi -= s_a*b + s_b*a
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_srai(rs2, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs1, 35));
                     rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
                     rows.push(row_addi(rd, MUL_HI, 0, None));
                 }

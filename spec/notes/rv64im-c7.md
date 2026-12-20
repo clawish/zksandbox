@@ -168,6 +168,44 @@ ECALL behavior is `a7 == 0` HALT; any nonzero selector traps.
   14,774 B); F-08 `ok`/`internal_fault` fixtures regenerated for the new
   `verifier.wasm` closure, Node/browser 20/20.
 
+## F-26.4 — multiply row optimization attempt (target ≤128 NOT met for high halves)
+
+Implemented hierarchical low/high multiply schedules without new columns/fields
+and without using anything beyond the existing 120-bit `pmul8` reserve:
+
+- **Low-half schedules:**
+  - `mul` (low 64): only diagonals k=0..7 (36 `pmul8` tiles), 14 byte
+    extractions, 28 accumulation adds, direct shifted-sum combine (14 rows) =
+    **93 rows** (down from 203; ≤128).
+  - `mulw` (low 32): only diagonals k=0..3 (10 tiles), 6 extractions,
+    6 adds, 6 combine rows, `ADDIW` sign-extension = **31 rows** (down from
+    203; ≤128).
+- **High-half full schedule:** all 15 diagonals still require all 64 8x8
+  tiles. Optimized carry/combine (46 rows: low carry for k1..7 plus direct
+  high terms k8..14) gives:
+  - `mulhu`: 14 extract + 64 tiles + 49 adds + 46 combine + 1 final = **174**
+    (baseline 203; **+46 over 128**)
+  - `mulhsu`: +3 sign-correction rows + final = **177** (baseline 206; **+49**)
+  - `mulh`: +6 sign-correction rows + final = **180** (baseline 209; **+52**)
+- **Per-row pw accounting:** each `pmul8` tile row allocates the existing
+  120-bit reserve to its 64 partial products + 56 Dadda carry bits; byte
+  extraction, accumulation, combine and sign-correction rows are ordinary
+  ALU rows and allocate no product pw bits (the existing ungated `pmul8`
+  constraint still fixes their pw fields from `v1`/`v2` exactly as before).
+  No columns/fields were added and field width is unchanged.
+
+**Measured shortfall / stop point:** the complete multiply family does **not**
+meet **≤128 rows** (`mulhu` 174, `mulhsu` 177, `mulh` 180; goal 64–80 also not
+met). Attempts to fold product+accumulate into one row are blocked by the
+row's two-read/one-write interface (a tile needs two operand bytes plus an
+accumulator) and by the 120-bit row budget: even a second carry chain for a
+20–40-bit packed accumulator exceeds 120 pw bits; Karatsuba trees need
+extra split/sum/combine rows beyond 128 under this interface. Per the F-26.4
+brief, work stops here for owner ruling before widening/c8 or claiming the
+target; the old F-26.3 baseline is **not** retained as "optimized", and no
+≤128 / 64–80 claim is made. F-26.3 KATs, om-circuit honest/corrupted-witness
+checks and the c7 M proof smoke still pass with the new schedules.
+
 ## Focused tests run / blockers
 
 - Passed: `om-format` (lib 9 + vector 1), `om-circuit` (`circuit` 11 tests

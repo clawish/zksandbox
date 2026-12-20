@@ -78,7 +78,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | ID | Instruction | Spec | State |
 |---|---|---|---|
 | P-06 | c=6 64-cycle multiply-fit probe (feasibility; report/gate) | `spec/zksandbox.md` §3.6; `spec/notes/mul64-design.md`; `tasks/probe/P-06-tasks.md` | DONE — owner ruling: c7 required; old c6 macro/precompiles retired (`spec/notes/p06-c6-mul-fit.md`) |
-| F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | IN PROGRESS — F-26.1 DONE (c=7 layout/fixtures/smoke/measurement) and F-26.2 DONE (RV64IM decoder/emitter/target/identity) and F-26.3 DONE (RV64M functional macro baseline, row counts/KATs/proof smoke/bridge differential `spec/notes/rv64im-c7.md`); F-26.4…F-26.7 open |
+| F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | IN PROGRESS — F-26.1 DONE (c=7 layout/fixtures/smoke/measurement) and F-26.2 DONE (RV64IM decoder/emitter/target/identity) and F-26.3 DONE (RV64M functional macro baseline, row counts/KATs/proof smoke/bridge differential) and F-26.4 partial (mul 93/mulw 31 ≤128; high halves 174/177/180 miss ≤128 — pending owner ruling, `spec/notes/rv64im-c7.md`); F-26.5…F-26.7 open |
 
 ### Additional active — 2026-12-20(e)
 
