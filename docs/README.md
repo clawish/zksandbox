@@ -15,6 +15,7 @@ User-facing documentation only. Developer material lives elsewhere:
 - [The provable JavaScript subset](./javascript-subset.md) — what you can write
 - [Receipts and verification](./receipts-and-verification.md) — what a receipt means and
   how to check it
+- [Versioning policy](./versioning.md) — SemVer release tags, branches, and independent wire/image versions
 - [How the proof works — a plain-language primer](./zk-primer.md): trace → columns →
   commitments → opening proof → verification, without formulas
 

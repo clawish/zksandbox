@@ -1087,14 +1087,32 @@ lowering:
 
 ## 8. Versioning & Rotation
 
-**Release/package versioning (`0.x.y`).** Release/package versions use `0.x.y`:
-each commit bumps the patch; 99 patches roll to the next minor; 99 minors roll to
-the next major; a structural scope change may open a new minor. The current first
-release scope is **0.1.x** and the deferred post-MVP scope is **0.2.x** (earlier
-notes called these v1/v2). This axis is distinct from wire/language/format
-versions — the receipt `v: 2`, `zksandbox/*/v1\0` hash labels, artifact/image
-versions, and `language.spec_version` bump only when their own wire/format or
-language contract changes.
+**Release/package versioning (Semantic Versioning 2.0.0, `0.x.y` pre-1.0).**
+Release versions are chosen labels on released snapshots, not commit counts.
+`develop` is the integration branch and `main` is the released line; one release
+cut — merge `develop`→`main`, one annotated tag `vX.Y.Z` on the resulting `main`
+commit, push branch+tag, release notes — produces exactly one version/tag.
+Individual commits or merges inside a release do not each get a version, and
+intermediate version numbers need not exist. A published tag/release is never
+moved or reused for different content.
+
+While the public contract is pre-1.0 (`0.MINOR.PATCH`): **PATCH** is used for
+backwards-compatible fixes, docs, tests and internal implementation with the
+same wire/image/CLI contract; **MINOR** for backwards-compatible new features or
+an explicitly ruled scope/contract change (0.x APIs are not yet stable) and for
+breaking changes, which are called out in release notes; **MAJOR** `1.0.0` is
+the first stable/audited public contract and thereafter bumps only on
+incompatible contract changes. Pre-releases use `-rc.N`/`-beta.N`; npm `latest`
+points only at a final release and prereleases use `next`/`beta`. The first
+public release is **`v0.1.0`**; development commits before it are not numbered.
+Package metadata on `develop` may carry the next intended version (e.g.
+`0.1.0-dev`); the released version is the tag.
+
+This axis is distinct from wire/language/format versions — the receipt `v: 2`,
+`zksandbox/*/v1\0` hash labels, artifact/image versions, and
+`language.spec_version` bump only when their own wire/format or language
+contract changes; never derive one axis from another. (The 2026-12-19(j)
+patch-per-commit / 99-patcher rule is retired.)
 
 - The **backend selector** is the artifact's `meta.backend` field; `compiler_image` pins
   the factory (including the Node runtime and bundler version); `image_id` pins the runtime
@@ -1410,3 +1428,4 @@ Rules:
 | 2026-12-21 (e) | **F-26 closed (F-26.7 evidence + close).** Full close evidence is `spec/notes/rv64im-c6.md` (single close record; merges F-26.8 c6 layout note): c6 layout arithmetic/ruling, all-13 RV64M KAT matrix and macro row counts (`mul`93/`mulw`29/`mulhu`174/`mulhsu`177/`mulh`180; div/rem 772–786), `mulpair` a7=7/8/9 192 slots and `divrempair` a7=10–13 840 slots with lowering peepholes, F-27 receipt-v2/no-guest-meter/host `(A,T)` state, new production A=24 image (`image_id=f7bd2387…`, artifact `fcd900df…`, payload 13,608 B, precompiles `["mulpair","divrempair"]`) and low-A image `c0fc137c…`, real A=24 hello/heavy-JS proofs and final gates. F-26.4 remains parked: the ≤128-slot multiply target is explicitly unmet and no 64–80 claim is made. No active legacy precompile/probe features in production code/new RV64IM manifests; no layout/code/wire/`backend.id` change. |
 | 2026-12-21 (f) | **Owner ruling: withdraw the ≤128-slot multiply target; accept measured c6 macro rows.** Production counts stand as measured (`mul`93, `mulw`29, `mulhu`174, `mulhsu`177, `mulh`180; div/rem 772–786). The 64–80 design goal is no longer an acceptance target; F-26.4 is closed (target withdrawn/accepted), no further optimization required. No code/layout/width/field/wire/`backend.id` change; fused `mulpair`/`divrempair` accelerators remain the pair path. |
 | 2026-12-21 (g) | **F-28 backend naming cleanup and RV64IM surface alignment.** Renamed all 17 engine crates `om-*`→`zks-*` and host binary `om`→`zks` (`zks keygen|prove|verify|run`, no compatibility alias); compiler/runtime `zkvm-*` unchanged. Updated Cargo deps/imports/locks, image/compiler/verifier scripts, CI, tests, environment variables (`ZKS`, `ZKS_TRACE`, `ZKS_BACKEND_DIR`), guest example identifiers (`zks.h`/`zks-guest`/`riscv64i-zks-none-elf.json`), Python reference package (`zksref`), active docs/READMEs and `zks --help` (RV64IM/c6 truth, no strict-RV64I/Open Magnetar host strings); removed upstream repository metadata and kept Clawish/claw branding out of active identifiers. Protocol domains (`openmagnetar/...`, `open-magnetar/program/v1`), test labels, `backend.id`, receipt/manifest/wire formats, image IDs/hashes, and LICENSE/PROVENANCE/historical notes/changelog/probe lineage are unchanged; old pinned RV64I manifests remain historical. Image rebuilds reproduce identical A24/A20 identities; deterministic verifier wasm is refreshed to 756,088 B sha256 `72ac32a9a05c7031874b16c26eaaa6d8162ded3ac08a727f3038bb098b942116` (crate-name path metadata only; semantics unchanged). No protocol/layout/circuit/witness/wire/receipt/backend-id change. |
+| 2026-12-21 (h) | **Owner ruling: adopt Semantic Versioning 2.0.0 for release/package versions; retire the 2026-12-19(j) patch-per-commit/99-patch rule.** Versions are release labels, not commit counts; `develop` integrates, `main` is the released line; one release cut = merge `develop`→`main`, one annotated tag `vX.Y.Z` on the resulting `main` commit, push, release notes. Pre-1.0 `0.MINOR.PATCH`: PATCH fixes/docs/internal with unchanged contract; MINOR backwards-compatible features or explicitly ruled scope/contract changes (0.x breaking changes bump MINOR and are called out); 1.0.0 first stable/audited contract, then MAJOR on incompatible changes. Pre-releases `-rc.N`/`-beta.N`; npm latest only on final, prereleases next/beta. First public release `v0.1.0`; development commits before it are not numbered. Wire/image/spec versions remain independent axes; never derive one from another. Written policy: `docs/versioning.md`. |
