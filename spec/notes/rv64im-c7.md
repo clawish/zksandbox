@@ -168,43 +168,37 @@ ECALL behavior is `a7 == 0` HALT; any nonzero selector traps.
   14,774 B); F-08 `ok`/`internal_fault` fixtures regenerated for the new
   `verifier.wasm` closure, Node/browser 20/20.
 
-## F-26.4 — multiply row optimization attempt (target ≤128 NOT met for high halves)
+## F-26.4 — multiply row optimization (round 2; ≤128 still blocked)
 
-Implemented hierarchical low/high multiply schedules without new columns/fields
-and without using anything beyond the existing 120-bit `pmul8` reserve:
+Round 1 (`3389a7d`) delivered low-path gains; round 2 added the bounded
+prototype/witness measurements below.
 
-- **Low-half schedules:**
-  - `mul` (low 64): only diagonals k=0..7 (36 `pmul8` tiles), 14 byte
-    extractions, 28 accumulation adds, direct shifted-sum combine (14 rows) =
-    **93 rows** (down from 203; ≤128).
-  - `mulw` (low 32): only diagonals k=0..3 (10 tiles), 6 extractions,
-    6 adds, 6 combine rows, `ADDIW` sign-extension = **31 rows** (down from
-    203; ≤128).
-- **High-half full schedule:** all 15 diagonals still require all 64 8x8
-  tiles. Optimized carry/combine (46 rows: low carry for k1..7 plus direct
-  high terms k8..14) gives:
-  - `mulhu`: 14 extract + 64 tiles + 49 adds + 46 combine + 1 final = **174**
-    (baseline 203; **+46 over 128**)
-  - `mulhsu`: +3 sign-correction rows + final = **177** (baseline 206; **+49**)
-  - `mulh`: +6 sign-correction rows + final = **180** (baseline 209; **+52**)
-- **Per-row pw accounting:** each `pmul8` tile row allocates the existing
-  120-bit reserve to its 64 partial products + 56 Dadda carry bits; byte
-  extraction, accumulation, combine and sign-correction rows are ordinary
-  ALU rows and allocate no product pw bits (the existing ungated `pmul8`
-  constraint still fixes their pw fields from `v1`/`v2` exactly as before).
-  No columns/fields were added and field width is unchanged.
+- **Cleanup applied:** `expand_mul_diagonals` now extracts bytes
+  `1..=(n-1).min(7)`, removing two unused `mulw` shift rows. Measured best
+  schedules (KAT row counts locked in `m_macro_tests`):
+  - `mul` **93** (203 baseline) — 36 `pmul8` tiles + 28 add + 14 extract + 14 combine + 1 copy.
+  - `mulw` **29** (203 baseline) — 10 tiles + 6 add + 6 extract + 6 combine + 1 `ADDIW`.
+  - `mulhu` **174**, `mulhsu` **177**, `mulh` **180** (203/206/209 baseline):
+    14 extraction + 64 `pmul8` tiles + 49 accumulation adds + 46 carry/high
+    combine + 1/4/7 final rows. Per-row pw: each tile uses the existing 120-bit
+    reserve (64 partial + 56 Dadda carries); all other rows are ordinary ALU
+    rows using no new product pw bits. No columns/fields added.
 
-**Measured shortfall / stop point:** the complete multiply family does **not**
-meet **≤128 rows** (`mulhu` 174, `mulhsu` 177, `mulh` 180; goal 64–80 also not
-met). Attempts to fold product+accumulate into one row are blocked by the
-row's two-read/one-write interface (a tile needs two operand bytes plus an
-accumulator) and by the 120-bit row budget: even a second carry chain for a
-20–40-bit packed accumulator exceeds 120 pw bits; Karatsuba trees need
-extra split/sum/combine rows beyond 128 under this interface. Per the F-26.4
-brief, work stops here for owner ruling before widening/c8 or claiming the
-target; the old F-26.3 baseline is **not** retained as "optimized", and no
-≤128 / 64–80 claim is made. F-26.3 KATs, om-circuit honest/corrupted-witness
-checks and the c7 M proof smoke still pass with the new schedules.
+### Round-2 candidate prototypes / bounded blockers
+
+| Candidate | Measured prototype / row accounting | Verdict |
+|---|---|---|
+| **1. Fused product+accumulate** | Column-reduction prototype in `om-circuit/tests/circuit.rs::f264_round2_prototype_witness_counts`: an 8×8 Dadda product + 19-bit diagonal accumulator (max `8·255² = 520200 < 2^19`) needs **64 partial + 75 carry = 139 pw bits/row**, 19 over the 120-bit reserve. The row has only two 64-bit register reads; two tile bytes + accumulator need three sources. Gating the existing B1 `cin` carry chain on a new flag is not rank-1 (would require selector witness bits on top of the 120 used), and old B1 carries are already fixed to `v1+Bop`. | **Blocked**: needs owner decision on ≥19 extra pw bits/row (layout/width ruling) or an explicit accumulator second-source / third read or accumulator carry field. |
+| **2. Extraction elimination (lane-select)** | Rewiring `pmul8` partial constraints to use existing shift-router `Y` bits for one operand saves its 7 extraction `srli` rows (14→7 total; 64 tiles + 49 adds + 7 extract =120 before combine). The second operand has no independent shift/lane selector; with 46-row combine the best high rows are **167/170/173**, still over 128. Low paths improve to ~86/26 but high target still fails. | Partial only; needs a second lane-select port/field or packed operands. |
+| **3. Smaller/packed tiles (4×4) / Karatsuba** | Prototype counts: one 4×4 tile = **16 partial + 12 carry = 28 bits**; four independent packed products = 4×28 = **112 ≤120**, but summing four for one output needs **124 >120**. A 64×64 nibble decomposition still has 256 nibble products /4 = 64 tile rows minimum (no tile-row reduction), 76 grouped nibble-diagonal rows, +45 packed adds, plus nibble-dialg combine (worse than byte combine). 8-limb polynomial Karatsuba with a 2-row leaf prototype counts 27×2 leaves + 38 sum/split rows + 18 internal subs + 24/20 level combine + 46 base-256 combine + 14 extract = **214 rows** (>128). | **Blocked** under row interface/budget. |
+| **4. Low-path cleanup** | `mul` 93, `mulw` 29; `mul` is near the 8×8-tile floor (36+28+14+14+1) and only packed/lane-select tiles would reduce further. | Applied only where shared/clean. |
+
+**Round-2 conclusion:** best valid schedules remain **mul 93, mulw 29, mulhu 174,
+mulhsu 177, mulh 180**; the complete multiply family does **not** reach ≤128
+(goal 64–80 not reached). Per the brief, work stops here for owner ruling; no c8
+widening, no added columns, no old macro retained as a compatibility path, and
+no ≤128/64–80 claim is made. Workload row/T measurements are deferred until
+success.
 
 ## Focused tests run / blockers
 

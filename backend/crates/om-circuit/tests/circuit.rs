@@ -380,3 +380,64 @@ fn rv64m_macro_witness_honest_and_corruption_rejected() {
     w5[jr][col5] = !w5[jr][col5];
     assert!(!check(&w5, &pub_, &PAR, Some(&p)), "DIVU rdv corruption accepted");
 }
+
+
+#[test]
+fn f264_round2_prototype_witness_counts() {
+    // Column-reduction prototype matching the Dadda carry accounting used by
+    // `mul8_net`; returns (partial product bits, full/half-adder carry bits,
+    // total new pw bits).
+    fn count(partials: &[usize], linear: &[usize], max_col: usize) -> (usize, usize, usize) {
+        let mut cols = vec![0usize; max_col + 200];
+        for (c, &n) in partials.iter().enumerate() { cols[c] += n; }
+        for (c, &n) in linear.iter().enumerate() { cols[c] += n; }
+        let mut carries = vec![0usize; max_col + 200];
+        let mut adders = 0usize;
+        for k in 0..cols.len() - 180 {
+            let mut n = cols[k] + carries[k];
+            while n >= 3 {
+                adders += 1;
+                n -= 2;
+                carries[k + 1] += 1;
+            }
+            if n == 2 {
+                adders += 1;
+                carries[k + 1] += 1;
+            }
+        }
+        let p: usize = partials.iter().sum();
+        (p, adders, p + adders)
+    }
+    let partial = |m: usize, n: usize| -> Vec<usize> {
+        let mut out = vec![0usize; m + n + 4];
+        for i in 0..m {
+            for j in 0..n {
+                out[i + j] += 1;
+            }
+        }
+        out
+    };
+    // Baseline gadgets.
+    let (p8, c8, t8) = count(&partial(8, 8), &[0; 16], 40);
+    assert_eq!((p8, c8, t8), (64, 56, 120));
+    let (p4, c4, t4) = count(&partial(4, 4), &[0; 8], 30);
+    assert_eq!((p4, c4, t4), (16, 12, 28));
+    // Candidate 1: 8x8 product added to a 19-bit diagonal accumulator
+    // (max diagonal sum 8*255^2 = 520200 < 2^19): 64 partial + 75 carry
+    // witness bits = 139 > 120.
+    let mut acc = vec![0usize; 32];
+    for b in 0..19 { acc[b] += 1; }
+    let (_p, c_acc, t_acc) = count(&partial(8, 8), &acc, 60);
+    assert_eq!((c_acc, t_acc), (75, 139));
+    // Candidate 3: four independent 4x4 products side-by-side fit (4*28=112),
+    // but summing them for one output needs 124 > 120.
+    let (_p4x4, _c4x4, t4x4) = count(&partial(4, 4), &[0; 8], 30);
+    assert_eq!(4 * t4x4, 112);
+    let mut four = vec![0usize; 40];
+    for _ in 0..4 {
+        for (k, &v) in partial(4, 4).iter().enumerate() { four[k] += v; }
+    }
+    let (_p, c_sum, t_sum) = count(&four, &[0; 16], 50);
+    assert_eq!(t_sum, 124);
+    println!("witness counts: 4x4={t4}, 4packed={}, 4summed={t_sum}, 8x8={t8}, 8x8+19acc={t_acc} (carries {c_acc}, {c8}, {_c4x4}, {c_sum})", 4*t4x4);
+}

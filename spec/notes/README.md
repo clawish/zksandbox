@@ -34,7 +34,7 @@ spec wins.
 | [`f21-runtime-startup.md`](./f21-runtime-startup.md) | F-21 optimized RV64I SHA-384, LTO/size ELF reduction, precompile study and fresh A=24 seal |
 | [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md) | F-23 minimal binary attested output, native receipt derivation, VR-B9, new production image and A=24 seal (T=2^16) |
 | [`f24-trace-storage.md`](./f24-trace-storage.md) | F-24 compact 64-byte TraceRecord, shared ROM rows and before/after execution RSS evidence |
-| [`rv64im-c7.md`](./rv64im-c7.md) | F-26.1 c=7 layout/fixtures/measurements, F-26.2 RV64IM decoder/emitter/target/identity, F-26.3 functional M macro baseline and F-26.4 multiply-row shortfall evidence |
+| [`rv64im-c7.md`](./rv64im-c7.md) | F-26.1 c=7 layout/fixtures/measurements, F-26.2 RV64IM decoder/emitter/target/identity, F-26.3 functional M macro baseline and F-26.4 round-2 multiply-row prototypes/blockers evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

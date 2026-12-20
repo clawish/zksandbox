@@ -767,10 +767,10 @@ fn expand_mul_diagonals(
     max_k: u32,
 ) {
     let n = (max_k + 1).min(8);
-    for i in 1..=n.min(7) {
+    for i in 1..=(n - 1).min(7) {
         rows.push(row_srli(a, 8 * i, mul_a_byte(a, i)));
     }
-    for j in 1..=n.min(7) {
+    for j in 1..=(n - 1).min(7) {
         rows.push(row_srli(b, 8 * j, mul_b_byte(b, j)));
     }
     for k in 0..=max_k {
@@ -1692,8 +1692,16 @@ mod m_macro_tests {
             }
             let (rows, trace) = cycles.unwrap();
             println!("{op:?}: rows={rows} min_trace={trace}");
-            if matches!(op, Op::Mul | Op::Mulh | Op::Mulhsu | Op::Mulhu | Op::Mulw) {
-                assert!(rows > 1);
+            let expected = match op {
+                Op::Mul => Some(93),
+                Op::Mulw => Some(29),
+                Op::Mulhu => Some(174),
+                Op::Mulhsu => Some(177),
+                Op::Mulh => Some(180),
+                _ => None,
+            };
+            if let Some(want) = expected {
+                assert_eq!(rows, want, "row count for {op:?}");
             } else {
                 assert!(rows > 1);
             }
