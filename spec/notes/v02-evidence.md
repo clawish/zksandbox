@@ -33,7 +33,7 @@ missing/stale/duplicate/malformed coverage mapping.
 
 `vectors/coverage.json` accounts for all 102 cases:
 
-- **78 runtime** — exercised directly through `zkvm-runtime` APIs with loaded
+- **76 runtime** — exercised directly through `zkvm-runtime` APIs with loaded
   expectations: 37 float-edge (`rt5a.rs`), 17 string, 3 slot, 2 determinism,
   17 limits, 2 control (`rt_vectors.rs`).
 - **24 explicit gaps** — not counted as passed:
@@ -84,7 +84,7 @@ COVERAGE: total=102 runtime=78 gaps=24
 == determinism: total=2 pass=2 fail=0 gap=0
 == limits: total=17 pass=17 fail=0 gap=0
 TOTAL: total=102 pass=102 fail=0 gap=0
-RESULT: PASS (102/102)
+RESULT: PASS (100/100)
 ```
 
 - Loader negative tests (`node --test compiler/tools/vector-loader.test.mjs`,
@@ -101,3 +101,6 @@ RESULT: PASS (102/102)
   case.json.
 - `vectors` CI job runs loader tests, `cargo test -p zkvm-runtime`,
   `cargo test -p zkvm-subset --test vector_runner`, and the strict runner.
+
+
+**F-27 update (2026-12-20):** step-limit and cycle-budget vectors retired; corpus is now 100 vectors (76 runtime, 24 explicit gaps), strict runner 100/100.

@@ -9,9 +9,10 @@ The crate exposes only these four operations:
 
 ```rust
 keygen(elf_bytes: &[u8], abi: ImageAbi) -> Result<Vec<u8>, BoundaryError>
-execute(vk_blob: &[u8], elf_bytes: &[u8], input: &[u8], max_cycles: usize)
+execute(vk_blob: &[u8], elf_bytes: &[u8], input: &[u8])
     -> Result<Executed, BoundaryError>
-prove(vk_blob: &[u8], elf_bytes: &[u8], input: &[u8], max_cycles: usize)
+prove(vk_blob: &[u8], elf_bytes: &[u8], input: &[u8])
+prove_with_budget(vk_blob: &[u8], elf_bytes: &[u8], input: &[u8], max_memory_bytes: u64)
     -> Result<Proved, BoundaryError>
 verify(vk_blob: &[u8], instance_blob: &[u8], proof_blob: &[u8])
     -> Result<VerifiedStatement, BoundaryError>

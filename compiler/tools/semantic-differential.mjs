@@ -34,8 +34,6 @@ const SPEC_FAULT = {
 };
 // §4.3 limit outcome reasons (spec text).
 const SPEC_LIMIT = {
-  step: 'step limit exceeded',
-  cycle: 'cycle budget exhausted',
   memory: 'memory limit exceeded',
   call_depth: 'call depth limit exceeded',
   output: 'output limit exceeded',
@@ -73,8 +71,6 @@ function buildFaultScenarios() {
   caught('string-boundary-caught', 'R03');
   caught('string-shape-mismatch-caught', 'R01');
 
-  limit('limits-step-limit', 'STEP_LIMIT', 'step');
-  limit('limits-cycle-budget', 'STEP_LIMIT', 'cycle');
   limit('limits-memory-limit', 'MEMORY_LIMIT', 'memory');
   limit('limits-call-depth', 'CALL_DEPTH_LIMIT', 'call_depth');
   limit('limits-output-cap', 'OUTPUT_LIMIT', 'output');

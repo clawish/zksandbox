@@ -78,9 +78,7 @@ fn bigint_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
         artifact: v2_template.clone(),
         input: b"".to_vec(),
         seed: [0u8; 32],
-        step_limit: 10_000_000,
         run_memory_limit: 67_108_864,
-        max_cycles: 1_048_576,
     }.build().unwrap();
     let plan = reg.prepare_prove(&v2_template, &v2_region).unwrap();
     assert_eq!(plan.entry.image_id, v2_id);

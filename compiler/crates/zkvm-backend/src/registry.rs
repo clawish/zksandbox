@@ -3,7 +3,7 @@
 //! The registry core remains independent of `om`/backend crates.
 
 use zkvm_receipt::{
-    verify_receipt, ParseError, Receipt, SealStatement, VerifyError,
+    verify_receipt_with_policy, ParseError, Receipt, SealStatement, VerifyError,
 };
 use zkvm_registry::dispatch::{
     ProveBackend, ProvePlan, ProvedOutput, ReceiptVerifier, VerifyReject,
@@ -17,13 +17,10 @@ pub fn prove_plan(plan: &ProvePlan) -> Result<ProvedOutput, String> {
         .region
         .build()
         .map_err(|e| format!("bound region build failed: {e}"))?;
-    let max_cycles = usize::try_from(plan.region.max_cycles)
-        .map_err(|_| "max_cycles does not fit usize".to_string())?;
     let proved = crate::prove(
         plan.entry.verifying_key(),
         &plan.artifact.payload,
         &region_bytes,
-        max_cycles,
     )
     .map_err(|e| e.to_string())?;
     Ok(ProvedOutput {
@@ -42,13 +39,10 @@ pub fn execute_plan(plan: &ProvePlan) -> Result<crate::Executed, String> {
         .region
         .build()
         .map_err(|e| format!("bound region build failed: {e}"))?;
-    let max_cycles = usize::try_from(plan.region.max_cycles)
-        .map_err(|_| "max_cycles does not fit usize".to_string())?;
     crate::execute(
         plan.entry.verifying_key(),
         &plan.artifact.payload,
         &region_bytes,
-        max_cycles,
     )
     .map_err(|e| e.to_string())
 }
@@ -88,6 +82,20 @@ pub fn verify_entry(
     attested_output: &[u8],
     region: &[u8],
 ) -> Result<Receipt, VerifyReject> {
+    verify_entry_with_policy(entry, receipt_bytes, artifact, attested_output, region, None)
+}
+
+/// [`verify_entry`] with an optional verifier policy cap `T <= policy_max_T`
+/// applied to the proof-authenticated `log_t`; no host-reported cost field is
+/// trusted.
+pub fn verify_entry_with_policy(
+    entry: &ImageEntry,
+    receipt_bytes: &[u8],
+    artifact: &[u8],
+    attested_output: &[u8],
+    region: &[u8],
+    policy_max_t: Option<u64>,
+) -> Result<Receipt, VerifyReject> {
     let receipt = Receipt::parse_canonical(receipt_bytes).map_err(parse_failure)?;
     if receipt.v != zkvm_receipt::RECEIPT_VERSION {
         return Err(VerifyReject::new(
@@ -124,11 +132,12 @@ pub fn verify_entry(
         },
     )?;
     let statement = SealStatement {
+        t,
         input: verified.input,
         output: verified.output,
         exit_code: verified.exit_code,
     };
-    verify_receipt(
+    verify_receipt_with_policy(
         receipt_bytes,
         entry.manifest_bytes(),
         artifact,
@@ -136,6 +145,7 @@ pub fn verify_entry(
         region,
         &statement,
         true,
+        policy_max_t,
     )
     .map_err(verify_error)
 }

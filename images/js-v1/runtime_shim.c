@@ -7,12 +7,11 @@
  *  - invokes the AOT-lowered script entry (ZKVM_ENTRY), whose readInput(),
  *    __seed(), output.write, crypto.sha256 and outbound.request imports execute
  *    the real runtime slots with no adapter literal substitution;
- *  - the bridge charges one §4.3 step + pinned conservative cycle cost per
- *    executed wasm instruction (zkrt_op) and call-depth enter/leave, and the
- *    runtime enforces step_limit / max_cycles / run_memory_limit /
- *    call-depth / output limits with the pinned statuses and messages;
+ *  - the bridge maintains call-depth enter/leave; the runtime enforces
+ *    run_memory_limit / call-depth / output limits with the pinned statuses
+ *    and messages (no guest step/cycle meter);
  *  - emits the minimal binary attested output of §3.3.1:
- *      u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes
+ *      u64be(outbound_len) || outbound_bytes || result_bytes
  *    and returns the status exit code. All module commitments/hashes are
  *    derived natively by the host/verifier (no SHA/claim work in the guest).
  */
@@ -36,7 +35,6 @@ static void put_be64(u8 *p, u64 v) {
 extern int zkrt_init(const unsigned char *region, unsigned long len,
                      unsigned long max_output_bytes, unsigned long max_call_depth);
 extern unsigned long zkrt_status_code(void);
-extern unsigned long zkrt_steps_used(void);
 extern const unsigned char *zkrt_output_ptr(void);
 extern unsigned long zkrt_output_len(void);
 extern unsigned long zkrt_run_memory_limit(void);
@@ -63,16 +61,14 @@ int main(void) {
     ZKVM_ENTRY();
 
     const u64 status_code = zkrt_status_code();
-    const u64 final_steps = zkrt_steps_used();
     const u64 ob_len = zkrt_outbound_json_len();
     const u8 *ob = zkrt_outbound_json_ptr();
     const u64 out_len = zkrt_output_len();
     const u8 *out = zkrt_output_ptr();
 
-    u8 hdr[16];
-    put_be64(hdr, final_steps);
-    put_be64(hdr + 8, ob_len);
-    om_write(hdr, 16);
+    u8 hdr[8];
+    put_be64(hdr, ob_len);
+    om_write(hdr, 8);
     if (ob_len) om_write(ob, (size_t)ob_len);
     if (out_len) om_write(out, (size_t)out_len);
     return (int)status_code;

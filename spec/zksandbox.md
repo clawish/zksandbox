@@ -249,7 +249,7 @@ and the run produces a receipt with `status = INTERNAL_FAULT` (`language/js.md` 
 
 ```
 receipt = {
-  v,                  // receipt format version, = 1. Listed first: creation order.
+  v,                  // receipt format version, = 2 (v1 historical; rejected VR-B4). Listed first: creation order.
   image_id,           // which runtime image ran (pins machine + language profile + limits + tables)
   artifact_hash,      // which program ran  ← binds output to program
   seal,               // the proof-system's attestation (opaque, lowercase hex)
@@ -993,7 +993,7 @@ hand-built receipt fields, fake seals, or fixture guests:
    instance/seal/run, not copied constants; `status` comes from the attested
    exit code. Proof cost is the public padded trace `T` (`log_t`), not a guest meter.
 3. **Verify both ways:** the real low-A (`js-v1-a20`, A=20; no A=28) proof and
-   canonical twelve-field receipt MUST verify with the shipping F-08
+   canonical v2 nine-field receipt MUST verify with the shipping F-08
    `verifier.wasm` (manifest + artifact + output + bound region) and the
    direct backend/`om verify` path; at least one tamper case (changed output
    bytes) MUST reject with `VR-B6`.
@@ -1091,7 +1091,7 @@ each commit bumps the patch; 99 patches roll to the next minor; 99 minors roll t
 the next major; a structural scope change may open a new minor. The current first
 release scope is **0.1.x** and the deferred post-MVP scope is **0.2.x** (earlier
 notes called these v1/v2). This axis is distinct from wire/language/format
-versions — the receipt `v: 1`, `zksandbox/*/v1\0` hash labels, artifact/image
+versions — the receipt `v: 2`, `zksandbox/*/v1\0` hash labels, artifact/image
 versions, and `language.spec_version` bump only when their own wire/format or
 language contract changes.
 
@@ -1401,4 +1401,5 @@ Rules:
 | 2026-12-20 (k) | **F-26.9 legacy precompile cleanup + rename `glue_mul` → `mulpair`.** Active spec/code/manifest/tests use `mulpair` everywhere (selectors `a7=7/8/9`, ABI and 192 executed slots unchanged); the historical F-26.5 note keeps the old working name with a rename note. Removed retired `mul64`/`divrem64` residue from active code: `zkvm-runtime` soft/precompile aliases, stale runtime cycle-cost comments, obsolete `om-isa`/circuit `pmul`/`pmul_hi` `rf` flag fields/comments, and active tests exercising retired selector aliases; historical RV64I pinned manifests remain parse-only and historical receipts/verifier behavior is unchanged. No layout, wire, `backend.id`, or compatibility-path change. |
 | 2026-12-20 (l) | **F-26.10 fused div/rem precompile `divrempair` accepted.** Added the fresh RV64IM closed-menu entry `divrempair` with persistent selectors `a7=10/11/12/13` (unsigned 64, signed 64, unsigned W, signed W matching RV64M div/rem pair semantics including divide-by-zero, signed overflow, W sign-extension), operands `a0=x`/`a1=y`, results `a0=q`/`a1=r`, preserving `a2–a6` and original `a7`; one shared restoring divider core on existing rows only (840 executed slots on c6: 7 dispatch + 40 operand prep + 769 core + 8 correction + 10 W/copy; combined ECALL expansion 1029 ROM rows), within the 120-bit/cycle reserve with no new fields/columns/layout/width change. `zkvm-bridge` adds a hazard-free canonical matching `div*`+`rem*`+low-move peephole for all four modes; mismatched/aliased/partial/ordinary M sequences remain baseline. Manifest validation admits `mulpair` and `divrempair` on RV64IM (historical RV64I manifests parse-only); no retired `divrem64` name/ABI, no new A24 image pin, and no guest cycle meter/cost table. |
 | 2026-12-20 (m) | **Owner direction: probe-only code moves out of production crates; remaining legacy audit.** P-09/P-10 feature flags, probe witness fields (`pw_x*`), probe opcodes/circuit gadgets/tests/examples are to be extracted from production crates into `probes/` (non-production crate or archived patch); production c6 layout/defaults stay unchanged. F-27 removes remaining metering legacy; F-26.6 replaces soft-int/softfloat placeholder paths; historical pinned images/manifests/notes stay intact. |
+| 2026-12-20 (n) | **F-27 removes guest metering and bumps receipt format to `v=2`.** Bound input region is `u64be(len(artifact))||artifact||u64be(len(input))||input||seed(32)||u64be(run_memory_limit)`; receipt drops `step_limit`/`max_cycles`/`steps_used` (nine fields, `v=2`; historical v1 receipts reject `VR-B4` rather than being reinterpreted); attested output is `u64be(outbound_len)||outbound_bytes||result_bytes`; `STEP_LIMIT`/exit code 5 retired with the nine-value status map. Guest/bridge metering (`zkrt_op`, cycle table, counters) removed; hybrid limits memory/call-depth/output remain; host learns public padded `T` after tracing, admits `(A,T)` against its prover memory/scratch budget with out-of-model refusal/no receipt, and an optional verifier policy checks `T <= policy_max_T` from proof `log_t` (never host-reported cost fields). No layout/wire-image/backend.id change; F-26.6 remains next image rollout. |
 | 2026-12-21 (a) | **Owner naming ruling: internal backend engine is `zks-*`.** Rename the forked engine crate family `om-*` → `zks-*` and host binary `om` → `zks` (standalone project; no Clawish/claw branding in identifiers). Compiler/runtime crates stay `zkvm-*`. open-magnetar lineage remains only in LICENSE/NOTICE/provenance/changelog. No protocol, layout, wire, image-id, or backend-id change; execute with F-28 after F-26.6. |

@@ -24,9 +24,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// Default execution budget in cycles (see `om_prover`).
-pub const DEFAULT_MAX_CYCLES: usize = om_prover::DEFAULT_MAX_CYCLES;
-
 pub use om_elf::Params as AbiParams;
 pub use om_elf::PublicInstance as StatementInstance;
 pub use om_format::{
@@ -114,6 +111,9 @@ pub enum SdkError {
     /// The input is invalid at the SDK boundary (e.g. a vk whose
     /// `A` is outside the circuit's supported range).
     InvalidInput(String),
+    /// Host-side pre-proof resource admission refused the measured `(A,T)`.
+    /// Out-of-model host failure: no receipt and no runtime status.
+    Resource(String),
     /// A sub-crate panicked on this input; caught at the boundary
     /// so the SDK itself never panics on user input.
     Internal(String),
@@ -132,6 +132,7 @@ impl fmt::Display for SdkError {
                 f.write_str("ELF program does not match the verifying key (program digest)")
             }
             SdkError::InvalidInput(m) => f.write_str(m),
+            SdkError::Resource(m) => f.write_str(m),
             SdkError::Internal(m) => write!(f, "internal error: {m}"),
         }
     }
@@ -284,8 +285,8 @@ pub fn keygen_from_code(
 ///
 /// # Errors
 /// Returns [`SdkError`] if the ELF does not match the vk, the input
-/// does not fit the input region, execution traps or exceeds the
-/// cycle budget, or the output region is non-canonical.
+/// does not fit the input region, execution traps, or the output region is
+/// non-canonical.
 pub fn execute(
     vk: &VerifyingKey,
     elf_bytes: &[u8],
@@ -311,33 +312,7 @@ pub fn execute_input(vk: &VerifyingKey, input: &[u8]) -> Result<(Vec<u8>, u64), 
 }
 
 fn execute_input_inner(vk: &VerifyingKey, input: &[u8]) -> Result<(Vec<u8>, u64), SdkError> {
-    execute_input_with_max_cycles_inner(vk, input, om_prover::DEFAULT_MAX_CYCLES)
-}
-
-/// [`execute`] with an explicit execution budget in cycles, instead
-/// of the default. The budget is a local resource limit only.
-///
-/// # Errors
-/// As [`execute`].
-pub fn execute_with_max_cycles(
-    vk: &VerifyingKey,
-    elf_bytes: &[u8],
-    input: &[u8],
-    max_cycles: usize,
-) -> Result<(Vec<u8>, u64), SdkError> {
-    guard(|| {
-        check_vk(vk)?;
-        check_elf_matches(vk, elf_bytes)?;
-        execute_input_with_max_cycles_inner(vk, input, max_cycles)
-    })
-}
-
-fn execute_input_with_max_cycles_inner(
-    vk: &VerifyingKey,
-    input: &[u8],
-    max_cycles: usize,
-) -> Result<(Vec<u8>, u64), SdkError> {
-    let ex = om_prover::execute(vk, input, max_cycles)?;
+    let ex = om_prover::execute(vk, input)?;
     Ok((ex.instance.output, ex.exit_code))
 }
 
@@ -376,35 +351,36 @@ fn prove_input_inner(
     vk: &VerifyingKey,
     input: &[u8],
 ) -> Result<(PublicInstance, Vec<u8>), SdkError> {
-    prove_input_with_max_cycles_inner(vk, input, om_prover::DEFAULT_MAX_CYCLES)
+    let (instance, proof) = om_prover::prove_instance(vk, input, None)?;
+    Ok((instance, om_format::encode_proof(vk, &proof)))
 }
 
-/// [`prove`] with an explicit execution budget in cycles, instead of
-/// the default. The budget is a local resource limit only: it changes
-/// no proof byte for executions that fit.
+/// Execute/trace first to learn the public padded trace length `T`, then
+/// admit `(A,T)` against the host's `prover.max_memory_bytes` before proving.
+/// A refusal is an out-of-model host failure with no proof/receipt; another
+/// host with a larger budget can prove the same run.
 ///
 /// # Errors
-/// As [`prove`].
-pub fn prove_with_max_cycles(
+/// Returns [`SdkError::Resource`] on pre-proof budget refusal, or the same
+/// errors as [`prove`].
+pub fn prove_with_budget(
     vk: &VerifyingKey,
     elf_bytes: &[u8],
     input: &[u8],
-    max_cycles: usize,
+    max_memory_bytes: u64,
 ) -> Result<(PublicInstance, Vec<u8>), SdkError> {
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        prove_input_with_max_cycles_inner(vk, input, max_cycles)
+        let ex = om_prover::execute(vk, input)?;
+        let t = ex.instance.t;
+        zkvm_receipt::prover_budget::HostProverConfig::new(max_memory_bytes)
+            .admit(vk.abi.ram_log_words, t)
+            .map_err(|e| SdkError::Resource(e.failure_log()))?;
+        let derived = om_prover::Derived::new(vk);
+        let (instance, proof) = om_prover::prove_execution(&derived, ex, &mut None)?;
+        Ok((instance, om_format::encode_proof(vk, &proof)))
     })
-}
-
-fn prove_input_with_max_cycles_inner(
-    vk: &VerifyingKey,
-    input: &[u8],
-    max_cycles: usize,
-) -> Result<(PublicInstance, Vec<u8>), SdkError> {
-    let (instance, proof) = om_prover::prove_instance_with_max_cycles(vk, input, max_cycles)?;
-    Ok((instance, om_format::encode_proof(vk, &proof)))
 }
 
 /// Verify an encoded proof blob against `(vk, instance)` (§11.6, the

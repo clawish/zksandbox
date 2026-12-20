@@ -39,7 +39,7 @@ pub use keygen::{
     keygen, keygen_default, keygen_from_elf,
 };
 pub use prove::{
-    DEFAULT_MAX_CYCLES, Execution, ProverError, TraceHook, execute, execute_with_derived, prove,
-    prove_execution, prove_instance, prove_instance_with_max_cycles,
+    Execution, ProverError, TraceHook, execute, execute_with_derived, prove,
+    prove_execution, prove_instance,
     prove_instance_with_trace_hook,
 };

@@ -13,6 +13,7 @@ om-format = { path = "../om-format" }
 om-prover = { path = "../om-prover" }
 om-transcript = { path = "../om-transcript" }
 om-verifier = { path = "../om-verifier" }
+zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
 
 [features]
 p09_w8192 = ["om-format/p09_w8192", "om-prover/p09_w8192", "om-verifier/p09_w8192"]

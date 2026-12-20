@@ -63,7 +63,7 @@ export function scanWasm(bytes) {
     if (!exports.some((e) => e.name === req)) problems.push(`missing required export: ${req}`);
   }
   const forbidden = [
-    'prove_instance', 'prove_execution', 'prove_instance_with_max_cycles',
+    'prove_instance', 'prove_execution',
     'prove_detailed', 'ProverError', 'TraceHook', 'trace_hook', 'prove.rs',
     'om-prover', 'prover', 'prove_', 'keygen_from_elf', 'prove_pre',
     '__wbindgen', 'wasm-bindgen', 'wasi_snapshot',

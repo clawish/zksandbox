@@ -142,7 +142,7 @@ The public instance is four values: `(T, input, output, exit_code)`.
 |---|---|
 | `T` | trace length the proof is over — a power of two (`proof.log_t = log₂ T` is checked). Not the real cycle count (padding included). |
 | `input` | the bound input-region bytes (artifact + input + seed + limits, §3.5) |
-| `output` | the runtime's claim tuple — `image_id`, hashes, limits, `status`, `steps_used`, outbound digest |
+| `output` | the runtime's minimal attested output — `u64be(outbound_len) || outbound_bytes || result_bytes` |
 | `exit_code` | `a0` at HALT; our `status` rides on it under a total, injective map (`VR-B7`) |
 
 The verifier checks `T` is a power of two in `[4, 2^40]` and `proof.log_t` matches; it
@@ -153,7 +153,7 @@ never learns the exact cycle count (see `spec/zksandbox.md` §3.3, §4.3, §4.3 
 1. **Verify by proof** — check the seal against the instance; no re-execution. This is the
    path for a public chain, a third party, an auditor, a future reader.
 2. **Verify by re-execution** — rerun the deterministic program on the same input and
-   compare `output_hash`, `status`, `steps_used`. Needs no seal.
+   compare `output_hash` and `status`. Needs no seal.
 
 The seal earns its keep only in path 1. And because the prover is deterministic
 (Fiat–Shamir, no RNG), **the seal is recomputable**: a rerun on the same inputs gives the
@@ -185,22 +185,19 @@ machine (vk), the language profile, the limits, the slot table, the precompiles,
 softfloat and case tables.
 
 ```
-RUN  (per input: artifact bytes, input_bytes, seed, step_limit, run_memory_limit)
+RUN  (per input: artifact bytes, input_bytes, seed, run_memory_limit)
   boundary rejects IO-B1…B5, B7, B8
-  → the backend's vCPU executes the artifact's RV64I instructions
-        one virtual cycle = one trace row   (an instruction is one cycle,
-        except register-amount shifts: 5–6)
-  → the runtime counts its own steps:  addi (count) + bgeu (vs step_limit)
-        at each wasm-instruction boundary; on reaching the limit → halt,
-        status = STEP_LIMIT, outcome document { "status": "STEP_LIMIT" }
+  → the backend's vCPU executes the artifact's instructions
+        one virtual cycle = one trace row (M instructions expand to macros)
+  → no guest step/cycle meter exists; proof cost is public padded T
   → memory ceiling (run_memory_limit) → MEMORY_LIMIT; frames → CALL_DEPTH_LIMIT;
         output size → OUTPUT_LIMIT; uncaught error → UNCAUGHT
-  → the runtime writes the claim tuple into the output region:
-        (image_id, artifact_hash, input_hash, step_limit, run_memory_limit,
-         max_cycles, output_hash, status, steps_used,
-         SHA-384(canonical_json(outbound_requests)))
+  → the runtime writes the minimal attested output into the output region:
+        u64be(outbound_len) || outbound_bytes || result_bytes
   → after the run: run_padded appends HALTED rows until the trace length is a
-        power of two T (≥ 4) above the real cycle count
+        power of two T (≥ 64 on c6) above the real cycle count
+  → host admits (A,T) against its prover memory/scratch budget; refusal is an
+        out-of-model failure with no receipt
 ```
 
 Nobody in the guest reads a cycle counter — RV64I strict has no CSR and no `rdcycle`
@@ -214,16 +211,17 @@ PROVE  (after the trace exists)
 ```
 
 ```
-RECEIPT
-  { v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit,
-    output_hash, steps_used, status, outbound_requests }
-  (the ten-field claim tuple is what the seal attests to — §3.3)
+RECEIPT  (v = 2)
+  { v, image_id, artifact_hash, seal, input_hash, run_memory_limit,
+    output_hash, status, outbound_requests }
+  (the seal attests (vk digest, T, input, output, exit_code); fields are derived
+   natively — §3.3/§3.3.1)
 ```
 
 ```
 VERIFY
   by proof:          seal + public instance → ACCEPT | REJECT (VR-Bn)     — no re-execution
-  by re-execution:   rerun, compare output_hash / status / steps_used     — no seal
+  by re-execution:   rerun, compare output_hash / status                  — no seal
 ```
 
 Who does what: the **host** (outside the spec) loads the image, supplies the run inputs,

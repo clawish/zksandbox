@@ -27,9 +27,7 @@ pub struct Vector {
     pub script_text: String,
     pub input: Vec<u8>,
     pub seed: [u8; 32],
-    pub step_limit: u64,
     pub run_memory_limit: u64,
-    pub max_cycles: u64,
     pub max_output_bytes: Option<u64>,
     pub max_call_depth: Option<u64>,
     pub expected_status: String,
@@ -95,9 +93,7 @@ fn load_vec() -> &'static Vec<Vector> {
                 script_text: c["scriptText"].as_str().expect("scriptText").to_string(),
                 input: hex_bytes(input_hex),
                 seed,
-                step_limit: limits["step_limit"].as_u64().expect("step_limit"),
                 run_memory_limit: limits["run_memory_limit"].as_u64().expect("run_memory_limit"),
-                max_cycles: limits["max_cycles"].as_u64().expect("max_cycles"),
                 max_output_bytes: limits["max_output_bytes"].as_u64(),
                 max_call_depth: limits["max_call_depth"].as_u64(),
                 expected_status: c["expectedStatus"].as_str().expect("expectedStatus").to_string(),
@@ -167,9 +163,7 @@ pub fn region_with(v: &Vector, artifact: &[u8]) -> Vec<u8> {
     r.extend_from_slice(&(v.input.len() as u64).to_be_bytes());
     r.extend_from_slice(&v.input);
     r.extend_from_slice(&v.seed);
-    r.extend_from_slice(&v.step_limit.to_be_bytes());
     r.extend_from_slice(&v.run_memory_limit.to_be_bytes());
-    r.extend_from_slice(&v.max_cycles.to_be_bytes());
     r
 }
 
@@ -633,11 +627,6 @@ fn drive_limits(v: &Vector, rt: &mut Runtime) {
         "limits-call-depth" => {
             while rt.enter_call_frame().is_ok() {}
         }
-        "limits-cycle-budget" => {
-            while rt.charge_step() {
-                if !rt.charge_cycles(1) { break; }
-            }
-        }
         "limits-cyclic-json-caught" => {
             let a = array_new(vec![]);
             array_push(&a, Value::Array(a.clone()));
@@ -692,9 +681,6 @@ fn drive_limits(v: &Vector, rt: &mut Runtime) {
         }
         "limits-slot-arg-shape" => {
             let _ = rt.call_slot_literal("crypto.sha256", &[SlotArg::Null]);
-        }
-        "limits-step-limit" => {
-            while rt.charge_step() {}
         }
         "limits-string-boundary" => {
             let s = lits.iter().find(|x| x.as_str() != "output.write").unwrap().clone();

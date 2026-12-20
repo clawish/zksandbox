@@ -14,12 +14,12 @@ The verifier wasm export `zks_verify` takes five byte buffers:
 | `manifest` | canonical runtime-image manifest; supplies the trusted `verifying_key` and pins `ligerito` / `provable-120` / `sha384` |
 | `receipt.json` | canonical §3.3 receipt bytes including hex-encoded `seal` (`OMPF` proof blob) |
 | `artifact.bin` | supplied artifact bytes |
-| `output.bin` | supplied §3.3.1 minimal attested output envelope (`u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes`) |
+| `output.bin` | supplied §3.3.1 minimal attested output envelope (`u64be(outbound_len) || outbound_bytes || result_bytes`) |
 | `region.bin` | §3.5 bound input region (`artifact`, `input_bytes`, `seed`, limits) |
 
 `verify_seal` (`src/lib.rs`):
 
-1. parses the receipt strictly and checks `v == 1` (`VR-B4`), `outbound_requests`
+1. parses the receipt strictly and checks `v == 2` (`VR-B4`), `outbound_requests`
    digest shape (`VR-B5`), unknown status (`VR-B7`), and schema shape (`VR-B2`);
 2. checks `image_id == SHA-384("zksandbox/image/v1\0" || manifest)` (`VR-B3`) and
    decodes the trusted pinned-profile verifying key;
@@ -27,7 +27,7 @@ The verifier wasm export `zks_verify` takes five byte buffers:
    vs bound region / `artifact_hash` / `input_hash` (`VR-B2`);
 4. parses the supplied minimal attested output envelope (`VR-B9`), validates
    canonical outbound bytes (`VR-B5`), derives `outbound_requests` digest,
-   `output_hash` over result bytes (`VR-B6`), `steps_used`, and non-`OK`
+   `output_hash` over result bytes (`VR-B6`), outbound digest, and non-`OK`
    outcome-document status (`VR-B7`) natively;
 5. feeds the public instance `(T_from_seal_header, bound_input_region, attested
    output envelope, status.exit_code())` to the strict Open Magnetar verifier
@@ -55,10 +55,10 @@ whose `seal` is the hex `OMPF` proof blob), `output.bin`, `region.bin`,
 The fixture guest is a minimal RV64IM-target program (RV64I subset) emitting only the §3.3.1 minimal
 binary attested output envelope (no guest hashing/claim work). The pinned
 profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
-`step_limit=10_000_000`, `run_memory_limit=8192`, `max_cycles=4_194_304`,
-`steps_used=42`, `outbound_requests` = SHA-384("[]") digest; `ok` has T=256 and
-95,158 B proof, `internal_fault` T=1024 and 148,598 B proof (F-26.10 ECALL expansion
-refresh; production c=6 layout). Fixture
+`run_memory_limit=8192`, `outbound_requests` = SHA-384("[]") digest; receipt format
+`v=2` (no `step_limit`/`max_cycles`/`steps_used`); `ok` has T=64 and 53,998 B proof,
+`internal_fault` T=1024 and 148,614 B proof (F-27 receipt-v2/metering-removal refresh;
+production c=6 layout). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
 and the backend release `om` CLI; fixtures are checked in so tests need neither
 prover nor `clang`).
@@ -88,7 +88,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   4c4acb7dcf854f8959f8ea79d5f58383bc4bace4dc908daaeecf125100dbf445
+#   a196095121f7d95ee87cd7de7f184051cc25715682ddcab65969ee0957ec2d00
 
 # dependency boundary: no om-prover/om-sdk in the verifier normal tree
 node verifier/dep-check.mjs

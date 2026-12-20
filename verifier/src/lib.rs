@@ -13,8 +13,8 @@ use om_transcript::Hasher;
 use zkvm_receipt::canonical;
 use zkvm_receipt::hash::{self, hex_decode, hex_encode};
 use zkvm_receipt::{
-    outcome_document_status, verify_receipt, InputRegion, ParseError, Receipt, SealStatement,
-    VerifyError,
+    outcome_document_status, verify_receipt_with_policy, InputRegion, ParseError, Receipt,
+    SealStatement, VerifyError,
 };
 
 /// Result category returned through the wasm ABI.  Numeric values are stable:
@@ -205,6 +205,26 @@ pub fn verify_seal(
     attested_output: &[u8],
     bound_input_region: &[u8],
 ) -> Result<Receipt, VerifyFailure> {
+    verify_seal_with_policy(
+        manifest,
+        receipt_bytes,
+        artifact_bytes,
+        attested_output,
+        bound_input_region,
+        None,
+    )
+}
+
+/// [`verify_seal`] with optional verifier policy `T <= policy_max_T` applied
+/// to the proof-authenticated `log_t`.
+pub fn verify_seal_with_policy(
+    manifest: &[u8],
+    receipt_bytes: &[u8],
+    artifact_bytes: &[u8],
+    attested_output: &[u8],
+    bound_input_region: &[u8],
+    policy_max_t: Option<u64>,
+) -> Result<Receipt, VerifyFailure> {
     let receipt = Receipt::parse_canonical(receipt_bytes).map_err(parse_failure)?;
     if receipt.v != zkvm_receipt::RECEIPT_VERSION {
         return Err(VerifyFailure::new(
@@ -229,13 +249,10 @@ pub fn verify_seal(
             format!("malformed bound input region: {e}"),
         )
     })?;
-    if receipt.step_limit != region.step_limit
-        || receipt.run_memory_limit != region.run_memory_limit
-        || receipt.max_cycles != region.max_cycles
-    {
+    if receipt.run_memory_limit != region.run_memory_limit {
         return Err(VerifyFailure::new(
             VerifyCode::VrB8,
-            "step_limit/run_memory_limit/max_cycles disagrees with the bound input region",
+            "run_memory_limit disagrees with the bound input region",
         ));
     }
     if artifact_bytes != region.artifact.as_slice() {
@@ -281,11 +298,12 @@ pub fn verify_seal(
         VerifyFailure::new(VerifyCode::VrB1, format!("seal does not validate: {e}"))
     })?;
     let statement = SealStatement {
+        t,
         input: bound_input_region.to_vec(),
         output: attested_output.to_vec(),
         exit_code: receipt.status.exit_code(),
     };
-    verify_receipt(
+    verify_receipt_with_policy(
         receipt_bytes,
         manifest,
         artifact_bytes,
@@ -293,6 +311,7 @@ pub fn verify_seal(
         bound_input_region,
         &statement,
         true,
+        policy_max_t,
     )
     .map_err(verify_error_failure)
 }

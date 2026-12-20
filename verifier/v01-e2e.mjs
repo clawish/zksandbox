@@ -113,10 +113,10 @@ async function main() {
     const ilen = readU64be(region, p); p += 8;
     const regionInput = region.subarray(p, p + ilen); p += ilen;
     const regionSeed = region.subarray(p, p + 32); p += 32;
-    const regionLimits = [readU64be(region, p), readU64be(region, p + 8), readU64be(region, p + 16)]; p += 24;
+    const regionMemoryLimit = readU64be(region, p); p += 8;
     if (p !== region.length) throw new Error('trailing bytes in region');
     if (!regionArtifact.equals(artifact) || !regionInput.equals(INPUT) || !regionSeed.equals(SEED)) throw new Error('region payload mismatch');
-    if (regionLimits[0] !== hashes.step_limit || regionLimits[1] !== hashes.run_memory_limit || regionLimits[2] !== hashes.max_cycles) throw new Error('region limits mismatch');
+    if (regionMemoryLimit !== hashes.run_memory_limit) throw new Error('region limit mismatch');
 
     // 3. Real proof under the pinned profile using the manifest's vk.
     const vkBlob = Buffer.from(manifest.backend.verifying_key, 'hex');
@@ -129,7 +129,7 @@ async function main() {
     const haveGnuTime = fs.existsSync('/usr/bin/time');
     const proveArgs = [
       'prove', '--vk', vkPath, '--elf', elfPath, '--input', path.join(build, 'region.bin'),
-      '--out', proofPath, '--instance', instPath, '--max-cycles', String(regionLimits[2]),
+      '--out', proofPath, '--instance', instPath,
     ];
     const proveStart = Date.now();
     const prove = haveGnuTime
@@ -147,15 +147,14 @@ async function main() {
     if (instance.exitCode !== 0) throw new Error(`unexpected exit code ${instance.exitCode}`);
 
     // 4. The backend public output MUST be the §3.3.1 minimal binary attested
-    // envelope: u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes.
+    // envelope (receipt v2): u64be(outbound_len) || outbound_bytes || result_bytes.
     const attestedBytes = instance.output;
-    if (attestedBytes.length < 16) throw new Error('attested output truncated header');
-    const stepsUsed = Number(attestedBytes.readBigUInt64BE(0));
-    const outboundLen = Number(attestedBytes.readBigUInt64BE(8));
-    if (16 + outboundLen > attestedBytes.length) throw new Error('attested output outbound length overrun');
-    const outboundBytes = attestedBytes.subarray(16, 16 + outboundLen);
-    const resultBytes = attestedBytes.subarray(16 + outboundLen);
-    const statusByExit = ['OK', 'ARRAY_BOUNDS', 'SHAPE_MISMATCH', 'STRING_BOUNDARY', 'UNCAUGHT', 'STEP_LIMIT', 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT', 'OUTPUT_LIMIT', 'INTERNAL_FAULT'];
+    if (attestedBytes.length < 8) throw new Error('attested output truncated header');
+    const outboundLen = Number(attestedBytes.readBigUInt64BE(0));
+    if (8 + outboundLen > attestedBytes.length) throw new Error('attested output outbound length overrun');
+    const outboundBytes = attestedBytes.subarray(8, 8 + outboundLen);
+    const resultBytes = attestedBytes.subarray(8 + outboundLen);
+    const statusByExit = ['OK', 'ARRAY_BOUNDS', 'SHAPE_MISMATCH', 'STRING_BOUNDARY', 'UNCAUGHT', undefined, 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT', 'OUTPUT_LIMIT', 'INTERNAL_FAULT'];
     const derivedStatus = statusByExit[instance.exitCode];
     if (!derivedStatus) throw new Error(`exit_code ${instance.exitCode} outside status image`);
     const outboundDigest = hex(sha384(outboundBytes));
@@ -177,29 +176,24 @@ async function main() {
     if (!/^[0-9a-f]{96}$/.test(outboundDigest) || outboundDigest !== hex(sha384(Buffer.from('[]')))) {
       throw new Error('unexpected outbound_requests digest');
     }
-    if (!Number.isSafeInteger(stepsUsed) || stepsUsed <= 0) throw new Error('bad steps_used');
-    if (stepsUsed === instance.t) throw new Error('steps_used must not equal backend T');
     if (!Array.isArray(JSON.parse(outboundBytes.toString('utf8')))) throw new Error('outbound_bytes is not a canonical array');
 
     // 5. Canonical receipt derived natively from attested output + supplied bytes.
     const receiptObj = {
-      v: 1,
+      v: 2,
       image_id: imageId,
       artifact_hash: artifactHash,
       seal: hex(proof),
       input_hash: inputHash,
-      step_limit: regionLimits[0],
-      run_memory_limit: regionLimits[1],
-      max_cycles: regionLimits[2],
+      run_memory_limit: regionMemoryLimit,
       output_hash: outputHash,
-      steps_used: stepsUsed,
       status: derivedStatus,
       outbound_requests: outboundDigest,
     };
     const receiptBytes = Buffer.from(JSON.stringify(receiptObj));
     const receiptPath = path.join(tmp, 'receipt.json');
     fs.writeFileSync(receiptPath, receiptBytes);
-    const expectedAttested = Buffer.concat([u64be(receiptObj.steps_used), u64be(outboundBytes.length), outboundBytes, resultBytes]);
+    const expectedAttested = Buffer.concat([u64be(outboundBytes.length), outboundBytes, resultBytes]);
     if (!expectedAttested.equals(attestedBytes)) throw new Error('receipt fields/attested output mismatch');
     if (process.env.V01_SAVE_DIR) {
       // Persist the real proof/fixture before the verifier calls so a failed
@@ -255,10 +249,7 @@ async function main() {
       program_output_hex: hex(programOutput),
       attested_output_sha384: hex(sha384(attestedBytes)),
       status: derivedStatus,
-      steps_used: stepsUsed,
-      step_limit: regionLimits[0],
-      run_memory_limit: regionLimits[1],
-      max_cycles: regionLimits[2],
+      run_memory_limit: regionMemoryLimit,
       backend_T: instance.t,
       exit_code: instance.exitCode,
       proof_bytes: proof.length,

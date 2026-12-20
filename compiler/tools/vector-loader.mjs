@@ -37,13 +37,11 @@ export function outputHash(bytes) {
 
 export const NON_REJECT_STATUSES = new Set([
   'OK', 'ARRAY_BOUNDS', 'SHAPE_MISMATCH', 'STRING_BOUNDARY',
-  'UNCAUGHT', 'STEP_LIMIT', 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT',
+  'UNCAUGHT', 'MEMORY_LIMIT', 'CALL_DEPTH_LIMIT',
   'OUTPUT_LIMIT',
 ]);
 
-const DEFAULT_STEP_LIMIT = 10_000_000;
 const DEFAULT_RUN_MEMORY_LIMIT = 67_108_864;
-const DEFAULT_MAX_CYCLES = 1_048_576;
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX96 = /^[0-9a-f]{96}$/;
 const RULE_RE = /^JS-B([1-9]|1[0-9])$/;
@@ -120,7 +118,7 @@ function loadCase(vectorsRoot, spec, dir, entryName, errors) {
   };
   const ALLOWED_KEYS = new Set([
     'name', 'class', 'rule', 'script', 'input', 'seed',
-    'step_limit', 'run_memory_limit', 'max_cycles', 'max_output_bytes', 'max_call_depth',
+    'run_memory_limit', 'max_output_bytes', 'max_call_depth',
     'expected_status', 'expected_output_hash', 'oracle', 'oracle_output',
     'expected_line', 'expected_column',
   ]);
@@ -188,11 +186,7 @@ function loadCase(vectorsRoot, spec, dir, entryName, errors) {
   }
   const seedBytes = Buffer.from(seedHex, 'hex');
 
-  const stepLimit = validateOptionalLimit(caseObj, 'step_limit', errors, spec.name, name);
-  if (errors.some((e) => e.class === spec.name && e.name === name)) return null;
   const runMemoryLimit = validateOptionalLimit(caseObj, 'run_memory_limit', errors, spec.name, name, { allowNull: true });
-  if (errors.some((e) => e.class === spec.name && e.name === name)) return null;
-  const maxCycles = validateOptionalLimit(caseObj, 'max_cycles', errors, spec.name, name);
   if (errors.some((e) => e.class === spec.name && e.name === name)) return null;
   const maxOutputBytes = validateOptionalLimit(caseObj, 'max_output_bytes', errors, spec.name, name, { allowNull: true });
   if (errors.some((e) => e.class === spec.name && e.name === name)) return null;
@@ -242,9 +236,7 @@ function loadCase(vectorsRoot, spec, dir, entryName, errors) {
   }
 
   const effective = {
-    step_limit: stepLimit !== undefined ? stepLimit : DEFAULT_STEP_LIMIT,
     run_memory_limit: runMemoryLimit !== undefined ? (runMemoryLimit === null ? DEFAULT_RUN_MEMORY_LIMIT : runMemoryLimit) : DEFAULT_RUN_MEMORY_LIMIT,
-    max_cycles: maxCycles !== undefined ? maxCycles : DEFAULT_MAX_CYCLES,
     max_output_bytes: maxOutputBytes !== undefined ? maxOutputBytes : null,
     max_call_depth: maxCallDepth !== undefined ? maxCallDepth : null,
   };

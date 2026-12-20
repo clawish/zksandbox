@@ -11,27 +11,22 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8`
+  `71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d`
   (never `vk.digest()`).
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
-  `34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826`.
+  `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
 - `artifact_hash`:
-  `1e7066a5f6b7c546c7cc87529ac9d0cd8cb4183416cd88f1427449da8e08ef00e6240a8f5fbc2e1d9ba9f58c2d516af5`.
-- `payload_len = 9336`, `payload_sha384 =
-  f9b53983e71103ab82ceecabbe243840227d30de3811035c957db6be9eb8d68934da3ef9c09c4f806cdd9624445e9ed0`.
-- Package defaults (`package.py`): `step_limit = 10_000_000`,
-  `run_memory_limit = 4_194_304`, `max_cycles = 1_048_576` (unchanged V-01
-  harness ceiling; the minimal attested image needs only ~1.25K cycles).
-- **Metering scope:** this minimal shim's `steps_used` is a visible in-guest
-  counter (entry only; `1` for the hello image), **not** the §4.3 per-wasm-op
-  runtime counter. `step_limit` is only checked at shim boundaries and
-  `max_cycles` is not enforced over lowered script execution; real runtime
-  metering/limits remain V-02/V-04 or a real-runtime image.
+  `0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb`.
+- `payload_len = 8248`, `payload_sha384 =
+  b8d932244dbc16c32783fcd1ff33d16584c1708c0446d7c10d77d3a48a2922399c50eb6844d7f9c858bdf527a5c8144e`.
+- Package defaults (`package.py`): `run_memory_limit = 4_194_304` (receipt-v2
+  region layout; no `step_limit`/`max_cycles`/`steps_used`).
+- **No guest meter (F-27):** this minimal shim has no step/cycle counter;
+  proof cost is public padded `T`.
 - **Attested output (§3.3.1):** no hashing or claim JSON in the guest;
-  `u64be(steps_used) || u64be(2) || [] || result_bytes`. Host/verifier derive
-  all commitments natively.
+  `u64be(2) || [] || result_bytes`. Host/verifier derive all commitments natively.
 
 ## Checked-in recipe
 
@@ -39,7 +34,7 @@ A=20 image remains the real RV64I low-A integration path used by V-01a/b
 |---|---|
 | `build.sh` | Deterministic local build: hello vector (or `ZKVM_SCRIPT=<path>` for a temp script/manifest) → `lower.mjs` WASM → RV64I assembler (bridge) → ELF (A=20/I=12/O=8) → `om keygen` (pinned profile) → canonical manifest/image_id → package artifact/region. Default build verifies the tracked manifest. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 bound input-region packager. |
-| `runtime_shim.c` | Minimal attested-output runtime entry: reads the §3.5 bound region once (artifact ignored), runs the AOT-lowered script, captures program output separately, emits the §3.3.1 binary envelope (`steps_used || outbound_len || outbound_bytes || result_bytes`) and status exit code, and records a minimal visibly self-counted `steps_used` (entry only; **not** §4.3 metering; limits not fully enforced over script execution). |
+| `runtime_shim.c` | Minimal attested-output runtime entry: reads the receipt-v2 §3.5 bound region once (artifact ignored), runs the AOT-lowered script, captures program output separately, emits the §3.3.1 binary envelope (`outbound_len || outbound_bytes || result_bytes`) and status exit code; no guest step/cycle counter. |
 | `link-a20.ld` | A=20 link layout: C runtime data/rodata/bss are placed above the bridge linear-memory arena (`0x807C0000`) and below the stack/IO window, so the lowered script's memory writes cannot corrupt runtime constants. |
 | `manifest.json` | Canonical manifest for the pinned hello image. |
 | `test_claim_runtime.py` | V-01a tests: clean build, real RV64I runs, byte-exact minimal attested envelope, deterministic repeat, alternate-script result sensitivity, no guest claims/hashes. |

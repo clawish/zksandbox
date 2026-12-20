@@ -54,13 +54,13 @@ function reasons(res) {
 test('real corpus loads every vectors/*/*/case.json through one loader', () => {
   const res = loadCorpus(path.join(REPO_ROOT, 'vectors'));
   assert.deepEqual(res.errors, [], reasons(res));
-  assert.equal(res.cases.length, 102);
+  assert.equal(res.cases.length, 100);
   assert.deepEqual(res.classes.map((c) => [c.spec.name, c.cases.length]), [
     ['float-edge', 37], ['string', 17], ['control', 7], ['slot', 3],
-    ['reject', 19], ['determinism', 2], ['limits', 17],
+    ['reject', 19], ['determinism', 2], ['limits', 15],
   ]);
-  assert.equal(res.coverage.total, 102);
-  assert.equal(res.coverage.runtime + res.coverage.gaps, 102);
+  assert.equal(res.coverage.total, 100);
+  assert.equal(res.coverage.runtime + res.coverage.gaps, 100);
   for (const c of res.cases) {
     assert.ok(c.expected_status, c.name);
     assert.ok(c.coverage, c.name);
@@ -84,7 +84,7 @@ test('CLI JSON exposes loaded inputs, limits, expectations and coverage', () => 
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
   assert.equal(j.errors.length, 0);
-  assert.equal(j.cases.length, 102);
+  assert.equal(j.cases.length, 100);
   const c = j.cases.find((x) => x.name === 'float-0-1');
   assert.equal(c.expectedStatus, 'OK');
   assert.equal(c.scriptText.trim(), '__call("output.write", [String(0.1)]);');
@@ -129,10 +129,10 @@ test('rejects malformed case schema and undocumented expectation fields', () => 
   root = fixture('bad-limit');
   p = casePath(root, 'limits', 'limits-array-bounds');
   c = JSON.parse(fs.readFileSync(p, 'utf8'));
-  c.step_limit = 0;
+  c.run_memory_limit = 0;
   fs.writeFileSync(p, JSON.stringify(c));
   res = loadCorpus(root);
-  assert.ok(res.errors.some((e) => /step_limit must be a positive integer/.test(e.reason)), reasons(res));
+  assert.ok(res.errors.some((e) => /run_memory_limit must be a positive integer/.test(e.reason)), reasons(res));
 
   root = fixture('bad-reject');
   p = casePath(root, 'reject', 'b1-entropy');

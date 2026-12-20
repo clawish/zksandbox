@@ -56,7 +56,7 @@ Options:
   --out <proof.bin>         proof output file (required)
   --input <file.bin>        public input bytes (default: empty)
   --instance <inst.bin>     public-instance output file (default: print fields only)
-  --max-cycles <n>          execution budget in cycles (default: 1048576)
+  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof)
   --help                    show this help
 ";
 
@@ -87,7 +87,6 @@ Options:
   --input-log-words <n>     I: input region has 2^I words (default 12)
   --output-log-words <n>    O: output region has 2^O words (default 8)
   --max-code-words <n>      maximum instruction words (default 1048576)
-  --max-cycles <n>          execution budget in cycles (default: 1048576)
   --help                    show this help
 
 The ABI options must match the layout the guest was built for, as in
@@ -280,7 +279,7 @@ fn cmd_keygen(args: &[String]) -> CliResult<()> {
 fn cmd_prove(args: &[String]) -> CliResult<()> {
     let flags = Flags::parse(
         args,
-        &["vk", "elf", "out", "input", "instance", "max-cycles"],
+        &["vk", "elf", "out", "input", "instance", "max-memory-bytes"],
     )?;
     if flags.help {
         print!("{PROVE_USAGE}");
@@ -295,8 +294,13 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         Some(p) => read_file(p)?,
         None => Vec::new(),
     };
-    let max_cycles: usize = flags.parse_or("max-cycles", om_sdk::DEFAULT_MAX_CYCLES)?;
-    let (instance, proof_blob) = om_sdk::prove_with_max_cycles(&vk, &elf, &input, max_cycles)?;
+    let (instance, proof_blob) = match flags.get("max-memory-bytes") {
+        Some(v) => {
+            let max_memory_bytes: u64 = v.parse().map_err(|_| usage_fail("invalid --max-memory-bytes"))?;
+            om_sdk::prove_with_budget(&vk, &elf, &input, max_memory_bytes)?
+        }
+        None => om_sdk::prove(&vk, &elf, &input)?,
+    };
     write_file(&out_path, &proof_blob)?;
     if let Some(inst_path) = flags.get("instance") {
         write_file(inst_path, &encode_instance(&instance))?;
@@ -339,7 +343,6 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             "input-log-words",
             "output-log-words",
             "max-code-words",
-            "max-cycles",
         ],
     )?;
     if flags.help {
@@ -356,8 +359,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     // The PCS fields are irrelevant without proving.
     let params = SdkParams::default().with_abi(abi_params(&flags)?);
     let vk = om_sdk::keygen_from_elf(&elf, &params)?;
-    let max_cycles: usize = flags.parse_or("max-cycles", om_sdk::DEFAULT_MAX_CYCLES)?;
-    let (output, exit_code) = om_sdk::execute_with_max_cycles(&vk, &elf, &input, max_cycles)?;
+    let (output, exit_code) = om_sdk::execute(&vk, &elf, &input)?;
     println!("exit_code: {exit_code}");
     println!("output_len: {}", output.len());
     println!("output: {}", hex(&output));

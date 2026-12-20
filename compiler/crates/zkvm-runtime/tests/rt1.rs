@@ -1,28 +1,24 @@
 use zkvm_runtime::*;
 
-fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], mem: u64) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend_from_slice(&(artifact.len() as u64).to_be_bytes());
     r.extend_from_slice(artifact);
     r.extend_from_slice(&(input.len() as u64).to_be_bytes());
     r.extend_from_slice(input);
     r.extend_from_slice(&seed);
-    r.extend_from_slice(&step.to_be_bytes());
     r.extend_from_slice(&mem.to_be_bytes());
-    r.extend_from_slice(&cycles.to_be_bytes());
     r
 }
 
 #[test]
 fn parses_input_region_and_copies_step0() {
-    let mut r = region(b"ARTIFACT", b"hello", [0xab; 32], 100, 4096, 10000);
+    let mut r = region(b"ARTIFACT", b"hello", [0xab; 32], 4096);
     let rt = Runtime::enter(&r).expect("entry");
     assert_eq!(rt.input(), b"hello");
     assert_eq!(rt.seed(), &[0xab; 32]);
     assert_eq!(rt.seed_hex(), "ab".repeat(32));
-    assert_eq!(rt.step_limit(), 100);
     assert_eq!(rt.run_memory_limit(), 4096);
-    assert_eq!(rt.max_cycles(), 10000);
     assert_eq!(rt.status(), Status::Ok);
     assert_eq!(rt.memory().limit(), 4096);
     assert_eq!(rt.memory().heap_ptr(), HEAP_START);
@@ -41,7 +37,7 @@ fn malformed_sizes_rejected_deterministically() {
     huge_art.extend_from_slice(b"x");
     assert_eq!(Step0::parse(&huge_art), Err(EntryError::TruncatedArtifact));
 
-    let mut r = region(b"a", b"b", [0; 32], 1, 2, 3);
+    let mut r = region(b"a", b"b", [0; 32], 2);
     let good = r.clone();
     assert!(Step0::parse(&good).is_ok());
     // truncations at every prefix must fail
@@ -61,7 +57,7 @@ fn malformed_sizes_rejected_deterministically() {
 
 #[test]
 fn heap_is_deterministic_and_enforces_limits_and_reserved_zero() {
-    let r = region(b"a", b"b", [0; 32], 100, 2048, 1000);
+    let r = region(b"a", b"b", [0; 32], 2048);
     let mut rt = Runtime::enter(&r).unwrap();
     let p1 = rt.allocate(16, 8).unwrap();
     let p2 = rt.allocate(8, 8).unwrap();
@@ -83,7 +79,7 @@ fn heap_is_deterministic_and_enforces_limits_and_reserved_zero() {
         br#"{"status":"MEMORY_LIMIT","error":{"name":"Error","message":"memory limit exceeded"}}"#.to_vec());
 
     // allocation size arithmetic overflow -> MEMORY_LIMIT / allocation size overflow
-    let r = region(b"a", b"b", [0; 32], 100, u64::MAX, 1000);
+    let r = region(b"a", b"b", [0; 32], u64::MAX);
     let mut rt = Runtime::enter(&r).unwrap();
     let alloc_big = rt.allocate(u64::MAX, 8);
     // heap 1024 + u64::MAX overflows first; must report allocation size overflow
@@ -95,54 +91,17 @@ fn heap_is_deterministic_and_enforces_limits_and_reserved_zero() {
 }
 
 #[test]
-fn step_and_cycle_meters_halt_with_pinned_outcomes() {
-    let r = region(b"a", b"b", [0; 32], 3, 4096, 100);
-    let mut rt = Runtime::enter(&r).unwrap();
-    assert!(rt.charge_step());
-    assert!(rt.charge_step());
-    assert!(rt.charge_step());
-    assert_eq!(rt.steps_used(), 3);
-    assert!(!rt.charge_step());
-    assert_eq!(rt.status(), Status::StepLimit);
-    assert_eq!(rt.steps_used(), 3);
-    assert_eq!(rt.message(), MSG_STEP_LIMIT);
-    assert_eq!(rt.outcome_bytes(),
-        br#"{"status":"STEP_LIMIT","error":{"name":"Error","message":"step limit exceeded"}}"#.to_vec());
-
-    let r = region(b"a", b"b", [0; 32], 100, 4096, 100);
-    let mut rt = Runtime::enter(&r).unwrap();
-    assert!(rt.charge_cycles(40));
-    assert!(rt.charge_cycles(40));
-    assert_eq!(rt.cycles_used(), 80);
-    assert!(!rt.charge_cycles(21));
-    assert_eq!(rt.cycles_used(), 80);
-    assert_eq!(rt.status(), Status::StepLimit);
-    assert_eq!(rt.message(), MSG_CYCLE_BUDGET);
-    assert_eq!(rt.outcome_bytes(),
-        br#"{"status":"STEP_LIMIT","error":{"name":"Error","message":"cycle budget exhausted"}}"#.to_vec());
-
-    // pinned op table is conservative against measured precompiles/softfloat
-    assert!(cycle_cost("i64.mul") >= 230);
-    assert!(cycle_cost("i64.div_s") >= 779);
-    assert!(cycle_cost("f64.add") >= 1688);
-    assert_eq!(cycle_cost("not-an-op"), DEFAULT_CYCLE_COST);
-
-    let r = region(b"a", b"b", [0; 32], 100, 4096, 100);
-    let mut rt = Runtime::enter(&r).unwrap();
-    assert!(!rt.charge_op("i64.div_s"));
-    assert_eq!(rt.message(), MSG_CYCLE_BUDGET);
-}
-
-#[test]
 fn all_statuses_and_outcome_documents_are_exact() {
     let names = ["OK","ARRAY_BOUNDS","SHAPE_MISMATCH","STRING_BOUNDARY","UNCAUGHT",
-                 "STEP_LIMIT","MEMORY_LIMIT","CALL_DEPTH_LIMIT","OUTPUT_LIMIT","INTERNAL_FAULT"];
+                 "MEMORY_LIMIT","CALL_DEPTH_LIMIT","OUTPUT_LIMIT","INTERNAL_FAULT"];
+    let codes = [0u64, 1, 2, 3, 4, 6, 7, 8, 9];
     for (i, s) in Status::ALL.iter().enumerate() {
         assert_eq!(s.name(), names[i]);
-        assert_eq!(s.exit_code(), i as u64);
-        assert_eq!(Status::from_exit_code(i as u64), Some(*s));
+        assert_eq!(s.exit_code(), codes[i]);
+        assert_eq!(Status::from_exit_code(codes[i]), Some(*s));
         assert_eq!(s.is_catchable(), matches!(s, Status::ArrayBounds | Status::ShapeMismatch | Status::StringBoundary));
     }
+    assert_eq!(Status::from_exit_code(5), None);
     assert_eq!(Status::from_exit_code(10), None);
     let cases = [
         (Status::ArrayBounds, MSG_ARRAY_BOUNDS, br#"{"status":"ARRAY_BOUNDS","error":{"name":"Error","message":"array index out of bounds"}}"#.as_slice()),
@@ -162,7 +121,7 @@ fn all_statuses_and_outcome_documents_are_exact() {
     assert_eq!(doc, want.as_bytes().to_vec());
 
     // catchable fault outcome via Runtime::halt
-    let r = region(b"a", b"b", [0; 32], 10, 4096, 100);
+    let r = region(b"a", b"b", [0; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     rt.halt(Status::ArrayBounds, MSG_ARRAY_BOUNDS);
     assert_eq!(rt.outcome_bytes(),

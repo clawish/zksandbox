@@ -67,14 +67,12 @@ fn register_image(reg: &ImageRegistry, which: &str, payload: &[u8]) -> Arc<Image
     .unwrap()
 }
 
-fn make_region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn make_region(artifact: &[u8], input: &[u8], seed: [u8; 32], mem: u64) -> Vec<u8> {
     InputRegion {
         artifact: artifact.to_vec(),
         input: input.to_vec(),
         seed,
-        step_limit: step,
         run_memory_limit: mem,
-        max_cycles: cycles,
     }
     .build()
     .unwrap()
@@ -82,16 +80,13 @@ fn make_region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u6
 
 fn make_receipt(image_id: &str) -> Vec<u8> {
     let r = Receipt {
-        v: 1,
+        v: 2,
         image_id: image_id.to_string(),
         artifact_hash: "0".repeat(96),
         seal: "aa".repeat(92),
         input_hash: "1".repeat(96),
-        step_limit: 10_000_000,
         run_memory_limit: 1_048_576,
-        max_cycles: 1_048_576,
         output_hash: "2".repeat(96),
-        steps_used: 1,
         status: zkvm_runtime::Status::Ok,
         outbound_requests: hash::hex_encode(&hash::outbound_requests_digest(b"[]")),
     };
@@ -110,7 +105,7 @@ impl ProveBackend for RecordingBackend {
             plan.entry.precompiles().to_vec(),
         ));
         Ok(ProvedOutput {
-            t: plan.region.max_cycles.next_power_of_two(),
+            t: 64,
             exit_code: 0,
             output: plan.entry.image_id.as_bytes().to_vec(),
             instance_blob: plan.region.build().unwrap(),
@@ -168,8 +163,8 @@ fn compile_prove_dispatch_and_no_fallback() {
     // vk/ram_log_words/limits/precompile menu.
     let a24_art = make_artifact(&manifest("js-v1"), b"a24-runtime-elf");
     let a20_art = make_artifact(&manifest("js-v1-a20"), b"a20-runtime-elf");
-    let a24_region = make_region(&a24_art, b"in", [7u8; 32], 10_000_000, 67_108_864, 1_048_576);
-    let a20_region = make_region(&a20_art, b"in", [7u8; 32], 10_000_000, 4_194_304, 1_048_576);
+    let a24_region = make_region(&a24_art, b"in", [7u8; 32], 67_108_864);
+    let a20_region = make_region(&a20_art, b"in", [7u8; 32], 4_194_304);
     let backend = RecordingBackend { seen: Mutex::new(Vec::new()) };
     let out24 = reg.prove(&a24_art, &a24_region, &backend).unwrap();
     let out20 = reg.prove(&a20_art, &a20_region, &backend).unwrap();
@@ -197,19 +192,17 @@ fn compile_prove_dispatch_and_no_fallback() {
         reg.prepare_prove_for_image(&"f".repeat(96), &a24_art, &a24_region).unwrap_err().rule_id(),
         "IO-B7"
     );
-    let mismatched_region = make_region(&a20_art, b"in", [7u8; 32], 10_000_000, 67_108_864, 1_048_576);
+    let mismatched_region = make_region(&a20_art, b"in", [7u8; 32], 67_108_864);
     assert_eq!(
         reg.prepare_prove(&a24_art, &mismatched_region).unwrap_err().rule_id(),
         "IO-B7"
     );
 
     // Limits: positive and run_memory_limit <= image ceiling -> IO-B5.
-    let over_mem = make_region(&a24_art, b"in", [7u8; 32], 10_000_000, 100_663_297, 1_048_576);
+    let over_mem = make_region(&a24_art, b"in", [7u8; 32], 100_663_297);
     assert_eq!(reg.prepare_prove(&a24_art, &over_mem).unwrap_err().rule_id(), "IO-B5");
-    let zero_step = make_region(&a24_art, b"in", [7u8; 32], 0, 67_108_864, 1_048_576);
-    assert_eq!(reg.prepare_prove(&a24_art, &zero_step).unwrap_err().rule_id(), "IO-B5");
-    let zero_cycles = make_region(&a24_art, b"in", [7u8; 32], 10_000_000, 67_108_864, 0);
-    assert_eq!(reg.prepare_prove(&a24_art, &zero_cycles).unwrap_err().rule_id(), "IO-B5");
+    let zero_mem = make_region(&a24_art, b"in", [7u8; 32], 0);
+    assert_eq!(reg.prepare_prove(&a24_art, &zero_mem).unwrap_err().rule_id(), "IO-B5");
 }
 
 #[test]
@@ -219,7 +212,7 @@ fn verify_dispatch_unknown_vr_b3_and_no_wrong_image() {
     let a20 = register_image(&reg, "js-v1-a20", b"a20-elf");
     let a20_art = make_artifact(&manifest("js-v1-a20"), b"a20-elf");
     let a24_art = make_artifact(&manifest("js-v1"), b"a24-elf");
-    let region = make_region(&a20_art, b"", [0u8; 32], 10_000_000, 4_194_304, 1_048_576);
+    let region = make_region(&a20_art, b"", [0u8; 32], 4_194_304);
     let receipt20 = make_receipt(&a20.image_id);
     let verifier = EchoVerifier { seen: Mutex::new(Vec::new()) };
 
@@ -233,7 +226,7 @@ fn verify_dispatch_unknown_vr_b3_and_no_wrong_image() {
     assert_eq!(e.rule_id(), "VR-B3");
 
     // Receipt names A20 but artifact is A24 -> wrong pairing rejected, never verified.
-    let a24_region = make_region(&a24_art, b"", [0u8; 32], 10_000_000, 67_108_864, 1_048_576);
+    let a24_region = make_region(&a24_art, b"", [0u8; 32], 67_108_864);
     let e = reg.verify(&receipt20, &a24_art, b"out", &a24_region, &verifier).unwrap_err();
     assert_eq!(e.rule_id(), "VR-B2");
     // The A24 entry is still usable by its own receipt.
@@ -248,7 +241,7 @@ fn hot_remove_keeps_in_flight_run_and_old_receipt_verifiable() {
     let a24 = register_image(&reg, "js-v1", b"a24-elf");
     let a20 = register_image(&reg, "js-v1-a20", b"a20-elf");
     let a24_art = make_artifact(&manifest("js-v1"), b"a24-elf");
-    let a24_region = make_region(&a24_art, b"in", [1u8; 32], 10_000_000, 67_108_864, 1_048_576);
+    let a24_region = make_region(&a24_art, b"in", [1u8; 32], 67_108_864);
     let plan = reg.prepare_prove(&a24_art, &a24_region).unwrap();
     assert_eq!(plan.entry.image_id, a24.image_id);
 
@@ -291,8 +284,8 @@ fn concurrent_runs_across_images_are_isolated_and_caches_are_image_keyed() {
     let a20 = register_image(&reg, "js-v1-a20", b"a20-elf");
     let a24_art = make_artifact(&manifest("js-v1"), b"a24-elf");
     let a20_art = make_artifact(&manifest("js-v1-a20"), b"a20-elf");
-    let a24_region = make_region(&a24_art, b"a24in", [2u8; 32], 10_000_000, 67_108_864, 1_048_576);
-    let a20_region = make_region(&a20_art, b"a20in", [3u8; 32], 10_000_000, 4_194_304, 1_048_576);
+    let a24_region = make_region(&a24_art, b"a24in", [2u8; 32], 67_108_864);
+    let a20_region = make_region(&a20_art, b"a20in", [3u8; 32], 4_194_304);
     let plans: Vec<ProvePlan> = vec![
         reg.prepare_prove(&a24_art, &a24_region).unwrap(),
         reg.prepare_prove(&a20_art, &a20_region).unwrap(),

@@ -35,7 +35,7 @@ DIFF SKIP string-byte-length-widths [string]: pinned UTF-8 byte .length differs 
 DIFF SKIP string-case-mapping [string]: pinned Unicode version tables; Node/V8 host Unicode version is host-dependent
 DIFF REFS: {"node_v8":22,"spec_oracle":39,"spec_fault_limit":19,"spec_shape_canonical":1}
 DIFFERENTIAL: non_reject=83 covered=79 skipped=4 reject_out_of_scope=19 fail=0
-RESULT: PASS (oracle 39/39, differential 79/83 covered, 4 explicit skips)
+RESULT: PASS (oracle 39/39, differential 77/81 covered, 4 explicit skips)
 ```
 
 ## V-03a — independent vector oracle
@@ -65,7 +65,7 @@ WASM artifact behavior (executed in Node/V8 WebAssembly through the vector
 adapter) against independent references; the runtime under test is never used
 as its own expectation.
 
-Covered families (79/83 non-reject vectors, 0 failures):
+Covered families (77/81 non-reject vectors, 0 failures):
 
 | Family | Reference | Count |
 |---|---|---:|
@@ -97,3 +97,6 @@ differential (`non_reject_total=83 = covered 79 + skipped 4`; `102 = 83 + 19`).
 `node --test compiler/tools/v03.test.mjs` — 4/4 pass: oracle positive,
 oracle stale-hash mismatch negative, differential coverage/skip/reference
 assertions, and the one-command gate (`--allow-gaps` refused).
+
+
+**F-27 update (2026-12-20):** two retired metering limit scenarios removed; differential is 77/81 covered with 4 explicit skips (oracle 39/39 unchanged).

@@ -6,7 +6,7 @@ use om_sdk::{
     AbiParams, Hasher, PcsMode, PcsProfile, SdkParams, encode_vk, keygen_from_elf,
 };
 use zkvm_backend::{
-    BACKEND_ID, BACKEND_VERSION, BoundaryError, DEFAULT_MAX_CYCLES, ImageAbi, OutOfModelCategory,
+    BACKEND_ID, BACKEND_VERSION, BoundaryError, ImageAbi, OutOfModelCategory,
     PINNED_HASH_PROFILE, PINNED_PCS, PINNED_PCS_PROFILE, PINNED_PCS_R, PINNED_PCS_T,
     PinnedProfile, UnsupportedReceiptBackend, check_receipt_backend, execute, keygen, prove,
     verify,
@@ -133,11 +133,11 @@ fn keygen_pins_profile_and_four_operations_roundtrip() {
     assert_eq!(PINNED_PCS_PROFILE, "provable-120");
     assert_eq!(PINNED_HASH_PROFILE, "sha384");
 
-    let exec = execute(&vk_blob, &elf, b"", DEFAULT_MAX_CYCLES).expect("execute");
+    let exec = execute(&vk_blob, &elf, b"").expect("execute");
     assert_eq!(exec.exit_code, 0);
     assert_eq!(u64::from_le_bytes(exec.output[..8].try_into().unwrap()), 13);
 
-    let proved = prove(&vk_blob, &elf, b"", DEFAULT_MAX_CYCLES).expect("prove");
+    let proved = prove(&vk_blob, &elf, b"").expect("prove");
     assert_eq!(proved.exit_code, 0);
     assert_eq!(proved.t, 64);
     assert_eq!(proved.output, exec.output);
@@ -202,8 +202,8 @@ fn unsound_profiles_and_keys_are_rejected_with_io_b8() {
     let test_vk = keygen_from_elf(&elf, &test_params).expect("SDK test keygen");
     let test_blob = encode_vk(&test_vk);
     for result in [
-        execute(&test_blob, &elf, b"", 1024).map(|_| ()),
-        prove(&test_blob, &elf, b"", 1024).map(|_| ()),
+        execute(&test_blob, &elf, b"").map(|_| ()),
+        prove(&test_blob, &elf, b"").map(|_| ()),
         verify(&test_blob, b"garbage", b"garbage").map(|_| ()),
     ] {
         let err = result.expect_err("test-profile key must be unreachable");
@@ -222,7 +222,7 @@ fn unsound_profiles_and_keys_are_rejected_with_io_b8() {
     abi.hash_profile = Hasher::Sha256;
     let sha256_params = SdkParams::default().with_abi(abi);
     let sha256_vk = keygen_from_elf(&elf, &sha256_params).expect("SDK sha256 keygen");
-    let err = execute(&encode_vk(&sha256_vk), &elf, b"", 1024).unwrap_err();
+    let err = execute(&encode_vk(&sha256_vk), &elf, b"").unwrap_err();
     assert_eq!(err.rule_id(), Some("IO-B8"));
     match err {
         BoundaryError::IoB8(e) => assert_eq!(e.expected, "sha384"),
@@ -238,7 +238,7 @@ fn unsound_profiles_and_keys_are_rejected_with_io_b8() {
         pcs_t: 0,
     };
     if let Ok(mock_vk) = keygen_from_elf(&elf, &mock_params) {
-        let err = execute(&encode_vk(&mock_vk), &elf, b"", 1024).unwrap_err();
+        let err = execute(&encode_vk(&mock_vk), &elf, b"").unwrap_err();
         assert_eq!(err.rule_id(), Some("IO-B8"));
         match err {
             BoundaryError::IoB8(e) => assert_eq!(e.expected, "ligerito"),
@@ -250,7 +250,7 @@ fn unsound_profiles_and_keys_are_rejected_with_io_b8() {
 #[test]
 fn sdk_errors_map_to_out_of_model_with_explicit_log_and_no_receipt() {
     // Malformed key blob.
-    let err = execute(b"not a vk", b"elf", b"", 1024).unwrap_err();
+    let err = execute(b"not a vk", b"elf", b"").unwrap_err();
     assert!(err.is_out_of_model(), "{err}");
     assert_eq!(err.receipt(), None);
     assert_eq!(err.status(), None);
@@ -262,8 +262,8 @@ fn sdk_errors_map_to_out_of_model_with_explicit_log_and_no_receipt() {
     let other_elf = make_elf(&halt());
     let vk_blob = keygen(&elf, test_image_abi()).unwrap();
     for err in [
-        execute(&vk_blob, &other_elf, b"", 1024).unwrap_err(),
-        prove(&vk_blob, &other_elf, b"", 1024).unwrap_err(),
+        execute(&vk_blob, &other_elf, b"").unwrap_err(),
+        prove(&vk_blob, &other_elf, b"").unwrap_err(),
     ] {
         assert!(err.is_out_of_model(), "{err}");
         assert_eq!(err.rule_id(), None);
@@ -278,14 +278,20 @@ fn sdk_errors_map_to_out_of_model_with_explicit_log_and_no_receipt() {
         }
     }
 
-    // Backend cycle-budget trap is also out-of-model (never a runtime status).
-    let err = prove(&vk_blob, &elf, b"", 1).unwrap_err();
+    // Host memory refusal happens after tracing and before proving: out-of-model
+    // resource category with no receipt/status.
+    let err = zkvm_backend::prove_with_budget(&vk_blob, &elf, b"", 1).unwrap_err();
     assert!(err.is_out_of_model(), "{err}");
     assert_eq!(err.receipt(), None);
     assert_eq!(err.status(), None);
+    assert!(err.failure_log().contains("no proof and no receipt produced"));
+    match err {
+        BoundaryError::OutOfModel(e) => assert_eq!(e.category, OutOfModelCategory::Resource),
+        other => panic!("expected out-of-model resource refusal, got {other:?}"),
+    }
 
     // Valid decode instance but mismatched proof -> Verification category.
-    let proved = prove(&vk_blob, &elf, b"", DEFAULT_MAX_CYCLES).unwrap();
+    let proved = prove(&vk_blob, &elf, b"").unwrap();
     let mut bad_proof = proved.proof_blob.clone();
     bad_proof[0] ^= 1;
     let err = verify(&vk_blob, &proved.instance_blob, &bad_proof).unwrap_err();

@@ -60,7 +60,7 @@ export function buildCases(ok, fault) {
   }));
 
   // VR-B4: unsupported receipt version.
-  add('VR-B4 unknown receipt v', 'VR-B4', withReceipt(ok, (r) => { r.v = 2; }));
+  add('VR-B4 unknown receipt v', 'VR-B4', withReceipt(ok, (r) => { r.v = 1; }));
 
   // VR-B5: malformed outbound_requests / outbound_bytes canonical JSON.
   add('VR-B5 malformed outbound_requests', 'VR-B5', withReceipt(ok, (r) => {
@@ -68,7 +68,7 @@ export function buildCases(ok, fault) {
   }));
   add('VR-B5 malformed outbound_bytes', 'VR-B5', {
     ...ok,
-    output: encodeAttested(42, enc.encode('{}'), attestedResult(ok.output)),
+    output: (() => { const res = attestedResult(ok.output); const hdr = new Uint8Array(8); new DataView(hdr.buffer).setBigUint64(0, 2n, false); return concat(concat(hdr, enc.encode('{}')), res); })(),
   });
 
   // VR-B6: supplied output bytes do not hash to output_hash.
@@ -88,23 +88,23 @@ export function buildCases(ok, fault) {
   // VR-B9: malformed attested output (truncated header / length overrun).
   add('VR-B9 truncated attested output', 'VR-B9', {
     ...ok,
-    output: ok.output.slice(0, 15),
+    output: ok.output.slice(0, 7),
   });
   add('VR-B9 attested outbound length overrun', 'VR-B9', {
     ...ok,
     output: (() => {
       const b = new Uint8Array(ok.output);
       const over = b.length + 10;
-      for (let i = 0; i < 8; i++) b[8 + i] = Number((BigInt(over) >> BigInt(8 * (7 - i))) & 0xffn);
+      for (let i = 0; i < 8; i++) b[i] = Number((BigInt(over) >> BigInt(8 * (7 - i))) & 0xffn);
       return b;
     })(),
   });
 
   // VR-B8: bound input-region limit disagreement (both sides).
   add('VR-B8 receipt limit disagrees with bound region', 'VR-B8', withReceipt(ok, (r) => {
-    r.step_limit = r.step_limit + 1;
+    r.run_memory_limit = r.run_memory_limit + 1;
   }));
-  add('VR-B8 bound-region max_cycles tampered', 'VR-B8', {
+  add('VR-B8 bound-region run_memory_limit tampered', 'VR-B8', {
     ...ok,
     region: flipLastByte(ok.region),
   });
@@ -112,17 +112,16 @@ export function buildCases(ok, fault) {
   return cases;
 }
 
-function encodeAttested(steps, outbound, result) {
-  const hdr = new Uint8Array(16);
+function encodeAttested(outbound, result) {
+  const hdr = new Uint8Array(8);
   const dv = new DataView(hdr.buffer);
-  dv.setBigUint64(0, BigInt(steps), false);
-  dv.setBigUint64(8, BigInt(outbound.length), false);
+  dv.setBigUint64(0, BigInt(outbound.length), false);
   return concat(concat(hdr, outbound), result);
 }
 function attestedResult(output) {
   const dv = new DataView(output.buffer, output.byteOffset, output.byteLength);
-  const obLen = Number(dv.getBigUint64(8, false));
-  return output.slice(16 + obLen);
+  const obLen = Number(dv.getBigUint64(0, false));
+  return output.slice(8 + obLen);
 }
 function concat(a, b) {
   const out = new Uint8Array(a.length + b.length);

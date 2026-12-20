@@ -1,6 +1,6 @@
 /* F-08 verifier fixture guest: emits the §3.3.1 minimal binary attested
  * output for a synthetic run of the pinned profile:
- *   u64be(steps_used=42) || u64be(outbound_len=2) || "[]" || result_bytes
+ *   u64be(outbound_len=2) || "[]" || result_bytes
  * result_bytes is "fixture-output" (OK) or the canonical INTERNAL_FAULT
  * outcome document (OUTCOME_MODE=1). No hashing or claim JSON in the guest. */
 #include <stdint.h>
@@ -26,10 +26,8 @@ int guest_main(void) {
   const char *res = "fixture-output";
 #endif
   uint8_t buf[160];
-  uint64_t steps = 42;
   uint64_t oblen = 2;
   unsigned n = 0;
-  for (int i = 7; i >= 0; i--) buf[n++] = (uint8_t)(steps >> (8 * i));
   for (int i = 7; i >= 0; i--) buf[n++] = (uint8_t)(oblen >> (8 * i));
   buf[n++] = '[';
   buf[n++] = ']';

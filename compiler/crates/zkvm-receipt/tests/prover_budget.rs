@@ -25,16 +25,13 @@ fn low_a_hello_proof_fits_host_budget_and_a28_is_refused_pre_proof() {
     // Host config is outside receipt/claim fields (compile-time shape check by
     // construction: Receipt has no max_memory_bytes field; only receipt source).
     let receipt_fields = zkvm_receipt::Receipt {
-        v: 1,
+        v: 2,
         image_id: "x".into(),
         artifact_hash: "x".into(),
         seal: "00".into(),
         input_hash: "x".into(),
-        step_limit: 1,
         run_memory_limit: 1,
-        max_cycles: 1,
         output_hash: "x".into(),
-        steps_used: 0,
         status: zkvm_runtime::Status::Ok,
         outbound_requests: "00".repeat(48),
     };

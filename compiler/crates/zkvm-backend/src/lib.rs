@@ -41,9 +41,6 @@ pub const PINNED_PCS_R: u8 = 2;
 /// Pinned query count for `provable-120` (unused there; must be zero).
 pub const PINNED_PCS_T: u32 = 0;
 
-/// Default execution budget in cycles (the SDK's local resource ceiling).
-pub const DEFAULT_MAX_CYCLES: usize = om_sdk::DEFAULT_MAX_CYCLES;
-
 /// Boundary reject `IO-B8`: a named profile or verifying key is outside the
 /// pinned `(ligerito, provable-120, sha384)` set. Produces no seal/receipt/status.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +258,7 @@ pub enum OutOfModelCategory {
     Verification,
     ProgramMismatch,
     InvalidInput,
+    Resource,
     Internal,
 }
 
@@ -275,6 +273,7 @@ impl OutOfModelCategory {
             OutOfModelCategory::Verification => "verification",
             OutOfModelCategory::ProgramMismatch => "program-mismatch",
             OutOfModelCategory::InvalidInput => "invalid-input",
+            OutOfModelCategory::Resource => "resource",
             OutOfModelCategory::Internal => "internal",
         }
     }
@@ -390,6 +389,7 @@ fn map_sdk_error(e: SdkError) -> BoundaryError {
         SdkError::Verification(_) => OutOfModelCategory::Verification,
         SdkError::ProgramMismatch => OutOfModelCategory::ProgramMismatch,
         SdkError::InvalidInput(_) => OutOfModelCategory::InvalidInput,
+        SdkError::Resource(_) => OutOfModelCategory::Resource,
         SdkError::Internal(_) => OutOfModelCategory::Internal,
     };
     BoundaryError::OutOfModel(OutOfModelError {
@@ -483,11 +483,10 @@ pub fn execute(
     vk_blob: &[u8],
     elf_bytes: &[u8],
     input: &[u8],
-    max_cycles: usize,
 ) -> Result<Executed, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
-    let (output, exit_code) = om_sdk::execute_with_max_cycles(&vk, elf_bytes, input, max_cycles)
-        .map_err(map_sdk_error)?;
+    let (output, exit_code) =
+        om_sdk::execute(&vk, elf_bytes, input).map_err(map_sdk_error)?;
     Ok(Executed { output, exit_code })
 }
 
@@ -497,11 +496,30 @@ pub fn prove(
     vk_blob: &[u8],
     elf_bytes: &[u8],
     input: &[u8],
-    max_cycles: usize,
 ) -> Result<Proved, BoundaryError> {
     let vk = decode_pinned_vk(vk_blob)?;
     let (instance, proof_blob) =
-        om_sdk::prove_with_max_cycles(&vk, elf_bytes, input, max_cycles)
+        om_sdk::prove(&vk, elf_bytes, input).map_err(map_sdk_error)?;
+    Ok(Proved {
+        instance_blob: om_sdk::encode_instance(&instance),
+        proof_blob,
+        t: instance.t,
+        exit_code: instance.exit_code,
+        output: instance.output,
+    })
+}
+
+/// Operation 3b — execute/trace, admit `(A,T)` against the host memory budget
+/// before proving; refusal is out-of-model with no receipt/status.
+pub fn prove_with_budget(
+    vk_blob: &[u8],
+    elf_bytes: &[u8],
+    input: &[u8],
+    max_memory_bytes: u64,
+) -> Result<Proved, BoundaryError> {
+    let vk = decode_pinned_vk(vk_blob)?;
+    let (instance, proof_blob) =
+        om_sdk::prove_with_budget(&vk, elf_bytes, input, max_memory_bytes)
             .map_err(map_sdk_error)?;
     Ok(Proved {
         instance_blob: om_sdk::encode_instance(&instance),

@@ -28,7 +28,7 @@ test('independent oracle matches every oracle:true vector and excludes oracle:fa
   assert.equal(json.passed, 39);
   assert.equal(json.failed, 0);
   assert.deepEqual(json.gaps, []);
-  assert.equal(json.out_of_scope_count, 63);
+  assert.equal(json.out_of_scope_count, 61);
   const byFamily = {};
   for (const x of json.results) {
     assert.equal(x.status, 'pass');
@@ -69,23 +69,23 @@ test('independent oracle reports mismatch for a stale expected hash (negative)',
 test('semantic differential covers runtime families with independent references and lists skips', async () => {
   const { runDifferential } = await import('./semantic-differential.mjs');
   const report = await runDifferential();
-  assert.equal(report.total_vectors, 102);
-  assert.equal(report.non_reject_total, 83);
+  assert.equal(report.total_vectors, 100);
+  assert.equal(report.non_reject_total, 81);
   assert.equal(report.reject_not_applicable, 19);
   assert.equal(report.failures.length, 0, JSON.stringify(report.failures));
-  assert.equal(report.covered, 79);
+  assert.equal(report.covered, 77);
   assert.equal(report.skipped_count, 4);
-  assert.equal(report.covered + report.skipped_count, 83);
+  assert.equal(report.covered + report.skipped_count, 81);
   assert.deepEqual(report.reference_checks, {
     node_v8: 22,
     spec_oracle: 39,
-    spec_fault_limit: 19,
+    spec_fault_limit: 17,
     spec_shape_canonical: 1,
   });
   assert.deepEqual(report.families, {
     'softfloat/float-edge (spec oracle)': 37,
     'UTF-8/string standard intersection (Node V8)': 10,
-    'fault/limit status mapping (spec table)': 19,
+    'fault/limit status mapping (spec table)': 17,
     'arrays/shapes/canonical JSON': 1,
     'control/arrays/sort (Node V8)': 7,
     'slot/seed/output paths (Node V8)': 3,
@@ -106,8 +106,8 @@ test('one V-03 gate command combines oracle + differential and rejects --allow-g
   assert.equal(r.status, 0, r.stderr || r.stdout);
   const j = JSON.parse(r.stdout);
   assert.equal(j.result, 'PASS');
-  assert.deepEqual(j.oracle, { oracle_true: 39, passed: 39, failed: 0, gaps: 0, out_of_scope: 63 });
-  assert.equal(j.differential.covered, 79);
+  assert.deepEqual(j.oracle, { oracle_true: 39, passed: 39, failed: 0, gaps: 0, out_of_scope: 61 });
+  assert.equal(j.differential.covered, 77);
   assert.equal(j.differential.skipped, 4);
   assert.equal(j.differential.reject_out_of_scope, 19);
   assert.equal(j.differential.failures, 0);

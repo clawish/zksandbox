@@ -1,6 +1,6 @@
-//! Normative bound input-region layout (`spec/zksandbox.md` §3.5):
+//! Normative bound input-region layout (`spec/zksandbox.md` §3.5, receipt v2):
 //! `u64be(len artifact) || artifact || u64be(len input) || input || seed[32] ||
-//!  u64be(step_limit) || u64be(run_memory_limit) || u64be(max_cycles)`.
+//!  u64be(run_memory_limit)`.
 
 use std::fmt;
 
@@ -28,9 +28,7 @@ pub struct InputRegion {
     pub artifact: Vec<u8>,
     pub input: Vec<u8>,
     pub seed: [u8; 32],
-    pub step_limit: u64,
     pub run_memory_limit: u64,
-    pub max_cycles: u64,
 }
 
 fn read_u64be(region: &[u8], pos: &mut usize, what: &'static str) -> Result<u64, RegionError> {
@@ -74,9 +72,7 @@ impl InputRegion {
         let mut seed = [0u8; 32];
         seed.copy_from_slice(&region[pos..end]);
         pos = end;
-        let step_limit = read_u64be(region, &mut pos, "step_limit")?;
         let run_memory_limit = read_u64be(region, &mut pos, "run_memory_limit")?;
-        let max_cycles = read_u64be(region, &mut pos, "max_cycles")?;
         if pos != region.len() {
             return Err(RegionError::TrailingBytes);
         }
@@ -84,9 +80,7 @@ impl InputRegion {
             artifact,
             input,
             seed,
-            step_limit,
             run_memory_limit,
-            max_cycles,
         })
     }
 
@@ -96,7 +90,7 @@ impl InputRegion {
             .and_then(|n| n.checked_add(8))
             .and_then(|n| n.checked_add(self.input.len()))
             .and_then(|n| n.checked_add(32))
-            .and_then(|n| n.checked_add(24))
+            .and_then(|n| n.checked_add(8))
             .ok_or(RegionError::SizeOverflow)?;
         let mut out = Vec::with_capacity(total);
         out.extend_from_slice(&(self.artifact.len() as u64).to_be_bytes());
@@ -104,9 +98,7 @@ impl InputRegion {
         out.extend_from_slice(&(self.input.len() as u64).to_be_bytes());
         out.extend_from_slice(&self.input);
         out.extend_from_slice(&self.seed);
-        out.extend_from_slice(&self.step_limit.to_be_bytes());
         out.extend_from_slice(&self.run_memory_limit.to_be_bytes());
-        out.extend_from_slice(&self.max_cycles.to_be_bytes());
         Ok(out)
     }
 }

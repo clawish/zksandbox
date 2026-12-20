@@ -8,10 +8,9 @@ vendored backend:
   - input/seed/output/crypto.sha256/outbound.request execute real runtime
     slots with no adapter literal pre-binding and the guest emits the §3.3.1
     minimal binary attested output (no guest hashing/claim tuple);
-  - `steps_used` is the runtime's §4.3 wasm-boundary count (deterministic,
-    script-dependent, never the backend cycle ceiling);
-  - `step_limit`, `max_cycles`, `run_memory_limit`, call-depth and output
-    limits halt cleanly with the pinned status codes/outcome documents.
+  - no guest step/cycle meter exists; proof cost is public padded T;
+  - `run_memory_limit`, call-depth and output limits halt cleanly with the
+    pinned status codes/outcome documents.
 
 This is a fast `om run` integration test; real proof verification on A=24 is
 covered separately in `spec/notes/f12-runtime-integration.md` (F-12c).
@@ -72,29 +71,27 @@ def build(tmp: Path, tag: str, script_text: str, extra_env=None):
 
 
 def region_for(artifact: bytes, *, input_bytes=b"", seed=bytes(32),
-               step_limit=10_000_000, run_memory_limit=67_108_864,
-               max_cycles=4_194_304):
+               run_memory_limit=67_108_864):
     assert len(seed) == 32
     return (
         u64be(len(artifact)) + artifact
         + u64be(len(input_bytes)) + input_bytes + seed
-        + u64be(step_limit) + u64be(run_memory_limit) + u64be(max_cycles)
+        + u64be(run_memory_limit)
     )
 
 
 def decode_attested(raw: bytes):
-    assert len(raw) >= 16, f"attested output too short: {len(raw)}"
-    steps = struct.unpack(">Q", raw[:8])[0]
-    ob_len = struct.unpack(">Q", raw[8:16])[0]
-    assert 16 + ob_len <= len(raw), (16, ob_len, len(raw))
-    outbound = raw[16:16 + ob_len]
-    result = raw[16 + ob_len:]
-    return {"steps_used": steps, "outbound_bytes": outbound, "result_bytes": result,
+    assert len(raw) >= 8, f"attested output too short: {len(raw)}"
+    ob_len = struct.unpack(">Q", raw[:8])[0]
+    assert 8 + ob_len <= len(raw), (8, ob_len, len(raw))
+    outbound = raw[8:8 + ob_len]
+    result = raw[8 + ob_len:]
+    return {"outbound_bytes": outbound, "result_bytes": result,
             "outbound_requests": hashlib.sha384(outbound).hexdigest(),
             "output_hash": out_hash(result)}
 
 
-def run_guest(tmp: Path, elf: Path, region: bytes, max_cycles: int):
+def run_guest(tmp: Path, elf: Path, region: bytes):
     rp = tmp / f"region-{hash(region) & 0xffffffff:08x}.bin"
     rp.write_bytes(region)
     r = subprocess.run(
@@ -102,7 +99,6 @@ def run_guest(tmp: Path, elf: Path, region: bytes, max_cycles: int):
             str(OM), "run", "--elf", str(elf), "--input", str(rp),
             "--hash", "sha384", "--ram-log-words", str(A),
             "--input-log-words", str(I), "--output-log-words", str(O),
-            "--max-cycles", str(max_cycles),
         ],
         capture_output=True,
         text=True,
@@ -116,11 +112,10 @@ def run_guest(tmp: Path, elf: Path, region: bytes, max_cycles: int):
     return exit_code, decode_attested(raw), raw
 
 
-def assert_fault(tmp, elf, region, max_cycles, *, status, message, code, steps):
-    ec, a, raw = run_guest(tmp, elf, region, max_cycles)
+def assert_fault(tmp, elf, region, *, status, message, code):
+    ec, a, raw = run_guest(tmp, elf, region)
     assert ec == code, (ec, code, a)
     assert a["result_bytes"] == outcome_doc(status, message), a["result_bytes"]
-    assert a["steps_used"] == steps, (a["steps_used"], steps)
     assert a["output_hash"] == out_hash(outcome_doc(status, message)), a["output_hash"]
     assert a["outbound_bytes"] == b"[]"
     assert a["outbound_requests"] == sha384(b"[]").hex()
@@ -146,65 +141,52 @@ def main():
             inp + b"|" + seed.hex().encode() + b"|"
             + hashlib.sha256(inp).hexdigest().encode()
         )
-        ec, c1, raw1 = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed), 4_194_304)
+        ec, c1, raw1 = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed))
         assert ec == 0
         assert c1["result_bytes"] == expected_out
         assert c1["output_hash"] == out_hash(expected_out)
         assert c1["outbound_bytes"] == b"[]"
         assert c1["outbound_requests"] == sha384(b"[]").hex()
-        # Minimal attested envelope: steps || outbound_len || "[]" || result.
-        assert raw1 == (u64be(c1["steps_used"]) + u64be(2) + b"[]" + expected_out)
+        # Minimal attested envelope: outbound_len || "[]" || result.
+        assert raw1 == (u64be(2) + b"[]" + expected_out)
         assert b"image_id" not in raw1 and b"artifact_hash" not in raw1
-        # Deterministic runtime step count, script-dependent, not backend T.
-        _, c1b, raw1b = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed), 4_194_304)
+        # Deterministic output.
+        _, c1b, raw1b = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=seed))
         assert c1 == c1b and raw1 == raw1b
-        assert 0 < c1["steps_used"] < 10_000
-        assert c1["steps_used"] not in (4_194_304, 2_097_152, 1_048_576)
-        # Different bound input/seed feed the runtime; result bytes change while
-        # the guest test count stays the same (no guest-side public hashing).
-        _, ci, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=b"other-input", seed=seed), 4_194_304)
+        # Different bound input/seed feed the runtime; result bytes change (no
+        # guest-side public hashing).
+        _, ci, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=b"other-input", seed=seed))
         assert ci["result_bytes"] != expected_out
-        assert ci["steps_used"] == c1["steps_used"]
-        _, cs, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=bytes([1]) * 32), 4_194_304)
+        _, cs, _ = run_guest(tmp, elf, region_for(artifact, input_bytes=inp, seed=bytes([1]) * 32))
         assert cs["result_bytes"] != expected_out
-        assert cs["steps_used"] == c1["steps_used"]
 
         # 2. outbound.request real slot (call order + canonical JSON digest).
         ob_script = '__call("outbound.request", [{"b": 2, "a": 1}]); __call("output.write", ["ok"]);\n'
         ob_elf, ob_art, _ = build(tmp, "outbound", ob_script)
-        ec, cob, _ = run_guest(tmp, ob_elf, region_for(ob_art, max_cycles=20_000_000), 20_000_000)
+        ec, cob, _ = run_guest(tmp, ob_elf, region_for(ob_art))
         assert ec == 0
         assert cob["result_bytes"] == b"ok"
         assert cob["output_hash"] == out_hash(b"ok")
         assert cob["outbound_bytes"] == b'[{"b":2,"a":1}]'
         assert cob["outbound_requests"] == hashlib.sha384(b'[{"b":2,"a":1}]').hexdigest()
-        assert 0 < cob["steps_used"] < 10_000
 
-        # 3. Real limit faults: step, cycle budget, memory, call depth, output.
-        assert_fault(
-            tmp, elf, region_for(artifact, input_bytes=inp, seed=seed, step_limit=10),
-            4_194_304, status="STEP_LIMIT", message="step limit exceeded", code=5, steps=10,
-        )
-        assert_fault(
-            tmp, elf, region_for(artifact, input_bytes=inp, seed=seed, max_cycles=30),
-            4_194_304, status="STEP_LIMIT", message="cycle budget exhausted", code=5, steps=1,
-        )
+        # 3. Real semantic limit faults: memory, call depth, output.
         assert_fault(
             tmp, elf, region_for(artifact, input_bytes=inp, seed=seed, run_memory_limit=1028),
-            4_194_304, status="MEMORY_LIMIT", message="memory limit exceeded", code=6, steps=1,
+            status="MEMORY_LIMIT", message="memory limit exceeded", code=6,
         )
         cd_script = 'function f(n) { return f(n + 1); } __call("output.write", [String(f(0))]);\n'
         cd_elf, cd_art, _ = build(tmp, "depth", cd_script)
         assert_fault(
-            tmp, cd_elf, region_for(cd_art, max_cycles=20_000_000), 20_000_000,
-            status="CALL_DEPTH_LIMIT", message="call depth limit exceeded", code=7, steps=4098,
+            tmp, cd_elf, region_for(cd_art),
+            status="CALL_DEPTH_LIMIT", message="call depth limit exceeded", code=7,
         )
         ol_script = '__call("output.write", ["abcdef"]);\n'
         ol_elf, ol_art, ol_manifest = build(tmp, "outlimit", ol_script, {"ZKVM_MAX_OUTPUT_BYTES": "5"})
         assert json.loads(ol_manifest)["limits"]["max_output_bytes"] == 5
         assert_fault(
-            tmp, ol_elf, region_for(ol_art), 4_194_304,
-            status="OUTPUT_LIMIT", message="output limit exceeded", code=8, steps=41,
+            tmp, ol_elf, region_for(ol_art),
+            status="OUTPUT_LIMIT", message="output limit exceeded", code=8,
         )
 
         # 4. Closed slot table: an unlisted slot is a compile-stage reject.
@@ -220,7 +202,7 @@ def main():
         assert r.returncode != 0 and "unknown slot" in (r.stdout + r.stderr)
 
     print("F-12b runtime integration tests PASS: real input/seed/slot/output, "
-          "runtime steps, and step/cycle/memory/call-depth/output limit faults")
+          "no guest meter, and memory/call-depth/output limit faults")
 
 
 if __name__ == "__main__":

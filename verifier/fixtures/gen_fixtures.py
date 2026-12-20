@@ -16,11 +16,8 @@ HERE = Path(__file__).resolve().parent
 OM = Path(os.environ.get("OM", ROOT / "backend/target/release/om"))
 CLANG = os.environ.get("CLANG", str(Path.home() / ".local/bin/clang-20"))
 A, I, O = 11, 8, 8
-STEP_LIMIT = 10_000_000
 RUN_MEMORY_LIMIT = 8192
-MAX_CYCLES = 4_194_304
 SEED = bytes(range(0x10, 0x30))
-STEPS_USED = 42
 
 def sha384(parts):
     h = hashlib.sha384()
@@ -105,14 +102,14 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     input_bytes = image_id.encode()  # 96 lowercase hex bytes = fixture input_bytes
     input_hash = h(b"zksandbox/input/v1\0", u64be(len(input_bytes)), input_bytes, SEED)
     region = (u64be(len(artifact)) + artifact + u64be(len(input_bytes)) + input_bytes +
-              SEED + u64be(STEP_LIMIT) + u64be(RUN_MEMORY_LIMIT) + u64be(MAX_CYCLES))
+              SEED + u64be(RUN_MEMORY_LIMIT))
     (out / "region.bin").write_bytes(region)
     proof = out / "proof.bin"
     inst = out / "instance.bin"
     subprocess.run([
         str(OM), "prove", "--vk", str(vk), "--elf", str(elf),
         "--input", str(out / "region.bin"), "--out", str(proof),
-        "--instance", str(inst), "--max-cycles", str(MAX_CYCLES),
+        "--instance", str(inst),
     ], check=True)
     # Decode instance and confirm the guest produced our expected claim tuple.
     ib = inst.read_bytes()
@@ -127,18 +124,15 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     assert got_exit == exit_code, (got_exit, exit_code)
     output_hash = h(b"zksandbox/output/v1\0", u64be(len(output_bytes)), output_bytes)
     outbound_digest = sha384([b"[]"])
-    attested = (u64be(STEPS_USED) + u64be(2) + b"[]" + output_bytes)
+    attested = (u64be(2) + b"[]" + output_bytes)
     assert got_out == attested, (got_out[:200], attested[:200])
     receipt = (
-        '{"v":1,"image_id":' + json.dumps(image_id) +
+        '{"v":2,"image_id":' + json.dumps(image_id) +
         ',"artifact_hash":' + json.dumps(artifact_hash.hex()) +
         ',"seal":' + json.dumps(proof.read_bytes().hex()) +
         ',"input_hash":' + json.dumps(input_hash.hex()) +
-        ',"step_limit":' + str(STEP_LIMIT) +
         ',"run_memory_limit":' + str(RUN_MEMORY_LIMIT) +
-        ',"max_cycles":' + str(MAX_CYCLES) +
         ',"output_hash":' + json.dumps(output_hash.hex()) +
-        ',"steps_used":' + str(STEPS_USED) +
         ',"status":' + json.dumps(status_name) +
         ',"outbound_requests":' + json.dumps(outbound_digest.hex()) + '}'
     ).encode()

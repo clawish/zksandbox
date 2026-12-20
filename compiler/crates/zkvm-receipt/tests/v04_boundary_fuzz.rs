@@ -46,9 +46,7 @@ fn valid_region() -> Vec<u8> {
         artifact: b"ZKSBART\x01-test-artifact".to_vec(),
         input: b"input-bytes".to_vec(),
         seed: [0x5a; 32],
-        step_limit: 10_000,
         run_memory_limit: 1 << 20,
-        max_cycles: 1_000_000,
     }
     .build()
     .unwrap()
@@ -81,7 +79,7 @@ fn valid_artifact() -> Vec<u8> {
 fn valid_receipt() -> Vec<u8> {
     let d = "00".repeat(48);
     format!(
-        "{{\"v\":1,\"image_id\":\"{d}\",\"artifact_hash\":\"{d}\",\"seal\":\"c0ffee\",\"input_hash\":\"{d}\",\"step_limit\":100,\"run_memory_limit\":200,\"max_cycles\":300,\"output_hash\":\"{d}\",\"steps_used\":1,\"status\":\"OK\",\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"}}"
+        "{{\"v\":2,\"image_id\":\"{d}\",\"artifact_hash\":\"{d}\",\"seal\":\"c0ffee\",\"input_hash\":\"{d}\",\"run_memory_limit\":200,\"output_hash\":\"{d}\",\"status\":\"OK\",\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"}}"
     )
     .into_bytes()
 }
@@ -140,9 +138,7 @@ fn v04a_boundary_fuzz() {
             artifact: vec![0xAB; alen],
             input: vec![0xCD; ilen],
             seed: [0x11; 32],
-            step_limit: u64::MAX,
             run_memory_limit: 0,
-            max_cycles: 1,
         };
         let b = r.build().unwrap();
         let p = InputRegion::parse(&b).unwrap_or_else(|e| repro(&format!("region_boundary parse {e}"), &b));
@@ -288,7 +284,7 @@ fn v04a_boundary_fuzz() {
     // ---- receipt / canonical manifest-facing byte shapes ----
     let receipt = valid_receipt();
     let r = Receipt::parse_canonical(&receipt).unwrap_or_else(|e| repro(&format!("receipt_valid {e}"), &receipt));
-    if r.v != 1 || r.status != zkvm_runtime::Status::Ok { repro("receipt_valid fields", &receipt); }
+    if r.v != 2 || r.status != zkvm_runtime::Status::Ok { repro("receipt_valid fields", &receipt); }
     count(&mut cats, "receipt_valid", 1);
     for cut in 0..receipt.len() {
         let b = &receipt[..cut];
@@ -306,13 +302,13 @@ fn v04a_boundary_fuzz() {
         ("invalid_utf8", vec![0xff, 0x80, 0x00]),
         ("whitespace", text.replacen(':', ": ", 1).into_bytes()),
         ("upper_hex", text.replacen("\"c0ffee\"", "\"C0FFEE\"", 1).into_bytes()),
-        ("extra_field", text.replacen("\"v\":1", "\"v\":1,\"extra\":1", 1).into_bytes()),
+        ("extra_field", text.replacen("\"v\":2", "\"v\":2,\"extra\":1", 1).into_bytes()),
         ("missing_status", text.replacen(",\"status\":\"OK\"", "", 1).into_bytes()),
         ("bad_status", text.replacen("\"OK\"", "\"NOT_A_STATUS\"", 1).into_bytes()),
         ("outbound_object", text.replacen("\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"", "\"outbound_requests\":{}", 1).into_bytes()),
         ("outbound_nonobj_elem", text.replacen("\"outbound_requests\":\"562109b054cb4428fc53607b107c0acdf91de434b990a0295f516ef2aad79efc902238944e76d42f21bcf710bfa4c554\"", "\"outbound_requests\":[1]", 1).into_bytes()),
-        ("huge_steps", text.replacen("\"steps_used\":1", &format!("\"steps_used\":{}", "9".repeat(200)), 1).into_bytes()),
-        ("overflow_steps", text.replacen("\"steps_used\":1", "\"steps_used\":18446744073709551616", 1).into_bytes()),
+        ("huge_mem", text.replacen("\"run_memory_limit\":200", &format!("\"run_memory_limit\":{}", "9".repeat(200)), 1).into_bytes()),
+        ("overflow_mem", text.replacen("\"run_memory_limit\":200", "\"run_memory_limit\":18446744073709551616", 1).into_bytes()),
     ];
     for (name, b) in malformed {
         match catch_unwind(AssertUnwindSafe(|| Receipt::parse_canonical(&b))) {

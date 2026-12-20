@@ -45,12 +45,10 @@ it and do not restate it.
   "script": "script.js",            // relative path
   "input": "input.bin",             // relative path to raw input_bytes; omit for empty input
   "seed": "0000…00",                // 64 lowercase hex chars = 32 bytes; omit for all-zero
-  "step_limit": 100000000,           // optional; harness default otherwise
   "run_memory_limit": null,          // optional; null = image manifest ceiling
-  "max_cycles": 262144,              // optional; harness override for cycle-budget vectors
   "max_output_bytes": 50,            // optional; harness override for output-cap vectors
   "expected_status": "OK",          // OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY
-                                    // | UNCAUGHT | STEP_LIMIT | MEMORY_LIMIT
+                                    // | UNCAUGHT | MEMORY_LIMIT
                                     // | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | reject
   "expected_output_hash": "9f86…",  // 96 lowercase hex; omitted for reject cases
   "oracle": true,                   // is this vector inside the oracle's scope? (§3)
@@ -162,7 +160,7 @@ node compiler/tools/vector-loader.mjs --json       # loader/coverage gate + JSON
 node --test compiler/tools/vector-loader.test.mjs  # positive + negative loader tests
 (cd compiler && cargo test --locked -p zkvm-runtime)
 (cd compiler && cargo test --locked -p zkvm-subset --test vector_runner)
-node compiler/tools/vector-runner.mjs               # strict 102/102, coverage shown, exit 0
+node compiler/tools/vector-runner.mjs               # strict 100/100, coverage shown, exit 0
 ```
 
 Evidence: `spec/notes/v02-evidence.md`.

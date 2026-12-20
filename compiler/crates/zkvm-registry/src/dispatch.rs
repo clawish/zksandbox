@@ -269,14 +269,8 @@ impl super::ImageRegistry {
                 ),
             ));
         }
-        for (name, value) in [
-            ("step_limit", region.step_limit),
-            ("run_memory_limit", region.run_memory_limit),
-            ("max_cycles", region.max_cycles),
-        ] {
-            if value == 0 {
-                return Err(DispatchError::new("IO-B5", format!("{name} must be positive")));
-            }
+        if region.run_memory_limit == 0 {
+            return Err(DispatchError::new("IO-B5", "run_memory_limit must be positive"));
         }
         if region.run_memory_limit > entry.limits().max_image_memory_bytes {
             return Err(DispatchError::new(

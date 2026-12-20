@@ -141,3 +141,17 @@ GATED/PENDING (explicitly not counted as passed):
   P-02 A/T sweep: PENDING (counted_as_passed=false) — production A/T memory/wall sweep pending; only low-A A=20 evidence is accepted
 RESULT: PASS (mandatory 10/10; gated/pending 2 not counted)
 ```
+
+
+## F-27 update (receipt v2 / metering removal)
+
+V-02 corpus 100 vectors (76 runtime, 24 gaps), V-03 differential 77/81 + 4 skips,
+V-04a 2,420 / V-04b 14,968, V-05a matrix PASS unchanged; low-A `js-v1-a20` image
+rebuilt for receipt v2 (image_id `71601d38…`, artifact_hash `0f997bb0…`, payload_len 8,248)
+and V-01 live evidence refreshed. Deterministic verifier wasm sha256
+`a196095121f7d95ee87cd7de7f184051cc25715682ddcab65969ee0957ec2d00`; Node/browser
+20/20. New V-05b line:
+
+```
+V05B PASS builds=2 clean_checkout=true image_id=71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d artifact_hash=0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb compiler_image=f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933 payload_len=8248 payload_sha384=b8d932244dbc16c32783fcd1ff33d16584c1708c0446d7c10d77d3a48a2922399c50eb6844d7f9c858bdf527a5c8144e elf_sha384=b8d932244dbc16c32783fcd1ff33d16584c1708c0446d7c10d77d3a48a2922399c50eb6844d7f9c858bdf527a5c8144e vk_sha384=937191ac00328a303910bcff8de7948026e2210fca85bc88cc814fd5e4551def8a996c379345fb878bff69257a69f4b7
+```

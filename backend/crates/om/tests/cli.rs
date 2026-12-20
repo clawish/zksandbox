@@ -180,3 +180,29 @@ fn help_and_usage_errors() {
     let out = om(&["run", "--elf", "/nonexistent/om-test.elf"]);
     assert!(!out.status.success());
 }
+
+
+#[test]
+fn prove_with_insufficient_host_memory_refuses_pre_proof_without_receipt() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("om-cli-budget-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let elf = dir.join("fib.elf");
+    let vk = dir.join("vk.bin");
+    let proof = dir.join("proof.bin");
+    std::fs::write(&elf, make_elf(&fib_program())).expect("write elf");
+    let (elf, vk, proof) = (elf.to_str().unwrap(), vk.to_str().unwrap(), proof.to_str().unwrap());
+    let mut args = vec!["keygen", "--elf", elf, "--out", vk, "--profile", "test"];
+    args.extend(ABI);
+    let out = om(&args);
+    assert!(out.status.success(), "keygen: {}", stdout(&out));
+    let out = om(&[
+        "prove", "--vk", vk, "--elf", elf, "--out", proof,
+        "--max-memory-bytes", "1",
+    ]);
+    assert!(!out.status.success(), "tiny budget must refuse before proof");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("out-of-model host failure"), "{stderr}");
+    assert!(stderr.contains("no proof and no receipt produced"), "{stderr}");
+    assert!(!std::path::Path::new(proof).exists(), "refused prove must not write proof");
+    std::fs::remove_dir_all(&dir).ok();
+}

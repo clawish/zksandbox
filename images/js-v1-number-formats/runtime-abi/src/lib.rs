@@ -73,16 +73,6 @@ pub extern "C" fn zkrt_init(region_ptr: *const u8, region_len: u64, max_output: 
     }
 }
 
-/// Charge one wasm-instruction boundary step plus conservative cycle cost.
-/// Returns 1 if execution may continue, 0 if a limit halted the runtime.
-#[no_mangle]
-pub extern "C" fn zkrt_op(cost: u64) -> i32 {
-    let Some(r) = rt() else { return 0; };
-    if !r.charge_step() { return 0; }
-    if !r.charge_cycles(cost) { return 0; }
-    1
-}
-
 #[no_mangle]
 pub extern "C" fn zkrt_enter_call() -> i32 {
     let Some(r) = rt() else { return 0; };
@@ -267,16 +257,6 @@ pub extern "C" fn zkrt_status_code() -> u64 {
 }
 
 #[no_mangle]
-pub extern "C" fn zkrt_steps_used() -> u64 {
-    match rt() { Some(r) => r.steps_used(), None => 0 }
-}
-
-#[no_mangle]
-pub extern "C" fn zkrt_cycles_used() -> u64 {
-    match rt() { Some(r) => r.cycles_used(), None => 0 }
-}
-
-#[no_mangle]
 pub extern "C" fn zkrt_output_ptr() -> *const u8 {
     match rt() {
         Some(r) => {
@@ -304,11 +284,7 @@ pub extern "C" fn zkrt_input_len() -> u64 { rt().map(|r| r.input().len() as u64)
 #[no_mangle]
 pub extern "C" fn zkrt_seed_ptr() -> *const u8 { rt().map(|r| r.seed().as_ptr()).unwrap_or(core::ptr::null()) }
 #[no_mangle]
-pub extern "C" fn zkrt_step_limit() -> u64 { rt().map(|r| r.step_limit()).unwrap_or(0) }
-#[no_mangle]
 pub extern "C" fn zkrt_run_memory_limit() -> u64 { rt().map(|r| r.run_memory_limit()).unwrap_or(0) }
-#[no_mangle]
-pub extern "C" fn zkrt_max_cycles() -> u64 { rt().map(|r| r.max_cycles()).unwrap_or(0) }
 
 #[no_mangle]
 pub extern "C" fn zkrt_outbound_json_ptr() -> *const u8 {
@@ -359,18 +335,6 @@ use zkvm_runtime::softfloat::*;
 /* F-18 runtime number-formats ABI (number-formats image only). */
 static NUM_FORMAT_ERR: core::sync::atomic::AtomicI32 = core::sync::atomic::AtomicI32::new(0);
 
-/// Conservative worst-case deterministic charge for one exact conversion call
-/// (digit/limb-count bound from Annex D.4; independent of the input value).
-const NUM_FORMAT_STEPS: u64 = 256;
-const NUM_FORMAT_CYCLES: u64 = 400_000;
-
-fn num_format_charge(r: &mut Runtime) -> bool {
-    for _ in 0..NUM_FORMAT_STEPS {
-        if !r.charge_step() { return false; }
-    }
-    r.charge_cycles(NUM_FORMAT_CYCLES)
-}
-
 fn num_format_finish(r: &mut Runtime, res: Result<alloc::string::String, zkvm_number_formats::NumFormatError>) -> u64 {
     match res {
         Ok(s) => {
@@ -390,7 +354,6 @@ fn num_format_finish(r: &mut Runtime, res: Result<alloc::string::String, zkvm_nu
 #[no_mangle]
 pub extern "C" fn zkrt_num_fixed(x_bits: u64, arg_bits: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
-    if !num_format_charge(r) { return 0; }
     let res = zkvm_number_formats::to_fixed_bits(x_bits, arg_bits);
     num_format_finish(r, res)
 }
@@ -398,7 +361,6 @@ pub extern "C" fn zkrt_num_fixed(x_bits: u64, arg_bits: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn zkrt_num_precision(x_bits: u64, arg_bits: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
-    if !num_format_charge(r) { return 0; }
     let res = zkvm_number_formats::to_precision_bits(x_bits, arg_bits);
     num_format_finish(r, res)
 }
@@ -406,7 +368,6 @@ pub extern "C" fn zkrt_num_precision(x_bits: u64, arg_bits: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn zkrt_num_exponential(x_bits: u64, arg_bits: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
-    if !num_format_charge(r) { return 0; }
     let res = zkvm_number_formats::to_exponential_bits(x_bits, arg_bits);
     num_format_finish(r, res)
 }
@@ -414,7 +375,6 @@ pub extern "C" fn zkrt_num_exponential(x_bits: u64, arg_bits: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn zkrt_num_radix(x_bits: u64, radix_bits: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
-    if !num_format_charge(r) { return 0; }
     let res = zkvm_number_formats::to_radix_bits(x_bits, radix_bits);
     num_format_finish(r, res)
 }

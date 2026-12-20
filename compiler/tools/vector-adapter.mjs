@@ -28,26 +28,19 @@ export { CLASS_DIRS, REPO_ROOT, outputHash } from './vector-loader.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOWER = path.join(__dirname, 'lower/lower.mjs');
 const OUTPUT_OFFSET = 0x180000;
-const CFG = { stepLimit: 0x17F000, maxCycles: 0x17F008, memLimit: 0x17F010, maxDepth: 0x17F018,
-  stepCount: 0x17F020, cycleCount: 0x17F028, callDepth: 0x17F030, halted: 0x17F038 };
+const CFG = { memLimit: 0x17F010, maxDepth: 0x17F018, callDepth: 0x17F030, halted: 0x17F038 };
 
 function limitsConfig(caseObj) {
   const eff = caseObj.effectiveLimits || {};
   return {
-    stepLimit: BigInt(eff.step_limit ?? (caseObj.step_limit != null ? caseObj.step_limit : 10000000)),
-    maxCycles: BigInt(eff.max_cycles ?? (caseObj.max_cycles != null ? caseObj.max_cycles : 1048576)),
     memLimit: BigInt(eff.run_memory_limit ?? (caseObj.run_memory_limit != null ? caseObj.run_memory_limit : 67108864)),
     maxDepth: BigInt(eff.max_call_depth ?? (caseObj.max_call_depth != null ? caseObj.max_call_depth : 1024)),
   };
 }
 
 function writeConfig(dv, cfg) {
-  dv.setBigUint64(CFG.stepLimit, cfg.stepLimit, true);
-  dv.setBigUint64(CFG.maxCycles, cfg.maxCycles, true);
   dv.setBigUint64(CFG.memLimit, cfg.memLimit, true);
   dv.setBigUint64(CFG.maxDepth, cfg.maxDepth, true);
-  dv.setBigUint64(CFG.stepCount, 0n, true);
-  dv.setBigUint64(CFG.cycleCount, 0n, true);
   dv.setBigUint64(CFG.callDepth, 0n, true);
   dv.setBigUint64(CFG.halted, 0n, true);
 }
@@ -86,12 +79,12 @@ export function lowerScript(src, tag) {
   return { wasm: bytes };
 }
 
-export async function executeWasm(wasm, isolated = false, cfg = { stepLimit: 10000000n, maxCycles: 1048576n, memLimit: 67108864n, maxDepth: 1024n }) {
+export async function executeWasm(wasm, isolated = false, cfg = { memLimit: 67108864n, maxDepth: 1024n }) {
   if (isolated) {
     const tmp = path.join(process.env.TMPDIR || '/tmp', `zkvm-adapter-exec-${process.pid}-${Math.random().toString(16).slice(2)}.wasm`);
     fs.writeFileSync(tmp, wasm);
-    const cfgJson = JSON.stringify({sl:cfg.stepLimit.toString(),mc:cfg.maxCycles.toString(),ml:cfg.memLimit.toString(),md:cfg.maxDepth.toString()});
-    const script = `const fs=require('fs');const C=JSON.parse(process.argv[2]);WebAssembly.instantiate(fs.readFileSync(process.argv[1])).then(({instance})=>{const e=instance.exports;const m=e.memory;if(m){const dv=new DataView(m.buffer);dv.setBigUint64(0x17F000,BigInt(C.sl),true);dv.setBigUint64(0x17F008,BigInt(C.mc),true);dv.setBigUint64(0x17F010,BigInt(C.ml),true);dv.setBigUint64(0x17F018,BigInt(C.md),true);dv.setBigUint64(0x17F020,0n,true);dv.setBigUint64(0x17F028,0n,true);dv.setBigUint64(0x17F030,0n,true);dv.setBigUint64(0x17F038,0n,true);}try{e._start();}catch(err){console.log(JSON.stringify({trap:err instanceof WebAssembly.RuntimeError?'RuntimeError':String(err)}));return;}const b=e.memory?Buffer.from(e.memory.buffer):Buffer.alloc(0);let out='';if(b.length){const len=Number(b.readBigUInt64LE(0x180000));if(len>0)out=b.subarray(0x180008,0x180008+len).toString('hex');}console.log(JSON.stringify({ok:true,out}));}).catch(e=>{console.log(JSON.stringify({trap:String(e)}));});`;
+    const cfgJson = JSON.stringify({ml:cfg.memLimit.toString(),md:cfg.maxDepth.toString()});
+    const script = `const fs=require('fs');const C=JSON.parse(process.argv[2]);WebAssembly.instantiate(fs.readFileSync(process.argv[1])).then(({instance})=>{const e=instance.exports;const m=e.memory;if(m){const dv=new DataView(m.buffer);dv.setBigUint64(0x17F010,BigInt(C.ml),true);dv.setBigUint64(0x17F018,BigInt(C.md),true);dv.setBigUint64(0x17F030,0n,true);dv.setBigUint64(0x17F038,0n,true);}try{e._start();}catch(err){console.log(JSON.stringify({trap:err instanceof WebAssembly.RuntimeError?'RuntimeError':String(err)}));return;}const b=e.memory?Buffer.from(e.memory.buffer):Buffer.alloc(0);let out='';if(b.length){const len=Number(b.readBigUInt64LE(0x180000));if(len>0)out=b.subarray(0x180008,0x180008+len).toString('hex');}console.log(JSON.stringify({ok:true,out}));}).catch(e=>{console.log(JSON.stringify({trap:String(e)}));});`;
     const r = spawnSync('node', ['-e', script, tmp, cfgJson], { encoding: 'utf8', timeout: 1000 });
     try { fs.unlinkSync(tmp); } catch (_) {}
     if (r.error && r.error.code === 'ETIMEDOUT') return { timeout: true };

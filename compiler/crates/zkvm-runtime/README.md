@@ -3,20 +3,17 @@
 Deterministic in-runtime library for zksandbox. RT-1 implements:
 
 - `Runtime::enter(input_region)` / `runtime_entry` parsing the normative u64be
-  layout `len(artifact)|artifact|len(input)|input|seed(32)|step_limit|run_memory_limit|max_cycles`
+  layout `len(artifact)|artifact|len(input)|input|seed(32)|run_memory_limit`
   once at step 0 and copying all fields out of the input region.
 - `Memory64` bump allocator (`HEAP_START = 1024`, reserved address 0) bounded by
   `run_memory_limit`; pinned failures `memory limit exceeded` / `allocation size overflow`.
-- Step counter (`charge_step`) at wasm-instruction boundaries and conservative
-  software cycle counter (`charge_cycles` / `charge_op`) charged from the pinned
-  table in `src/cycle.rs` against `max_cycles` (cycle-budget halt: `STEP_LIMIT` +
-  `cycle budget exhausted`).
+- No guest step/cycle meter (removed by F-27); proof cost is public padded `T`,
+  admitted host-side. Semantic limits `run_memory_limit`, `max_call_depth`,
+  `max_output_bytes` remain enforced with pinned outcome documents.
 - All ten `Status` names, exit codes `0..9`, pinned messages, and canonical
   compact outcome document bytes (`outcome_document` / `Runtime::outcome_bytes`).
 
-`src/cycle.rs` costs are conservative upper bounds for emitted trace cycles:
-integer multiply `256`, integer divide/remainder `800`, f64 softfloat `2048`
-(max 1688 measured), conversions `2048`, memory `64`, unknown `4096`.
+
 
 
 ## RT-2 additions
@@ -137,7 +134,7 @@ integer multiply `256`, integer divide/remainder `800`, f64 softfloat `2048`
     document and exit-code map 0..9 exact for all ten statuses.
   - Runtime manifest limits `max_output_bytes`/`max_call_depth` and call-frame
     depth tracking; reachable `limits/` vectors reproduced runtime-level
-    (step, cycle budget, memory/allocation, call depth, output cap, catchable
+    (memory/allocation, call depth, output cap, catchable
     caught variants, uncaught throw, slot-arg shape).
 
 

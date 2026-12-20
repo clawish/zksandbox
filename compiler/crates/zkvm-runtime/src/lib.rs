@@ -1,4 +1,4 @@
-//! F-RT — deterministic runtime library (RT-1: entry, memory64 ABI, meters, status).
+//! F-RT — deterministic runtime library (RT-1: entry, memory64 ABI, status).
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 
@@ -8,14 +8,12 @@ use alloc::format;
 use core::cmp::Ordering;
 
 pub mod case_tables;
-pub mod cycle;
 pub mod faults;
 pub mod math;
 pub mod sha256;
 pub mod softfloat;
 pub mod strings;
 pub mod values;
-pub use cycle::{cycle_cost, CYCLE_COST_TABLE, DEFAULT_CYCLE_COST};
 
 // ---------------------------------------------------------------------------
 // Status / exit code / outcomes
@@ -28,7 +26,6 @@ pub enum Status {
     ShapeMismatch,
     StringBoundary,
     Uncaught,
-    StepLimit,
     MemoryLimit,
     CallDepthLimit,
     OutputLimit,
@@ -36,9 +33,9 @@ pub enum Status {
 }
 
 impl Status {
-    pub const ALL: [Status; 10] = [
+    pub const ALL: [Status; 9] = [
         Status::Ok, Status::ArrayBounds, Status::ShapeMismatch, Status::StringBoundary,
-        Status::Uncaught, Status::StepLimit, Status::MemoryLimit, Status::CallDepthLimit,
+        Status::Uncaught, Status::MemoryLimit, Status::CallDepthLimit,
         Status::OutputLimit, Status::InternalFault,
     ];
     pub fn name(self) -> &'static str {
@@ -48,18 +45,17 @@ impl Status {
             Status::ShapeMismatch => "SHAPE_MISMATCH",
             Status::StringBoundary => "STRING_BOUNDARY",
             Status::Uncaught => "UNCAUGHT",
-            Status::StepLimit => "STEP_LIMIT",
             Status::MemoryLimit => "MEMORY_LIMIT",
             Status::CallDepthLimit => "CALL_DEPTH_LIMIT",
             Status::OutputLimit => "OUTPUT_LIMIT",
             Status::InternalFault => "INTERNAL_FAULT",
         }
     }
-    /// Total, injective exit-code map (zksandbox §3.3): enum order 0..9.
+    /// Total, injective exit-code map (zksandbox §3.3): exit code 5 is retired.
     pub fn exit_code(self) -> u64 {
         match self {
             Status::Ok => 0, Status::ArrayBounds => 1, Status::ShapeMismatch => 2,
-            Status::StringBoundary => 3, Status::Uncaught => 4, Status::StepLimit => 5,
+            Status::StringBoundary => 3, Status::Uncaught => 4,
             Status::MemoryLimit => 6, Status::CallDepthLimit => 7, Status::OutputLimit => 8,
             Status::InternalFault => 9,
         }
@@ -72,8 +68,6 @@ impl Status {
     }
 }
 
-pub const MSG_STEP_LIMIT: &str = "step limit exceeded";
-pub const MSG_CYCLE_BUDGET: &str = "cycle budget exhausted";
 pub const MSG_MEMORY_LIMIT: &str = "memory limit exceeded";
 pub const MSG_ALLOC_SIZE_OVERFLOW: &str = "allocation size overflow";
 pub const MSG_ARRAY_BOUNDS: &str = "array index out of bounds";
@@ -94,7 +88,6 @@ pub fn default_message(status: Status) -> &'static str {
         Status::ShapeMismatch => MSG_SHAPE_MISMATCH,
         Status::StringBoundary => MSG_STRING_BOUNDARY,
         Status::Uncaught => "uncaught error",
-        Status::StepLimit => MSG_STEP_LIMIT,
         Status::MemoryLimit => MSG_MEMORY_LIMIT,
         Status::CallDepthLimit => MSG_CALL_DEPTH_LIMIT,
         Status::OutputLimit => MSG_OUTPUT_LIMIT,
@@ -161,9 +154,7 @@ fn read_u64be(region: &[u8], pos: &mut usize) -> Option<u64> {
 pub struct Step0 {
     input: Vec<u8>,
     seed: [u8; 32],
-    step_limit: u64,
     run_memory_limit: u64,
-    max_cycles: u64,
 }
 
 impl Step0 {
@@ -190,24 +181,14 @@ impl Step0 {
         seed.copy_from_slice(&region[pos..pos + 32]);
         pos += 32;
 
-        let mut limits = [0u64; 3];
-        for slot in &mut limits {
-            *slot = read_u64be(region, &mut pos).ok_or(EntryError::TruncatedLimits)?;
-        }
+        let run_memory_limit = read_u64be(region, &mut pos).ok_or(EntryError::TruncatedLimits)?;
         if pos != region.len() { return Err(EntryError::TrailingBytes); }
-        Ok(Step0 {
-            input, seed,
-            step_limit: limits[0],
-            run_memory_limit: limits[1],
-            max_cycles: limits[2],
-        })
+        Ok(Step0 { input, seed, run_memory_limit })
     }
 
     pub fn input(&self) -> &[u8] { &self.input }
     pub fn seed(&self) -> &[u8; 32] { &self.seed }
-    pub fn step_limit(&self) -> u64 { self.step_limit }
     pub fn run_memory_limit(&self) -> u64 { self.run_memory_limit }
-    pub fn max_cycles(&self) -> u64 { self.max_cycles }
     pub fn seed_hex(&self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut s = String::with_capacity(64);
@@ -319,8 +300,6 @@ impl Memory64 {
 pub struct Outcome {
     pub status: Status,
     pub exit_code: u64,
-    pub steps_used: u64,
-    pub cycles_used: u64,
     pub output: Vec<u8>,
 }
 
@@ -328,8 +307,6 @@ pub struct Outcome {
 pub struct Runtime {
     step0: Step0,
     memory: Memory64,
-    steps_used: u64,
-    cycles_used: u64,
     status: Status,
     message: String,
     halted: bool,
@@ -347,7 +324,7 @@ impl Runtime {
         let step0 = Step0::parse(region)?;
         let memory = Memory64::new(step0.run_memory_limit());
         Ok(Runtime {
-            step0, memory, steps_used: 0, cycles_used: 0,
+            step0, memory,
             status: Status::Ok, message: String::new(), halted: false, output: Vec::new(),
             outbound_requests: Vec::new(),
             max_output_bytes: u64::MAX,
@@ -394,17 +371,12 @@ impl Runtime {
     pub fn input(&self) -> &[u8] { self.step0.input() }
     pub fn seed(&self) -> &[u8; 32] { self.step0.seed() }
     pub fn seed_hex(&self) -> String { self.step0.seed_hex() }
-    pub fn step_limit(&self) -> u64 { self.step0.step_limit() }
     pub fn run_memory_limit(&self) -> u64 { self.step0.run_memory_limit() }
-    pub fn max_cycles(&self) -> u64 { self.step0.max_cycles() }
     pub fn memory(&self) -> &Memory64 { &self.memory }
     pub fn memory_mut(&mut self) -> &mut Memory64 { &mut self.memory }
     pub fn status(&self) -> Status { self.status }
     pub fn message(&self) -> &str { &self.message }
     pub fn is_halted(&self) -> bool { self.halted }
-    pub fn steps_used(&self) -> u64 { self.steps_used }
-    pub fn cycles_used(&self) -> u64 { self.cycles_used }
-
     pub(crate) fn halt_internal(&mut self, status: Status, message: &str) {
         if !self.halted {
             self.status = status;
@@ -414,39 +386,6 @@ impl Runtime {
     }
     pub fn halt(&mut self, status: Status, message: &str) {
         self.halt_internal(status, message);
-    }
-
-    /// Charge one wasm-instruction boundary; returns false if this boundary is
-    /// refused because `step_limit` has been reached (halts STEP_LIMIT).
-    pub fn charge_step(&mut self) -> bool {
-        if self.halted { return false; }
-        if self.steps_used >= self.step_limit() {
-            self.halt_internal(Status::StepLimit, MSG_STEP_LIMIT);
-            return false;
-        }
-        self.steps_used += 1;
-        true
-    }
-
-    /// Charge conservative cycles; if this charge would exceed `max_cycles`,
-    /// halt cleanly with STEP_LIMIT / "cycle budget exhausted".
-    pub fn charge_cycles(&mut self, cost: u64) -> bool {
-        if self.halted { return false; }
-        let limit = self.max_cycles();
-        if self.cycles_used > limit || cost > limit - self.cycles_used {
-            self.halt_internal(Status::StepLimit, MSG_CYCLE_BUDGET);
-            return false;
-        }
-        self.cycles_used += cost;
-        true
-    }
-    pub fn charge_op(&mut self, op: &str) -> bool {
-        self.charge_cycles(cycle_cost(op))
-    }
-    /// Convenience: charge both a step boundary and the pinned op cycle cost.
-    pub fn charge_op_boundary(&mut self, op: &str) -> bool {
-        if !self.charge_step() { return false; }
-        self.charge_op(op)
     }
 
     /// Allocate from the deterministic heap; failures halt with the pinned
@@ -500,12 +439,11 @@ impl Runtime {
         out
     }
     /// Minimal binary attested output (§3.3.1):
-    /// `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes`.
+    /// `u64be(outbound_len) || outbound_bytes || result_bytes`.
     pub fn attested_output(&self) -> Vec<u8> {
         let outbound = self.outbound_json();
         let result = self.outcome_bytes();
-        let mut out = Vec::with_capacity(16 + outbound.len() + result.len());
-        out.extend_from_slice(&self.steps_used.to_be_bytes());
+        let mut out = Vec::with_capacity(8 + outbound.len() + result.len());
         out.extend_from_slice(&(outbound.len() as u64).to_be_bytes());
         out.extend_from_slice(&outbound);
         out.extend_from_slice(&result);
@@ -515,8 +453,6 @@ impl Runtime {
         Outcome {
             status: self.status,
             exit_code: self.status.exit_code(),
-            steps_used: self.steps_used,
-            cycles_used: self.cycles_used,
             output: self.outcome_bytes(),
         }
     }

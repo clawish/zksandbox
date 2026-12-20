@@ -36,19 +36,11 @@ def main():
     seed = bytes.fromhex(seed_hex)
     if len(seed) != 32:
         raise SystemExit("seed must be 32 bytes (64 hex)")
-    step_limit = 10_000_000
     run_memory_limit = min(67_108_864, int(manifest["limits"]["max_image_memory_bytes"]))
-    # Smallest admissible padded backend T for the F-23 production image:
-    # hello needs 39,171 cycles and the two-call outbound script needs 78,246
-    # cycles (no guest SHA-384; script-sized execution), so T=2^17 (131,072)
-    # fits both; max_cycles is a host-derived prover ceiling, not a manifest pin.
-    max_cycles = 131_072
     region = (struct.pack(">Q", len(artifact)) + artifact
               + struct.pack(">Q", len(input_bytes)) + input_bytes
               + seed
-              + struct.pack(">Q", step_limit)
-              + struct.pack(">Q", run_memory_limit)
-              + struct.pack(">Q", max_cycles))
+              + struct.pack(">Q", run_memory_limit))
     open(os.path.join(outdir, "artifact.bin"), "wb").write(artifact)
     open(os.path.join(outdir, "meta.json"), "wb").write(meta)
     open(os.path.join(outdir, "region.bin"), "wb").write(region)
@@ -59,9 +51,7 @@ def main():
         "payload_sha384": sha384(payload),
         "payload_len": len(payload),
         "input_hash": sha384(b"zksandbox/input/v1\0" + struct.pack(">Q", len(input_bytes)) + input_bytes + seed),
-        "step_limit": step_limit,
         "run_memory_limit": run_memory_limit,
-        "max_cycles": max_cycles,
     }, indent=2, sort_keys=True) + "\n")
     print("image_id:", image_id)
     print("artifact_hash:", artifact_hash)

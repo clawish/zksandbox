@@ -587,12 +587,8 @@ function compileStringLiteral(value, ctx) {
   code.push(...lgP);
   return { code, ty: 'str' };
 }
-const CFG_STEP_LIMIT = 0x17F000;
-const CFG_MAX_CYCLES = 0x17F008;
 const CFG_MEM_LIMIT = 0x17F010;
 const CFG_MAX_DEPTH = 0x17F018;
-const CFG_STEP_COUNT = 0x17F020;
-const CFG_CYCLE_COUNT = 0x17F028;
 const CFG_CALL_DEPTH = 0x17F030;
 const CFG_HALTED = 0x17F038;
 
@@ -654,31 +650,6 @@ function emitOutputAppend(v, ctx) {
   code.push(...lg(tCur), ...lg(tLen), I64_EXT, I64_ADD, ...ls(tCur));
   code.push(...I64(OUTPUT_REGION_OFFSET), ...lg(tCur), 0x37, 0x03, 0x00);
   code.push(...lg(tCur), 0x24, 0x01);
-  code.push(0x0b);
-  return code;
-}
-
-function emitLoopCharge(ctx) {
-  if (!ENABLE_RUNTIME_LIMITS) return [];
-  const code = [];
-  const lg = (i) => [0x20, ...uleb(i)];
-  const ls = (i) => [0x21, ...uleb(i)];
-  const tL = ctx.temp('i64'), tC = ctx.temp('i64');
-  // step_count += 1; fail when step_limit != 0 && step_count > step_limit
-  code.push(...I64(CFG_STEP_COUNT), ...I64(CFG_STEP_COUNT), 0x29, 0x03, 0x00, ...I64(1), I64_ADD, 0x37, 0x03, 0x00);
-  code.push(...I64(CFG_STEP_LIMIT), 0x29, 0x03, 0x00, ...ls(tL));
-  code.push(...lg(tL), 0x50, 0x45);
-  code.push(...I64(CFG_STEP_COUNT), 0x29, 0x03, 0x00, ...lg(tL), 0x55); // gt_s
-  code.push(0x71, 0x04, 0x40);
-  code.push(...emitTerminalOutcome(ctx, 'STEP_LIMIT', 'step limit exceeded'));
-  code.push(0x0b);
-  // cycle_count += 1; fail when max_cycles != 0 && cycle_count > max_cycles
-  code.push(...I64(CFG_CYCLE_COUNT), ...I64(CFG_CYCLE_COUNT), 0x29, 0x03, 0x00, ...I64(1), I64_ADD, 0x37, 0x03, 0x00);
-  code.push(...I64(CFG_MAX_CYCLES), 0x29, 0x03, 0x00, ...ls(tL));
-  code.push(...lg(tL), 0x50, 0x45);
-  code.push(...I64(CFG_CYCLE_COUNT), 0x29, 0x03, 0x00, ...lg(tL), 0x55);
-  code.push(0x71, 0x04, 0x40);
-  code.push(...emitTerminalOutcome(ctx, 'STEP_LIMIT', 'cycle budget exhausted'));
   code.push(0x0b);
   return code;
 }
@@ -5872,7 +5843,6 @@ function compileStmt(st, ctx, out) {
       const test = compileExpr(st.test, ctx);
       if (test.ty !== 'i32') fail('while condition must be a comparison');
       out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx)); // i32.eqz; br_if exit
-      out.push(...emitLoopCharge(ctx));
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
       compileStmt(st.body, ctx, out);
       ctx.loops.pop();
@@ -5889,7 +5859,6 @@ function compileStmt(st, ctx, out) {
       const loopIdx = ctx.nest; ctx.nest += 1;
       out.push(0x02, 0x40); // continue target = end of body (before test)
       const contIdx = ctx.nest; ctx.nest += 1;
-      out.push(...emitLoopCharge(ctx));
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });
       compileStmt(st.body, ctx, out);
       ctx.loops.pop();
@@ -5920,7 +5889,6 @@ function compileStmt(st, ctx, out) {
         if (test.ty !== 'i32') fail('for condition must be a comparison');
         out.push(...test.code, 0x45, 0x0d, ...uleb(ctx.nest - 1 - exitIdx));
       }
-      out.push(...emitLoopCharge(ctx));
       out.push(0x02, 0x40); // continue target (update follows)
       const contIdx = ctx.nest; ctx.nest += 1;
       ctx.loops.push({ breakIdx: exitIdx, continueIdx: contIdx });

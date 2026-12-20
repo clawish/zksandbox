@@ -236,6 +236,7 @@ dependencies = [
  "om-prover",
  "om-transcript",
  "om-verifier",
+ "zkvm-receipt",
 ]
 
 [[package]]

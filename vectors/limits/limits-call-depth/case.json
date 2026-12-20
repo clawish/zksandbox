@@ -3,7 +3,6 @@
   "class": "limits",
   "rule": null,
   "script": "script.js",
-  "step_limit": 1000000,
   "run_memory_limit": null,
   "expected_status": "CALL_DEPTH_LIMIT",
   "expected_output_hash": "f0229ea0bbd63b7b7dc55c542ebad41ff2454d6e761b96c52636af00101a647c22ca475285fdbe070ada0b2cc587f4e6",

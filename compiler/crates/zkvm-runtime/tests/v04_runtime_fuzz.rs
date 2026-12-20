@@ -20,8 +20,6 @@ const SPEC_R03: &str = "string offset is not on a codepoint boundary";
 const SPEC_R08: &str = "cyclic structure in JSON.stringify";
 const SPEC_R17: &str = "slot argument is not JSON-shaped";
 const SPEC_R21: &str = "JSON nesting depth exceeded";
-const SPEC_STEP: &str = "step limit exceeded";
-const SPEC_CYCLE: &str = "cycle budget exhausted";
 const SPEC_MEMORY: &str = "memory limit exceeded";
 const SPEC_ALLOC: &str = "allocation size overflow";
 const SPEC_CALL_DEPTH: &str = "call depth limit exceeded";
@@ -76,21 +74,19 @@ fn spec_outcome(status: &str, msg: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn region(step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn region(mem: u64) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend_from_slice(&4u64.to_be_bytes());
     r.extend_from_slice(b"art!");
     r.extend_from_slice(&3u64.to_be_bytes());
     r.extend_from_slice(b"inp");
     r.extend_from_slice(&[0x42; 32]);
-    r.extend_from_slice(&step.to_be_bytes());
     r.extend_from_slice(&mem.to_be_bytes());
-    r.extend_from_slice(&cycles.to_be_bytes());
     r
 }
 
-fn fresh(step: u64, mem: u64, cycles: u64) -> Runtime {
-    Runtime::enter(&region(step, mem, cycles)).expect("runtime entry")
+fn fresh(mem: u64) -> Runtime {
+    Runtime::enter(&region(mem)).expect("runtime entry")
 }
 
 fn count(cats: &mut BTreeMap<&'static str, usize>, k: &'static str, n: usize) {
@@ -312,7 +308,7 @@ fn v04b_runtime_semantic_fuzz() {
 
     // ---- arrays + shapes against independent Vec/shape model ----
     for trial in 0..120 {
-        let mut rt = fresh(1_000_000, 1 << 22, 10_000_000);
+        let mut rt = fresh(1 << 22);
         let mut model: Vec<f64> = (0..rng.below(6)).map(|_| (rng.next() % 1000) as f64).collect();
         let arr = array_new(model.iter().map(|&n| Value::Number(n)).collect());
         for _ in 0..8 {
@@ -357,7 +353,7 @@ fn v04b_runtime_semantic_fuzz() {
         }
         // bounds matrix against independent rule: valid iff 0 <= idx <= len
         for idx in -3i64..=(model.len() as i64 + 3) {
-            let mut rt2 = fresh(1_000_000, 1 << 20, 1_000_000);
+            let mut rt2 = fresh(1 << 20);
             let a = array_new(model.iter().map(|&n| Value::Number(n)).collect());
             let res = rt2.array_set(&a, idx, Value::Number(9.0));
             let valid = idx >= 0 && (idx as usize) <= model.len();
@@ -429,7 +425,7 @@ fn v04b_runtime_semantic_fuzz() {
         v
     }
     for depth in [0usize, 1, 2, 10, 63, 64] {
-        let mut rt = fresh(1_000_000, 1 << 22, 1_000_000);
+        let mut rt = fresh(1 << 22);
         let v = nested(depth);
         if rt.json_stringify(&Value::Array(v)).is_err() {
             repro("json_depth_allowed", &format!("depth={depth}"));
@@ -437,7 +433,7 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "json_depth_64_65", 1);
     }
     {
-        let mut rt = fresh(1_000_000, 1 << 22, 1_000_000);
+        let mut rt = fresh(1 << 22);
         let v = nested(65);
         let err = rt.json_stringify(&Value::Array(v));
         if err != Err(ValueError::JsonDepth) { repro("json_depth_65", &format!("{err:?}")); }
@@ -445,7 +441,7 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "json_depth_64_65", 1);
     }
     for trial in 0..12 {
-        let mut rt = fresh(1_000_000, 1 << 22, 1_000_000);
+        let mut rt = fresh(1 << 22);
         let root = array_new(vec![]);
         let mut cur = root.clone();
         for _ in 0..(1 + trial % 5) {
@@ -464,7 +460,7 @@ fn v04b_runtime_semantic_fuzz() {
         ("\"\\x\"", 2), ("{} x", 3), ("{", 1),
     ];
     for (src, want_off) in bad_json {
-        let mut rt = fresh(1_000_000, 1 << 22, 1_000_000);
+        let mut rt = fresh(1 << 22);
         let err = rt.json_parse_bytes(src.as_bytes(), &Shape::Number);
         let want = ValueError::InvalidJson(want_off);
         if err.as_ref() != Err(&want) {
@@ -476,33 +472,8 @@ fn v04b_runtime_semantic_fuzz() {
     }
 
     // ---- limits + every reachable annex C.2 fault message / §4.3 outcome ----
-    for &step_limit in &[0u64, 1, 2, 7, 63, 1000] {
-        let mut rt = fresh(step_limit, 1 << 20, 1_000_000);
-        let mut n = 0u64;
-        while rt.charge_step() { n += 1; }
-        if n != step_limit || rt.steps_used() != step_limit {
-            repro("step_limit_count", &format!("limit={step_limit} n={n} used={}", rt.steps_used()));
-        }
-        expect_outcome(&rt, Status::StepLimit, SPEC_STEP, "step_limit_outcome");
-        if rt.finish().exit_code != 5 { repro("step_exit", &format!("{:?}", rt.finish())); }
-        count(&mut cats, "limit_step", 1);
-    }
-    for &cycle_limit in &[0u64, 1, 2, 7, 100, 1000] {
-        let mut rt = fresh(1_000_000, 1 << 20, cycle_limit);
-        let mut spent = 0u64;
-        loop {
-            let cost = 1 + (rng.next() % 5);
-            if !rt.charge_cycles(cost) { break; }
-            spent += cost;
-            if spent > cycle_limit { repro("cycle_overrun", &format!("limit={cycle_limit} spent={spent}")); }
-        }
-        if spent > cycle_limit { repro("cycle_spent", &format!("limit={cycle_limit} spent={spent}")); }
-        expect_outcome(&rt, Status::StepLimit, SPEC_CYCLE, "cycle_limit_outcome");
-        if rt.finish().exit_code != 5 { repro("cycle_exit", &format!("{:?}", rt.finish())); }
-        count(&mut cats, "limit_cycles", 1);
-    }
     for &mem_limit in &[1024u64, 2048, 4096, 1 << 20] {
-        let mut rt = fresh(1_000_000, mem_limit, 1_000_000);
+        let mut rt = fresh(mem_limit);
         let take = mem_limit.saturating_mul(2).max(1);
         if rt.allocate(take, 8).is_ok() { repro("memory_limit_overrun", &format!("limit={mem_limit} take={take}")); }
         expect_outcome(&rt, Status::MemoryLimit, SPEC_MEMORY, "memory_limit_outcome");
@@ -510,13 +481,13 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "limit_memory", 1);
     }
     {
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         if rt.allocate(u64::MAX, 8).is_ok() { repro("alloc_overflow_accepted", "u64::MAX"); }
         expect_outcome(&rt, Status::MemoryLimit, SPEC_ALLOC, "alloc_overflow_outcome");
         count(&mut cats, "limit_memory", 1);
     }
     for &depth in &[0u32, 1, 2, 7, 64, 1024] {
-        let mut rt = Runtime::enter_with_limits(&region(1_000_000, 1 << 20, 1_000_000), u64::MAX, depth).unwrap();
+        let mut rt = Runtime::enter_with_limits(&region(1 << 20), u64::MAX, depth).unwrap();
         let mut entered = 0u32;
         while rt.enter_call_frame().is_ok() { entered += 1; if entered > depth + 1 { break; } }
         if entered != depth {
@@ -527,19 +498,19 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "limit_call_depth", 1);
     }
     for &cap in &[0u64, 1, 5, 50, 100] {
-        let mut rt = Runtime::enter_with_limits(&region(1_000_000, 1 << 20, 1_000_000), cap, 1024).unwrap();
+        let mut rt = Runtime::enter_with_limits(&region(1 << 20), cap, 1024).unwrap();
         rt.append_output(&vec![b'a'; cap as usize]);
         if rt.status() != Status::Ok || rt.output().len() != cap as usize {
             repro("output_cap_exact", &format!("cap={cap} status={:?}", rt.status()));
         }
-        let mut rt = Runtime::enter_with_limits(&region(1_000_000, 1 << 20, 1_000_000), cap, 1024).unwrap();
+        let mut rt = Runtime::enter_with_limits(&region(1 << 20), cap, 1024).unwrap();
         rt.append_output(&vec![b'b'; cap as usize + 1]);
         expect_outcome(&rt, Status::OutputLimit, SPEC_OUTPUT, "output_limit_outcome");
         if rt.finish().exit_code != 8 { repro("output_exit", &format!("{:?}", rt.finish())); }
         count(&mut cats, "limit_output", 1);
     }
     {
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         rt.trip_internal_fault();
         expect_outcome(&rt, Status::InternalFault, SPEC_INTERNAL, "internal_fault_outcome");
         if rt.finish().exit_code != 9 { repro("internal_exit", &format!("{:?}", rt.finish())); }
@@ -547,33 +518,33 @@ fn v04b_runtime_semantic_fuzz() {
     }
     // Reachable annex C.2 faults byte-exactly.
     {
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let e = rt.check_shape(&Value::Number(1.0), &Shape::String).unwrap_err();
         if e != ValueError::ShapeMismatch { repro("fault_r01", &format!("{e:?}")); }
         expect_outcome(&rt, Status::ShapeMismatch, SPEC_R01, "fault_r01_outcome");
         count(&mut cats, "fault_messages", 1);
 
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let arr = array_new(vec![Value::Number(1.0)]);
         let e = rt.array_set(&arr, 5, Value::Number(2.0)).unwrap_err();
         if e != ValueError::ArrayBounds { repro("fault_r02", &format!("{e:?}")); }
         expect_outcome(&rt, Status::ArrayBounds, SPEC_R02, "fault_r02_outcome");
         count(&mut cats, "fault_messages", 1);
 
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let s = rt.alloc_string("é".as_bytes()).unwrap();
         if rt.str_slice(s, 1, None) != Err(StringError::StringBoundary) { repro("fault_r03", "slice"); }
         expect_outcome(&rt, Status::StringBoundary, SPEC_R03, "fault_r03_outcome");
         count(&mut cats, "fault_messages", 1);
 
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let cyc = array_new(vec![]);
         array_push(&cyc, Value::Array(cyc.clone()));
         if rt.json_stringify(&Value::Array(cyc)) != Err(ValueError::CyclicJson) { repro("fault_r08", "cycle"); }
         expect_outcome(&rt, Status::Uncaught, SPEC_R08, "fault_r08_outcome");
         count(&mut cats, "fault_messages", 1);
 
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let bad_arg = rt.alloc_string(b"x").unwrap();
         if rt.call_slot_literal("outbound.request", &[SlotArg::Str(bad_arg)]) != Err(SlotError::ArgNotJsonShaped) {
             repro("fault_r17", "slot");
@@ -581,7 +552,7 @@ fn v04b_runtime_semantic_fuzz() {
         expect_outcome(&rt, Status::Uncaught, SPEC_R17, "fault_r17_outcome");
         count(&mut cats, "fault_messages", 1);
 
-        let mut rt = fresh(1_000_000, 1 << 22, 1_000_000);
+        let mut rt = fresh(1 << 22);
         let depth = nested(65);
         if rt.json_stringify(&Value::Array(depth)) != Err(ValueError::JsonDepth) { repro("fault_r21", "depth"); }
         expect_outcome(&rt, Status::Uncaught, SPEC_R21, "fault_r21_outcome");
@@ -590,14 +561,13 @@ fn v04b_runtime_semantic_fuzz() {
     // Catchability split against the annex C.2 table (non-terminal catchable,
     // terminal statuses never converted to caught errors).
     for &(status, trip) in &[
-        (Status::StepLimit, 0usize), (Status::MemoryLimit, 1), (Status::CallDepthLimit, 2),
+        (Status::MemoryLimit, 1usize), (Status::CallDepthLimit, 2),
         (Status::OutputLimit, 3), (Status::InternalFault, 4),
     ] {
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         rt.set_manifest_limits(0, 0);
         let res: Result<(), TryOutcome> = rt.run_try(|rt| {
             match trip {
-                0 => rt.trip_step_limit(),
                 1 => rt.trip_memory_limit(),
                 2 => { rt.enter_call_frame().ok(); }
                 3 => rt.trip_output_limit(),
@@ -611,7 +581,7 @@ fn v04b_runtime_semantic_fuzz() {
         count(&mut cats, "fault_catchability", 1);
     }
     for &(name, trigger) in &[("R01", 0usize), ("R02", 1), ("R03", 2)] {
-        let mut rt = fresh(1_000_000, 1 << 20, 1_000_000);
+        let mut rt = fresh(1 << 20);
         let caught = rt.run_try(|rt| -> Result<(), ()> {
             match trigger {
                 0 => { rt.check_shape(&Value::Number(1.0), &Shape::String).map_err(|_| ())?; }

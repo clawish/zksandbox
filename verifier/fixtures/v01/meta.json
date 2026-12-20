@@ -1,9 +1,10 @@
 {
   "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 proof/receipt)",
-  "image_id": "ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8",
-  "artifact_hash": "1e7066a5f6b7c546c7cc87529ac9d0cd8cb4183416cd88f1427449da8e08ef00e6240a8f5fbc2e1d9ba9f58c2d516af5",
-  "proof_bytes": 192886,
-  "receipt_bytes": 386457,
+  "image_id": "71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d",
+  "artifact_hash": "0f997bb0d3b54be6c530ff6e80f5e228b41967d7dcbd270a47a63446e9b19de807b36479f2f0af6fcfd0c341c9622bfb",
+  "proof_bytes": 194678,
+  "receipt_bytes": 389983,
   "status": "OK",
-  "exit_code": 0
+  "exit_code": 0,
+  "attested_output_bytes": 15
 }

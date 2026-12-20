@@ -1,6 +1,6 @@
 # F-27 — Remove guest metering; charge public padded T (2026-12-20(e))
 
-Status: **OPEN — owner ruling 2026-12-20(e); implementation pending.**
+Status: **DONE 2026-12-20/21 — all slices 27.1–27.4 complete; evidence `spec/notes/t-cost-metering-removal.md`.**
 Normative references: `spec/zksandbox.md` §1.1, §3.3, §3.3.1, §3.5, §3.7,
 §3.8, §4.3 and changelog 2026-12-20(e); `spec/language/js.md` §4, §5, annex D.
 This brief is instructions; the spec is the contract.
@@ -21,7 +21,7 @@ Keep semantic cheap limits in guest: `run_memory_limit`, `max_call_depth`,
 
 ## Slices
 
-- [ ] **F-27.1 — contract + format cleanup.**
+- [x] **F-27.1 — contract + format cleanup.**
   - Bound input region layout becomes `u64be(len(artifact)) || artifact ||
     u64be(len(input)) || input || seed(32) || u64be(run_memory_limit)` only;
     remove `step_limit` and `max_cycles` from `Step0`/region parsers and `IO-B5`.
@@ -37,7 +37,7 @@ Keep semantic cheap limits in guest: `run_memory_limit`, `max_call_depth`,
   - Determinism law/inputs become `(artifact_hash, input_hash,
     run_memory_limit)`; remove stale `step_limit`/`max_cycles`/`steps_used`
     references from active docs/tests.
-- [ ] **F-27.2 — runtime/bridge de-metering.**
+- [x] **F-27.2 — runtime/bridge de-metering.**
   - Remove `zkrt_op` injection from bridge emitters (`generic.rs`, fast/stack
     paths, mapping if any), remove `zkrt_op`/`zkrt_steps_used`/`step_limit`/
     `max_cycles` from runtime-abi and runtime `Step0`/`Runtime`; delete the guest
@@ -48,7 +48,7 @@ Keep semantic cheap limits in guest: `run_memory_limit`, `max_call_depth`,
   - Update `images/*/runtime_shim.c`, `runtime-abi`, `zkvm-runtime`, bridge
     tests, and integration tests; remove obsolete step/cycle metering unit
     tests and add checks that no metering call/instruction is emitted.
-- [ ] **F-27.3 — host admission + verifier T policy.**
+- [x] **F-27.3 — host admission + verifier T policy.**
   - Host/VM executes/traces with bounded trace storage/scratch; computes `T`;
     admits `(A,T)` against `prover.max_memory_bytes` and scratch. If it cannot
     fit, return documented out-of-model resource refusal with **no receipt**
@@ -58,7 +58,7 @@ Keep semantic cheap limits in guest: `run_memory_limit`, `max_call_depth`,
     policy check `T <= policy_max_T` (using proof `log_t`); never trust a
     host-reported cost/steps field. Update `zkvm-backend`/registry/verifier
     rules and gas/cost docs: charge by padded `T`.
-- [ ] **F-27.4 — vectors, fixtures, gates, evidence.**
+- [x] **F-27.4 — vectors, fixtures, gates, evidence.**
   - Remove/retire step-limit and cycle-budget limit vectors (and their
     expectations/status entries); keep memory/call-depth/output limit cases;
     update vector coverage counts, oracle/fuzz matrices, F-08 fixtures/verifier

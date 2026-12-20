@@ -73,16 +73,6 @@ pub extern "C" fn zkrt_init(region_ptr: *const u8, region_len: u64, max_output: 
     }
 }
 
-/// Charge one wasm-instruction boundary step plus conservative cycle cost.
-/// Returns 1 if execution may continue, 0 if a limit halted the runtime.
-#[no_mangle]
-pub extern "C" fn zkrt_op(cost: u64) -> i32 {
-    let Some(r) = rt() else { return 0; };
-    if !r.charge_step() { return 0; }
-    if !r.charge_cycles(cost) { return 0; }
-    1
-}
-
 #[no_mangle]
 pub extern "C" fn zkrt_enter_call() -> i32 {
     let Some(r) = rt() else { return 0; };
@@ -267,16 +257,6 @@ pub extern "C" fn zkrt_status_code() -> u64 {
 }
 
 #[no_mangle]
-pub extern "C" fn zkrt_steps_used() -> u64 {
-    match rt() { Some(r) => r.steps_used(), None => 0 }
-}
-
-#[no_mangle]
-pub extern "C" fn zkrt_cycles_used() -> u64 {
-    match rt() { Some(r) => r.cycles_used(), None => 0 }
-}
-
-#[no_mangle]
 pub extern "C" fn zkrt_output_ptr() -> *const u8 {
     match rt() {
         Some(r) => {
@@ -304,11 +284,7 @@ pub extern "C" fn zkrt_input_len() -> u64 { rt().map(|r| r.input().len() as u64)
 #[no_mangle]
 pub extern "C" fn zkrt_seed_ptr() -> *const u8 { rt().map(|r| r.seed().as_ptr()).unwrap_or(core::ptr::null()) }
 #[no_mangle]
-pub extern "C" fn zkrt_step_limit() -> u64 { rt().map(|r| r.step_limit()).unwrap_or(0) }
-#[no_mangle]
 pub extern "C" fn zkrt_run_memory_limit() -> u64 { rt().map(|r| r.run_memory_limit()).unwrap_or(0) }
-#[no_mangle]
-pub extern "C" fn zkrt_max_cycles() -> u64 { rt().map(|r| r.max_cycles()).unwrap_or(0) }
 
 #[no_mangle]
 pub extern "C" fn zkrt_outbound_json_ptr() -> *const u8 {
@@ -358,13 +334,6 @@ use zkvm_runtime::softfloat::*;
 #[no_mangle] pub extern "C" fn zkrt_i64_trunc_f64_u(a: u64) -> i64 { f64_to_i64_trunc_u(a).map(|x| x as i64).unwrap_or(0) }
 /* F-15 BigInt runtime ABI (bigint image only). */
 const BIG_SENTINEL: u64 = 0x7FF8_0000_0000_0001;
-fn big_charge(r: &mut Runtime, la: usize, lb: usize, extra: usize) -> bool {
-    let work = (la + lb + extra).max(1) as u64;
-    let steps = 32 + 2 * work;
-    let cycles = 50_000 + 2_000 * work;
-    for _ in 0..steps { if !r.charge_step() { return false; } }
-    r.charge_cycles(cycles)
-}
 fn guest_bytes(ptr: u64) -> alloc::vec::Vec<u8> {
     let len = unsafe { core::ptr::read_unaligned((GUEST_MEM_BASE + ptr) as *const u32) } as usize;
     let mut out = alloc::vec![0u8; len];
@@ -398,71 +367,58 @@ fn radix_from_bits(bits: u64) -> Option<u32> {
 }
 #[no_mangle] pub extern "C" fn zkrt_big_neg(a: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a);
-    if !big_charge(r, x.limb_count(), 0, 1) { return 0; }
     store_big(r, &x.negated())
 }
 #[no_mangle] pub extern "C" fn zkrt_big_not(a: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a);
-    if !big_charge(r, x.limb_count(), 0, 1) { return 0; }
     store_big(r, &x.not())
 }
 #[no_mangle] pub extern "C" fn zkrt_big_add(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 2) { return 0; }
     store_big(r, &x.add(&y))
 }
 #[no_mangle] pub extern "C" fn zkrt_big_sub(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 2) { return 0; }
     store_big(r, &x.sub(&y))
 }
 #[no_mangle] pub extern "C" fn zkrt_big_mul(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), x.limb_count() * y.limb_count()) { return 0; }
     match x.mul(&y) { Some(v) => store_big(r, &v), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_div(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
     let work = x.limb_count() * x.limb_count() + y.limb_count();
-    if !big_charge(r, x.limb_count(), y.limb_count(), work) { return 0; }
     match x.div_rem(&y) { Some((q, _)) => store_big(r, &q), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_mod(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
     let work = x.limb_count() * x.limb_count() + y.limb_count();
-    if !big_charge(r, x.limb_count(), y.limb_count(), work) { return 0; }
     match x.div_rem(&y) { Some((_, rem)) => store_big(r, &rem), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_pow(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
     if y.is_negative() { return 0; }
     let work = x.limb_count() * y.limb_count() + y.bit_len() / 8;
-    if !big_charge(r, x.limb_count(), y.limb_count(), work) { return 0; }
     match x.pow(&y) { Some(v) => store_big(r, &v), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_and(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 2) { return 0; }
     store_big(r, &x.bitand(&y))
 }
 #[no_mangle] pub extern "C" fn zkrt_big_or(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 2) { return 0; }
     store_big(r, &x.bitor(&y))
 }
 #[no_mangle] pub extern "C" fn zkrt_big_xor(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 2) { return 0; }
     store_big(r, &x.bitxor(&y))
 }
 #[no_mangle] pub extern "C" fn zkrt_big_shl(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 4) { return 0; }
     match x.shl_big(&y) { Some(v) => store_big(r, &v), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_shr(a: u64, b: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a); let y = load_big(b);
-    if !big_charge(r, x.limb_count(), y.limb_count(), 4) { return 0; }
     match x.shr_big(&y) { Some(v) => store_big(r, &v), None => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_cmp(a: u64, b: u64) -> i32 {
@@ -476,24 +432,20 @@ fn radix_from_bits(bits: u64) -> Option<u32> {
     let Some(r) = rt() else { return 0; }; let x = load_big(a);
     let Some(radix) = radix_from_bits(radix_bits) else { return 0; };
     let digits = x.to_string_radix(radix);
-    if !big_charge(r, x.limb_count(), 0, digits.len()) { return 0; }
     match r.alloc_string(digits.as_bytes()) { Ok(sr) => sr.ptr, Err(()) => 0 }
 }
 #[no_mangle] pub extern "C" fn zkrt_big_to_number(a: u64) -> u64 {
     let Some(r) = rt() else { return 0; }; let x = load_big(a);
-    if !big_charge(r, x.limb_count(), 0, 2) { return 0; }
     x.to_f64_bits()
 }
 #[no_mangle] pub extern "C" fn zkrt_big_from_string(p: u64) -> u64 {
     let Some(r) = rt() else { return 0; };
     let bytes = guest_bytes(p);
     let Some(x) = zkvm_bigint::BigInt::parse_decimal_bytes(&bytes) else { return 0; };
-    if !big_charge(r, x.limb_count(), 0, bytes.len()) { return 0; }
     store_big(r, &x)
 }
 #[no_mangle] pub extern "C" fn zkrt_big_from_number(bits: i64) -> u64 {
     let Some(r) = rt() else { return 0; };
     let Some(x) = zkvm_bigint::BigInt::from_f64_bits(bits as u64) else { return 0; };
-    if !big_charge(r, x.limb_count(), 0, 2) { return 0; }
     store_big(r, &x)
 }

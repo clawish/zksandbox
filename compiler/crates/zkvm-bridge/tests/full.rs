@@ -205,3 +205,58 @@ fn trap_and_slot_abi_v1_are_single_documented_sequences() {
     assert_eq!(s, "  call wasm_slot_v1_output.write\n");
     assert!(zkvm_bridge::emit::TRAP_V1_REASONS[3].contains("bounds"));
 }
+
+
+#[test]
+fn runtime_abi_emission_has_no_guest_metering_call() {
+    // Minimal module importing zkrt_init (activates the runtime-ABI path) and
+    // exporting main returning 0; the emitter must not inject zkrt_op or any
+    // step/cycle metering call.
+    let ty = {
+        let mut v = encode_u32_leb(2);
+        // type0: (i64,i64,i64,i64)->i32
+        v.push(0x60);
+        v.extend_from_slice(&encode_u32_leb(4));
+        v.extend_from_slice(&[0x7e, 0x7e, 0x7e, 0x7e]);
+        v.extend_from_slice(&encode_u32_leb(1));
+        v.push(0x7f);
+        // type1: ()->i32
+        v.push(0x60);
+        v.extend_from_slice(&encode_u32_leb(0));
+        v.extend_from_slice(&encode_u32_leb(1));
+        v.push(0x7f);
+        v
+    };
+    let imp = {
+        let mut v = encode_u32_leb(1);
+        v.extend_from_slice(&encode_u32_leb(9));
+        v.extend_from_slice(b"zksandbox");
+        v.extend_from_slice(&encode_u32_leb(9));
+        v.extend_from_slice(b"zkrt_init");
+        v.push(0x00);
+        v.extend_from_slice(&encode_u32_leb(0));
+        v
+    };
+    let func = { let mut v = encode_u32_leb(1); v.extend_from_slice(&encode_u32_leb(1)); v };
+    let exp = {
+        let mut v = encode_u32_leb(1);
+        v.extend_from_slice(&encode_u32_leb(4));
+        v.extend_from_slice(b"main");
+        v.push(0x00);
+        v.extend_from_slice(&encode_u32_leb(1));
+        v
+    };
+    let body = [0x00, 0x41, 0x00, 0x0b];
+    let code = {
+        let mut v = encode_u32_leb(1);
+        v.extend_from_slice(&encode_u32_leb(body.len() as u32));
+        v.extend_from_slice(&body);
+        v
+    };
+    let wasm = encode_module(&[(1, ty), (2, imp), (3, func), (7, exp), (10, code)]).unwrap();
+    let e = emit_i32_module(&wasm).expect("runtime-abi emit");
+    assert!(!e.asm.contains("zkrt_op"), "{}", e.asm);
+    assert!(!e.asm.contains("zkrt_steps_used"), "{}", e.asm);
+    assert!(!e.asm.contains("zkrt_step_limit"), "{}", e.asm);
+    assert!(!e.asm.contains("zkrt_max_cycles"), "{}", e.asm);
+}

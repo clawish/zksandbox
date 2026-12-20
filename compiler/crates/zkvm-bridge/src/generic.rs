@@ -431,13 +431,6 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
             if !dead || matches!(op, 0x05 | 0x0b) {
                 ops_used.push(op_name(op).to_string());
             }
-            if runtime_abi && !dead {
-                let cost = zkvm_runtime::cycle_cost(op_name(op));
-                asm.push_str(&format!("  li a0, {}\n  call zkrt_op\n  bnez a0, 1f\n  li a0, 0\n", cost));
-                emit_ld_sp(&mut asm, "ra", ra_off);
-                emit_sp_add(&mut asm, frame as i64);
-                asm.push_str("  ret\n1:\n");
-            }
             // control instructions are processed even while dead
             match op {
                 0x02 | 0x03 | 0x04 => {

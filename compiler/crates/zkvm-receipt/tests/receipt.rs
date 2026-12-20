@@ -4,28 +4,19 @@ use zkvm_runtime::*;
 const MANIFEST: &[u8] = br#"{"v":1,"backend":{"id":"rv64i","pcs":"ligerito","pcs_profile":"provable-120","hash_profile":"sha384","ram_log_words":28}}"#;
 const SEAL: &str = "c0ffee";
 
-fn region_bytes(
-    artifact: &[u8],
-    input: &[u8],
-    seed: [u8; 32],
-    step: u64,
-    mem: u64,
-    cycles: u64,
-) -> Vec<u8> {
+fn region_bytes(artifact: &[u8], input: &[u8], seed: [u8; 32], mem: u64) -> Vec<u8> {
     InputRegion {
         artifact: artifact.to_vec(),
         input: input.to_vec(),
         seed,
-        step_limit: step,
         run_memory_limit: mem,
-        max_cycles: cycles,
     }
     .build()
     .unwrap()
 }
 
-fn fresh_rt(step: u64, mem: u64, cycles: u64) -> (Runtime, Vec<u8>) {
-    let region = region_bytes(b"artifact", b"in", [0xab; 32], step, mem, cycles);
+fn fresh_rt(mem: u64) -> (Runtime, Vec<u8>) {
+    let region = region_bytes(b"artifact", b"in", [0xab; 32], mem);
     (Runtime::enter(&region).unwrap(), region)
 }
 
@@ -38,7 +29,7 @@ struct Fixture {
 }
 
 fn fixture_ok_with_outbound() -> Fixture {
-    let (mut rt, region) = fresh_rt(1000, 65536, 100_000);
+    let (mut rt, region) = fresh_rt(65536);
     let x = rt.alloc_string(b"x").unwrap();
     let obj = SlotArg::Object(vec![
         (b"b".to_vec(), SlotArg::Number(2.0)),
@@ -51,6 +42,7 @@ fn fixture_ok_with_outbound() -> Fixture {
     let receipt_bytes = receipt.to_canonical_json().unwrap();
     let output_bytes = rt.attested_output();
     let statement = SealStatement {
+        t: 64,
         input: region.clone(),
         output: output_bytes.clone(),
         exit_code: 0,
@@ -87,15 +79,12 @@ fn hash_commitments_use_domain_separation_and_sha384() {
 
 #[test]
 fn input_region_roundtrip_and_strict_parse() {
-    let region = region_bytes(b"art", b"input", [7; 32], 10, 20, 30);
+    let region = region_bytes(b"art", b"input", [7; 32], 20);
     let parsed = InputRegion::parse(&region).unwrap();
     assert_eq!(parsed.artifact, b"art");
     assert_eq!(parsed.input, b"input");
     assert_eq!(parsed.seed, [7; 32]);
-    assert_eq!(
-        (parsed.step_limit, parsed.run_memory_limit, parsed.max_cycles),
-        (10, 20, 30)
-    );
+    assert_eq!(parsed.run_memory_limit, 20);
     assert_eq!(parsed.build().unwrap(), region);
     for cut in 0..region.len() {
         assert!(InputRegion::parse(&region[..cut]).is_err(), "prefix {cut} accepted");
@@ -110,16 +99,13 @@ fn receipt_fields_serialize_in_creation_order_and_roundtrip() {
     let fx = fixture_ok_with_outbound();
     let text = std::str::from_utf8(&fx.receipt_bytes).unwrap();
     let keys = [
-        "\"v\":1",
+        "\"v\":2",
         "\"image_id\":",
         "\"artifact_hash\":",
         "\"seal\":",
         "\"input_hash\":",
-        "\"step_limit\":",
         "\"run_memory_limit\":",
-        "\"max_cycles\":",
         "\"output_hash\":",
-        "\"steps_used\":",
         "\"status\":",
         "\"outbound_requests\":",
     ];
@@ -145,7 +131,6 @@ fn receipt_fields_serialize_in_creation_order_and_roundtrip() {
     );
     assert_eq!(parsed.outbound_requests, expected_digest);
     let att = parse_attested_output(&fx.statement.output).unwrap();
-    assert_eq!(att.steps_used, fx.receipt.steps_used);
     assert_eq!(att.outbound_bytes, br#"[{"b":2,"a":"x"}]"#);
     assert_eq!(att.result_bytes, b"out");
 }
@@ -169,8 +154,8 @@ fn canonical_receipt_parser_rejects_noncanonical_and_bad_schema() {
     ));
     // Reordered fields rejected by the receipt schema.
     let reordered = text.replacen(
-        "\"v\":1,\"image_id\":",
-        "\"image_id\":\"x\",\"v\":1,\"ignored\":",
+        "\"v\":2,\"image_id\":",
+        "\"image_id\":\"x\",\"v\":2,\"ignored\":",
         1,
     );
     assert!(Receipt::parse_canonical(reordered.as_bytes()).is_err());
@@ -190,17 +175,17 @@ fn canonical_receipt_parser_rejects_noncanonical_and_bad_schema() {
         Err(ParseError::Outbound(_))
     ));
     let mut changed = fx.receipt_bytes.clone();
-    let needle = format!("\"steps_used\":{}", fx.receipt.steps_used);
+    let needle = format!("\"run_memory_limit\":{}", fx.receipt.run_memory_limit);
     let at = text.find(&needle).unwrap();
     changed.drain(at..at + needle.len());
-    changed.splice(at..at, b"\"steps_used_extra\":0".iter().copied());
+    changed.splice(at..at, b"\"run_memory_limit_extra\":0".iter().copied());
     assert!(Receipt::parse_canonical(&changed).is_err());
 }
 
 #[test]
 fn every_status_produces_a_verifiable_receipt_including_internal_fault() {
     for status in Status::ALL {
-        let (mut rt, region) = fresh_rt(1000, 65536, 100_000);
+        let (mut rt, region) = fresh_rt(65536);
         if status == Status::Ok {
             let out = rt.alloc_string(b"ok-output").unwrap();
             rt.output_write(out).unwrap();
@@ -221,6 +206,7 @@ fn every_status_produces_a_verifiable_receipt_including_internal_fault() {
         assert_eq!(parsed, receipt);
         let attested = rt.attested_output();
         let statement = SealStatement {
+            t: 64,
             input: region.clone(),
             output: attested.clone(),
             exit_code: outcome.exit_code,
@@ -230,7 +216,7 @@ fn every_status_produces_a_verifiable_receipt_including_internal_fault() {
             MANIFEST,
             b"artifact",
             &attested,
-            &region_bytes(b"artifact", b"in", [0xab; 32], 1000, 65536, 100_000),
+            &region_bytes(b"artifact", b"in", [0xab; 32], 65536),
             &statement,
             true,
         )
@@ -240,14 +226,16 @@ fn every_status_produces_a_verifiable_receipt_including_internal_fault() {
 }
 
 #[test]
-fn exit_code_map_is_total_and_injective_over_all_ten_statuses() {
+fn exit_code_map_is_total_and_injective_over_all_nine_statuses() {
     let mut seen = std::collections::BTreeSet::new();
+    let codes = [0u64, 1, 2, 3, 4, 6, 7, 8, 9];
     for (i, s) in Status::ALL.iter().enumerate() {
-        assert_eq!(s.exit_code(), i as u64);
+        assert_eq!(s.exit_code(), codes[i]);
         assert!(seen.insert(s.exit_code()));
         assert_eq!(Status::from_exit_code(s.exit_code()), Some(*s));
     }
-    assert_eq!(seen.len(), 10);
+    assert_eq!(seen.len(), 9);
+    assert_eq!(Status::from_exit_code(5), None);
     assert_eq!(Status::from_exit_code(10), None);
     assert_eq!(Status::from_exit_code(u64::MAX), None);
 }
@@ -313,7 +301,7 @@ fn verifier_rejects_each_vr_rule() {
 
     // VR-B4 unsupported receipt v.
     let mut bad_v = fx.receipt.clone();
-    bad_v.v = 2;
+    bad_v.v = 1;
     let bad_v_bytes = bad_v.to_canonical_json().unwrap();
     let e = verify_receipt(
         &bad_v_bytes,
@@ -350,7 +338,7 @@ fn verifier_rejects_each_vr_rule() {
 
     // VR-B6 supplied attested-output result bytes do not hash to output_hash.
     let att = parse_attested_output(&fx.output_bytes).unwrap();
-    let wrong_att = encode_attested_output(att.steps_used, &att.outbound_bytes, b"wrong-output");
+    let wrong_att = encode_attested_output(&att.outbound_bytes, b"wrong-output");
     let e = verify_receipt(
         &fx.receipt_bytes,
         MANIFEST,
@@ -364,12 +352,13 @@ fn verifier_rejects_each_vr_rule() {
     assert_eq!(e.rule(), "VR-B6");
 
     // VR-B5 non-canonical outbound bytes inside the attested envelope.
-    let bad_att = encode_attested_output(att.steps_used, b"{}", b"out");
+    let bad_att = encode_attested_output(b"{}", b"out");
     let mut bad_ob_receipt = fx.receipt.clone();
     bad_ob_receipt.outbound_requests =
         hash::hex_encode(&hash::outbound_requests_digest(b"{}"));
     let bad_ob_receipt_bytes = bad_ob_receipt.to_canonical_json().unwrap();
     let bad_ob_statement = SealStatement {
+        t: 64,
         input: fx.region.clone(),
         output: bad_att.clone(),
         exit_code: 0,
@@ -387,9 +376,9 @@ fn verifier_rejects_each_vr_rule() {
     assert_eq!(e.rule(), "VR-B5");
 
     // VR-B9 malformed attested output (truncated header / overrun).
-    for bad in [vec![], vec![0u8; 15], {
-        let mut b = encode_attested_output(1, b"[]", b"out");
-        b[8..16].copy_from_slice(&99u64.to_be_bytes());
+    for bad in [vec![], vec![0u8; 7], {
+        let mut b = encode_attested_output(b"[]", b"out");
+        b[0..8].copy_from_slice(&99u64.to_be_bytes());
         b
     }] {
         let e = verify_receipt(
@@ -422,18 +411,19 @@ fn verifier_rejects_each_vr_rule() {
     assert_eq!(e, VerifyError::ExitCodeOutOfImage(10));
 
     // VR-B7 non-OK outcome document status disagrees with receipt status.
-    let (mut rt, region) = fresh_rt(1000, 65536, 100_000);
+    let (mut rt, region) = fresh_rt(65536);
     rt.halt(Status::Uncaught, "boom");
     let attested = rt.attested_output();
     let att = parse_attested_output(&attested).unwrap();
     let fake_outcome = br#"{"status":"ARRAY_BOUNDS","error":{"name":"Error","message":"array index out of bounds"}}"#;
-    let fake_att = encode_attested_output(att.steps_used, &att.outbound_bytes, fake_outcome);
+    let fake_att = encode_attested_output(&att.outbound_bytes, fake_outcome);
     let mismatch = Receipt::from_attested(
-        MANIFEST, b"artifact", b"in", &[0xab; 32], 1000, 65536, 100_000, 4, &fake_att, SEAL,
+        MANIFEST, b"artifact", b"in", &[0xab; 32], 65536, 4, &fake_att, SEAL,
     )
     .unwrap();
     let mismatch_bytes = mismatch.to_canonical_json().unwrap();
     let statement = SealStatement {
+        t: 64,
         input: region.clone(),
         output: fake_att.clone(),
         exit_code: 4,
@@ -452,7 +442,7 @@ fn verifier_rejects_each_vr_rule() {
     assert!(matches!(e, VerifyError::OutcomeStatusMismatch { .. }));
 
     // VR-B8 limits disagree with the bound input region.
-    let bad_region = region_bytes(b"artifact", b"in", [0xab; 32], 1001, 65536, 100_000);
+    let bad_region = region_bytes(b"artifact", b"in", [0xab; 32], 65537);
     let mut bad_stmt = fx.statement.clone();
     bad_stmt.input = bad_region.clone();
     let e = verify_receipt(
@@ -466,7 +456,7 @@ fn verifier_rejects_each_vr_rule() {
     )
     .unwrap_err();
     assert_eq!(e.rule(), "VR-B8");
-    // Also catch a disagreement on max_cycles (field 8 of the region).
+    // Also catch a disagreement on the region run_memory_limit.
     let mut tampered = fx.region.clone();
     let n = tampered.len();
     tampered[n - 1] ^= 1;
@@ -493,4 +483,21 @@ fn verifier_rejects_each_vr_rule() {
     )
     .unwrap_err();
     assert_eq!(e.rule(), "VR-B2");
+}
+
+
+#[test]
+fn optional_t_policy_uses_statement_t_and_refuses_over_cap() {
+    let fx = fixture_ok_with_outbound();
+    // No policy accepts; exact cap accepts; lower cap refuses POLICY-T.
+    assert!(verify_receipt_with_policy(
+        &fx.receipt_bytes, MANIFEST, b"artifact", &fx.output_bytes, &fx.region,
+        &fx.statement, true, Some(64)
+    ).is_ok());
+    let e = verify_receipt_with_policy(
+        &fx.receipt_bytes, MANIFEST, b"artifact", &fx.output_bytes, &fx.region,
+        &fx.statement, true, Some(32)
+    ).unwrap_err();
+    assert_eq!(e.rule(), "POLICY-T");
+    assert!(matches!(e, VerifyError::TraceTooLarge { t: 64, max_t: 32 }));
 }

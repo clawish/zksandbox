@@ -86,7 +86,7 @@ async function main() {
     liveV01 = JSON.parse(text.slice(start, end + 1));
     const stored = readV01Evidence(path.join(REPO, 'spec/notes/v01-evidence.md'));
     const fields = ['image_id', 'compiler_image', 'artifact_hash', 'input_hash', 'output_hash',
-      'program_output_hex', 'status', 'steps_used', 'step_limit', 'run_memory_limit', 'max_cycles',
+      'program_output_hex', 'status', 'run_memory_limit',
       'backend_T', 'exit_code', 'proof_bytes', 'proof_sha384', 'instance_sha384', 'receipt_bytes',
       'receipt_sha384', 'om_verify', 'zkvm_backend_verify', 'f08_verifier', 'tamper_output_reject'];
     compareV01Evidence(liveV01, stored, fields);
@@ -100,32 +100,32 @@ async function main() {
     const loaderTest = run('V-02-loader-test', 'node', ['--test', 'compiler/tools/vector-loader.test.mjs']);
     if (!/pass 6/.test(loaderTest)) throw new Error('loader test pass count != 6');
     const runner = run('V-02-runner', 'node', ['compiler/tools/vector-runner.mjs']);
-    if (!runner.includes('RESULT: PASS (102/102)') || runner.includes('gap=1')) throw new Error('strict runner not 102/102 gap-free');
+    if (!runner.includes('RESULT: PASS (100/100)') || runner.includes('gap=1')) throw new Error('strict runner not 100/100 gap-free');
     requireTokens(path.join(REPO, 'spec/notes/v02-evidence.md'),
-      ['node compiler/tools/vector-runner.mjs', '78 runtime', '24 explicit gaps', '102/102'], 'V-02');
-    return 'loader 6/6; strict runner 102/102 gap-free';
+      ['node compiler/tools/vector-runner.mjs', '76 runtime', '24 explicit gaps', '100/100'], 'V-02');
+    return 'loader 6/6; strict runner 100/100 gap-free';
   });
 
   // V-03 strict oracle + differential gate.
   step('V-03-oracle-and-semantic-differential', () => {
     const out = run('V-03', 'node', ['compiler/tools/v03-gate.mjs'], { timeout: 180000 });
-    if (!out.includes('RESULT: PASS (oracle 39/39, differential 79/83 covered, 4 explicit skips)')) {
+    if (!out.includes('RESULT: PASS (oracle 39/39, differential 77/81 covered, 4 explicit skips)')) {
       throw new Error('V-03 gate summary mismatch');
     }
     requireTokens(path.join(REPO, 'spec/notes/v03-evidence.md'),
-      ['node compiler/tools/v03-gate.mjs', '39/39', '79/83', '4 explicit'], 'V-03');
-    return 'oracle 39/39; differential 79/83 + 4 explicit skips';
+      ['node compiler/tools/v03-gate.mjs', '39/39', '77/81', '4 explicit'], 'V-03');
+    return 'oracle 39/39; differential 77/81 + 4 explicit skips';
   });
 
   // V-04 strict fuzz gate.
   step('V-04-negative-edge-fuzzing', () => {
     const out = run('V-04', 'node', ['compiler/tools/v04-gate.mjs'], { timeout: 180000 });
-    if (!out.includes('RESULT: PASS (V-04a 2528 cases, V-04b 14981 checks)')) {
+    if (!out.includes('RESULT: PASS (V-04a 2420 cases, V-04b 14968 checks)')) {
       throw new Error('V-04 gate summary mismatch');
     }
     requireTokens(path.join(REPO, 'spec/notes/v04-evidence.md'),
-      ['node compiler/tools/v04-gate.mjs', '2,528', '14,981', '0x5630344100000001', '0x5630344200000002'], 'V-04');
-    return 'V-04a 2528 cases; V-04b 14981 checks; 0 skips';
+      ['node compiler/tools/v04-gate.mjs', '2,420', '14,968', '0x5630344100000001', '0x5630344200000002'], 'V-04');
+    return 'V-04a 2420 cases; V-04b 14968 checks; 0 skips';
   });
 
   // V-05a cross-verifier matrix.

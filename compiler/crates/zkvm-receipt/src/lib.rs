@@ -4,12 +4,11 @@
 //! (canonical encodings + hash domain separation), §3.5 (bound input-region
 //! layout). The receipt is a canonical JSON object whose fields serialize in
 //! creation order:
-//! `v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit,
-//!  max_cycles, output_hash, steps_used, status, outbound_requests`.
+//! `v, image_id, artifact_hash, seal, input_hash, run_memory_limit,
+//!  output_hash, status, outbound_requests`.
 //!
 //! The guest's backend public output is the §3.3.1 minimal binary attested
-//! envelope `u64be(steps_used) || u64be(outbound_len) || outbound_bytes ||
-//! result_bytes`. All receipt commitments/hashes are derived natively by the
+//! envelope `u64be(outbound_len) || outbound_bytes || result_bytes`. All receipt commitments/hashes are derived natively by the
 //! host/verifier from the attested bytes, supplied bytes, manifest and region.
 
 pub mod artifact;
@@ -100,6 +99,8 @@ pub enum VerifyError {
     LimitsMismatch(&'static str),
     /// VR-B9
     MalformedAttested(String),
+    /// Optional verifier policy cap: padded T exceeds the host's policy ceiling.
+    TraceTooLarge { t: u64, max_t: u64 },
     MalformedReceipt(String),
 }
 
@@ -117,6 +118,7 @@ impl VerifyError {
             }
             VerifyError::LimitsMismatch(_) => "VR-B8",
             VerifyError::MalformedAttested(_) => "VR-B9",
+            VerifyError::TraceTooLarge { .. } => "POLICY-T",
             VerifyError::MalformedReceipt(_) => "CLI-MALFORMED",
         }
     }
@@ -149,6 +151,10 @@ impl fmt::Display for VerifyError {
             VerifyError::MalformedAttested(s) => {
                 write!(f, "VR-B9: malformed attested output: {s}")
             }
+            VerifyError::TraceTooLarge { t, max_t } => write!(
+                f,
+                "POLICY-T: padded T={t} exceeds verifier policy_max_T={max_t}"
+            ),
             VerifyError::MalformedReceipt(s) => write!(f, "malformed receipt: {s}"),
         }
     }
@@ -179,35 +185,31 @@ impl std::error::Error for AttestedError {}
 /// Parsed §3.3.1 minimal attested output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttestedOutput {
-    pub steps_used: u64,
     pub outbound_bytes: Vec<u8>,
     pub result_bytes: Vec<u8>,
 }
 
-/// Split `u64be(steps_used) || u64be(outbound_len) || outbound_bytes ||
-/// result_bytes`. Header/length errors are VR-B9; canonical-JSON validation of
-/// the outbound slice is separate (VR-B5).
+/// Split `u64be(outbound_len) || outbound_bytes || result_bytes`.
+/// Header/length errors are VR-B9; canonical-JSON validation of the outbound
+/// slice is separate (VR-B5).
 pub fn parse_attested_output(bytes: &[u8]) -> Result<AttestedOutput, AttestedError> {
-    if bytes.len() < 16 {
+    if bytes.len() < 8 {
         return Err(AttestedError::TruncatedHeader);
     }
-    let steps_used = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
-    let outbound_len_u64 = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
+    let outbound_len_u64 = u64::from_be_bytes(bytes[0..8].try_into().unwrap());
     let outbound_len = usize::try_from(outbound_len_u64).map_err(|_| AttestedError::LengthOverrun)?;
-    let end = 16usize
+    let end = 8usize
         .checked_add(outbound_len)
         .filter(|e| *e <= bytes.len())
         .ok_or(AttestedError::LengthOverrun)?;
     Ok(AttestedOutput {
-        steps_used,
-        outbound_bytes: bytes[16..end].to_vec(),
+        outbound_bytes: bytes[8..end].to_vec(),
         result_bytes: bytes[end..].to_vec(),
     })
 }
 
-pub fn encode_attested_output(steps_used: u64, outbound_bytes: &[u8], result_bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 + outbound_bytes.len() + result_bytes.len());
-    out.extend_from_slice(&steps_used.to_be_bytes());
+pub fn encode_attested_output(outbound_bytes: &[u8], result_bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + outbound_bytes.len() + result_bytes.len());
     out.extend_from_slice(&(outbound_bytes.len() as u64).to_be_bytes());
     out.extend_from_slice(outbound_bytes);
     out.extend_from_slice(result_bytes);
@@ -233,7 +235,7 @@ pub fn validate_outbound_bytes(bytes: &[u8]) -> Result<(), ParseError> {
 
 /// Native check of a supplied attested output against receipt-derived fields:
 /// header/overrun (VR-B9), canonical outbound bytes (VR-B5), output_hash (VR-B6),
-/// steps_used/outbound digest (VR-B2). Returns the parsed slices.
+/// outbound digest (VR-B2). Returns the parsed slices.
 pub fn check_attested_fields(
     receipt: &Receipt,
     attested_output: &[u8],
@@ -247,9 +249,6 @@ pub fn check_attested_fields(
     if receipt.output_hash != hash::hex_encode(&hash::output_hash(&attested.result_bytes)) {
         return Err(VerifyError::OutputHashMismatch);
     }
-    if receipt.steps_used != attested.steps_used {
-        return Err(VerifyError::ClaimMismatch("steps_used".into()));
-    }
     let digest = hash::hex_encode(&hash::outbound_requests_digest(&attested.outbound_bytes));
     if receipt.outbound_requests != digest {
         return Err(VerifyError::ClaimMismatch("outbound_requests".into()));
@@ -261,7 +260,7 @@ pub fn check_attested_fields(
 // Receipt
 // ---------------------------------------------------------------------------
 
-pub const RECEIPT_VERSION: u64 = 1;
+pub const RECEIPT_VERSION: u64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
@@ -270,27 +269,21 @@ pub struct Receipt {
     pub artifact_hash: String,
     pub seal: String,
     pub input_hash: String,
-    pub step_limit: u64,
     pub run_memory_limit: u64,
-    pub max_cycles: u64,
     pub output_hash: String,
-    pub steps_used: u64,
     pub status: Status,
     /// Lowercase-hex SHA-384(outbound_bytes) (no domain label).
     pub outbound_requests: String,
 }
 
-const RECEIPT_KEYS: [&str; 12] = [
+const RECEIPT_KEYS: [&str; 9] = [
     "v",
     "image_id",
     "artifact_hash",
     "seal",
     "input_hash",
-    "step_limit",
     "run_memory_limit",
-    "max_cycles",
     "output_hash",
-    "steps_used",
     "status",
     "outbound_requests",
 ];
@@ -322,9 +315,7 @@ impl Receipt {
             artifact_bytes,
             rt.input(),
             rt.seed(),
-            rt.step_limit(),
             rt.run_memory_limit(),
-            rt.max_cycles(),
             exit_code,
             &attested,
             seal_hex,
@@ -332,17 +323,15 @@ impl Receipt {
     }
 
     /// Native receipt derivation from the §3.3.1 attested output envelope and
-    /// supplied run bytes/limits. `v` stays 1; the entire attestation scheme is
-    /// the single minimal attested output (no legacy claim tuple).
+    /// supplied run bytes/limits. `v` is 2 (F-27 format: no step/cycle fields);
+    /// the entire attestation scheme is the minimal attested output.
     #[allow(clippy::too_many_arguments)]
     pub fn from_attested(
         manifest_bytes: &[u8],
         artifact_bytes: &[u8],
         input_bytes: &[u8],
         seed: &[u8; 32],
-        step_limit: u64,
         run_memory_limit: u64,
-        max_cycles: u64,
         exit_code: u64,
         attested_output: &[u8],
         seal_hex: &str,
@@ -358,11 +347,8 @@ impl Receipt {
             artifact_hash: hash::hex_encode(&hash::artifact_hash(artifact_bytes)),
             seal: seal_hex.to_string(),
             input_hash: hash::hex_encode(&hash::input_hash(input_bytes, seed)),
-            step_limit,
             run_memory_limit,
-            max_cycles,
             output_hash: hash::hex_encode(&hash::output_hash(&attested.result_bytes)),
-            steps_used: attested.steps_used,
             status,
             outbound_requests: hash::hex_encode(&hash::outbound_requests_digest(
                 &attested.outbound_bytes,
@@ -401,12 +387,9 @@ impl Receipt {
         canonical::push_json_string(&mut s, &self.seal);
         s.push_str(",\"input_hash\":");
         canonical::push_json_string(&mut s, &self.input_hash);
-        s.push_str(&format!(",\"step_limit\":{}", self.step_limit));
         s.push_str(&format!(",\"run_memory_limit\":{}", self.run_memory_limit));
-        s.push_str(&format!(",\"max_cycles\":{}", self.max_cycles));
         s.push_str(",\"output_hash\":");
         canonical::push_json_string(&mut s, &self.output_hash);
-        s.push_str(&format!(",\"steps_used\":{}", self.steps_used));
         s.push_str(",\"status\":");
         canonical::push_json_string(&mut s, self.status.name());
         s.push_str(",\"outbound_requests\":");
@@ -460,32 +443,23 @@ impl Receipt {
             .filter(|s| is_digest_hex(s))
             .ok_or_else(|| schema("input_hash must be 96 lowercase hex"))?
             .to_string();
-        let step_limit = field(5)
-            .as_u64()
-            .ok_or_else(|| schema("step_limit must be an unsigned integer"))?;
-        let run_memory_limit = field(6)
+        let run_memory_limit = field(5)
             .as_u64()
             .ok_or_else(|| schema("run_memory_limit must be an unsigned integer"))?;
-        let max_cycles = field(7)
-            .as_u64()
-            .ok_or_else(|| schema("max_cycles must be an unsigned integer"))?;
-        let output_hash = field(8)
+        let output_hash = field(6)
             .as_str()
             .filter(|s| is_digest_hex(s))
             .ok_or_else(|| schema("output_hash must be 96 lowercase hex"))?
             .to_string();
-        let steps_used = field(9)
-            .as_u64()
-            .ok_or_else(|| schema("steps_used must be an unsigned integer"))?;
-        let status_name = field(10)
+        let status_name = field(7)
             .as_str()
             .ok_or_else(|| schema("status must be a string"))?;
         let status = Status::ALL
             .iter()
             .copied()
             .find(|s| s.name() == status_name)
-            .ok_or_else(|| schema("status is not one of the ten pinned values"))?;
-        let outbound_requests = field(11)
+            .ok_or_else(|| schema("status is not one of the nine pinned values"))?;
+        let outbound_requests = field(8)
             .as_str()
             .filter(|s| is_digest_hex(s))
             .ok_or_else(|| ParseError::Outbound(
@@ -498,11 +472,8 @@ impl Receipt {
             artifact_hash,
             seal,
             input_hash,
-            step_limit,
             run_memory_limit,
-            max_cycles,
             output_hash,
-            steps_used,
             status,
             outbound_requests,
         })
@@ -518,6 +489,8 @@ impl Receipt {
 /// `exit_code` is the backend's `a0` at halt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SealStatement {
+    /// Padded trace length T authenticated by the proof (`log_t`).
+    pub t: u64,
     pub input: Vec<u8>,
     pub output: Vec<u8>,
     pub exit_code: u64,
@@ -555,6 +528,32 @@ pub fn verify_receipt(
     statement: &SealStatement,
     seal_valid: bool,
 ) -> Result<Receipt, VerifyError> {
+    verify_receipt_with_policy(
+        receipt_bytes,
+        manifest_bytes,
+        artifact_bytes,
+        attested_output,
+        bound_input_region,
+        statement,
+        seal_valid,
+        None,
+    )
+}
+
+/// [`verify_receipt`] with an optional verifier policy cap `T <= policy_max_T`
+/// derived from the proof's authenticated `log_t` (`statement.t`). A
+/// host-reported cost/steps field is never consulted.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_receipt_with_policy(
+    receipt_bytes: &[u8],
+    manifest_bytes: &[u8],
+    artifact_bytes: &[u8],
+    attested_output: &[u8],
+    bound_input_region: &[u8],
+    statement: &SealStatement,
+    seal_valid: bool,
+    policy_max_t: Option<u64>,
+) -> Result<Receipt, VerifyError> {
     let receipt = Receipt::parse_canonical(receipt_bytes).map_err(|e| match e {
         ParseError::Outbound(s) => VerifyError::MalformedOutbound(s),
         other => VerifyError::MalformedReceipt(other.to_string()),
@@ -565,6 +564,11 @@ pub fn verify_receipt(
     if !seal_valid {
         return Err(VerifyError::SealInvalid);
     }
+    if let Some(max_t) = policy_max_t {
+        if statement.t > max_t {
+            return Err(VerifyError::TraceTooLarge { t: statement.t, max_t });
+        }
+    }
     let expected_image = hash::hex_encode(&hash::image_id(manifest_bytes));
     if receipt.image_id != expected_image {
         return Err(VerifyError::UntrustedImage(format!(
@@ -574,13 +578,8 @@ pub fn verify_receipt(
     }
     let region = InputRegion::parse(bound_input_region)
         .map_err(|e| VerifyError::MalformedReceipt(format!("bound input region: {e}")))?;
-    if receipt.step_limit != region.step_limit
-        || receipt.run_memory_limit != region.run_memory_limit
-        || receipt.max_cycles != region.max_cycles
-    {
-        return Err(VerifyError::LimitsMismatch(
-            "step_limit/run_memory_limit/max_cycles",
-        ));
+    if receipt.run_memory_limit != region.run_memory_limit {
+        return Err(VerifyError::LimitsMismatch("run_memory_limit"));
     }
     if artifact_bytes != region.artifact.as_slice() {
         return Err(VerifyError::ClaimMismatch(

@@ -6,21 +6,19 @@ mod support;
 use zkvm_runtime::values::*;
 use zkvm_runtime::*;
 
-fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], mem: u64) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend_from_slice(&(artifact.len() as u64).to_be_bytes());
     r.extend_from_slice(artifact);
     r.extend_from_slice(&(input.len() as u64).to_be_bytes());
     r.extend_from_slice(input);
     r.extend_from_slice(&seed);
-    r.extend_from_slice(&step.to_be_bytes());
     r.extend_from_slice(&mem.to_be_bytes());
-    r.extend_from_slice(&cycles.to_be_bytes());
     r
 }
 
 fn fresh() -> Runtime {
-    Runtime::enter(&region(b"art", b"", [0; 32], 10_000, 1 << 22, 10_000_000)).unwrap()
+    Runtime::enter(&region(b"art", b"", [0; 32], 1 << 22)).unwrap()
 }
 
 fn alloc(rt: &mut Runtime, s: &str) -> StringRef {

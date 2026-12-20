@@ -30,8 +30,9 @@ use crate::common::{
 };
 use crate::keygen::{Derived, KeyError, WORD_BITS};
 
-/// Default execution budget (Python `execute(max_cycles = 1 << 20)`).
-pub const DEFAULT_MAX_CYCLES: usize = 1 << 20;
+/// Internal host-side trace storage guard (not a guest meter and not a user
+/// run input). Host-side `(A,T)` memory admission is separate (F-27.3).
+const TRACE_STORAGE_GUARD: usize = 1 << 26;
 
 /// A test-only trace mutator (Python `hooks={"trace": fn}`).
 pub type TraceHook<'a> = dyn FnMut(&mut Vec<TraceRecord>) + 'a;
@@ -117,14 +118,10 @@ pub struct Execution {
 ///
 /// # Errors
 /// Returns [`ProverError`] if `M_0` cannot be built, execution traps
-/// or exceeds `max_cycles`, or the output region is non-canonical (no
-/// proof exists then).
-pub fn execute(
-    vk: &VerifyingKey,
-    public_input: &[u8],
-    max_cycles: usize,
-) -> Result<Execution, ProverError> {
-    execute_with_derived(&Derived::new(vk), public_input, max_cycles)
+/// or exceeds the internal trace storage guard, or the output region is
+/// non-canonical (no proof exists then).
+pub fn execute(vk: &VerifyingKey, public_input: &[u8]) -> Result<Execution, ProverError> {
+    execute_with_derived(&Derived::new(vk), public_input)
 }
 
 /// [`execute`] against a prebuilt [`Derived`].
@@ -134,12 +131,11 @@ pub fn execute(
 pub fn execute_with_derived(
     derived: &Derived,
     public_input: &[u8],
-    max_cycles: usize,
 ) -> Result<Execution, ProverError> {
     let vk = &derived.vk;
     let m0 = m0_words(vk, public_input)?;
     let mut vm = VirtualMachine::new(derived.program.clone(), &m0, vk.abi.ram_log_words);
-    let res = vm.run_padded_with_min(max_cycles, derived.cpu_params.cycles())?;
+    let res = vm.run_padded_with_min(TRACE_STORAGE_GUARD, derived.cpu_params.cycles())?;
     let output = extract_output(&res.ram, &vk.abi)?;
     let t = res.trace.len() as u64;
     Ok(Execution {
@@ -167,21 +163,7 @@ pub fn prove(
     public_input: &[u8],
     private_input: Option<&[u8]>,
 ) -> Result<Proof, ProverError> {
-    Ok(prove_instance_inner(vk, public_input, private_input, None, DEFAULT_MAX_CYCLES)?.1)
-}
-
-/// [`prove_instance`] with an explicit execution budget in cycles,
-/// instead of [`DEFAULT_MAX_CYCLES`]. The budget is a local resource
-/// limit only: it changes no proof byte for executions that fit.
-///
-/// # Errors
-/// As [`prove_instance`].
-pub fn prove_instance_with_max_cycles(
-    vk: &VerifyingKey,
-    public_input: &[u8],
-    max_cycles: usize,
-) -> Result<(PublicInstance, Proof), ProverError> {
-    prove_instance_inner(vk, public_input, None, None, max_cycles)
+    Ok(prove_instance_inner(vk, public_input, private_input, None)?.1)
 }
 
 /// Prove, returning `(public instance, proof)` (Python
@@ -195,7 +177,7 @@ pub fn prove_instance(
     public_input: &[u8],
     private_input: Option<&[u8]>,
 ) -> Result<(PublicInstance, Proof), ProverError> {
-    prove_instance_inner(vk, public_input, private_input, None, DEFAULT_MAX_CYCLES)
+    prove_instance_inner(vk, public_input, private_input, None)
 }
 
 /// [`prove_instance`] with a test-only trace mutator (Python
@@ -210,7 +192,7 @@ pub fn prove_instance_with_trace_hook(
     public_input: &[u8],
     hook: &mut TraceHook<'_>,
 ) -> Result<(PublicInstance, Proof), ProverError> {
-    prove_instance_inner(vk, public_input, None, Some(hook), DEFAULT_MAX_CYCLES)
+    prove_instance_inner(vk, public_input, None, Some(hook))
 }
 
 fn prove_instance_inner(
@@ -218,13 +200,12 @@ fn prove_instance_inner(
     public_input: &[u8],
     private_input: Option<&[u8]>,
     mut hook: Option<&mut TraceHook<'_>>,
-    max_cycles: usize,
 ) -> Result<(PublicInstance, Proof), ProverError> {
     if private_input.is_some() {
         return Err(ProverError::PrivateInputNotSupported);
     }
     let derived = Derived::new(vk);
-    let ex = execute_with_derived(&derived, public_input, max_cycles)?;
+    let ex = execute_with_derived(&derived, public_input)?;
     crate::memtrace::mark("execute");
     prove_execution(&derived, ex, &mut hook)
 }

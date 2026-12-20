@@ -27,7 +27,7 @@ const REQUIRED_B = [
   'i64_divrem_boundaries', 'utf8_codepoint_limits', 'utf8_byte_boundaries',
   'arrays_model', 'arrays_bounds', 'shapes_conformance',
   'json_depth_64_65', 'json_cycles', 'json_bad_offsets',
-  'limit_step', 'limit_cycles', 'limit_memory', 'limit_call_depth', 'limit_output',
+  'limit_memory', 'limit_call_depth', 'limit_output',
   'limit_internal_fault', 'fault_messages', 'fault_catchability',
 ];
 

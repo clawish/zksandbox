@@ -6,8 +6,8 @@ use alloc::string::String;
 use crate::values::ValueError;
 use crate::{
     Runtime, Status, StringRef, MSG_ARRAY_BOUNDS, MSG_CALL_DEPTH_LIMIT, MSG_INTERNAL_FAULT,
-    MSG_OUTPUT_LIMIT, MSG_R08, MSG_R17, MSG_R21, MSG_SHAPE_MISMATCH, MSG_STEP_LIMIT,
-    MSG_STRING_BOUNDARY, MSG_MEMORY_LIMIT, MSG_CYCLE_BUDGET, MSG_ALLOC_SIZE_OVERFLOW,
+    MSG_OUTPUT_LIMIT, MSG_R08, MSG_R17, MSG_R21, MSG_SHAPE_MISMATCH,
+    MSG_STRING_BOUNDARY, MSG_MEMORY_LIMIT, MSG_ALLOC_SIZE_OVERFLOW,
 };
 
 /// The single builtin Error value (`name` always `"Error"`).
@@ -51,8 +51,7 @@ pub fn r09_message(offset: usize) -> String {
 pub fn is_terminal_status(status: Status) -> bool {
     matches!(
         status,
-        Status::StepLimit
-            | Status::MemoryLimit
+        Status::MemoryLimit
             | Status::CallDepthLimit
             | Status::OutputLimit
             | Status::InternalFault
@@ -186,13 +185,6 @@ impl Runtime {
         }
     }
 
-    /// Convenience terminal limit check used by tests / embedding.
-    pub fn trip_step_limit(&mut self) {
-        self.halt_internal(Status::StepLimit, MSG_STEP_LIMIT);
-    }
-    pub fn trip_cycle_budget(&mut self) {
-        self.halt_internal(Status::StepLimit, MSG_CYCLE_BUDGET);
-    }
     pub fn trip_memory_limit(&mut self) {
         self.halt_internal(Status::MemoryLimit, MSG_MEMORY_LIMIT);
     }

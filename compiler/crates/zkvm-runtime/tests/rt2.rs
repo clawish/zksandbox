@@ -2,22 +2,20 @@ mod support;
 
 use zkvm_runtime::*;
 
-fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn region(artifact: &[u8], input: &[u8], seed: [u8; 32], mem: u64) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend_from_slice(&(artifact.len() as u64).to_be_bytes());
     r.extend_from_slice(artifact);
     r.extend_from_slice(&(input.len() as u64).to_be_bytes());
     r.extend_from_slice(input);
     r.extend_from_slice(&seed);
-    r.extend_from_slice(&step.to_be_bytes());
     r.extend_from_slice(&mem.to_be_bytes());
-    r.extend_from_slice(&cycles.to_be_bytes());
     r
 }
 
 #[test]
 fn read_input_and_seed_api_units_with_synthetic_values() {
-    let r = region(b"art", b"api input", [0x5a; 32], 100, 4096, 10000);
+    let r = region(b"art", b"api input", [0x5a; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     let a = rt.read_input().unwrap();
     let b = rt.read_input().unwrap();
@@ -46,7 +44,7 @@ fn slot_output_order_and_sha256_abc_match_vectors() {
 
 #[test]
 fn outbound_requests_append_in_order_with_canonical_json() {
-    let r = region(b"art", b"", [0; 32], 100, 65536, 100000);
+    let r = region(b"art", b"", [0; 32], 65536);
     let mut rt = Runtime::enter(&r).unwrap();
     let v = rt.alloc_string(b"x").unwrap();
     let obj1 = SlotArg::Object(vec![
@@ -73,7 +71,7 @@ fn outbound_requests_append_in_order_with_canonical_json() {
 
 #[test]
 fn json_number_serialization_exact_annex_a3_fastpath_and_fallback() {
-    let r = region(b"art", b"", [0; 32], 100, 65536, 100000);
+    let r = region(b"art", b"", [0; 32], 65536);
     let mut rt = Runtime::enter(&r).unwrap();
     let obj = SlotArg::Object(vec![
         (b"i".to_vec(), SlotArg::Number(2.0)),
@@ -93,7 +91,7 @@ fn json_number_serialization_exact_annex_a3_fastpath_and_fallback() {
 
 #[test]
 fn slot_arg_shape_fault_r17_is_byte_exact_and_unknown_slot_rejected() {
-    let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
+    let r = region(b"art", b"", [0; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     assert_eq!(rt.call_slot_literal("nope", &[]), Err(SlotError::UnknownSlot));
     assert_eq!(rt.status(), Status::Ok);
@@ -105,13 +103,13 @@ fn slot_arg_shape_fault_r17_is_byte_exact_and_unknown_slot_rejected() {
     assert_eq!(rt.outcome_bytes(), outcome_document(Status::Uncaught, MSG_R17));
 
     // wrong arg type (undefined/null for output.write) also faults R-17
-    let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
+    let r = region(b"art", b"", [0; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     assert_eq!(rt.call_slot_literal("output.write", &[SlotArg::Null]), Err(SlotError::ArgNotJsonShaped));
     assert_eq!(rt.outcome_bytes(), outcome_document(Status::Uncaught, MSG_R17));
 
     // outbound.request requires an object argument
-    let r = region(b"art", b"", [0; 32], 100, 4096, 10000);
+    let r = region(b"art", b"", [0; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     let v = rt.alloc_string(b"x").unwrap();
     assert_eq!(rt.call_slot_literal("outbound.request", &[SlotArg::Str(v)]), Err(SlotError::ArgNotJsonShaped));
@@ -126,7 +124,7 @@ fn slot_name_literal_table_is_closed_and_seed_vector_concatenation() {
     for other in ["readInput", "__seed", "outbound.request ", "OUTPUT.WRITE", ""] {
         assert_eq!(SlotName::from_literal(other), None);
     }
-    let r = region(b"art", b"", [0x7c; 32], 100, 4096, 10000);
+    let r = region(b"art", b"", [0x7c; 32], 4096);
     let mut rt = Runtime::enter(&r).unwrap();
     let s1 = rt.__seed().unwrap();
     let s2 = rt.__seed().unwrap();

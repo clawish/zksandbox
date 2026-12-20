@@ -57,9 +57,7 @@ fn make_region(artifact: &[u8], mem: u64) -> Vec<u8> {
         artifact: artifact.to_vec(),
         input: b"".to_vec(),
         seed: [0u8; 32],
-        step_limit: 10_000_000,
         run_memory_limit: mem,
-        max_cycles: 1_048_576,
     }
     .build()
     .unwrap()
@@ -166,7 +164,7 @@ fn two_images_dispatch_f08_verify_hot_remove_and_pairing_rejects() {
     let a24_id = image_id(&a24_manifest);
     let a20_id = image_id(&a20_manifest);
     assert_eq!(a24_id, "e0d715b56304ad0d24648d9c026d6dc4a824570141a8280cefe4e70f156aa1a058b0342599d7476f987cc47b8bc4f0c4");
-    assert_eq!(a20_id, "ab8c093f2dde0735e9c749d623143dde5a78dc3d99ff95d6597e9da8f3c5f87d9a005aba335e30237e6d355f8e6ad8b8");
+    assert_eq!(a20_id, "71601d387513f69356841b2e485912a01be51a515f673382e1a55a865f08e37a232cd7a00d080dbb3a1f794e9656653d");
 
     let reg = Arc::new(ImageRegistry::new());
     let a24_template = make_artifact_template(&a24_manifest);

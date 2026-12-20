@@ -4,19 +4,17 @@ use zkvm_runtime::faults::*;
 use zkvm_runtime::values::*;
 use zkvm_runtime::*;
 
-fn region(step: u64, mem: u64, cycles: u64) -> Vec<u8> {
+fn region(mem: u64) -> Vec<u8> {
     let mut r = Vec::new();
     r.extend_from_slice(&0u64.to_be_bytes());
     r.extend_from_slice(&0u64.to_be_bytes());
     r.extend_from_slice(&[0u8; 32]);
-    r.extend_from_slice(&step.to_be_bytes());
     r.extend_from_slice(&mem.to_be_bytes());
-    r.extend_from_slice(&cycles.to_be_bytes());
     r
 }
 
 fn fresh() -> Runtime {
-    Runtime::enter(&region(1_000_000, 1 << 22, 10_000_000)).unwrap()
+    Runtime::enter(&region(1 << 22)).unwrap()
 }
 
 fn alloc(rt: &mut Runtime, s: &str) -> StringRef {
@@ -60,17 +58,17 @@ fn error_constructor_throw_try_catch_finally_control() {
     assert_eq!(rt.status(), Status::Ok);
 
     // finally runs even when a terminal limit is active
-    let mut rt = Runtime::enter_with_limits(&region(1000, 1 << 20, 1000), u64::MAX, 1024).unwrap();
+    let mut rt = Runtime::enter_with_limits(&region(1 << 20), u64::MAX, 1024).unwrap();
     let fin_ran = std::cell::Cell::new(false);
     let res: Result<(), TryOutcome> = rt.run_try_catch_finally(
-        |rt| { rt.charge_cycles(2000); Ok::<(), ()>(()) },
+        |rt| { rt.trip_memory_limit(); Ok::<(), ()>(()) },
         |_, _| Ok(()),
         |_rt| { fin_ran.set(true); },
     );
     assert!(fin_ran.get());
-    assert_eq!(res, Err(TryOutcome::Terminal(Status::StepLimit)));
-    assert_eq!(rt.status(), Status::StepLimit);
-    assert_eq!(rt.message(), MSG_CYCLE_BUDGET);
+    assert_eq!(res, Err(TryOutcome::Terminal(Status::MemoryLimit)));
+    assert_eq!(rt.status(), Status::MemoryLimit);
+    assert_eq!(rt.message(), MSG_MEMORY_LIMIT);
 }
 
 #[test]
@@ -104,8 +102,7 @@ fn internal_fault_and_catchability_split_api_only() {
     assert_eq!(rt.status(), Status::Ok);
 
     for (status, trip) in [
-        (Status::StepLimit, 0usize),
-        (Status::MemoryLimit, 1),
+        (Status::MemoryLimit, 1usize),
         (Status::CallDepthLimit, 2),
         (Status::OutputLimit, 3),
         (Status::InternalFault, 4),
@@ -113,7 +110,6 @@ fn internal_fault_and_catchability_split_api_only() {
         let mut rt = fresh();
         let r: Result<(), TryOutcome> = rt.run_try(|rt| {
             match trip {
-                0 => rt.trip_step_limit(),
                 1 => rt.trip_memory_limit(),
                 2 => { rt.set_manifest_limits(u64::MAX, 0); let _ = rt.enter_call_frame(); }
                 3 => rt.trip_output_limit(),

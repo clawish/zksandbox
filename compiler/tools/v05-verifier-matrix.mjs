@@ -165,7 +165,7 @@ async function main() {
       ['bad_hex_seal', withReceipt(ok, (r) => { r.seal = 'zz'; }), 'VR-B2'],
       ['missing_v_field', withReceipt(ok, (r) => { delete r.v; }), 'VR-B2'],
       ['wrong_v_type', withReceipt(ok, (r) => { r.v = '1'; }), 'VR-B2'],
-      ['huge_steps_used', withReceipt(ok, (r) => { r.steps_used = '9'.repeat(220); }), 'VR-B2'],
+      ['huge_run_memory_limit', withReceipt(ok, (r) => { r.run_memory_limit = '9'.repeat(220); }), 'VR-B2'],
       ['unknown_status', withReceipt(ok, (r) => { r.status = 'NOT_A_STATUS'; }), 'VR-B7'],
       ['outbound_object', withReceipt(ok, (r) => { r.outbound_requests = {}; }), 'VR-B5'],
       ['outbound_nonobject_element', withReceipt(ok, (r) => { r.outbound_requests = [1]; }), 'VR-B5'],
@@ -186,7 +186,7 @@ async function main() {
     const rawMalformed = [
       ['receipt_whitespace', Buffer.from(ok.receipt.toString('utf8').replace(':', ': ')), 'VR-B2'],
       ['receipt_upper_hex_digest', Buffer.from(ok.receipt.toString('utf8').replace(/"artifact_hash":"[0-9a-f]/, '"artifact_hash":"A')), 'VR-B2'],
-      ['receipt_steps_overflow_raw', Buffer.from(ok.receipt.toString('utf8').replace(/"steps_used":\d+/, '"steps_used":184467440737095516160')), 'VR-B2'],
+      ['receipt_mem_overflow_raw', Buffer.from(ok.receipt.toString('utf8').replace(/"run_memory_limit":\d+/, '"run_memory_limit":184467440737095516160')), 'VR-B2'],
       ['outbound_whitespace_raw', Buffer.from(ok.receipt.toString('utf8').replace(',"outbound_requests":', ', "outbound_requests":')), 'VR-B2'],
     ];
     for (const [name, receipt, expected] of rawMalformed) {

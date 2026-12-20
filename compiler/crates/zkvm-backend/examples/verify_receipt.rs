@@ -55,10 +55,7 @@ fn main() -> ExitCode {
         Ok(r) => r,
         Err(_) => { println!("REJECT VR-B8"); return ExitCode::from(1); }
     };
-    if receipt.step_limit != region.step_limit
-        || receipt.run_memory_limit != region.run_memory_limit
-        || receipt.max_cycles != region.max_cycles
-    {
+    if receipt.run_memory_limit != region.run_memory_limit {
         println!("REJECT VR-B8");
         return ExitCode::from(1);
     }
@@ -123,6 +120,7 @@ fn main() -> ExitCode {
         }
     };
     let statement = SealStatement {
+        t,
         input: verified.input,
         output: verified.output,
         exit_code: verified.exit_code,

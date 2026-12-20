@@ -113,7 +113,7 @@ fn make_vk(instrs: &[u32], pcs: PcsMode) -> (VerifyingKey, BTreeMap<u64, u32>, u
 #[test]
 fn execute_fib_matches_isa_oracle() {
     let (vk, code, entry) = make_vk(&fib_program(), PcsMode::Ligerito);
-    let ex = execute(&vk, b"", 1 << 20).expect("execute");
+    let ex = execute(&vk, b"").expect("execute");
     // Production c=6: padded T = 64, output 13, exit 0.
     assert_eq!(ex.instance.t, 64);
     assert_eq!(ex.trace.len(), 64);
@@ -136,7 +136,7 @@ fn execute_fib_matches_isa_oracle() {
 #[test]
 fn execute_mem_shift_matches_isa_oracle() {
     let (vk, code, entry) = make_vk(&mem_shift_program(), PcsMode::Transparent);
-    let ex = execute(&vk, b"", 1 << 20).expect("execute");
+    let ex = execute(&vk, b"").expect("execute");
     let mut m = Machine::new(code, entry, &BTreeMap::new(), 4);
     let res = m.run(10_000).expect("plain run");
     assert_eq!(ex.exit_code, res.exit_code);
