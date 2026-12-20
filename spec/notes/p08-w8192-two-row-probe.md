@@ -1,6 +1,7 @@
 # P-08 — W=8,192 two-row multiply probe (c5 vs c6) — report
 
 **Status:** DONE 2026-12-20 — probe/gate only; no production layout or gadget change.
+**Follow-up:** actual circuit implementation/validation of direct wide-row M instructions is tracked separately in **P-09** (`tasks/probe/P-09-tasks.md`); P-08 remains a layout + Python-model probe.
 **Verdict:** **`TWO_ROW_BLOCKED`** under the current macro interface (two
 register reads + one 64-bit write per cycle, slot-local gadgets, arbitrary
 SIMD-instance alignment), and **`CURRENT_BETTER`** globally: neither c5@8,192
