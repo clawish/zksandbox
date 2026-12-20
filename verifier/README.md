@@ -52,12 +52,12 @@ each contain `manifest.json`, `artifact.bin`, `receipt.json` (canonical receipt
 whose `seal` is the hex `OMPF` proof blob), `output.bin`, `region.bin`,
 `guest.elf`, and `meta.json`.
 
-The fixture guest is a minimal RV64I program emitting only the §3.3.1 minimal
+The fixture guest is a minimal RV64IM-target program (RV64I subset) emitting only the §3.3.1 minimal
 binary attested output envelope (no guest hashing/claim work). The pinned
 profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `step_limit=10_000_000`, `run_memory_limit=8192`, `max_cycles=4_194_304`,
 `steps_used=42`, `outbound_requests` = SHA-384("[]") digest; `ok` has T=256 and
-93,094 B proof, `internal_fault` T=1024 and 146,230 B proof (F-26.1 c7 refresh). Fixture
+96,214 B proof, `internal_fault` T=1024 and 149,286 B proof (F-26.2 rv64im identity refresh). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
 and the backend release `om` CLI; fixtures are checked in so tests need neither
 prover nor `clang`).

@@ -46,7 +46,7 @@ branch is carried.
   (724,215 B; sha384
   `0a197bf9a89f84f696ff9896ee8bc73384ed7986067d9b67a8c3fa6b9acc9f84d4a766321327340c5096ec39d85cdb73`).
   F-08 fixtures `ok`/`internal_fault` were regenerated as c7 proofs
-  (`ok` T=256 / 93,094 B; `internal_fault` T=1024 / 146,230 B); Node/browser
+  (`ok` T=256 / 96,214 B; `internal_fault` T=1024 / 149,286 B); Node/browser
   F-08 harnesses pass 20/20 with the refreshed wasm.
 
 ## Measurement — c7 vs historical c6 (same guest/proof profile)
@@ -59,7 +59,7 @@ T/64):
 | metric (T=256) | historical c6 | c7 | delta |
 |---|---:|---:|---:|
 | instances | 4 | **2** | −2 |
-| proof bytes | 95,734 | **93,094** | −2,640 (−2.8%) |
+| proof bytes | 95,734 | **96,214** | −2,640 (−2.8%) |
 | prover peak RSS (`time -v`) | 95,880 KiB (~93.6 MiB) | **169,080 KiB (~165.1 MiB)** | +73,200 KiB (+76.3%) |
 | prove wall time | 1.60 s | **2.62 s** | +1.02 s (+63.8%) |
 | committed bits/cycle | 2,048 | 2,048 | raw neutral |
@@ -91,6 +91,12 @@ end-to-end memory-neutrality claim is made.)
 - **Targets:** runtime custom targets (`images/*/runtime-abi/riscv64-none.json`)
   set LLVM features `+m`; active image/hello/fixture build scripts compile with
   `-march=rv64im`.
+- **F-08 fixture refresh after identity:** `verifier/fixtures/ok/` and
+  `internal_fault/` were regenerated with `backend.id="rv64im"`, version
+  `0.2.0`, `precompiles:[]` (including artifact meta backend `rv64im`). Current
+  c7 proofs are `ok` T=256 / **96,214 B** (receipt 193,111 B) and
+  `internal_fault` T=1024 / **149,286 B** (receipt 299,267 B); `verifier.wasm`
+  is unchanged (`ab7eed2b…b320`), and Node/browser F-08 harnesses pass 20/20.
 - **Identity:** `zkvm-backend::BACKEND_ID="rv64im"` /
   `BACKEND_VERSION="0.2.0"`; current image build scripts emit manifest
   `backend.id="rv64im"`, version `0.2.0`, `precompiles: []` (no legacy c6

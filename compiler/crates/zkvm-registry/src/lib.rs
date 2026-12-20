@@ -20,10 +20,12 @@ use zkvm_receipt::hash;
 
 pub mod dispatch;
 
-/// Backend implementation ids supported by this host build. `rv64im` is the
-/// current target for new images; `rv64i` remains only the legacy id for
-/// historical pinned 0.1.0 manifests.
-pub const SUPPORTED_BACKENDS: &[&str] = &["rv64im", "rv64i"];
+/// Current backend implementation id for new images and dispatch.
+pub const SUPPORTED_BACKENDS: &[&str] = &["rv64im"];
+/// Historical pinned manifests keep their legacy id for parsing/registry
+/// history only; the current backend rejects it (`zkvm-backend` accepts only
+/// `rv64im` 0.2.0). This is not a runnable compatibility mode.
+pub const LEGACY_PARSE_ONLY_BACKENDS: &[&str] = &["rv64i"];
 /// Language ids supported by this host build.
 pub const SUPPORTED_LANGUAGES: &[&str] = &["js"];
 /// Language spec versions supported by this host build (v1 and the active 0.2.x frame).
@@ -253,7 +255,9 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         return Err(io_b7("manifest.backend must have exactly 7 fields"));
     }
     let b_id = str_field(backend_json, "manifest.backend", "id")?;
-    if !SUPPORTED_BACKENDS.contains(&b_id.as_str()) {
+    if !SUPPORTED_BACKENDS.contains(&b_id.as_str())
+        && !LEGACY_PARSE_ONLY_BACKENDS.contains(&b_id.as_str())
+    {
         return Err(io_b4(format!("backend.id={b_id:?} is not a supported backend implementation")));
     }
     let b_version = str_field(backend_json, "manifest.backend", "version")?;

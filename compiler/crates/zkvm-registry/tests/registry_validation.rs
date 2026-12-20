@@ -93,13 +93,18 @@ fn registers_both_production_manifests_and_immutable_entries() {
 
 #[test]
 fn current_rv64im_manifest_identity_is_accepted() {
-    let text = String::from_utf8(manifest("js-v1")).unwrap();
-    let mb = text
-        .replace("\"id\":\"rv64i\",\"version\":\"0.1.0\"", "\"id\":\"rv64im\",\"version\":\"0.2.0\"")
-        .into_bytes();
-    let m = zkvm_registry::parse_and_validate_manifest(&mb).expect("rv64im manifest identity");
+    let mb = fs::read(repo_root().join("verifier/fixtures/ok/manifest.json")).unwrap();
+    let m = zkvm_registry::parse_and_validate_manifest(&mb).expect("rv64im fixture manifest");
     assert_eq!(m.backend.id, "rv64im");
     assert_eq!(m.backend.version, "0.2.0");
+    assert!(m.precompiles.is_empty());
+    assert_eq!(zkvm_registry::SUPPORTED_BACKENDS, &["rv64im"]);
+    // Historical pinned rv64i manifest parses for registry history, but is
+    // not a current runnable backend id (see zkvm-backend boundary test).
+    let legacy = manifest("js-v1");
+    let lm = zkvm_registry::parse_and_validate_manifest(&legacy).expect("historical manifest parses");
+    assert_eq!(lm.backend.id, "rv64i");
+    assert!(zkvm_registry::LEGACY_PARSE_ONLY_BACKENDS.contains(&lm.backend.id.as_str()));
 }
 
 #[test]

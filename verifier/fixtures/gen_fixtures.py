@@ -93,7 +93,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     # canonical artifact envelope (tiny fixture payload; artifact_hash covers these bytes)
     payload = b"fixture-payload"
     meta = {
-        "backend": "rv64i", "language": "js",
+        "backend": "rv64im", "language": "js",
         "compiler_image": "00" * 48, "image_id": image_id,
         "payload_len": len(payload),
         "payload_sha384": sha384([b"zksandbox/payload/v1\0", payload]).hex(),
