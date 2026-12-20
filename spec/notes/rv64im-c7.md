@@ -8,16 +8,21 @@ compatibility branch is carried.
 
 ## Terminology (c, W, NW, T)
 
-- `c` is **log2(cycles per SIMD instance)**: one SIMD instance covers `2^c`
-  execution cycles (`c=5`: 32 cycles, `c=6`: 64 cycles, `c=7`: 128 cycles).
-  It is not total run cycles and does not encode width.
+- A **cycle** (slot) is one VM execution step; its per-cycle record is a
+  **trace row** (macro cost is counted in these cycles/trace rows).
+- A **SIMD instance** is `2^c` consecutive cycles packed into one `NW`-bit
+  witness vector — one row of the `W` matrix. One instance is not one cycle:
+  c5 = 32 cycles, c6 = 64 cycles, c7 = 128 cycles.
+- An **R1CS constraint row** is one equation in `s1`/`s2`; there are many per
+  cycle. It is not a trace row and not a SIMD instance.
+- `c` is **log2(cycles per SIMD instance)**, not total run cycles and not
+  width. Name capacity in cycles: c6 is **64 cycles/instance**, c7 is **128
+  cycles/instance** (not "64 rows").
 - `NW` is the committed bits (columns) per instance; `W = NW / 2^c` is committed
   bits per cycle. Name a layout by `(c, W)`: c7 at W=2,048 is `NW=262,144`;
   doubling per-cycle width at c7 (W=4,096) gives `NW=524,288`.
 - Holding `NW` fixed and doubling `W` halves cycles per instance: the old c6
   box (`NW=131,072`) at W=4,096 is `c=5` (32 cycles), not "c6 at 32 cycles".
-- Use **cycles**, not "rows", when naming instance capacity: c6 is **64
-  cycles**, c7 is **128 cycles**. A trace row is one execution cycle.
 - `T` is the public padded trace length in cycles (`T >= 2^c`). Witness cost
   scales with `T x W`, independent of the layout label.
 

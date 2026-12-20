@@ -19,9 +19,12 @@ Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
   120-bit/cycle reserve and **no per-cycle width widening**. P-06 found no
   ≤64-row c6 construction, so c7 (128 cycles) is required; 64–80 is still a
   design goal, not a built result.
-- **Terms:** `c = log2(cycles/instance)` (cycles = `2^c`: c5=32, c6=64,
-  c7=128); `W = NW / 2^c` is committed bits/cycle; `T` is padded total trace
-  cycles. Do not say "c6 is 32 cycles" — that is c5. See
+- **Terms:** a **cycle** (slot) is one VM step and its record is a **trace
+  row**; a **SIMD instance** is `2^c` consecutive cycles packed into one
+  `NW`-bit witness vector (one row of `W`); an **R1CS constraint row** is one
+  equation. `c = log2(cycles/instance)` (c5=32, c6=64, c7=128 cycles); do not
+  write "64 rows" for c6 capacity. `W = NW / 2^c` is committed bits/cycle; `T`
+  is padded total trace cycles. Do not say "c6 is 32 cycles" — that is c5. See
   `spec/notes/rv64im-c7.md` "Terminology".
 - **New structure only — no legacy accommodation.** The old c6/RV64I
   `mul64`/`divrem64` 230/779-row precompile structure and the 230-row macro
