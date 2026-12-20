@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 DONE (RV64IM M softfloat/softint, rebuilt A=24 production + A=20 low-A images, real A=24 hello/heavy JS proofs, evidence `spec/notes/f26.6-rv64im-image.md`); F-26.7 remains.**
+Status: **CLOSED / DONE 2026-12-21 — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet; 64–80 not claimed); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.11 DONE (P-09/P-10 probe features/code/tests/examples archived to `probes/f26.11-p09-p10-circuit/`, evidence `spec/notes/f26.11-probe-extraction.md`); F-26.6 DONE (RV64IM M softfloat/softint, rebuilt A=24 production + A=20 low-A images, real A=24 hello/heavy JS proofs, evidence `spec/notes/f26.6-rv64im-image.md`); F-26.7 DONE (full close evidence `spec/notes/rv64im-c6.md`).**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -314,7 +314,7 @@ unless noted):
   - preserve P-07–P-10 reports/results as historical evidence; archived probe code must be reproducible (document exact patch/commit/base and commands) but must not be compiled into production builds; do not delete probe results or rewrite evidence;
   - keep the existing P-09/P-10 evidence claims as historical; update TASKS/PLAN and note in `spec/notes/`.
 
-- [ ] **F-26.7 — evidence + close.** Finalize `spec/notes/rv64im-c6.md`
+- [x] **F-26.7 — evidence + close.** **DONE 2026-12-21** — `spec/notes/rv64im-c6.md` finalized as the single F-26 close record (F-26.8 c6 layout note merged): c6 layout arithmetic, all-13 M KAT matrix/row costs with ≤128 unmet/parked F-26.4, `mulpair`/`divrempair` ABIs/costs/peepholes, F-27 receipt-v2/no-guest-meter/host-(A,T) state, new A24 image `f7bd2387…`/artifact `fcd900df…`/payload 13,608 B/`["mulpair","divrempair"]`, low-A `c0fc137c…`, real A24 hello T8192/250,910 B/9.279 s/2,161,512 KiB, heavy JS T1,048,576/570,758 B/63.28 s/2,937,916 KiB, final gates (vectors 100/100, V-03 39/39+77/81+4 skips, V-04a 2,416/V-04b 14,968, V-05a/b PASS, Node/browser 20/20, deterministic verifier 756,056 B sha256 `d0167e75…`), no active probe/legacy names; TASKS/PLAN F-26 ticked DONE; F-28/F-29 not started. Finalize `spec/notes/rv64im-c6.md`
   (currently the F-26.8 c6 layout note) with the full close evidence: c6
   ruling/layout arithmetic, M instruction KAT matrix, actual multiply/divide
   row counts and proof costs, `mulpair`/`divrempair` ABIs/costs and compiler
@@ -325,6 +325,9 @@ unless noted):
   features remain active in new manifests/code (historical notes/changelog
   only). Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass;
   explicitly report any unmet target instead of narrowing acceptance silently.
+
+
+  **F-26.7 close summary:** `spec/notes/rv64im-c6.md` is the full F-26 close evidence (status CLOSED, F-26.4 parked/≤128 unmet, no 64–80 claim); production code/new manifests confirmed free of active legacy/probe symbols; F-26 ticked DONE in `TASKS.md`/`tasks/PLAN.md`; final docs-only close commit reran release gate PASS (mandatory 10/10).
 
 - [x] **F-26.9 — legacy precompile cleanup + `mulpair` rename (DONE 2026-12-20; evidence `spec/notes/f26.9-f26.10-pairs.md`).**
   **Done summary:** active `glue_mul` → `mulpair` everywhere in spec §3.6, om-isa

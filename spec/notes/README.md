@@ -35,7 +35,7 @@ spec wins.
 | [`f23-minimal-attested-output.md`](./f23-minimal-attested-output.md) | F-23 minimal binary attested output, native receipt derivation, VR-B9, new production image and A=24 seal (T=2^16) |
 | [`f24-trace-storage.md`](./f24-trace-storage.md) | F-24 compact 64-byte TraceRecord, shared ROM rows and before/after execution RSS evidence |
 | [`rv64im-c7.md`](./rv64im-c7.md) | F-26.1 c=7 layout/fixtures/measurements, F-26.2 RV64IM decoder/emitter/target/identity, F-26.3 functional M macro baseline and F-26.4 round-2 multiply-row prototypes/blockers evidence |
-| [`rv64im-c6.md`](./rv64im-c6.md) | F-26.8 RV64IM production layout c=6 migration evidence |
+| [`rv64im-c6.md`](./rv64im-c6.md) | **F-26 close evidence** — RV64IM M ops/KATs/row costs, production c6 layout arithmetic, `mulpair`/`divrempair`, F-27 receipt-v2 state, new A24/A20 images, real proofs, heavy JS workload, and final gate results |
 | [`f26.5-glue-mul.md`](./f26.5-glue-mul.md) | F-26.5 fresh fused multiply-pair precompile (`mulpair`, originally `glue_mul`) ABI, implementation, peephole, tests and measurements |
 | [`f26.9-f26.10-pairs.md`](./f26.9-f26.10-pairs.md) | F-26.9 legacy precompile cleanup + `mulpair` rename and F-26.10 fused `divrempair` precompile, peephole, tests and measurements |
 | [`t-cost-metering-removal.md`](./t-cost-metering-removal.md) | F-27 guest-metering removal, receipt `v=2` contract, host `T` admission/verifier policy, vectors/fixtures and before/after measurements |
