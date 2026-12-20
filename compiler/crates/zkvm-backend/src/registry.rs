@@ -106,7 +106,7 @@ pub fn verify_entry(
         ));
     }
     let log_t = proof_blob[5];
-    if !(6..=40).contains(&log_t) {
+    if !(7..=40).contains(&log_t) {
         return Err(VerifyReject::new("VR-B1", "seal T is outside the backend range"));
     }
     let t = 1u64 << log_t;

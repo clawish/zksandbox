@@ -92,6 +92,17 @@ fn registers_both_production_manifests_and_immutable_entries() {
 }
 
 #[test]
+fn current_rv64im_manifest_identity_is_accepted() {
+    let text = String::from_utf8(manifest("js-v1")).unwrap();
+    let mb = text
+        .replace("\"id\":\"rv64i\",\"version\":\"0.1.0\"", "\"id\":\"rv64im\",\"version\":\"0.2.0\"")
+        .into_bytes();
+    let m = zkvm_registry::parse_and_validate_manifest(&mb).expect("rv64im manifest identity");
+    assert_eq!(m.backend.id, "rv64im");
+    assert_eq!(m.backend.version, "0.2.0");
+}
+
+#[test]
 fn rejects_manifest_self_hash_profile_language_limits_and_template_mismatch() {
     // Self-hash mismatch -> IO-B7.
     let mut inp = register_input("js-v1");

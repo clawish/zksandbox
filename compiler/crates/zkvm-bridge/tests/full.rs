@@ -95,7 +95,7 @@ fn emits_memory64_load_store_widths_and_grow_ceiling() {
 }
 
 #[test]
-fn emits_i64_ops_precompiles_and_softfloat_calls_without_host_fp() {
+fn emits_i64_ops_m_extension_and_softfloat_calls_without_host_fp() {
     let mut body = vec![0x00];
     // i64 6 * 7 == 42
     body.extend_from_slice(&[0x42, 6, 0x42, 7, 0x7e, 0x42, 42, 0x51]);
@@ -112,16 +112,18 @@ fn emits_i64_ops_precompiles_and_softfloat_calls_without_host_fp() {
     body.push(0x0b);
     let wasm = module(type0(&[], &[0x7f]), vec![body], None, None, &[]);
     let e = emit_i32_module(&wasm).expect("i64/f64 emit");
-    assert!(e.asm.contains("li a7, 1") && e.asm.contains("ecall"), "{}", e.asm);
+    assert!(e.asm.contains("mul t0, t1, t2"), "{}", e.asm);
+    assert!(!e.asm.contains("li a7") && !e.asm.contains("ecall"), "{}", e.asm);
     assert!(e.asm.contains("call wasm_softfloat_f64.add"), "{}", e.asm);
     assert!(e.asm.contains("call wasm_fcmp_f64.eq"), "{}", e.asm);
 
-    // i64 signed div checks zero and INT_MIN/-1 and calls a7=2
+    // i64 signed div checks zero and INT_MIN/-1 then uses RV64M div
     let mut body = vec![0x00];
     body.extend_from_slice(&[0x42, 7, 0x42, 2, 0x7f, 0x50, 0x0b]);
     let wasm = module(type0(&[], &[0x7f]), vec![body], None, None, &[]);
     let e = emit_i32_module(&wasm).expect("div emit");
-    assert!(e.asm.contains("li a7, 2"), "{}", e.asm);
+    assert!(e.asm.contains("div t0, t1, t2"), "{}", e.asm);
+    assert!(!e.asm.contains("li a7") && !e.asm.contains("ecall"), "{}", e.asm);
     assert!(e.asm.contains("call wasm_trap"), "{}", e.asm);
 
     // conversion calls
@@ -136,8 +138,8 @@ fn emits_i64_ops_precompiles_and_softfloat_calls_without_host_fp() {
     let e = emit_i32_module(&wasm).expect("conv emit");
     assert!(e.asm.contains("call wasm_conv_i32.trunc_f64_s"), "{}", e.asm);
 
-    // invariant scan: no M/F/D opcodes
-    let forbidden = ["mul ", "mulw ", "div ", "divw ", "rem ", "remw ", "fadd", "fsub", "fmul",
+    // invariant scan: no legacy ECALL precompile or F/D opcodes
+    let forbidden = ["ecall", "li a7", "fadd", "fsub", "fmul",
         "fdiv", "fsqrt", "flw", "fld", "fsw", "fsd", "fmadd", "fmsub"];
     for line in e.asm.lines() {
         let l = line.trim();
@@ -184,8 +186,8 @@ fn emits_lowered_memory64_programs_from_stage3() {
     assert!(e.asm.contains("call wasm_softfloat_f64"), "lowered float ops should use softfloat");
     assert!(e.asm.contains("call wasm_mem_") || e.asm.contains("lw t0, 0(t0)"), "memory ops present");
     assert!(!e.asm.lines().any(|l| l.trim().starts_with("fmul")));
-    // invariant scan: no M/F/D instructions, softfloat calls only for floats
-    let bad = ["mul ", "mulw ", "div ", "divw ", "rem ", "remw ", "fadd", "fsub",
+    // invariant scan: no legacy ECALL precompile or F/D instructions
+    let bad = ["ecall", "li a7", "fadd", "fsub",
         "fmul", "fdiv", "fsqrt", "flw", "fld", "fsw", "fsd", "fmadd", "fmsub"];
     for line in e.asm.lines() {
         let l = line.trim();

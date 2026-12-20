@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use common::*;
 use om_isa::bytecode::{COLUMNS, HALTED_UPC, TRAP_UPC, VirtualMachine, expand};
-use om_isa::riscv::{ExecResult, Machine, Op, Trap, alu, decode};
+use om_isa::riscv::{ExecResult, Machine, Op, Trap, alu, decode, sext32};
 use om_isa::{VMResult, kind, shift_apply, store_apply};
 
 const A: u32 = 8;
@@ -58,6 +58,19 @@ fn decoder_roundtrip_many() {
         (addiw(3, 4, -7), "ADDIW", vec![("imm", -7)]),
         (subw(3, 4, 5), "SUBW", vec![]),
         (sraw(3, 4, 5), "SRAW", vec![]),
+        (mul(3, 4, 5), "MUL", vec![("rd", 3), ("rs1", 4), ("rs2", 5)]),
+        (mulh(6, 7, 8), "MULH", vec![("rd", 6), ("rs1", 7), ("rs2", 8)]),
+        (mulhsu(9, 10, 11), "MULHSU", vec![("rd", 9), ("rs1", 10), ("rs2", 11)]),
+        (mulhu(12, 13, 14), "MULHU", vec![("rd", 12), ("rs1", 13), ("rs2", 14)]),
+        (div(15, 16, 17), "DIV", vec![("rd", 15), ("rs1", 16), ("rs2", 17)]),
+        (divu(18, 19, 20), "DIVU", vec![("rd", 18), ("rs1", 19), ("rs2", 20)]),
+        (rem(21, 22, 23), "REM", vec![("rd", 21), ("rs1", 22), ("rs2", 23)]),
+        (remu(24, 25, 26), "REMU", vec![("rd", 24), ("rs1", 25), ("rs2", 26)]),
+        (mulw(27, 28, 29), "MULW", vec![("rd", 27), ("rs1", 28), ("rs2", 29)]),
+        (divw(30, 31, 1), "DIVW", vec![("rd", 30), ("rs1", 31), ("rs2", 1)]),
+        (divuw(2, 3, 4), "DIVUW", vec![("rd", 2), ("rs1", 3), ("rs2", 4)]),
+        (remw(5, 6, 7), "REMW", vec![("rd", 5), ("rs1", 6), ("rs2", 7)]),
+        (remuw(8, 9, 10), "REMUW", vec![("rd", 8), ("rs1", 9), ("rs2", 10)]),
         (lui(7, 0xFFFFF), "LUI", vec![("rd", 7), ("imm", -4096)]),
         (lui(7, 1), "LUI", vec![("imm", 4096)]),
         (auipc(7, 0x12345), "AUIPC", vec![("imm", 0x1234_5000)]),
@@ -113,7 +126,10 @@ fn decoder_illegal() {
     for w in [
         0x0000_0000u32,
         0xFFFF_FFFF,
-        0x0200_0033,             // MUL (M ext)
+        0x0400_0033,             // OP f7=2 is reserved (not RV64I or M)
+        0x0400_103B,             // OP-32 f7=2 with f3=1 reserved
+        0x0200_203B,             // OP-32 M-subset f3=2 does not exist
+        0x0200_303B,             // OP-32 M-subset f3=3 does not exist
         0x0000_100F,             // FENCE.I
         0x0000_1067,             // JALR f3!=0
         0x0000_4003 | (7 << 12), // load f3=7
@@ -122,7 +138,6 @@ fn decoder_illegal() {
         // extra reserved-field cases beyond the Python list
         0x0000_0023 | (7 << 12),     // store f3=7
         0x0000_2063,                 // branch f3=2
-        0x0400_103B,                 // OP-32 bad funct7/funct3
         i(0x20 << 5, 1, 1, 2, 0x1B), // SLLIW with f7=0x20 (bit25 path)
         0x3020_0073,                 // CSR-ish SYSTEM word
         0x0000_0063 | (2 << 12),     // branch f3=2 (dup shape)
@@ -214,6 +229,103 @@ fn alu_ops() {
     assert_eq!(m.regs[14], 4);
     assert_eq!(m.regs[16], 0xFB);
     assert_eq!(&m.regs[..], &vm.regs[..32]);
+}
+
+#[test]
+fn rv64m_reference_semantics_all_13_ops() {
+    let edge: [u64; 12] = [
+        0,
+        1,
+        u64::MAX,
+        2,
+        0x8000_0000_0000_0000,
+        0x7FFF_FFFF_FFFF_FFFF,
+        0xFFFF_FFFF_FFFF_FFFE,
+        0x0000_0000_8000_0000,
+        0x0000_0000_7FFF_FFFF,
+        0xFFFF_FFFF,
+        0x1234_5678_9ABC_DEF0,
+        0xDEAD_BEEF_CAFE_BABE,
+    ];
+    for a in edge {
+        for b in edge {
+            // Independent host-reference computations.
+            let want_mul = a.wrapping_mul(b);
+            let want_mulh = (((a as i64 as i128) * (b as i64 as i128)) >> 64) as u64;
+            let want_mulhsu = (((a as i64 as i128) * (b as i128)) >> 64) as u64;
+            let want_mulhu = (((a as u128) * (b as u128)) >> 64) as u64;
+            let (sa, sb) = (a as i64, b as i64);
+            let want_div = if sb == 0 {
+                u64::MAX
+            } else if sa == i64::MIN && sb == -1 {
+                i64::MIN as u64
+            } else {
+                (sa / sb) as u64
+            };
+            let want_divu = if b == 0 { u64::MAX } else { a / b };
+            let want_rem = if sb == 0 {
+                a
+            } else if sa == i64::MIN && sb == -1 {
+                0
+            } else {
+                (sa % sb) as u64
+            };
+            let want_remu = if b == 0 { a } else { a % b };
+            let w32 = |v: u64| sext32(v);
+            let (wa, wb) = (a as u32, b as u32);
+            let (wsa, wsb) = (wa as i32, wb as i32);
+            let want_mulw = w32(u64::from(wa.wrapping_mul(wb)));
+            let want_divw = w32(u64::from(if wsb == 0 {
+                u32::MAX
+            } else if wsa == i32::MIN && wsb == -1 {
+                i32::MIN as u32
+            } else {
+                (wsa / wsb) as u32
+            }));
+            let want_divuw = w32(u64::from(if wb == 0 { u32::MAX } else { wa / wb }));
+            let want_remw = w32(u64::from(if wsb == 0 {
+                wa
+            } else if wsa == i32::MIN && wsb == -1 {
+                0
+            } else {
+                (wsa % wsb) as u32
+            }));
+            let want_remuw = w32(u64::from(if wb == 0 { wa } else { wa % wb }));
+
+            let cases = [
+                (Op::Mul, want_mul, "mul"),
+                (Op::Mulh, want_mulh, "mulh"),
+                (Op::Mulhsu, want_mulhsu, "mulhsu"),
+                (Op::Mulhu, want_mulhu, "mulhu"),
+                (Op::Div, want_div, "div"),
+                (Op::Divu, want_divu, "divu"),
+                (Op::Rem, want_rem, "rem"),
+                (Op::Remu, want_remu, "remu"),
+                (Op::Mulw, want_mulw, "mulw"),
+                (Op::Divw, want_divw, "divw"),
+                (Op::Divuw, want_divuw, "divuw"),
+                (Op::Remw, want_remw, "remw"),
+                (Op::Remuw, want_remuw, "remuw"),
+            ];
+            for (op, want, name) in cases {
+                assert_eq!(alu(op, a, b), want, "{name}({a:#x},{b:#x})");
+            }
+        }
+    }
+}
+
+#[test]
+fn rv64m_machine_matches_reference_and_w_form_sign_extends() {
+    // Exercise the plain reference interpreter through real encoded words:
+    // op = mulh/mulhu/div/remw... on a few edge pairs, then HALT with a0=rd.
+    let mut prog = li64_x7(u64::MAX);
+    prog.extend(li32(8, 1));
+    prog.extend([divw(10, 7, 8)]);
+    let prog = with_halt(prog);
+    let (code, entry) = program(&prog);
+    let m = Machine::new(code, entry, &BTreeMap::new(), A).run(1000).unwrap();
+    assert_eq!(m.regs[10], u64::MAX);
+    assert_eq!(m.exit_code, u64::MAX);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reproducible RT-6a hello artifact build:
-#   JS -> lower.mjs -> canonical WASM -> zkvm-bridge generic -> RV64I asm
+#   JS -> lower.mjs -> canonical WASM -> zkvm-bridge generic -> RV64IM asm
 #   -> clang-20/lld + backend/guest/rt/start.S + runtime_shim.c -> ELF
 set -euo pipefail
 N=${1:?usage: build_hello.sh <iterations> <out_prefix>}
@@ -29,7 +29,7 @@ node "$ROOT/compiler/tools/lower/lower.mjs" "$SRC" "$WASM"
 RAM_BASE=2147483648
 INW=57344
 OUTW=61440
-clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -fuse-ld=lld -static \
   -Wl,-T,"$ROOT/backend/guest/link.ld" -Wl,-e,_start \

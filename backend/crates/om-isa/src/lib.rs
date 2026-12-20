@@ -1,4 +1,4 @@
-//! Strict RV64I and the virtual instruction set for Open Magnetar.
+//! Strict RV64IM (RV64I + M) and the virtual instruction set for Open Magnetar.
 //!
 //! Normative reference: `docs/spec/09-isa.md` (with CONVENTIONS C5, C6,
 //! C7). Behavioral reference: `reference/openmagnetar/riscv.py`, mirrored

@@ -73,6 +73,19 @@ op_r!(subw, 0x20, 0, 0x3B);
 op_r!(sllw, 0, 1, 0x3B);
 op_r!(srlw, 0, 5, 0x3B);
 op_r!(sraw, 0x20, 5, 0x3B);
+op_r!(mul, 1, 0, 0x33);
+op_r!(mulh, 1, 1, 0x33);
+op_r!(mulhsu, 1, 2, 0x33);
+op_r!(mulhu, 1, 3, 0x33);
+op_r!(div, 1, 4, 0x33);
+op_r!(divu, 1, 5, 0x33);
+op_r!(rem, 1, 6, 0x33);
+op_r!(remu, 1, 7, 0x33);
+op_r!(mulw, 1, 0, 0x3B);
+op_r!(divw, 1, 4, 0x3B);
+op_r!(divuw, 1, 5, 0x3B);
+op_r!(remw, 1, 6, 0x3B);
+op_r!(remuw, 1, 7, 0x3B);
 
 pub fn slli(rd: u32, rs1: u32, sh: i64) -> u32 {
     i(sh, rs1, 1, rd, 0x13)

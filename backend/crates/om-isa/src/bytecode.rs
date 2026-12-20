@@ -1,4 +1,4 @@
-//! Virtual instruction set, RV64I -> bytecode-table expansion, and the
+//! Virtual instruction set, RV64IM -> bytecode-table expansion, and the
 //! virtual machine. Mirrors `reference/openmagnetar/bytecode.py`; see
 //! `docs/spec/09-isa.md`. A *virtual instruction* is one ROM [`Row`]; the
 //! circuit (spec 10) is a fixed datapath steered by the row's columns.

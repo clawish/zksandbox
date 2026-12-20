@@ -1,5 +1,5 @@
 //! F-04.2 (numeric i32 slice): decode a straight-line i32 WASM module and
-//! emit RV64I-strict assembly compatible with the om guest runtime.
+//! emit RV64IM assembly compatible with the om guest runtime.
 //! Supported: i32.const/add/sub/mul/and/or/xor/shl/shr_s/shr_u, local.get/set/tee,
 //! call, return, end. (No control flow, memory, floats yet.)
 
@@ -315,7 +315,7 @@ fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
                         0x6a => { asm.push_str("  addw t0, t1, t2\n"); "i32.add" }
                         0x6b => { asm.push_str("  subw t0, t1, t2\n"); "i32.sub" }
                         0x6c => {
-                            asm.push_str("  mv a0, t1\n  mv a1, t2\n  li a7, 1\n  ecall\n  mv t0, a0\n");
+                            asm.push_str("  mulw t0, t1, t2\n");
                             "i32.mul"
                         }
                         0x71 => { asm.push_str("  and t0, t1, t2\n  slli t0, t0, 32\n  srai t0, t0, 32\n"); "i32.and" }

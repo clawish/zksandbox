@@ -1,8 +1,9 @@
-//! F-04.2 b–f: generic MVP+memory64 WASM -> RV64I-strict emitter.
+//! F-04.2 b–f: generic MVP+memory64 WASM -> RV64IM emitter.
 //! Emits a simple stack-machine lowering over a fixed frame of 8-byte slots.
-//! No M/F/D instructions are emitted: mul/div/rem go through the ECALL
-//! precompile ABI, and all float arithmetic/conversions go through the pinned
-//! `wasm_softfloat_*` / `wasm_conv_*` / `wasm_fcmp_*` runtime symbols.
+//! Integer mul/div/rem use RV64M instructions with explicit WebAssembly trap
+//! checks for divide-by-zero and signed overflow; all float arithmetic/
+//! conversions go through the pinned `wasm_softfloat_*` / `wasm_conv_*` /
+//! `wasm_fcmp_*` runtime symbols.
 
 const MEM_BASE: i64 = 0x8000_0000;
 const MAX_PAGES: u64 = 262_144; // 16 GiB reference ceiling
@@ -879,31 +880,30 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                             match op {
                                 0x6a => asm.push_str("  addw t0, t1, t2\n"),
                                 0x6b => asm.push_str("  subw t0, t1, t2\n"),
-                                0x6c => asm.push_str("  mv a0, t1\n  mv a1, t2\n  li a7, 1\n  ecall\n  slli t0, a0, 32\n  srai t0, t0, 32\n"),
+                                0x6c => asm.push_str("  mulw t0, t1, t2\n  slli t0, t0, 32\n  srai t0, t0, 32\n"),
                                 0x6d | 0x6e | 0x6f | 0x70 => {
-                                    // div/rem: trap checks then unsigned/signed helpers
+                                    // RV64M W-form div/rem with exact WebAssembly
+                                    // trap checks (divide-by-zero always traps;
+                                    // signed INT_MIN / -1 traps for div, rem_s=0).
                                     let signed = matches!(op, 0x6d | 0x6f);
                                     let rem = matches!(op, 0x6f | 0x70);
                                     asm.push_str("  beqz t2, 3f\n");
                                     if signed {
-                                        // trap INT_MIN / -1
                                         asm.push_str(&format!("  li t3, {}\n  bne t1, t3, 4f\n  li t4, -1\n  bne t2, t4, 4f\n", i32::MIN));
                                         if rem { asm.push_str("  li t0, 0\n  j 5f\n"); }
                                         else { asm.push_str("  j 3f\n"); }
                                         asm.push_str("4:\n");
-                                        // abs(t1) sign, abs(t2)
-                                        asm.push_str("  srai t3, t1, 31\n  xor t4, t1, t3\n  sub t4, t4, t3\n  srai t5, t2, 31\n  xor t6, t2, t5\n  sub a2, t6, t5\n  mv a0, t4\n  mv a1, a2\n  li a7, 2\n  ecall\n");
-                                        if rem {
-                                            // remainder sign follows dividend t1 sign
-                                            asm.push_str("  srai t3, t1, 31\n  xor a0, a1, t3\n  sub a0, a0, t3\n  mv t0, a0\n");
-                                        } else {
-                                            asm.push_str("  xor t3, t1, t2\n  srai t3, t3, 31\n  xor a0, a0, t3\n  sub a0, a0, t3\n  mv t0, a0\n");
-                                        }
                                     } else {
-                                        // unsigned 32: zero-extend operands
-                                        asm.push_str("  slli t1, t1, 32\n  srli t1, t1, 32\n  slli t2, t2, 32\n  srli t2, t2, 32\n  mv a0, t1\n  mv a1, t2\n  li a7, 2\n  ecall\n");
-                                        asm.push_str(if rem { "  mv t0, a1\n" } else { "  mv t0, a0\n" });
+                                        // Preserve the canonical 32-bit ABI masking
+                                        // of unsigned operands before the W op.
+                                        asm.push_str("  slli t1, t1, 32\n  srli t1, t1, 32\n  slli t2, t2, 32\n  srli t2, t2, 32\n");
                                     }
+                                    asm.push_str(match op {
+                                        0x6d => "  divw t0, t1, t2\n",
+                                        0x6e => "  divuw t0, t1, t2\n",
+                                        0x6f => "  remw t0, t1, t2\n",
+                                        _ => "  remuw t0, t1, t2\n",
+                                    });
                                     asm.push_str("  slli t0, t0, 32\n  srai t0, t0, 32\n  j 5f\n3:\n");
                                     trap(&mut asm, 1);
                                     asm.push_str("5:\n");
@@ -938,7 +938,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                             match op {
                                 0x7c => asm.push_str("  add t0, t1, t2\n"),
                                 0x7d => asm.push_str("  sub t0, t1, t2\n"),
-                                0x7e => asm.push_str("  mv a0, t1\n  mv a1, t2\n  li a7, 1\n  ecall\n  mv t0, a0\n"),
+                                0x7e => asm.push_str("  mul t0, t1, t2\n"),
                                 0x7f | 0x80 | 0x81 | 0x82 => {
                                     let signed = matches!(op, 0x7f | 0x81);
                                     let rem = matches!(op, 0x81 | 0x82);
@@ -946,16 +946,14 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                                     if signed {
                                         asm.push_str("  li t3, -9223372036854775808\n  bne t1, t3, 4f\n  li t4, -1\n  bne t2, t4, 4f\n");
                                         if rem { asm.push_str("  li t0, 0\n  j 5f\n"); } else { asm.push_str("  j 3f\n"); }
-                                        asm.push_str("4:\n  srai t3, t1, 63\n  xor t4, t1, t3\n  sub t4, t4, t3\n  srai t5, t2, 63\n  xor t6, t2, t5\n  sub a2, t6, t5\n  mv a0, t4\n  mv a1, a2\n  li a7, 2\n  ecall\n");
-                                        if rem {
-                                            asm.push_str("  srai t3, t1, 63\n  xor a0, a1, t3\n  sub a0, a0, t3\n  mv t0, a0\n");
-                                        } else {
-                                            asm.push_str("  xor t3, t1, t2\n  srai t3, t3, 63\n  xor a0, a0, t3\n  sub a0, a0, t3\n  mv t0, a0\n");
-                                        }
-                                    } else {
-                                        asm.push_str("  mv a0, t1\n  mv a1, t2\n  li a7, 2\n  ecall\n");
-                                        asm.push_str(if rem { "  mv t0, a1\n" } else { "  mv t0, a0\n" });
+                                        asm.push_str("4:\n");
                                     }
+                                    asm.push_str(match op {
+                                        0x7f => "  div t0, t1, t2\n",
+                                        0x80 => "  divu t0, t1, t2\n",
+                                        0x81 => "  rem t0, t1, t2\n",
+                                        _ => "  remu t0, t1, t2\n",
+                                    });
                                     asm.push_str("  j 5f\n3:\n");
                                     trap(&mut asm, 1);
                                     asm.push_str("5:\n");

@@ -1,4 +1,4 @@
-//! F-04.1: wasm→RV64I mapping table (data) and totality checker.
+//! F-04.1: wasm→RV64IM mapping table (data) and totality checker.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -91,7 +91,7 @@ pub fn mvp_ops() -> Vec<&'static str> {
 
 /// Check the mapping table is a total function over the closed op set
 /// (no missing and no extra entries), and validate every entry's shape and
-/// the i32 width law (32-bit results must be produced by RV64I W-width
+/// the i32 width law (32-bit results must be produced by RV64IM W-width
 /// operations or explicitly masked/sign-extended to 32 bits).
 pub fn check_totality() -> Result<(), String> {
     let map = load_mapping()?;
@@ -121,11 +121,13 @@ fn valid_operand_list(rest: &str) -> bool {
     })
 }
 
-const RV64I_MNEMONICS: &[&str] = &[
+const RV64IM_MNEMONICS: &[&str] = &[
     "add", "addi", "addw", "sub", "subw", "and", "andi", "or", "ori", "xor", "xori",
     "sll", "slli", "sllw", "sra", "srai", "sraw", "srl", "srli", "srlw",
     "slt", "slti", "sltu", "sltiu", "seqz", "snez", "li", "mv", "lw", "sw", "ld", "sd",
     "lb", "lbu", "lh", "lhu", "lwu", "sb", "sh", "nop", "ret",
+    "mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu",
+    "mulw", "divw", "divuw", "remw", "remuw",
 ];
 
 fn validate_mapping_entry(op: &str, value: &str) -> Result<Vec<String>, String> {
@@ -156,25 +158,9 @@ fn validate_mapping_entry(op: &str, value: &str) -> Result<Vec<String>, String> 
                 return Err(format!("mapping for `{op}` has invalid call target `{ins}`"));
             }
         } else if ins.starts_with("ecall ") {
-            let rest = ins.strip_prefix("ecall ").unwrap();
-            let (sel, macro_name) = rest
-                .split_once(" (")
-                .ok_or_else(|| format!("mapping for `{op}` has malformed ecall `{ins}`"))?;
-            let n: u32 = sel
-                .strip_prefix("a7=")
-                .ok_or_else(|| format!("mapping for `{op}` ecall must select a7=N: `{ins}`"))?
-                .parse()
-                .map_err(|_| format!("mapping for `{op}` has bad selector `{ins}`"))?;
-            let macro_name = macro_name
-                .strip_suffix(')')
-                .ok_or_else(|| format!("mapping for `{op}` has malformed ecall `{ins}`"))?;
-            let expected = if op.ends_with(".mul") { "mul64 macro" } else if op.ends_with(".div_s") || op.ends_with(".div_u") || op.ends_with(".rem_s") || op.ends_with(".rem_u") { "divrem64 macro" } else { "" };
-            if expected.is_empty() || macro_name != expected {
-                return Err(format!("mapping for `{op}` ecall does not match op: `{ins}`"));
-            }
-            if (expected == "mul64 macro" && n != 1) || (expected == "divrem64 macro" && n != 2) {
-                return Err(format!("mapping for `{op}` uses wrong selector: `{ins}`"));
-            }
+            return Err(format!(
+                "mapping for `{op}` uses retired c6 ECALL precompile selector: `{ins}` (use RV64M instructions)"
+            ));
         } else if ins.starts_with("li ") {
             if !["i32.const", "i64.const", "f32.const", "f64.const"].contains(&op) {
                 return Err(format!("mapping for `{op}` may not use `li`: `{ins}`"));
@@ -187,7 +173,7 @@ fn validate_mapping_entry(op: &str, value: &str) -> Result<Vec<String>, String> 
             let (mn, rest) = ins
                 .split_once(' ')
                 .ok_or_else(|| format!("mapping for `{op}` has malformed instruction `{ins}`"))?;
-            if !RV64I_MNEMONICS.contains(&mn) {
+            if !RV64IM_MNEMONICS.contains(&mn) {
                 return Err(format!("mapping for `{op}` uses unknown/unsupported mnemonic `{mn}`"));
             }
             if !valid_operand_list(rest) {
@@ -212,22 +198,50 @@ fn validate_mapping(map: &BTreeMap<String, String>) -> Result<(), String> {
                 "i32.shl" => mnemonics == ["sllw"],
                 "i32.shr_s" => mnemonics == ["sraw"],
                 "i32.shr_u" => mnemonics == ["srlw"],
-                "i32.and" | "i32.or" | "i32.xor" | "i32.mul" | "i32.div_s"
-                | "i32.div_u" | "i32.rem_s" | "i32.rem_u" => {
+                "i32.and" | "i32.or" | "i32.xor" => {
+                    let mask = instrs.windows(2).any(|w| {
+                        w[0].starts_with("slli a0, a0, 32") && w[1].starts_with("srai a0, a0, 32")
+                    });
+                    mask
+                }
+                "i32.mul" | "i32.div_s" | "i32.div_u" | "i32.rem_s" | "i32.rem_u" => {
+                    let expected = match op.as_str() {
+                        "i32.mul" => "mulw",
+                        "i32.div_s" => "divw",
+                        "i32.div_u" => "divuw",
+                        "i32.rem_s" => "remw",
+                        _ => "remuw",
+                    };
+                    let has_m = instrs.iter().any(|i| i.starts_with(&format!("{expected} ")));
                     let mask = instrs.windows(2).any(|w| {
                         w[0].starts_with("slli a0, a0, 32") && w[1].starts_with("srai a0, a0, 32")
                     });
                     if op == "i32.div_u" || op == "i32.rem_u" {
-                        mask && instrs.iter().any(|i| i.starts_with("srli a0, a0, 32"))
+                        has_m && mask
+                            && instrs.iter().any(|i| i.starts_with("srli a0, a0, 32"))
                             && instrs.iter().any(|i| i.starts_with("srli a1, a1, 32"))
                     } else {
-                        mask
+                        has_m && mask
                     }
                 }
                 _ => true,
             };
             if !width_fix {
-                return Err(format!("mapping for `{op}` violates the i32 width law: `{value}`"));
+                return Err(format!("mapping for `{op}` violates the i32 width/RV64M law: `{value}`"));
+            }
+        }
+        if let Some(expected) = match op.as_str() {
+            "i64.mul" => Some("mul"),
+            "i64.div_s" => Some("div"),
+            "i64.div_u" => Some("divu"),
+            "i64.rem_s" => Some("rem"),
+            "i64.rem_u" => Some("remu"),
+            _ => None,
+        } {
+            if instrs.len() != 1 || !instrs[0].starts_with(&format!("{expected} ")) {
+                return Err(format!(
+                    "mapping for `{op}` must lower to RV64M `{expected}`: `{value}`"
+                ));
             }
         }
     }
@@ -257,6 +271,18 @@ mod tests {
             if ["i32.and", "i32.or", "i32.xor"].contains(&op.as_str()) {
                 assert!(val.contains("slli") && val.contains("srai"), "{op} must mask to 32 bits: {val}");
             }
+            assert!(!val.contains("ecall"), "{op} must not use retired ECALL selector: {val}");
+            for (name, mnem) in [
+                ("i32.mul", "mulw"), ("i32.div_s", "divw"), ("i32.div_u", "divuw"),
+                ("i32.rem_s", "remw"), ("i32.rem_u", "remuw"),
+                ("i64.mul", "mul"), ("i64.div_s", "div"), ("i64.div_u", "divu"),
+                ("i64.rem_s", "rem"), ("i64.rem_u", "remu"),
+            ] {
+                if op == name {
+                    assert!(val.split_whitespace().any(|w| w == mnem) || val.contains(&format!("{mnem} ")),
+                        "{op} must lower to {mnem}: {val}");
+                }
+            }
         }
     }
 
@@ -275,6 +301,12 @@ mod tests {
         let mut bad4 = map.clone();
         bad4.insert("local.get".into(), "call wasm_other".into());
         assert!(validate_mapping(&bad4).is_err());
+        let mut bad5 = map.clone();
+        bad5.insert("i64.mul".into(), "ecall a7=1 (mul64 macro)".into());
+        assert!(validate_mapping(&bad5).is_err());
+        let mut bad6 = map.clone();
+        bad6.insert("i32.mul".into(), "mulw a0, a0, a1".into());
+        assert!(validate_mapping(&bad6).is_err());
         let mut missing = map;
         missing.remove("i64.add");
         assert!(validate_mapping(&missing).is_ok());

@@ -88,8 +88,8 @@ main()
 PY
 )
 
-# Build the real zkvm-runtime ABI staticlib for RV64I-strict (custom target
-# riscv64-none.json: no M/A/F/D/C extensions, lp64 ABI, build-std core+alloc).
+# Build the real zkvm-runtime ABI staticlib for RV64IM (custom target
+# riscv64-none.json: +m, no A/F/D/C extensions, lp64 ABI, build-std core+alloc).
 ABI_DIR="$IMG/runtime-abi"
 if [ ! -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library" ]; then
   echo "missing Rust rust-src component; run: rustup component add rust-src --toolchain 1.100.1" >&2
@@ -107,7 +107,7 @@ ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix
 (cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
-clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Os \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
@@ -145,8 +145,8 @@ un = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manif
 manifest = {
   "v": 1,
   "backend": {
-    "id": "rv64i",
-    "version": "0.1.0",
+    "id": "rv64im",
+    "version": "0.2.0",
     "verifying_key": vk_hex,
     "pcs": "ligerito",
     "pcs_profile": "provable-120",
@@ -174,7 +174,7 @@ manifest = {
     "max_input_bytes": 16777216
   },
   "slots": ["output.write", "crypto.sha256", "outbound.request"],
-  "precompiles": ["mul64", "divrem64"],
+  "precompiles": [],
   "allocator": {"id": "zkvm-runtime-memory64-bump-v1"},
   "softfloat": {"id": sf["softfloat"]["id"], "hash": sf["softfloat"]["hash"]},
   "tables": {"case_mapping": un["tables"]["case_mapping"]}

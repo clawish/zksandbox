@@ -81,7 +81,7 @@ unless noted):
     `om-prover` suites + layout test + c7 fixture/proof smoke pass; no M
     opcodes, no 64–80-row claim, no old `mul64` retention work. Tick only
     F-26.1; leave F-26.2…F-26.7 unchecked.
-- [ ] **F-26.2 — RV64IM ISA/toolchain identity + decoder (no M semantics in
+- [x] **F-26.2 — RV64IM ISA/toolchain identity + decoder (DONE; no M semantics in
   the VM yet).** Make the machine accept and emit the full **RV64M** instruction
   set. This is all 13 RV64M ops, not just eight: `mul`, `mulh`, `mulhsu`,
   `mulhu`, `div`, `divu`, `rem`, `remu`, plus `mulw`, `divw`, `divuw`, `remw`,

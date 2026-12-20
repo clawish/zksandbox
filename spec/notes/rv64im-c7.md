@@ -70,6 +70,40 @@ has 512 spare bits, but **c7 is not memory-neutral end-to-end at this small T**:
 peak RSS and wall increased materially while proof bytes shrank slightly. No
 end-to-end memory-neutrality claim is made.)
 
+## F-26.2 — RV64IM ISA/toolchain identity + decoder
+
+- **Decoder/reference (`om-isa`):** all 13 RV64M ops are now first-class `Op`
+  variants with names and M v2.0 reference semantics in `riscv::alu` (used by
+  the plain `Machine` oracle): `mul/mulh/mulhsu/mulhu`, `div/divu/rem/remu`,
+  and RV64-only W forms `mulw/divw/divuw/remw/remuw`. Decode accepts
+  `opcode=0x33`/`funct7=1` for `funct3=000..111` and `opcode=0x3B`/`funct7=1`
+  for `funct3=000,100,101,110,111`; reserved funct3/funct7 encodings stay
+  `Illegal`. Edge semantics cover signed/unsigned high halves, divide-by-zero,
+  signed `MIN/-1`, truncation toward zero, and W-result sign-extension.
+- **Bridge mapping/emitter:** `mapping.toml` now maps `i32.mul`→`mulw`,
+  `i32.div_s/div_u/rem_s/rem_u`→`divw/divuw/remw/remuw`, `i64.mul`→`mul`, and
+  `i64.div_s/div_u/rem_s/rem_u`→`div/divu/rem/remu`; all retired c6 ECALL
+  selectors are gone (validator rejects them). The generic/fast emitters emit
+  those M instructions with existing i32 canonical masking/sign-extension and
+  explicit Wasm divide-by-zero/signed-overflow traps preserved. No end-to-end
+  M execution is claimed yet — VM macro rows are F-26.3; ELF execution legs in
+  bridge differential tests are skipped until then.
+- **Targets:** runtime custom targets (`images/*/runtime-abi/riscv64-none.json`)
+  set LLVM features `+m`; active image/hello/fixture build scripts compile with
+  `-march=rv64im`.
+- **Identity:** `zkvm-backend::BACKEND_ID="rv64im"` /
+  `BACKEND_VERSION="0.2.0"`; current image build scripts emit manifest
+  `backend.id="rv64im"`, version `0.2.0`, `precompiles: []` (no legacy c6
+  precompile entries). `zkvm-registry` accepts the new id for new images while
+  retaining `rv64i` only for historical pinned 0.1.0 manifests; old c6
+  manifests/artifacts remain historical pins, not rebuilt by F-26.2.
+- **Tests run:** `om-isa` 24/24 (incl. new 13-op decode/roundtrip/illegal and
+  exhaustive edge semantics tests), `zkvm-bridge` all suites (mapping totality,
+  emitter goldens/width rules, differential compile), `zkvm-backend` boundary
+  identity test, `zkvm-registry` all suites (incl. rv64im manifest identity);
+  backend `cargo check --workspace --tests` clean. F-26.1 layout arithmetic is
+  untouched.
+
 ## Focused tests run / blockers
 
 - Passed: `om-format` (lib 9 + vector 1), `om-circuit` (`circuit` 11 tests

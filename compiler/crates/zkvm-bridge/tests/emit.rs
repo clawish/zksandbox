@@ -29,7 +29,7 @@ fn tiny_i32_module() -> Vec<u8> {
 }
 
 #[test]
-fn emits_rv64i_assembly_for_i32_module() {
+fn emits_rv64im_assembly_for_i32_module() {
     let wasm = tiny_i32_module();
     let e = emit_i32_module(&wasm).expect("emit");
     assert!(e.asm.contains("addw t0, t1, t2"), "{}", e.asm);
@@ -74,7 +74,7 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let inw = 57344usize;
     let outw = 61440usize;
     let status = std::process::Command::new("clang-20")
-        .args(["--target=riscv64", "-march=rv64i", "-mabi=lp64", "-mcmodel=medany", "-mno-relax", "-O2",
+        .args(["--target=riscv64", "-march=rv64im", "-mabi=lp64", "-mcmodel=medany", "-mno-relax", "-O2",
                "-nostdlib", "-ffreestanding", "-fno-pic", "-fno-builtin", "-fuse-ld=lld", "-nostdlib", "-static"])
         .arg(format!("-Wl,-T,{}", om_fork.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])

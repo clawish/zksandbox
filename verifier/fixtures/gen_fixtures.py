@@ -39,7 +39,7 @@ def build_elf(name, status_name, exit_code, outcome_mode):
     out.mkdir(parents=True, exist_ok=True)
     elf = out / "guest.elf"
     cmd = [
-        CLANG, "--target=riscv64", "-march=rv64i", "-mabi=lp64",
+        CLANG, "--target=riscv64", "-march=rv64im", "-mabi=lp64",
         "-mcmodel=medany", "-mno-relax", "-O2", "-nostdlib", "-ffreestanding",
         "-fno-pic", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
@@ -66,7 +66,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     manifest = {
         "v": 1,
         "backend": {
-            "id": "rv64i", "version": "0.1.0", "verifying_key": vk_hex,
+            "id": "rv64im", "version": "0.2.0", "verifying_key": vk_hex,
             "pcs": "ligerito", "pcs_profile": "provable-120",
             "hash_profile": "sha384", "ram_log_words": A,
         },
@@ -81,7 +81,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
             "max_artifact_bytes": 1048576, "max_input_bytes": 1048576,
         },
         "slots": ["output.write", "crypto.sha256", "outbound.request"],
-        "precompiles": ["mul64", "divrem64"],
+        "precompiles": [],
         "allocator": {"id": "fixture-v1"},
         "softfloat": {"id": "fixture", "hash": "00" * 48},
         "tables": {"case_mapping": "00" * 48},

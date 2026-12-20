@@ -1,6 +1,6 @@
 # zkvm-bridge (F-04.1 / F-04.2)
 
-`mapping.toml` is the data table of WASM→RV64I mappings; `check_totality()`
+`mapping.toml` is the data table of WASM→RV64IM mappings; `check_totality()`
 validates its exact op set, instruction shapes, and i32 width law.
 
 ## Emitters
@@ -21,12 +21,13 @@ validates its exact op set, instruction shapes, and i32 width law.
   `MEMORY_LIMIT` (code 5). Wasm alignment immediates are hints (validated by
   stage 3, not traps at runtime).
 - Mutable globals live in `.data` at `zf_globals`.
-- No RV64M/F/D instruction is emitted: integer mul/div/rem use the ECALL
-  precompile ABI (`a7=1` mul64, `a7=2` divrem64), with explicit traps for
-  divide-by-zero and `INT_MIN / -1` overflow; float arithmetic/comparison/
-  conversion calls `wasm_softfloat_<op>`, `wasm_fcmp_<op>`, `wasm_conv_<op>`;
-  bitwise helpers call `wasm_bit_<op>`. NaN constants are canonicalized at
-  emit time.
+- Integer mul/div/rem emit RV64M instructions (`mul/mulw`, `div/divw/divu/divuw`,
+  `rem/remw/remu/remuw`) with the existing 32-bit canonical masking/sign-extension
+  rules and explicit traps for divide-by-zero and signed `INT_MIN / -1` overflow;
+  retired c6 ECALL precompile selectors are not emitted. Float arithmetic/
+  comparison/conversion calls `wasm_softfloat_<op>`, `wasm_fcmp_<op>`,
+  `wasm_conv_<op>`; bitwise helpers call `wasm_bit_<op>`. NaN constants are
+  canonicalized at emit time.
 - Artifact-read-once invariant: emitted script code performs no input-region
   reads; the runtime reads the artifact once at step 0.
 

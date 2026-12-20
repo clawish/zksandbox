@@ -47,7 +47,7 @@ fn emitted_memory_store_load_runs_in_om_and_matches_node() {
     std::fs::write(&asm_path, &e.asm).unwrap();
     let ram = 2147483648usize; let inw = 57344usize; let outw = 61440usize;
     let st = std::process::Command::new("clang-20")
-        .args(["--target=riscv64","-march=rv64i","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-nostdlib","-static"])
+        .args(["--target=riscv64","-march=rv64im","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-nostdlib","-static"])
         .arg(format!("-Wl,-T,{}", om_fork.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8*inw))

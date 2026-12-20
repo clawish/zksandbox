@@ -20,8 +20,10 @@ use zkvm_receipt::hash;
 
 pub mod dispatch;
 
-/// Backend implementation ids supported by this host build.
-pub const SUPPORTED_BACKENDS: &[&str] = &["rv64i"];
+/// Backend implementation ids supported by this host build. `rv64im` is the
+/// current target for new images; `rv64i` remains only the legacy id for
+/// historical pinned 0.1.0 manifests.
+pub const SUPPORTED_BACKENDS: &[&str] = &["rv64im", "rv64i"];
 /// Language ids supported by this host build.
 pub const SUPPORTED_LANGUAGES: &[&str] = &["js"];
 /// Language spec versions supported by this host build (v1 and the active 0.2.x frame).

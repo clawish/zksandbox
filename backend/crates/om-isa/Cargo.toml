@@ -5,6 +5,6 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
-description = "Strict RV64I decoder, interpreter, virtual-instruction expansion and bytecode ROM for Open Magnetar (spec 09)"
+description = "RV64IM decoder, interpreter, virtual-instruction expansion and bytecode ROM for Open Magnetar (spec 09)"
 
 [dependencies]

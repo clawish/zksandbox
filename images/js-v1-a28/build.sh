@@ -60,7 +60,7 @@ main()
 PY
 )
 
-clang-20 --target=riscv64 -march=rv64i -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \
@@ -96,8 +96,8 @@ un = json.load(open(os.path.join(root,'compiler/crates/zkvm-runtime/tables/manif
 manifest = {
   "v": 1,
   "backend": {
-    "id": "rv64i",
-    "version": "0.1.0",
+    "id": "rv64im",
+    "version": "0.2.0",
     "verifying_key": vk_hex,
     "pcs": "ligerito",
     "pcs_profile": "provable-120",
@@ -120,7 +120,7 @@ manifest = {
     "max_input_bytes": 16777216
   },
   "slots": ["output.write", "crypto.sha256", "outbound.request"],
-  "precompiles": ["mul64", "divrem64"],
+  "precompiles": [],
   "allocator": {"id": "zkvm-runtime-memory64-bump-v1"},
   "softfloat": {"id": sf["softfloat"]["id"], "hash": sf["softfloat"]["hash"]},
   "tables": {"case_mapping": un["tables"]["case_mapping"]}

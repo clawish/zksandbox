@@ -26,9 +26,9 @@ use om_sdk::{
 };
 
 /// Pinned backend identity named by image manifests.
-pub const BACKEND_ID: &str = "rv64i";
+pub const BACKEND_ID: &str = "rv64im";
 /// Pinned backend version named by image manifests.
-pub const BACKEND_VERSION: &str = "0.1.0";
+pub const BACKEND_VERSION: &str = "0.2.0";
 
 /// Pinned PCS mode (`backend.pcs`).
 pub const PINNED_PCS: &str = "ligerito";

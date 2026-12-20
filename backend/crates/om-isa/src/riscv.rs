@@ -1,7 +1,8 @@
-//! RV64I decoder and plain reference interpreter (the oracle).
+//! RV64IM decoder and plain reference interpreter (the oracle).
 //!
 //! Mirrors `reference/openmagnetar/riscv.py`. Semantics follow *The RISC-V
-//! Instruction Set Manual, Volume I: Unprivileged ISA* (RV64I base).
+//! Instruction Set Manual, Volume I: Unprivileged ISA* (RV64I base plus the
+//! standard M extension).
 //! Machine model per CONVENTIONS C5/C6; conditions C5/C6 declare
 //! "unprovable" return [`Trap`].
 
@@ -77,7 +78,7 @@ pub fn s64(x: u64) -> i64 {
     x as i64
 }
 
-/// RV64I mnemonics, plus `Illegal` for anything outside strict RV64I.
+/// RV64IM mnemonics, plus `Illegal` for anything outside RV64I + M.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Op {
     Illegal,
@@ -130,6 +131,19 @@ pub enum Op {
     Sllw,
     Srlw,
     Sraw,
+    Mul,
+    Mulh,
+    Mulhsu,
+    Mulhu,
+    Div,
+    Divu,
+    Rem,
+    Remu,
+    Mulw,
+    Divw,
+    Divuw,
+    Remw,
+    Remuw,
     Fence,
     Ecall,
     Ebreak,
@@ -189,6 +203,19 @@ impl Op {
             Op::Sllw => "SLLW",
             Op::Srlw => "SRLW",
             Op::Sraw => "SRAW",
+            Op::Mul => "MUL",
+            Op::Mulh => "MULH",
+            Op::Mulhsu => "MULHSU",
+            Op::Mulhu => "MULHU",
+            Op::Div => "DIV",
+            Op::Divu => "DIVU",
+            Op::Rem => "REM",
+            Op::Remu => "REMU",
+            Op::Mulw => "MULW",
+            Op::Divw => "DIVW",
+            Op::Divuw => "DIVUW",
+            Op::Remw => "REMW",
+            Op::Remuw => "REMUW",
             Op::Fence => "FENCE",
             Op::Ecall => "ECALL",
             Op::Ebreak => "EBREAK",
@@ -269,8 +296,8 @@ impl Instr {
 }
 
 /// Decode one 32-bit instruction word, exactly as Python `riscv.decode`.
-/// Anything outside strict RV64I (M/A/F/D/C extensions, CSR, `FENCE.I`,
-/// reserved funct fields) decodes to [`Op::Illegal`].
+/// Anything outside RV64IM (A/F/D/C extensions, CSR, `FENCE.I`, reserved
+/// funct fields) decodes to [`Op::Illegal`].
 pub fn decode(word: u32) -> Instr {
     let w = word;
     let bad = Instr {
@@ -398,6 +425,14 @@ pub fn decode(word: u32) -> Instr {
                 (0x20, 5) => Op::Sra,
                 (0, 6) => Op::Or,
                 (0, 7) => Op::And,
+                (1, 0) => Op::Mul,
+                (1, 1) => Op::Mulh,
+                (1, 2) => Op::Mulhsu,
+                (1, 3) => Op::Mulhu,
+                (1, 4) => Op::Div,
+                (1, 5) => Op::Divu,
+                (1, 6) => Op::Rem,
+                (1, 7) => Op::Remu,
                 _ => return bad,
             };
             mk(op, rd, rs1, rs2, 0)
@@ -409,6 +444,11 @@ pub fn decode(word: u32) -> Instr {
                 (0, 1) => Op::Sllw,
                 (0, 5) => Op::Srlw,
                 (0x20, 5) => Op::Sraw,
+                (1, 0) => Op::Mulw,
+                (1, 4) => Op::Divw,
+                (1, 5) => Op::Divuw,
+                (1, 6) => Op::Remw,
+                (1, 7) => Op::Remuw,
                 _ => return bad,
             };
             mk(op, rd, rs1, rs2, 0)
@@ -430,10 +470,17 @@ pub fn decode(word: u32) -> Instr {
     }
 }
 
-/// Register/immediate ALU operations on `u64` inputs (Python `riscv.alu`).
+/// Register/immediate ALU and M-extension operations on `u64` inputs
+/// (Python `riscv.alu` plus RV64M semantics).
+///
+/// M semantics follow the RISC-V Unprivileged ISA, M extension v2.0: signed
+/// division truncates toward zero; divide-by-zero returns all-ones for the
+/// quotient and the dividend for the remainder; signed `MIN / -1` returns
+/// `MIN` for the quotient and zero for the remainder. The W forms operate on
+/// the low 32 bits and sign-extend their 32-bit result to 64 bits.
 ///
 /// # Panics
-/// On a non-ALU `op`, matching Python's `ValueError` programmer error.
+/// On a non-ALU/non-M `op`, matching Python's `ValueError` programmer error.
 pub fn alu(op: Op, a: u64, b: u64) -> u64 {
     let sh = (b & 63) as u32;
     let shw = (b & 31) as u32;
@@ -453,7 +500,87 @@ pub fn alu(op: Op, a: u64, b: u64) -> u64 {
         Op::Sllw | Op::Slliw => sext32((a << shw) & M32),
         Op::Srlw | Op::Srliw => sext32((a & M32) >> shw),
         Op::Sraw | Op::Sraiw => (sext(a & M32, 32) >> shw) as u64,
-        _ => panic!("alu: not an ALU op: {}", op.name()),
+        Op::Mul => a.wrapping_mul(b),
+        Op::Mulh => (((a as i64 as i128) * (b as i64 as i128)) >> 64) as u64,
+        Op::Mulhsu => (((a as i64 as i128) * (b as i128)) >> 64) as u64,
+        Op::Mulhu => (((a as u128) * (b as u128)) >> 64) as u64,
+        Op::Div => div64(a as i64, b as i64) as u64,
+        Op::Divu => {
+            if b == 0 {
+                u64::MAX
+            } else {
+                a / b
+            }
+        }
+        Op::Rem => rem64(a as i64, b as i64) as u64,
+        Op::Remu => {
+            if b == 0 {
+                a
+            } else {
+                a % b
+            }
+        }
+        Op::Mulw => {
+            let lo = (a as u32).wrapping_mul(b as u32);
+            sext32(u64::from(lo))
+        }
+        Op::Divw => sext32(u64::from(div32(a as i32, b as i32) as u32)),
+        Op::Divuw => {
+            let (x, y) = (a as u32, b as u32);
+            let q = if y == 0 { u32::MAX } else { x / y };
+            sext32(u64::from(q))
+        }
+        Op::Remw => sext32(u64::from(rem32(a as i32, b as i32) as u32)),
+        Op::Remuw => {
+            let (x, y) = (a as u32, b as u32);
+            let r = if y == 0 { x } else { x % y };
+            sext32(u64::from(r))
+        }
+        _ => panic!("alu: not an ALU/M op: {}", op.name()),
+    }
+}
+
+/// Signed 64-bit division with the RISC-V M edge cases; never traps/panics.
+fn div64(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        -1
+    } else if a == i64::MIN && b == -1 {
+        i64::MIN
+    } else {
+        a / b
+    }
+}
+
+/// Signed 64-bit remainder with the RISC-V M edge cases; never traps/panics.
+fn rem64(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        a
+    } else if a == i64::MIN && b == -1 {
+        0
+    } else {
+        a % b
+    }
+}
+
+/// Signed 32-bit division with the RISC-V M edge cases; never traps/panics.
+fn div32(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        -1
+    } else if a == i32::MIN && b == -1 {
+        i32::MIN
+    } else {
+        a / b
+    }
+}
+
+/// Signed 32-bit remainder with the RISC-V M edge cases; never traps/panics.
+fn rem32(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a
+    } else if a == i32::MIN && b == -1 {
+        0
+    } else {
+        a % b
     }
 }
 
@@ -467,7 +594,7 @@ pub struct ExecResult {
     pub instret: u64,
 }
 
-/// Plain RV64I interpreter over `(code, entry_pc, ram_words)`; the oracle.
+/// Plain RV64IM interpreter over `(code, entry_pc, ram_words)`; the oracle.
 pub struct Machine {
     pub code: BTreeMap<u64, u32>,
     pub pc: u64,

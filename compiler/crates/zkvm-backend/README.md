@@ -65,7 +65,7 @@ through this crate.
   cannot run. Callers match it distinctly from out-of-model failures and
   generic VR rules (deployment skew).
 
-The pinned backend identity is `rv64i` version `0.1.0` (`BACKEND_ID`,
+The pinned backend identity is `rv64im` version `0.2.0` (`BACKEND_ID`,
 `BACKEND_VERSION`).
 
 ## Tests

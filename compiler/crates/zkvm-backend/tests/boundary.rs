@@ -139,7 +139,7 @@ fn keygen_pins_profile_and_four_operations_roundtrip() {
 
     let proved = prove(&vk_blob, &elf, b"", DEFAULT_MAX_CYCLES).expect("prove");
     assert_eq!(proved.exit_code, 0);
-    assert_eq!(proved.t, 64);
+    assert_eq!(proved.t, 128);
     assert_eq!(proved.output, exec.output);
     let verified = verify(&vk_blob, &proved.instance_blob, &proved.proof_blob)
         .expect("verify accepts");
@@ -296,12 +296,12 @@ fn sdk_errors_map_to_out_of_model_with_explicit_log_and_no_receipt() {
 
 #[test]
 fn unsupported_receipt_backend_is_a_separate_error_type() {
-    assert_eq!(BACKEND_ID, "rv64i");
-    assert_eq!(BACKEND_VERSION, "0.1.0");
+    assert_eq!(BACKEND_ID, "rv64im");
+    assert_eq!(BACKEND_VERSION, "0.2.0");
     check_receipt_backend(BACKEND_ID, BACKEND_VERSION).expect("current backend admitted");
-    let err: UnsupportedReceiptBackend = check_receipt_backend("rv64im", "0.1.0")
-        .expect_err("unknown backend id must be distinct error");
-    assert_eq!(err.backend_id, "rv64im");
+    let err: UnsupportedReceiptBackend = check_receipt_backend("rv64i", "0.1.0")
+        .expect_err("historical legacy backend id must be a distinct error");
+    assert_eq!(err.backend_id, "rv64i");
     assert_eq!(err.backend_version, "0.1.0");
     assert!(err.to_string().contains("unsupported receipt backend"));
 
