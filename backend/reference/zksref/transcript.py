@@ -10,7 +10,7 @@ from .hashing import Hasher
 DOM_INIT = b"\x00"
 DOM_ABSORB = b"\x01"
 DOM_SQUEEZE = b"\x02"
-VERSION_LABEL = b"openmagnetar/transcript/v1"
+VERSION_LABEL = b"zksandbox/transcript/v1"
 
 
 def u64le(n: int) -> bytes:

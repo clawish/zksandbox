@@ -20,7 +20,7 @@ from .shout import ShoutClaims, ShoutParams, shout_prove, shout_verify
 from .sumcheck import VerificationError
 from .transcript import Transcript, u64le
 
-LABEL = b"openmagnetar/zkvm/v1"
+LABEL = b"zksandbox/zkvm/v1"
 REG_IDX_COLS = ("rs1", "rs2", "rd")
 
 
@@ -71,7 +71,7 @@ def _absorb_commitment(vk: VerifyingKey, I: Instance, root: bytes, tr: Transcrip
 
 def _transparent_root(vk: VerifyingKey, G: list) -> bytes:
     b = int("".join("1" if x else "0" for x in reversed(G)), 2).to_bytes((len(G) + 7) // 8, "little")
-    return vk.hasher.digest(b"openmagnetar/transparent-G/v1" + b)
+    return vk.hasher.digest(b"zksandbox/transparent-G/v1" + b)
 
 
 def _m0_words(vk: VerifyingKey, data: bytes) -> dict:

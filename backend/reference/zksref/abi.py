@@ -10,7 +10,7 @@ from dataclasses import dataclass
 RAM_BASE = 0x8000_0000
 CODE_BASE = 0x1000_0000          # informative: default linker placement
 MASK64 = (1 << 64) - 1
-DIGEST_DOMAIN = b"open-magnetar/program/v1"
+DIGEST_DOMAIN = b"zksandbox/program/v1"
 
 
 class AbiError(ValueError):

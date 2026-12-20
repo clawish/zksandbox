@@ -48,51 +48,51 @@
  "output_claims": [
   {
    "point": [
-    "9757de5b37e072b3c115c71d42de6748",
-    "5b66ea5af8768d8ed829f8d1ebc504fc",
-    "640c084f892a76d008e81f1cec0f9577",
+    "aa74bc81ceadfa7ff09f6f02a3b34ffd",
+    "6da478876e98a6e4aefb0fd8dca5a33e",
+    "97b5435573580e0a1e13f9c6a983df08",
     "89083632baa3fa39a9e3052d144619b0",
     "6ead2d22b2ecb9412ffb9bb74a842849",
     "96c09ff1fd1030e43c6e735c27865fe5"
    ],
    "poly": "sh/ra/1",
-   "value": "1a1f9839da4efd91c3dabfb096695bcd"
+   "value": "b32c8cd798f73178c9a047f0e278a15c"
   },
   {
    "point": [
-    "9757de5b37e072b3c115c71d42de6748",
-    "5b66ea5af8768d8ed829f8d1ebc504fc",
-    "640c084f892a76d008e81f1cec0f9577",
+    "aa74bc81ceadfa7ff09f6f02a3b34ffd",
+    "6da478876e98a6e4aefb0fd8dca5a33e",
+    "97b5435573580e0a1e13f9c6a983df08",
     "d20b17c22f02b6032f18c3d1c02fa4f1",
     "69f7e4875fd4cbdd746f49780042e44b",
     "816a45d7a1518937f76a67e390464bc5"
    ],
    "poly": "sh/ra/1",
-   "value": "b6db04e4f98059b72f53c6784173da45"
+   "value": "368f9c98c01cf2ec82229220b75c9e7c"
   },
   {
    "point": [
-    "0bca99beb1a01263dcd81ba0ae2dcaaf",
-    "be31eb55c3d4c953857d73e01053ce3b",
-    "8d59e87d13dcca9be45e2f72cf60c3d5",
-    "bbf73f81d1c9d880bb329ecd4c6f1f22",
-    "9a283b5e0d1f3b43af4cbd7e812db0ee",
-    "ea91ddccc6e99f92e1ef452e387a26c9"
+    "fbf4bdd9625adda7eafbddd13a59f349",
+    "5f1260d056504c09a53a89f4ba66fae7",
+    "3c3148ce841386028c7cc820ab0260bb",
+    "aa998aba6a4695cbae0acd3bb102a5b7",
+    "6901e9dfbc65628b81458f29f2c2d28a",
+    "f7c6981c4ee23b679f1bfa06378aca1a"
    ],
    "poly": "sh/ra/1",
-   "value": "84695a96e0cc7612c60c33bff6c87c09"
+   "value": "cf18bbf3c6edcd140a49202cd3ec4dba"
   },
   {
    "point": [
-    "29c3157ced670c4e6d293b8ea0b2b2f2",
-    "afe363a7890caa48988c3c2c3f05e9ee",
-    "e23c10b4b73beb96f05872fcb61f8c48",
-    "bbf73f81d1c9d880bb329ecd4c6f1f22",
-    "9a283b5e0d1f3b43af4cbd7e812db0ee",
-    "ea91ddccc6e99f92e1ef452e387a26c9"
+    "143878f33fb478e9166b0d75cbee7173",
+    "81cb90ecf19f4f23d8f499213b8d6d76",
+    "d4e9a21520115b5f79804d174fdd5c00",
+    "aa998aba6a4695cbae0acd3bb102a5b7",
+    "6901e9dfbc65628b81458f29f2c2d28a",
+    "f7c6981c4ee23b679f1bfa06378aca1a"
    ],
    "poly": "sh/ra/1",
-   "value": "7fcbac74c705300c1e3d2749ca96a34e"
+   "value": "818f8031c8cfda573dfb8e0c842d157d"
   }
  ],
  "params": {
@@ -107,46 +107,46 @@
  "proof": {
   "onehot_evals": [
    [
-    "84695a96e0cc7612c60c33bff6c87c09",
-    "7fcbac74c705300c1e3d2749ca96a34e"
+    "cf18bbf3c6edcd140a49202cd3ec4dba",
+    "818f8031c8cfda573dfb8e0c842d157d"
    ]
   ],
   "onehot_msgs": [
    [
     "00000000000000000000000000000000",
-    "3e9ce2d75e2ab84ff96baac5533bb76e",
-    "465172720360362fd77d0f8c6054ea79",
-    "595cab8260f0035fba712caf0f3df2cb"
+    "12af0660cda8cdbf3056c2446a7cc9d3",
+    "13dc4203581b75b60aa84387fcdbcfbc",
+    "9275eb68d9d2cef648f4fe25e656b981"
    ],
    [
-    "444b5300a4a45efc82d035f5ac769b5d",
-    "9e02364ec1f650e790acb313763aec95",
-    "8443fd1c22a9382eeb0c95128db80e03",
-    "5c4995c05c3fb814e5d90f18cea60d77"
+    "a2207f7cfa56ad43f3329eee73c0b781",
+    "8999f5ce26af6d78e50fd19ac1d19886",
+    "02aae28d9e899a0446e5f1428babcb79",
+    "64f440e8241e7fdcc217c3caf6a73369"
    ],
    [
-    "72eee75a020df056d56ec7ffe7e1281f",
-    "2377fff3536bc7bb8acc1d6951c4e502",
-    "ce1ab3bba6daa4fa7e321c112d8b7fec",
-    "84ff1336fd565736760c9ab8a4481b3c"
+    "62903a5d0fb23ef5a2d9fd4d41f634b4",
+    "f6f5b7de5ffe3f4e212dc2562d687a7f",
+    "d7884154616a186f36cdf407c7242d93",
+    "0b3866d8e2f9d84b4245c56d135c9cad"
    ]
   ],
   "ra_evals": [
-   "1a1f9839da4efd91c3dabfb096695bcd",
-   "b6db04e4f98059b72f53c6784173da45"
+   "b32c8cd798f73178c9a047f0e278a15c",
+   "368f9c98c01cf2ec82229220b75c9e7c"
   ],
   "read": [
    [
-    "d21be121fac5d29a9422b3ce09644047",
-    "eb53b9e0f3f0afe01bba64387ce05900"
+    "6b4bfc3dbff3c69a56cf20ba8bb5931b",
+    "64fb380bff79409c6d080f2c0631a74e"
    ],
    [
-    "4e7986e53fbbebc28e7fa194c76e105b",
-    "7c71f0d75f871d1ef410a3690903286f"
+    "e187141b074f42a660acc58c7be8b891",
+    "651bf4ced4650156eecda0ba4a45ddf1"
    ],
    [
-    "b3cd5d733473db2534d82bcb4d6b10bf",
-    "16fbd985242b2a090aad90cdd5db43ae"
+    "10e759e7747d0c789731256cd2a299ff",
+    "0515203e1812dcf417d31d6386085c93"
    ]
   ],
   "virt_evals": null,

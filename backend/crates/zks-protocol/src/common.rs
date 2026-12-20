@@ -22,7 +22,7 @@ use zks_transcript::{Transcript, u64le};
 use crate::keygen::{Derived, Instance, REG_A};
 
 /// Protocol transcript label (`protocol.LABEL`, §11.3).
-pub const LABEL: &[u8] = b"openmagnetar/zkvm/v1";
+pub const LABEL: &[u8] = b"zksandbox/zkvm/v1";
 /// Register-index Shout columns, in order (`protocol.REG_IDX_COLS`).
 pub const REG_IDX_COLS: [&str; 3] = ["rs1", "rs2", "rd"];
 
@@ -78,7 +78,7 @@ pub fn absorb_commitment(
 }
 
 /// The transparent mock's commitment root,
-/// `H("openmagnetar/transparent-G/v1" || packed G)` with `G` packed
+/// `H("zksandbox/transparent-G/v1" || packed G)` with `G` packed
 /// LSB-first per byte (Python `_transparent_root`).
 pub fn transparent_root(vk: &VerifyingKey, g: &[bool]) -> Vec<u8> {
     let mut b = vec![0u8; g.len().div_ceil(8)];
@@ -87,7 +87,7 @@ pub fn transparent_root(vk: &VerifyingKey, g: &[bool]) -> Vec<u8> {
             b[i / 8] |= 1 << (i % 8);
         }
     }
-    let mut preimage = b"openmagnetar/transparent-G/v1".to_vec();
+    let mut preimage = b"zksandbox/transparent-G/v1".to_vec();
     preimage.extend_from_slice(&b);
     vk.hasher().digest(&preimage)
 }
@@ -470,7 +470,7 @@ pub fn transparent_root_packed(vk: &VerifyingKey, g: &PackedBits) -> Vec<u8> {
         b.extend_from_slice(&w.to_le_bytes());
     }
     b.truncate(g.len().div_ceil(8));
-    let mut preimage = b"openmagnetar/transparent-G/v1".to_vec();
+    let mut preimage = b"zksandbox/transparent-G/v1".to_vec();
     preimage.extend_from_slice(&b);
     vk.hasher().digest(&preimage)
 }

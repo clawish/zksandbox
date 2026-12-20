@@ -35,12 +35,12 @@ fn script(t: &mut Transcript) -> Vec<Value> {
 
 #[test]
 fn deterministic_and_sensitive() {
-    let a = script(&mut Transcript::new_default(b"om/test"));
-    assert_eq!(a, script(&mut Transcript::new_default(b"om/test")));
-    assert_ne!(a, script(&mut Transcript::new_default(b"om/test2")));
+    let a = script(&mut Transcript::new_default(b"zks/test"));
+    assert_eq!(a, script(&mut Transcript::new_default(b"zks/test")));
+    assert_ne!(a, script(&mut Transcript::new_default(b"zks/test2")));
     assert_ne!(
         a,
-        script(&mut Transcript::new(b"om/test", Hasher::sha3_256()))
+        script(&mut Transcript::new(b"zks/test", Hasher::sha3_256()))
     );
     assert_ne!(a[0], a[1]); // counter separates same-label squeezes
 }
@@ -48,8 +48,8 @@ fn deterministic_and_sensitive() {
 #[test]
 fn framing_unambiguous() {
     let (mut t1, mut t2) = (
-        Transcript::new_default(b"om/x"),
-        Transcript::new_default(b"om/x"),
+        Transcript::new_default(b"zks/x"),
+        Transcript::new_default(b"zks/x"),
     );
     t1.absorb_bytes(b"a", b"bc");
     t2.absorb_bytes(b"ab", b"c");
@@ -60,11 +60,11 @@ fn framing_unambiguous() {
 fn known_answer_manual() {
     let h = Hasher::sha256();
     let mut init = vec![0x00];
-    init.extend(enc(b"openmagnetar/transcript/v1"));
+    init.extend(enc(b"zksandbox/transcript/v1"));
     init.extend(enc(b"sha256"));
-    init.extend(enc(b"om/test"));
+    init.extend(enc(b"zks/test"));
     let mut st = h.digest(&init);
-    let mut t = Transcript::new_default(b"om/test");
+    let mut t = Transcript::new_default(b"zks/test");
     assert_eq!(t.state(), &st[..]);
 
     t.absorb_bytes(b"lbl", b"data");
@@ -100,7 +100,7 @@ fn known_answer_manual() {
 fn nonzero_is_nonzero_and_consumes_one() {
     // The zero-retry loop itself is unit-tested inside the crate (the Rust
     // Hasher is an enum and cannot be stubbed like the Python subclass).
-    let mut t = Transcript::new_default(b"om/t");
+    let mut t = Transcript::new_default(b"zks/t");
     let c = t.challenge_nonzero_k(b"nz");
     assert!(!c.is_zero());
     assert_eq!(t.counter(), 1);
@@ -108,7 +108,7 @@ fn nonzero_is_nonzero_and_consumes_one() {
 
 #[test]
 fn index_range() {
-    let mut t = Transcript::new_default(b"om/t");
+    let mut t = Transcript::new_default(b"zks/t");
     for bits in [0u32, 1, 7, 64] {
         let v = t.challenge_index(b"i", bits);
         if bits == 64 {
@@ -118,7 +118,7 @@ fn index_range() {
         }
     }
     // bits=0 returns 0 but still consumes a squeeze.
-    let mut t = Transcript::new_default(b"om/t");
+    let mut t = Transcript::new_default(b"zks/t");
     assert_eq!(t.challenge_index(b"i", 0), 0);
     assert_eq!(t.counter(), 1);
 }
@@ -126,12 +126,12 @@ fn index_range() {
 #[test]
 #[should_panic(expected = "bits must be in 0..=64")]
 fn index_bits_65_rejected() {
-    Transcript::new_default(b"om/t").challenge_index(b"i", 65);
+    Transcript::new_default(b"zks/t").challenge_index(b"i", 65);
 }
 
 #[test]
 fn index_rejected_call_consumes_nothing() {
-    let mut t = Transcript::new_default(b"om/t");
+    let mut t = Transcript::new_default(b"zks/t");
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| t.challenge_index(b"i", 65)));
     assert!(r.is_err());
     assert_eq!(t.counter(), 0);
@@ -139,7 +139,7 @@ fn index_rejected_call_consumes_nothing() {
 
 #[test]
 fn sha384_state_width() {
-    let mut t = Transcript::new(b"om/t", Hasher::sha384());
+    let mut t = Transcript::new(b"zks/t", Hasher::sha384());
     assert_eq!(t.state().len(), 48);
     t.challenge_k(b"c");
 }
@@ -147,39 +147,39 @@ fn sha384_state_width() {
 #[test]
 fn spec_28_known_answers() {
     // sha256 init state and outputs (spec 02 §2.8).
-    let mut t = Transcript::new_default(b"om/test");
+    let mut t = Transcript::new_default(b"zks/test");
     assert_eq!(
         hex(t.state()),
-        "094b8233cc2f99bca7fee328a3f2b29eb4bff8915e3eb5b3adf0bbe8206e9882"
+        "240afa77ae0813cc69b80f193f12dad755286d13dd95c77986b1873498166c14"
     );
     let out = script(&mut t);
     assert_eq!(
         out[0],
-        Value::String("4c85162be45b05c1f59f2b12a15c73dc".into())
+        Value::String("09cd59f97226c4eb3f1aa49c2c361d7a".into())
     );
     assert_eq!(
         out[1],
-        Value::String("5733c6c44ed9f94c5a1519ac574aa4c7".into())
+        Value::String("f7d5f7db892e04186af2d6eda1faaa78".into())
     );
     assert_eq!(
         out[2],
         serde_json::json!([
-            "f35bcd020b3cf51f3426741a833a144b",
-            "967a1c72fbdd750ccf143c4dfa6a500c"
+            "8c0e90597cb46af8d00946c469b019f1",
+            "afb82def2294ac9f236ca4aa075f0646"
         ])
     );
     assert_eq!(
         out[3],
-        Value::String("37410dd286009e56ddb0b277a12a7c6b".into())
+        Value::String("acd2398681bdba0ac13165ee6d52d9fe".into())
     );
-    assert_eq!(out[4], serde_json::json!(316459));
-    assert_eq!(out[5], serde_json::json!(12779998978630712155u64));
+    assert_eq!(out[4], serde_json::json!(555562));
+    assert_eq!(out[5], serde_json::json!(2398153820719645194u64));
 
     // sha3-256 init state (spec 02 §2.8).
-    let t3 = Transcript::new(b"om/test", Hasher::sha3_256());
+    let t3 = Transcript::new(b"zks/test", Hasher::sha3_256());
     assert_eq!(
         hex(t3.state()),
-        "f31a8620eba31624f6a84d013f212c1440a4af3158b0711b5583034ecf324d12"
+        "87e8aac53b44ac904e6f5e01f056b8aa406d43fb3b8e18e7be0fe17ed235ed7f"
     );
 }
 
@@ -209,7 +209,7 @@ fn json_vector_conformance() {
 
 #[test]
 fn clone_is_independent() {
-    let mut t = Transcript::new_default(b"om/test");
+    let mut t = Transcript::new_default(b"zks/test");
     t.absorb_bytes(b"a", b"1");
     let mut cloned = t.clone();
     assert_eq!(cloned.state(), t.state());
@@ -222,7 +222,7 @@ fn clone_is_independent() {
 
 #[test]
 fn absorb_resets_counter_and_challenge_ks_zero() {
-    let mut t = Transcript::new_default(b"om/t");
+    let mut t = Transcript::new_default(b"zks/t");
     assert!(t.challenge_ks(b"x", 0).is_empty());
     assert_eq!(t.counter(), 0);
     t.challenge_k(b"x");
@@ -235,18 +235,18 @@ fn absorb_resets_counter_and_challenge_ks_zero() {
 #[test]
 fn absorb_ks_matches_concatenated_bytes() {
     let xs = [K::ONE, K::X, K::t(3)];
-    let mut t1 = Transcript::new_default(b"om/t");
+    let mut t1 = Transcript::new_default(b"zks/t");
     t1.absorb_ks(b"ks", &xs);
     let mut data = Vec::new();
     for x in xs {
         data.extend_from_slice(&x.to_bytes());
     }
-    let mut t2 = Transcript::new_default(b"om/t");
+    let mut t2 = Transcript::new_default(b"zks/t");
     t2.absorb_bytes(b"ks", &data);
     assert_eq!(t1.state(), t2.state());
-    let mut t3 = Transcript::new_default(b"om/t");
+    let mut t3 = Transcript::new_default(b"zks/t");
     t3.absorb_k(b"k", xs[0]);
-    let mut t4 = Transcript::new_default(b"om/t");
+    let mut t4 = Transcript::new_default(b"zks/t");
     t4.absorb_bytes(b"k", &xs[0].to_bytes());
     assert_eq!(t3.state(), t4.state());
 }
@@ -262,19 +262,19 @@ fn empty_protocol_label_rejected() {
 #[test]
 #[should_panic(expected = "invalid transcript label")]
 fn space_in_label_rejected() {
-    Transcript::new_default(b"om/test").absorb_bytes(b"a b", b"x");
+    Transcript::new_default(b"zks/test").absorb_bytes(b"a b", b"x");
 }
 
 #[test]
 #[should_panic(expected = "invalid transcript label")]
 fn control_in_label_rejected() {
-    Transcript::new_default(b"om/test").challenge_k(b"a\x01b");
+    Transcript::new_default(b"zks/test").challenge_k(b"a\x01b");
 }
 
 #[test]
 #[should_panic(expected = "invalid transcript label")]
 fn non_ascii_label_rejected() {
-    Transcript::new_default(b"om/test").challenge_index(&[0xff], 8);
+    Transcript::new_default(b"zks/test").challenge_index(&[0xff], 8);
 }
 
 #[test]

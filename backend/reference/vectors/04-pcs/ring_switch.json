@@ -151,18 +151,18 @@
  ],
  "sumcheck_msgs": [
   [
-   "35c6f339598e73ab0f12214b810b9575",
-   "d6e54902839652563512e1f6847d4795"
+   "b6bb34052255bffe0ddee15b15d5aaea",
+   "454a08895a467fd5e2488438fead8274"
   ],
   [
-   "1488505b4dc61551259831071512245b",
-   "d9c7a03212e192b4cc66dfd5f9eae826"
+   "da19b427dae91636d50812ff0038dff0",
+   "326e19e9cb79b29602423168d6caa62d"
   ]
  ],
  "r_s": [
-  "d6406dbae6e8ca29f3bcb013531cab1e",
-  "3790b628a45eb1f56e7a0681e554649b"
+  "1623b4b0523af4995757725ea91698e0",
+  "3125fe9763fece4caa9076007ff9291c"
  ],
- "v": "637d4f8518a036f6903103c66d04690e",
- "transcript_label": "om/test/rs"
+ "v": "27fffe2b90a9bf1e49fe244f36a3f4cb",
+ "transcript_label": "zks/test/rs"
 }

@@ -16,7 +16,7 @@ pub const CODE_BASE: u64 = 0x1000_0000;
 /// `2^64 - 1`.
 pub const MASK64: u64 = u64::MAX;
 /// Domain separator of the program digest (14.3).
-pub const DIGEST_DOMAIN: &[u8] = b"open-magnetar/program/v1";
+pub const DIGEST_DOMAIN: &[u8] = b"zksandbox/program/v1";
 
 /// An ABI violation (Python `AbiError`, a `ValueError`). The `Display`
 /// strings reproduce the Python messages exactly.

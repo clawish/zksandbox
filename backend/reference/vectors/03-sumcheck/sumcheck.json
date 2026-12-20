@@ -4,7 +4,7 @@
    "degree": 1,
    "num_vars": 3,
    "summand": "g = T0",
-   "protocol_label": "om/sc",
+   "protocol_label": "zks/sc",
    "label": "sc/round",
    "tables": [
     [
@@ -24,27 +24,27 @@
      "72cee9188d10e9128936d142fb0ef663"
     ],
     [
-     "a8c18604a92be6abe266def7d05ae8a5"
+     "adcff4101ff1e85b691a37359cec2539"
     ],
     [
-     "77c2e91f7ec457c4991bc4e69ffa7e7c"
+     "9d2e18e4057d39066d6bab17061aae4c"
     ]
    ],
    "challenges": [
-    "6ea446de9571ac45bacc561a0de73ec4",
-    "6e9526f586c7297572ba904351a80d78",
-    "3c296c59f56f2029240b952698575682"
+    "3d8ef4aa747751207de69bd04cf4b6b8",
+    "028599301189beb8024dfcefa33e8341",
+    "d68821ba278f36152b19a081314a1b7b"
    ],
    "table_evals": [
-    "b6d046ad2467721aa75c3a2fbf125142"
+    "7b244f87ef5520e012b652a20c94ddc8"
    ],
-   "final_claim": "b6d046ad2467721aa75c3a2fbf125142"
+   "final_claim": "7b244f87ef5520e012b652a20c94ddc8"
   },
   {
    "degree": 2,
    "num_vars": 3,
    "summand": "g = T0*T1",
-   "protocol_label": "om/sc",
+   "protocol_label": "zks/sc",
    "label": "sc/round",
    "tables": [
     [
@@ -75,30 +75,30 @@
      "d097d7525a0b256edb2bd771c7fff9ee"
     ],
     [
-     "bd034e02ae36d13222b3d7bbca7085a6",
-     "a05548e215c6bd851331b5fb3bb2be3d"
+     "ec45fe5de6eb4fa2118be0e731a72ffb",
+     "dc823852954b193b4f1c48e37e10f7ad"
     ],
     [
-     "8e1b89905cbb80cfce3a09a9596ba1d6",
-     "f2ee8f889e62656f2e60e0d6cc153ca9"
+     "c56e38baf166e09ce4456010c3f0b86f",
+     "bca56f7f9c8fbad817f232c77495ff99"
     ]
    ],
    "challenges": [
-    "a7385b8d190fc01cfd1c958536591aa0",
-    "dc94036d9cfaff34cc4b73763415c3b1",
-    "c5bafad74200129778ac28a7cf7b62eb"
+    "d85ef7e03f8f8eafd18c035cfe48260a",
+    "167ab0323193384bf04366092800bdaa",
+    "81e711b3c4224e6a96fa351783084a84"
    ],
    "table_evals": [
-    "92657214adafb390e4743ed112954062",
-    "6db538d6b0098c4d33bd71b02e59f567"
+    "13dbac845a0a784f3e6965c9ae90956d",
+    "e9882871c2d2016c527f7724f218e516"
    ],
-   "final_claim": "77b5baf335463b406930fe96b1ab7484"
+   "final_claim": "f1e89881aa667da1dd4020a99445e005"
   },
   {
    "degree": 3,
    "num_vars": 3,
    "summand": "g = T0*T1*T2",
-   "protocol_label": "om/sc",
+   "protocol_label": "zks/sc",
    "label": "sc/round",
    "tables": [
     [
@@ -140,27 +140,27 @@
      "43c1d9584ec98f786a1789987236e0d1"
     ],
     [
-     "7ad6c4f9111ce1a250fad44e7f647cb5",
-     "45889f32b4643f6aaa080afbb762f085",
-     "a4b393a120524f48d1591a903c514372"
+     "6ce3a9ad77a546d1ef98663e8e9a6bd0",
+     "ac97f9f13f6fc6ee935f6b9686aa8af7",
+     "5466c60a870f6a6dd9e294644478b3b8"
     ],
     [
-     "e64e60ffc0d1a945a2681847f6ab8685",
-     "2ffc1e27d67fdcec6a510c819b4369a3",
-     "39dca9e2c89d2dc76e112f324f3c6f0b"
+     "84af1a1e989120cfcc011d713fcec728",
+     "f0c06f2a3d23ac4db82ee7a7fb26f589",
+     "e9a372484f230057eb1b5f34c8fa658a"
     ]
    ],
    "challenges": [
-    "84293ac2f915c8bf2986612486fc54ae",
-    "8fdc4034c63acfee0df2faa3706a73ae",
-    "37e03924a8bdce5697912d00c3b73ba6"
+    "a6ebf034134bb898cd689da66b2e53e1",
+    "4b66ecc1d6037e696d953366c7cf45dc",
+    "a1f78a2a8277e2b38e2fdf03ae294a23"
    ],
    "table_evals": [
-    "c2ecc5e8dbc2438a7155371a0325336c",
-    "3d0609d7589f8cc43fcbdeca580c8567",
-    "77ccc40b6fc54d87afafbc2256d58ccc"
+    "dc89b93d999781ee73044de519bc91c0",
+    "60cd46ac550c40c915654242df5ffcbe",
+    "85b0718b96373ffd17e4913e03e1cd32"
    ],
-   "final_claim": "ca9118a99e80301c51c0b036188fdfe1"
+   "final_claim": "424a74383e04e6c07869a573e13fcfe4"
   }
  ]
 }

@@ -18,22 +18,22 @@ def script(t):
 
 class TranscriptTest(unittest.TestCase):
     def test_deterministic_and_sensitive(self):
-        a = script(Transcript(b"om/test"))
-        self.assertEqual(a, script(Transcript(b"om/test")))
-        self.assertNotEqual(a, script(Transcript(b"om/test2")))
-        self.assertNotEqual(a, script(Transcript(b"om/test", Hasher("sha3-256"))))
+        a = script(Transcript(b"zks/test"))
+        self.assertEqual(a, script(Transcript(b"zks/test")))
+        self.assertNotEqual(a, script(Transcript(b"zks/test2")))
+        self.assertNotEqual(a, script(Transcript(b"zks/test", Hasher("sha3-256"))))
         self.assertNotEqual(a[0], a[1])  # counter
 
     def test_framing_unambiguous(self):
-        t1, t2 = Transcript(b"om/x"), Transcript(b"om/x")
+        t1, t2 = Transcript(b"zks/x"), Transcript(b"zks/x")
         t1.absorb_bytes(b"a", b"bc")
         t2.absorb_bytes(b"ab", b"c")
         self.assertNotEqual(t1.challenge_k(b"c"), t2.challenge_k(b"c"))
 
     def test_known_answer_manual(self):
         h = Hasher()
-        st = h.digest(b"\x00" + enc(b"openmagnetar/transcript/v1") + enc(b"sha256") + enc(b"om/test"))
-        t = Transcript(b"om/test")
+        st = h.digest(b"\x00" + enc(b"zksandbox/transcript/v1") + enc(b"sha256") + enc(b"zks/test"))
+        t = Transcript(b"zks/test")
         self.assertEqual(t.state, st)
         t.absorb_bytes(b"lbl", b"data")
         st = h.digest(b"\x01" + st + enc(b"lbl") + enc(b"data"))
@@ -52,13 +52,13 @@ class TranscriptTest(unittest.TestCase):
                     if Z.n <= 2:
                         return bytes(32)
                 return super().digest(data)
-        t = Transcript(b"om/t", Z())
+        t = Transcript(b"zks/t", Z())
         c = t.challenge_nonzero_k(b"nz")
         self.assertTrue(c)
         self.assertEqual(t.counter, 3)
 
     def test_index_range(self):
-        t = Transcript(b"om/t")
+        t = Transcript(b"zks/t")
         for bits in (0, 1, 7, 64):
             self.assertTrue(0 <= t.challenge_index(b"i", bits) < (1 << bits))
         with self.assertRaises(ValueError):
@@ -66,7 +66,7 @@ class TranscriptTest(unittest.TestCase):
 
     def test_label_rules(self):
         # 02 2.7: non-empty, printable ASCII 0x21..0x7E, at most 255 bytes.
-        t = Transcript(b"om/t")
+        t = Transcript(b"zks/t")
         t.absorb_bytes(b"x" * 255, b"d")  # exactly 255 is allowed
         for bad in (b"", b"has space", b"tab\there", b"x" * 256):
             with self.assertRaises(ValueError):
@@ -77,7 +77,7 @@ class TranscriptTest(unittest.TestCase):
             Transcript(b"x" * 256)
 
     def test_sha384(self):
-        t = Transcript(b"om/t", Hasher("sha384"))
+        t = Transcript(b"zks/t", Hasher("sha384"))
         self.assertEqual(len(t.state), 48)
         t.challenge_k(b"c")
 

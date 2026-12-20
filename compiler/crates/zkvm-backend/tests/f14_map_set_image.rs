@@ -14,7 +14,7 @@ fn make_template(manifest_bytes: &[u8]) -> Vec<u8> {
     let m = canonical::parse_canonical(manifest_bytes).unwrap();
     let id = hash::hex_encode(&hash::image_id(manifest_bytes));
     let meta = Json::Object(vec![
-        ("backend".into(), Json::Str("rv64i".into())),
+        ("backend".into(), Json::Str("rv64im".into())),
         ("language".into(), Json::Str("js".into())),
         ("compiler_image".into(), Json::Str("0".repeat(96))),
         ("image_id".into(), Json::Str(id)),
@@ -22,7 +22,7 @@ fn make_template(manifest_bytes: &[u8]) -> Vec<u8> {
         ("payload_sha384".into(), Json::Str("0".repeat(96))),
     ]);
     let meta_bytes = canonical::to_canonical(&meta);
-    assert_eq!(m.get("backend").unwrap().get("id").unwrap().as_str(), Some("rv64i"));
+    assert_eq!(m.get("backend").unwrap().get("id").unwrap().as_str(), Some("rv64im"));
     let mut out = Vec::new();
     out.extend_from_slice(b"ZKSBART\x01");
     out.extend_from_slice(&1u16.to_be_bytes());
@@ -42,7 +42,7 @@ fn map_set_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
         .iter().map(|v| v.as_str().unwrap().to_string()).collect();
     assert_eq!(exts, vec!["map-set".to_string()]);
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "828af588916aea6ce6c696142c26e3420e9cc800cded7df599659aad925013c22a6f807784aa694a9fa620402f37d0db");
+    assert_eq!(v2_id, "4f294d7cbdba93e84ddda898db526f6bcf4a6a4ad6cec4f37bb270039d37e880d37e73544de8b388991c52f00d47de7b");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

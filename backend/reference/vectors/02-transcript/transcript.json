@@ -2,53 +2,53 @@
  "vectors": [
   {
    "profile": "sha256",
-   "protocol_label": "om/test",
-   "init_state": "094b8233cc2f99bca7fee328a3f2b29eb4bff8915e3eb5b3adf0bbe8206e9882",
+   "protocol_label": "zks/test",
+   "init_state": "240afa77ae0813cc69b80f193f12dad755286d13dd95c77986b1873498166c14",
    "script": "absorb_bytes(test/bytes,'hello'); absorb_k(test/k,K(0x0123456789ABCDEF)); absorb_ks(test/ks,[1,X,X+1]); challenge_k(test/c1) x2; challenge_ks(test/cs,2); challenge_nonzero_k(test/nz); challenge_index(test/idx,20); challenge_index(test/idx64,64)",
    "outputs": [
-    "4c85162be45b05c1f59f2b12a15c73dc",
-    "5733c6c44ed9f94c5a1519ac574aa4c7",
+    "09cd59f97226c4eb3f1aa49c2c361d7a",
+    "f7d5f7db892e04186af2d6eda1faaa78",
     [
-     "f35bcd020b3cf51f3426741a833a144b",
-     "967a1c72fbdd750ccf143c4dfa6a500c"
+     "8c0e90597cb46af8d00946c469b019f1",
+     "afb82def2294ac9f236ca4aa075f0646"
     ],
-    "37410dd286009e56ddb0b277a12a7c6b",
-    316459,
-    12779998978630712155
+    "acd2398681bdba0ac13165ee6d52d9fe",
+    555562,
+    2398153820719645194
    ]
   },
   {
    "profile": "sha3-256",
-   "protocol_label": "om/test",
-   "init_state": "f31a8620eba31624f6a84d013f212c1440a4af3158b0711b5583034ecf324d12",
+   "protocol_label": "zks/test",
+   "init_state": "87e8aac53b44ac904e6f5e01f056b8aa406d43fb3b8e18e7be0fe17ed235ed7f",
    "script": "absorb_bytes(test/bytes,'hello'); absorb_k(test/k,K(0x0123456789ABCDEF)); absorb_ks(test/ks,[1,X,X+1]); challenge_k(test/c1) x2; challenge_ks(test/cs,2); challenge_nonzero_k(test/nz); challenge_index(test/idx,20); challenge_index(test/idx64,64)",
    "outputs": [
-    "5660ab2dbca91a2dfe5e583afa57d880",
-    "e8fd728bc44540a031381cd3dca40be8",
+    "fc9fb11e743678e5d09ad67d8f1f0c42",
+    "85be73dc59ab449d289daba8973e87a2",
     [
-     "8fa1dcfb8ff1350eb326fd6db36b7a91",
-     "55025bee90573037452dddbc030cf1af"
+     "cbe0d796e262052a1769ed7e78ea9181",
+     "163988acf646f36765ef52093779705e"
     ],
-    "830366f60ee6919bd50851ea3d24b2dd",
-    395485,
-    9593948473409042036
+    "b8ba1f6b67ee3bf145207e4bb3bfdd42",
+    709690,
+    13341621859555583505
    ]
   },
   {
    "profile": "sha384",
-   "protocol_label": "om/test",
-   "init_state": "6e5d42a94003bebe07134277eab53b6224a4dac167aaff52af596b8b195dde7afe7c211a4d2ef8eb5c691eeb9c3aa3ff",
+   "protocol_label": "zks/test",
+   "init_state": "95240d7cd5490376c1670f7f1eda1b7dc6a8d25c282e9d82536cff733bdb379d841dff29beff54e86ac0741c34a1eaae",
    "script": "absorb_bytes(test/bytes,'hello'); absorb_k(test/k,K(0x0123456789ABCDEF)); absorb_ks(test/ks,[1,X,X+1]); challenge_k(test/c1) x2; challenge_ks(test/cs,2); challenge_nonzero_k(test/nz); challenge_index(test/idx,20); challenge_index(test/idx64,64)",
    "outputs": [
-    "0e001e02e0a7af41b9f4e2417f2aeb5d",
-    "993cb5fc63bcc0858f1cc092a6955939",
+    "de1147d057795bbac6ee0ceb884e6b8b",
+    "2e40fabc3a762baaedfd32d75aa2dd7c",
     [
-     "bfeb2b4283b46172d112a10a47e19da7",
-     "02eb6a9a31209dcf355c2fdbbded839f"
+     "4ea6d66766156fbdb8ddedcbec479b0f",
+     "83b415d5ee9767d1bed41834505fbc77"
     ],
-    "a466fe05b48b46da51043e21f46e84aa",
-    828248,
-    5744995639315848102
+    "1da7215dbb9ff395cba9e4d4831aa7e4",
+    253732,
+    12421998398037265547
    ]
   }
  ]

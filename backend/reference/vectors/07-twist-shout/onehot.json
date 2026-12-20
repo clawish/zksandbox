@@ -41,27 +41,27 @@
  "claims": [
   {
    "point": [
-    "dcc43fa7912c516a355b2c25ef889077",
-    "e99791b993731747fc58bde9a7a26184",
-    "a0326a0d9232ce3d43730bf520672cd9",
-    "f6ff52749c2433beba0c329e7d3a3d10",
-    "e9cc2ff082f961e835cefbce115894c0",
-    "bf138b86af7a58f533ced36bc9b9af05"
+    "22ba43497948b9e2b4164d08e81fc0be",
+    "5a996d92488bc80dd40480aa0071df6a",
+    "e6ef61a22d23b5e5fbb0c83ef9c4cea0",
+    "a09306e65b3f6e820c54b2d16c5c2928",
+    "75b99fa5e8aebcba7b9db580d15621d0",
+    "faad8c4cf76ec39ba505a894cfd20e24"
    ],
    "poly": "A",
-   "value": "7e145feefc4b825d3607a430be61b9ae"
+   "value": "0c442fd7910a58bb7a223a4cf50a0634"
   },
   {
    "point": [
-    "71a6f577412014eff288f494da839f40",
-    "87c8e5b75b1c06938470eca695e71986",
-    "488d13b12b3740b4ea6498a478821628",
-    "f6ff52749c2433beba0c329e7d3a3d10",
-    "e9cc2ff082f961e835cefbce115894c0",
-    "bf138b86af7a58f533ced36bc9b9af05"
+    "48928f55c6a74a5e5dc0ca3fb15a8b8b",
+    "99bbd271c6d6acc8c81f9efb65d4ead7",
+    "60a695d7d59d12769481ea32b5a30560",
+    "a09306e65b3f6e820c54b2d16c5c2928",
+    "75b99fa5e8aebcba7b9db580d15621d0",
+    "faad8c4cf76ec39ba505a894cfd20e24"
    ],
    "poly": "A",
-   "value": "9c1847f335d7a61f36e08717049dc1c0"
+   "value": "ac55763224f89ed0b1b04cef67bce421"
   }
  ],
  "cube_root_of_unity_c_zero": {
@@ -86,28 +86,28 @@
  "proof": {
   "evals": [
    [
-    "7e145feefc4b825d3607a430be61b9ae",
-    "9c1847f335d7a61f36e08717049dc1c0"
+    "0c442fd7910a58bb7a223a4cf50a0634",
+    "ac55763224f89ed0b1b04cef67bce421"
    ]
   ],
   "round_msgs": [
    [
     "00000000000000000000000000000000",
-    "9e6968d8e42757d7b5818f67384a3fa2",
-    "62a76484c7c02b2c1bdbc82e205142c0",
-    "2ff91745a0992ae34931af4f3b4a6968"
+    "b6abf40fb2bb01f37235a37073074181",
+    "70c62ab76a7ea2786491e453d4ca17ba",
+    "c45f28b3c1893b72a4d26145b2fe5875"
    ],
    [
-    "c4bc706ded3040c440fb4731e1f4e276",
-    "a3b0c3ac084d95f101b7a7ee97036ef2",
-    "2855bbcfdca38c8a865857be2cde8d49",
-    "2cd647e1beb7f7b9f197e3c1474547cb"
+    "9f254f0f0cce101c037832378e5fa851",
+    "cba53b9d0559bf30d90ef94083897a55",
+    "94364021ab97592b798f7d8a658f8649",
+    "8f8f508fba4397faacebebe6b577b3e5"
    ],
    [
-    "0f6db272fe9ed66bff418346b12dff6d",
-    "60895f20c73982cad0f4a44abcb992aa",
-    "b12eb3a2b645448d1364f0b30a3d41c7",
-    "fc607ceb6bb3f7ff1e7ba217ebb6c121"
+    "a10950b4903503899d44b6ebf0504c20",
+    "1edcf7803fc04324e7c9377778d1c1cd",
+    "7cb739f6214f362baa9726e3cdb48eff",
+    "4c8fd1e1abd7d6ca856e6cb464f86b44"
    ]
   ]
  }

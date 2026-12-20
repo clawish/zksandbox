@@ -446,6 +446,6 @@ fn deterministic_digest() {
         .collect();
     assert_eq!(
         hex,
-        "28d6f9b559fef2d1675fd8f1e3f880bab8d6e561e424127f207ee965da20d814"
+        "ddc315b5ac9e7f64d8736e7c86ff9fb4163d6b90d73b5d36797ec3a10d9cb5e1"
     );
 }

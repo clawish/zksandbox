@@ -14,7 +14,7 @@ fn make_template(manifest_bytes: &[u8]) -> Vec<u8> {
     let m = canonical::parse_canonical(manifest_bytes).unwrap();
     let id = hash::hex_encode(&hash::image_id(manifest_bytes));
     let meta = Json::Object(vec![
-        ("backend".into(), Json::Str("rv64i".into())),
+        ("backend".into(), Json::Str("rv64im".into())),
         ("language".into(), Json::Str("js".into())),
         ("compiler_image".into(), Json::Str("0".repeat(96))),
         ("image_id".into(), Json::Str(id)),
@@ -22,7 +22,7 @@ fn make_template(manifest_bytes: &[u8]) -> Vec<u8> {
         ("payload_sha384".into(), Json::Str("0".repeat(96))),
     ]);
     let meta_bytes = canonical::to_canonical(&meta);
-    assert_eq!(m.get("backend").unwrap().get("id").unwrap().as_str(), Some("rv64i"));
+    assert_eq!(m.get("backend").unwrap().get("id").unwrap().as_str(), Some("rv64im"));
     let mut out = Vec::new();
     out.extend_from_slice(b"ZKSBART\x01");
     out.extend_from_slice(&1u16.to_be_bytes());
@@ -45,7 +45,7 @@ fn libm_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
     assert_eq!(libm.get("id").unwrap().as_str(), Some("zkvm-libm-exact-algebraic-v1"));
     assert_eq!(libm.get("hash").unwrap().as_str(), Some("02d81d02e813cee3f9773481122900e716ff527a49f4543b804ad543ee259be524c7a871ebb9552c0529689418f0ac90"));
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "4d033f16dc63a97ffed3f815fde915526af276e194d0b651d2954b2c2838e5a07b96ef4a24eca0d6f72d92a7637913b4");
+    assert_eq!(v2_id, "d99e6b5ddb5bdab2a4e5af376abfa0082798d5767e6a697a151f59992ebd76e6e213c49ebcf47d4b81b1a1e490c2d18b");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

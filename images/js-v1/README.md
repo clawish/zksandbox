@@ -21,7 +21,7 @@ hosts. The low-A A=20 integration image remains in
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `f7bd23877c40593336ba50b335328b2f8eff2442f10e53082e7ee1ac8c04223907bddf31838f73ce39f4a5f126d2e0ce`
+  `aaee24149108892b0008edad8fb08b1f66e3043f567e2f4aa23ba4f0f4d4c391ffba8249f18083bf567c6a0135857230`
 - `backend`: `rv64im` v0.2.0, `pcs = ligerito`, `pcs_profile = provable-120`,
   `hash_profile = sha384`, `ram_log_words = 24` (128 MiB backend RAM),
   `precompiles = ["mulpair", "divrempair"]` (fresh RV64IM menu only; retired
@@ -32,11 +32,11 @@ hosts. The low-A A=20 integration image remains in
 - `compiler_image`:
   `34a6fcbe4d787814623ff0f515dbe60838e0f3ee1713adfea7df38ae62363ac5e4861b161f842dc3ebcb19de0f693826`.
 - `artifact_hash`:
-  `fcd900dfbb7cdc3ae3bc51e7a643086d8713251b9eea723beac23c6bea63992421383a422ad85f546d2c944505c6c0dd`.
+  `90dcc54ff13efee3bf1ea752489314199b33232e38708a9841e7c84f9d94ada0ab86666cf87892dd2b0e6a6cf6a46550`.
 - `payload_len = 13608`, `payload_sha384 =
   396831c8d4c2fd2fe2e73e51bbf1c9146f302f06a4d68080286e59139e2a701b28a4e83457f8ab5424eceb74d217e51f`.
 - `vk.bin` sha384 =
-  `be1f504f4ca8d3ab55523678fdebe68e7f60d73499919db8fde52b4c15436d0701df6960e0c7ae17008ce24c7e7c4d4c`.
+  `ade61346862ee4ba23979bc66888d52132eb72c82fb2833ac0d2548e6f45e2dd25c4a9bc7ad0a08165df351c6c886f2f`.
 
 ## Checked-in recipe
 

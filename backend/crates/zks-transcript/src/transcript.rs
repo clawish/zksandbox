@@ -12,7 +12,7 @@ pub const DOM_ABSORB: u8 = 0x01;
 /// Domain byte for squeezing (`0x02`).
 pub const DOM_SQUEEZE: u8 = 0x02;
 /// Fixed version label bound at init.
-pub const VERSION_LABEL: &[u8] = b"openmagnetar/transcript/v1";
+pub const VERSION_LABEL: &[u8] = b"zksandbox/transcript/v1";
 
 /// The 8-byte little-endian encoding of `n` (spec 02 §2.2).
 pub fn u64le(n: u64) -> [u8; 8] {

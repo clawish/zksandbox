@@ -29,13 +29,13 @@ def dump(sub, name, obj):
 def transcript_vectors():
     vs = []
     for prof in ("sha256", "sha3-256", "sha384"):
-        t = Transcript(b"om/test", Hasher(prof))
+        t = Transcript(b"zks/test", Hasher(prof))
         init_state = t.state.hex()
-        vs.append({"profile": prof, "protocol_label": "om/test", "init_state": init_state,
+        vs.append({"profile": prof, "protocol_label": "zks/test", "init_state": init_state,
                    "script": "absorb_bytes(test/bytes,'hello'); absorb_k(test/k,K(0x0123456789ABCDEF)); "
                              "absorb_ks(test/ks,[1,X,X+1]); challenge_k(test/c1) x2; challenge_ks(test/cs,2); "
                              "challenge_nonzero_k(test/nz); challenge_index(test/idx,20); challenge_index(test/idx64,64)",
-                   "outputs": script(Transcript(b"om/test", Hasher(prof)))})
+                   "outputs": script(Transcript(b"zks/test", Hasher(prof)))})
     dump("02-transcript", "transcript.json", {"vectors": vs})
 
 
@@ -53,10 +53,10 @@ def sumcheck_vectors():
         claim = K.ZERO
         for i in range(1 << m):
             claim = claim + f([T[i] for T in tables])
-        proof, rs, ev = sumcheck_prove(claim, tables, f, d, Transcript(b"om/sc"), b"sc/round")
-        r, exp = sumcheck_verify(claim, m, d, proof, Transcript(b"om/sc"), b"sc/round")
+        proof, rs, ev = sumcheck_prove(claim, tables, f, d, Transcript(b"zks/sc"), b"sc/round")
+        r, exp = sumcheck_verify(claim, m, d, proof, Transcript(b"zks/sc"), b"sc/round")
         assert r == rs and exp == f(ev)
-        vs.append({"degree": d, "num_vars": m, "summand": DESC[d], "protocol_label": "om/sc",
+        vs.append({"degree": d, "num_vars": m, "summand": DESC[d], "protocol_label": "zks/sc",
                    "label": "sc/round", "tables": [[x.hex() for x in T] for T in tables],
                    "claim": claim.hex(), "round_msgs": [[x.hex() for x in msg] for msg in proof.round_msgs],
                    "challenges": [x.hex() for x in rs], "table_evals": [x.hex() for x in ev],

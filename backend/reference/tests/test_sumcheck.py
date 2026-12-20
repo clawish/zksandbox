@@ -30,9 +30,9 @@ def setup(d, m, seed):
 class SumcheckTest(unittest.TestCase):
     def run_pv(self, d, m, seed=1):
         tables, f, claim = setup(d, m, seed)
-        pt = Transcript(b"om/sc")
+        pt = Transcript(b"zks/sc")
         proof, rs, evals = sumcheck_prove(claim, tables, f, d, pt, b"sc/round")
-        vt = Transcript(b"om/sc")
+        vt = Transcript(b"zks/sc")
         r, exp = sumcheck_verify(claim, m, d, proof, vt, b"sc/round")
         return tables, f, claim, proof, rs, evals, r, exp
 
@@ -60,20 +60,20 @@ class SumcheckTest(unittest.TestCase):
         tables, f, claim, proof, rs, evals, r, exp = self.run_pv(2, 4)
         bad = SumcheckProof([list(m) for m in proof.round_msgs])
         bad.round_msgs[1][0] = bad.round_msgs[1][0] + K.ONE
-        r2, exp2 = sumcheck_verify(claim, 4, 2, bad, Transcript(b"om/sc"), b"sc/round")
+        r2, exp2 = sumcheck_verify(claim, 4, 2, bad, Transcript(b"zks/sc"), b"sc/round")
         self.assertNotEqual(exp2, f(evals))
         with self.assertRaises(VerificationError):
-            sumcheck_verify(claim, 4, 2, SumcheckProof(proof.round_msgs[:-1]), Transcript(b"om/sc"), b"sc/round")
+            sumcheck_verify(claim, 4, 2, SumcheckProof(proof.round_msgs[:-1]), Transcript(b"zks/sc"), b"sc/round")
         short = SumcheckProof([m[:-1] if i == 0 else m for i, m in enumerate(proof.round_msgs)])
         with self.assertRaises(VerificationError):
-            sumcheck_verify(claim, 4, 2, short, Transcript(b"om/sc"), b"sc/round")
+            sumcheck_verify(claim, 4, 2, short, Transcript(b"zks/sc"), b"sc/round")
 
     def test_wrong_claim(self):
         tables, f, claim = setup(3, 4, 2)
         with self.assertRaises(ValueError):
-            sumcheck_prove(claim + K.ONE, tables, f, 3, Transcript(b"om/sc"), b"s")
-        proof, rs, evals = sumcheck_prove(claim, tables, f, 3, Transcript(b"om/sc"), b"s")
-        r, exp = sumcheck_verify(claim + K.ONE, 4, 3, proof, Transcript(b"om/sc"), b"s")
+            sumcheck_prove(claim + K.ONE, tables, f, 3, Transcript(b"zks/sc"), b"s")
+        proof, rs, evals = sumcheck_prove(claim, tables, f, 3, Transcript(b"zks/sc"), b"s")
+        r, exp = sumcheck_verify(claim + K.ONE, 4, 3, proof, Transcript(b"zks/sc"), b"s")
         self.assertNotEqual(exp, f(evals))
 
     def test_interpolate(self):
@@ -121,9 +121,9 @@ class SumcheckTest(unittest.TestCase):
             for k in (1, 2, 3):
                 for m in (k, k + 1, k + 2):
                     tables, f, claim = setup(d, m, d * 100 + k * 10 + m)
-                    pt = Transcript(b"om/sc/skip")
+                    pt = Transcript(b"zks/sc/skip")
                     proof, rs, evals = sumcheck_prove_skip(claim, tables, f, d, k, pt, b"sc")
-                    vt = Transcript(b"om/sc/skip")
+                    vt = Transcript(b"zks/sc/skip")
                     vrs, exp = sumcheck_verify_skip(claim, m, d, k, proof, vt, b"sc")
                     self.assertEqual(rs, vrs)
                     self.assertEqual(exp, f(evals))

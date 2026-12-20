@@ -80,7 +80,7 @@ class VerifyingKey:
 
     def digest(self) -> bytes:
         from . import proof_format as pf
-        return self.hasher.digest(b"openmagnetar/vk/v1" + pf.encode_vk(self))
+        return self.hasher.digest(b"zksandbox/vk/v1" + pf.encode_vk(self))
 
     @cached_property
     def derived(self) -> "Derived":

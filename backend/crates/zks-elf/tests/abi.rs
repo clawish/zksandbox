@@ -189,20 +189,20 @@ fn digest_known_answers() {
     let ram = BTreeMap::from([(1, 2)]);
     assert_eq!(
         hex(&program_digest(&code, 0x1000_0000, &ram, &P)),
-        "92af9566395d8c149ade68fe256862bd697cc85ae68ce5fff366fefb0002b830"
+        "b8eb6fa8ce1cbc6b78f30438e32c86dbc598a778735e3a4207ded5a7b2e0fea0"
     );
     let mut p3 = P;
     p3.hash_profile = Hasher::Sha3_256;
     assert_eq!(
         hex(&program_digest(&code, 0x1000_0000, &ram, &p3)),
-        "7f619ce5c6cf1207241e72963cf70eda5f547ab746c2f9996271bc9dad5dbc97"
+        "d8d3955756ee937d15444235698e3676a6a27405ec4ce8298a55c8dd560dab8b"
     );
     // 14.3: sha384 profile digests with SHA-384, truncated to 32 bytes.
     let mut p384 = P;
     p384.hash_profile = Hasher::Sha384;
     assert_eq!(
         hex(&program_digest(&code, 0x1000_0000, &ram, &p384)),
-        "a0b5c2bc971c9554763bdf2dfd00b706d5262f1bb0646a4a7f2e291f9c345533"
+        "cc7ebdb26ffcf77e5c3ba17ae21c025dbf17dcadc052c4b0d584fb17963865f6"
     );
 }
 

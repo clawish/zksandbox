@@ -417,7 +417,7 @@ impl VerifyingKey {
         choose_ad(self.abi.ram_log_words as usize)
     }
 
-    /// `vk_digest = H("openmagnetar/vk/v1" || encode_vk(vk))` (§11.2).
+    /// `vk_digest = H("zksandbox/vk/v1" || encode_vk(vk))` (§11.2).
     pub fn digest(&self) -> Vec<u8> {
         vk_digest(self)
     }
@@ -548,10 +548,10 @@ pub fn decode_vk(data: &[u8]) -> Result<VerifyingKey, FormatError> {
     Ok(vk)
 }
 
-/// `vk_digest = H("openmagnetar/vk/v1" || encode_vk(vk))` (§11.2),
+/// `vk_digest = H("zksandbox/vk/v1" || encode_vk(vk))` (§11.2),
 /// `H.digest_size` bytes.
 pub fn vk_digest(vk: &VerifyingKey) -> Vec<u8> {
-    let mut preimage = b"openmagnetar/vk/v1".to_vec();
+    let mut preimage = b"zksandbox/vk/v1".to_vec();
     preimage.extend_from_slice(&encode_vk(vk));
     vk.hasher().digest(&preimage)
 }

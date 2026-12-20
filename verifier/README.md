@@ -56,8 +56,8 @@ The fixture guest is a minimal RV64IM-target program (RV64I subset) emitting onl
 binary attested output envelope (no guest hashing/claim work). The pinned
 profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `run_memory_limit=8192`, `outbound_requests` = SHA-384("[]") digest; receipt format
-`v=2` (no `step_limit`/`max_cycles`/`steps_used`); `ok` has T=64 and 53,998 B proof,
-`internal_fault` T=1024 and 148,614 B proof (F-27 receipt-v2/metering-removal refresh;
+`v=2` (no `step_limit`/`max_cycles`/`steps_used`); `ok` has T=64 and 53,374 B proof,
+`internal_fault` T=1024 and 147,830 B proof (F-27 receipt-v2/metering-removal refresh;
 production c=6 layout). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
 and the backend release `zks` CLI; fixtures are checked in so tests need neither
@@ -88,7 +88,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   72ac32a9a05c7031874b16c26eaaa6d8162ded3ac08a727f3038bb098b942116
+#   81cb389202bf82c94c9103a945fad357e9b7f52f41ce09f1f7e208dd4dd893b6
 
 # dependency boundary: no zks-prover/zks-sdk in the verifier normal tree
 node verifier/dep-check.mjs

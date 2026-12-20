@@ -72,12 +72,12 @@ def ring_vectors():
     bits = [d.bit() for _ in range(1 << ell)]
     r = [d.k() for _ in range(ell)]
     y = mle_eval(bits, r)
-    proof, r_s, v = rsw.rs_prove(bits, r, y, Transcript(b"om/test/rs"))
+    proof, r_s, v = rsw.rs_prove(bits, r, y, Transcript(b"zks/test/rs"))
     write("ring_switch.json", dict(
         ell=ell, bits=bytes(sum(bits[8 * i + j] << j for j in range(8)) for i in range(len(bits) // 8)).hex(),
         point=hx(r), value=y.hex(), packed=hx(rsw.pack(bits)), s=hx(proof.s),
         sumcheck_msgs=[hx(m) for m in proof.sumcheck.round_msgs], r_s=hx(r_s), v=v.hex(),
-        transcript_label="om/test/rs"))
+        transcript_label="zks/test/rs"))
 
 
 def ligerito_vectors():
@@ -86,7 +86,7 @@ def ligerito_vectors():
     for p in (lg.LigeritoParams(8, (3,), (1,), (5,)), lg.LigeritoParams(10, (3, 3), (1, 2), (6, 5))):
         pcs = LigeritoPCS(p)
         tab = [d.k() for _ in range(1 << p.n)]
-        tr = Transcript(b"om/test/ligerito")
+        tr = Transcript(b"zks/test/ligerito")
         cm, st = pcs.commit(tab, tr)
         r = [d.k() for _ in range(p.n)]
         y, pf = pcs.open(st, r, tr)
@@ -94,7 +94,7 @@ def ligerito_vectors():
                         root=cm.root.hex(), point=hx(r), value=y.hex(),
                         next_roots=[x.hex() for x in pf.roots],
                         final=hx(pf.final), proof_bytes_sha256=hashlib.sha256(pf.to_bytes()).hexdigest(),
-                        proof_len=len(pf.to_bytes()), transcript_label="om/test/ligerito"))
+                        proof_len=len(pf.to_bytes()), transcript_label="zks/test/ligerito"))
     write("ligerito.json", dict(vectors=out))
 
 

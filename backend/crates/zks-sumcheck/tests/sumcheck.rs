@@ -58,9 +58,9 @@ struct Pv {
 fn run_pv(d: usize, m: usize, seed: u64) -> Pv {
     let (tables, claim) = setup(d, m, seed);
     let f = combine(d);
-    let mut pt = Transcript::new_default(b"om/sc");
+    let mut pt = Transcript::new_default(b"zks/sc");
     let (proof, rs, evals) = sumcheck_prove(claim, tables.clone(), &f, d, &mut pt, b"sc/round");
-    let mut vt = Transcript::new_default(b"om/sc");
+    let mut vt = Transcript::new_default(b"zks/sc");
     let (r, exp) = sumcheck_verify(claim, m, d, &proof, &mut vt, b"sc/round").unwrap();
     Pv {
         tables,
@@ -129,7 +129,7 @@ fn test_tampered_message() {
         4,
         2,
         &bad,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"sc/round",
     )
     .unwrap();
@@ -143,7 +143,7 @@ fn test_tampered_message() {
         4,
         2,
         &truncated,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"sc/round",
     )
     .unwrap_err();
@@ -156,7 +156,7 @@ fn test_tampered_message() {
         4,
         2,
         &short,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"sc/round",
     )
     .unwrap_err();
@@ -175,7 +175,7 @@ fn test_wrong_claim_prove_panics() {
         tables,
         &combine(3),
         3,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"s",
     );
 }
@@ -188,7 +188,7 @@ fn test_wrong_claim_verify_mismatch() {
         tables,
         &combine(3),
         3,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"s",
     );
     let (_r, exp) = sumcheck_verify(
@@ -196,7 +196,7 @@ fn test_wrong_claim_verify_mismatch() {
         4,
         3,
         &proof,
-        &mut Transcript::new_default(b"om/sc"),
+        &mut Transcript::new_default(b"zks/sc"),
         b"s",
     )
     .unwrap();
@@ -396,10 +396,10 @@ fn test_univariate_skip_completeness_and_tamper() {
             for m in [k, k + 1, k + 3] {
                 let (tables, claim) = setup(d, m, (d * 100 + k * 10 + m) as u64);
                 let f = combine(d);
-                let mut pt = Transcript::new_default(b"om/sc/skip");
+                let mut pt = Transcript::new_default(b"zks/sc/skip");
                 let (proof, rs, evals) =
                     sumcheck_prove_skip(claim, tables.clone(), &f, d, k, &mut pt, b"sc");
-                let mut vt = Transcript::new_default(b"om/sc/skip");
+                let mut vt = Transcript::new_default(b"zks/sc/skip");
                 let (vrs, exp) =
                     sumcheck_verify_skip(claim, m, d, k, &proof, &mut vt, b"sc").unwrap();
                 assert_eq!(rs, vrs, "d={d} k={k} m={m}");
@@ -421,11 +421,11 @@ fn test_univariate_skip_completeness_and_tamper() {
     // Tampered skip message causes verification mismatch or error.
     let (tables, claim) = setup(2, 5, 99);
     let f = combine(2);
-    let mut pt = Transcript::new_default(b"om/sc/skip");
+    let mut pt = Transcript::new_default(b"zks/sc/skip");
     let (proof, _rs, evals) = sumcheck_prove_skip(claim, tables, &f, 2, 2, &mut pt, b"sc");
     let mut bad = proof.clone();
     bad.skip_msg[0] += K::ONE;
-    let mut vt = Transcript::new_default(b"om/sc/skip");
+    let mut vt = Transcript::new_default(b"zks/sc/skip");
     let (_vrs, exp2) = sumcheck_verify_skip(claim, 5, 2, 2, &bad, &mut vt, b"sc").unwrap();
     assert_ne!(exp2, f(&evals));
 
@@ -433,6 +433,6 @@ fn test_univariate_skip_completeness_and_tamper() {
         skip_msg: proof.skip_msg[..2].to_vec(),
         round_msgs: proof.round_msgs,
     };
-    let mut vt = Transcript::new_default(b"om/sc/skip");
+    let mut vt = Transcript::new_default(b"zks/sc/skip");
     assert!(sumcheck_verify_skip(claim, 5, 2, 2, &bad_len, &mut vt, b"sc").is_err());
 }

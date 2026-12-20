@@ -7,21 +7,21 @@ the top-level `libm` pin (`spec/language/js.md` §11.3; `spec/zksandbox.md`
 
 - Manifest: [`manifest.json`](manifest.json)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `4d033f16dc63a97ffed3f815fde915526af276e194d0b651d2954b2c2838e5a07b96ef4a24eca0d6f72d92a7637913b4`
+  `d99e6b5ddb5bdab2a4e5af376abfa0082798d5767e6a697a151f59992ebd76e6e213c49ebcf47d4b81b1a1e490c2d18b`
 - `language`: `id=js`, `spec_version=2.0.0`, `ecma_edition=ECMA-262-2024`,
   `unicode_version=15.0.0`, `floats=true`, `extensions=["libm"]`.
 - `libm`: `id = "zkvm-libm-exact-algebraic-v1"`, `hash =
   "02d81d02e813cee3f9773481122900e716ff527a49f4543b804ad543ee259be524c7a871ebb9552c0529689418f0ac90"`
   (`sha384(compiler/crates/zkvm-libm/src/lib.rs)`).
-- `backend`: `rv64i` v0.1.0, `ligerito` / `provable-120` / `sha384`, A=24.
+- `backend`: `rv64im` v0.2.0, `ligerito` / `provable-120` / `sha384`, A=24.
 - `compiler_image`:
-  `b2ecc7e6bc3de369ae2d3cb51d4463d08aa17b73270fb18e7257af55df53e1b0d437d25851449f04f8283925fa9ddadd`.
+  `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
 - `artifact_hash`:
-  `d42adbbbddf768854dd1b741326bee1fb0da5e9cfbc8f13a0e05c24b685d7a35b4208d49c4e2c14ad100273f3b5602ba`.
-- `payload_len = 82744`; `payload_sha384` (`sha384(runtime.elf)`) =
-  `1000d6167293467c767ca2f534a872c93fbdf0af1286e7ce065320b8cdbc63203889796475191ab68da721c20051e3fb`;
+  `ce11bb782023afe1aa162392f993fdc85d36cdd0ff069f54094f79df40275abbd9f1eb20a9afcbf30eb38035cf4f050a`.
+- `payload_len = 107192`; `payload_sha384` (`sha384(runtime.elf)`) =
+  `06ac7fafc5be2b5d9640d8cea91a2c5abcd81cef1c94857ecc671f65122efd78b1acda1ae2188a52a14480b872dbe6d8`;
   `vk.bin` sha384 =
-  `b9cacc77a8337855cb1190dd1dff8b708ab25328ebff0877b462473da6fb0f28f990b683e475e4569db238714fe5371c`.
+  `aad940c036f9bd184133f885d5ccc700f0241e7677d4c02f22ea96f3e42e56d9439d348068e7f5f839b4f4b04d81fc83`.
 
 The recipe uses its own `runtime-abi/` crate linking `zkvm-libm` and the real
 `zkvm-runtime` (leaving `../js-v1/runtime-abi` and the v1 image untouched);
