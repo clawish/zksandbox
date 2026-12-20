@@ -689,109 +689,302 @@ fn row_addi(rd: u8, rs1: u8, imm: u32, tgt: Option<u32>) -> (Row, Option<u32>) {
     ins_row_regs(enc_i(imm, 1, 0, 1, 0x13), rs1, 0, rd, tgt)
 }
 
-/// Expand ECALL: a7==0 -> HALT row; a7==1 -> mul64 macro rows;
-/// a7==2 -> divrem64 macro rows (divisor x11==0 traps); else TRAP.
-fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
-    // ---- mul64 macro rows (existing c=6 pmul8 implementation) ----------------
-    let mut mul_rows: Vec<(Row, Option<u32>)> = Vec::new();
-    let a_limb = |i: u32| -> u8 { if i == 0 { 10 } else { (48 + i) as u8 } };
-    let b_limb = |j: u32| -> u8 { if j == 0 { 11 } else { (56 + j - 1) as u8 } };
-    for i in 1..8 {
-        mul_rows.push(ins_row_regs(enc_i(8 * i, 1, 5, 1, 0x13), 10, 0, a_limb(i), None));
+// ---------------------------------------------------------------------------
+// RV64M macro expansion (F-26.3 functional baseline)
+// ---------------------------------------------------------------------------
+//
+// Every M instruction is expanded through the normal `expand` path into a
+// straight-line sequence of virtual rows. The sequence writes only virtual
+// registers (32..63) until its final row, which writes the architectural `rd`
+// exactly once (or emits one NOP when `rd == 0`). Multiply uses the 8x8
+// `pmul8` tile row over the 120-bit pw reserve; divide/remainder uses a
+// branchless restoring core. Both are functional baselines; multiply row
+// optimization to the F-26.4 target is separate.
+
+/// Register carrying the low/high halves after [`expand_mul_product`].
+const MUL_LO: u8 = 32;
+const MUL_HI: u8 = 33;
+/// Scratch for a non-first pmul8 tile before accumulation.
+const MUL_TILE_TMP: u8 = 61;
+
+fn row_r(f7: u32, f3: u32, rs1: u8, rs2: u8, rd: u8) -> (Row, Option<u32>) {
+    ins_row_regs(enc_r(f7, 1, 1, f3, 1), rs1, rs2, rd, None)
+}
+
+fn row_i(f3: u32, imm: u32, rs1: u8, rd: u8) -> (Row, Option<u32>) {
+    ins_row_regs(enc_i(imm, 1, f3, 1, 0x13), rs1, 0, rd, None)
+}
+
+fn row_slli(rs1: u8, sh: u32, rd: u8) -> (Row, Option<u32>) {
+    row_i(1, sh, rs1, rd)
+}
+
+fn row_srli(rs1: u8, sh: u32, rd: u8) -> (Row, Option<u32>) {
+    row_i(5, sh, rs1, rd)
+}
+
+fn row_srai(rs1: u8, sh: u32, rd: u8) -> (Row, Option<u32>) {
+    // SRAI funct6 = 010000 occupies imm bits 11..6 (0x400 | shamt).
+    row_i(5, 0x400 | sh, rs1, rd)
+}
+
+fn row_addiw(rs1: u8, rd: u8) -> (Row, Option<u32>) {
+    ins_row_regs(enc_i(0, 1, 0, 1, 0x1B), rs1, 0, rd, None)
+}
+
+fn row_pmul8(rs1: u8, rs2: u8, rd: u8) -> (Row, Option<u32>) {
+    (
+        Row {
+            rs1,
+            rs2,
+            rd,
+            pmul8: true,
+            ..Row::default()
+        },
+        None,
+    )
+}
+
+/// Compute unsigned 64x64 -> 128 product in virtual regs [`MUL_LO`]/[`MUL_HI`].
+///
+/// Decompose both operands into eight bytes, compute all 64 8x8 tile products
+/// with `pmul8`, sum each byte-convolution diagonal S_k (k = 0..14), then
+/// normalize the 15 base-256 digits with carries into the 16 output bytes.
+fn expand_mul_product(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
+    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
+    // A_i = a >> 8*i (i=1..7) in regs 32..38; A_0 is `a` directly.
+    // B_j = b >> 8*j (j=1..7) in regs 39..45; B_0 is `b` directly.
+    let a_byte = |i: u32| -> u8 {
+        if i == 0 {
+            a
+        } else {
+            32 + (i as u8 - 1)
+        }
+    };
+    let b_byte = |j: u32| -> u8 {
+        if j == 0 {
+            b
+        } else {
+            39 + (j as u8 - 1)
+        }
+    };
+    for i in 1..8u32 {
+        rows.push(row_srli(a, 8 * i, a_byte(i)));
     }
-    for j in 1..8 {
-        mul_rows.push(ins_row_regs(enc_i(8 * j, 1, 5, 1, 0x13), 11, 0, b_limb(j), None));
+    for j in 1..8u32 {
+        rows.push(row_srli(b, 8 * j, b_byte(j)));
     }
+    // Diagonal sums S_k in regs 46..60.
+    let s_reg = |k: u32| -> u8 { 46 + k as u8 };
     for k in 0..15u32 {
-        let i0 = if k > 7 { k - 7 } else { 0 };
+        let i0 = k.saturating_sub(7);
         let i1 = k.min(7);
         let mut first = true;
         for i in i0..=i1 {
             let j = k - i;
-            let a = a_limb(i);
-            let b = b_limb(j);
             if first {
-                mul_rows.push((
-                    Row { rs1: a, rs2: b, rd: (33 + k) as u8, pmul8: true, ..Row::default() },
-                    None,
-                ));
+                rows.push(row_pmul8(a_byte(i), b_byte(j), s_reg(k)));
                 first = false;
             } else {
-                mul_rows.push((
-                    Row { rs1: a, rs2: b, rd: 32, pmul8: true, ..Row::default() },
-                    None,
-                ));
-                mul_rows.push(ins_row_regs(enc_r(0, 1, 1, 0, 1), (33 + k) as u8, 32, (33 + k) as u8, None));
+                rows.push(row_pmul8(a_byte(i), b_byte(j), MUL_TILE_TMP));
+                // S_k += tile (ADD)
+                rows.push(row_r(0, 0, s_reg(k), MUL_TILE_TMP, s_reg(k)));
             }
         }
     }
-    mul_rows.push(row_addi(10, 47, 0, None));
-    mul_rows.push(row_addi(11, 0, 0, None));
-    for k in (0..14u32).rev() {
-        mul_rows.push(ins_row_regs(enc_i(8, 1, 1, 1, 0x13), 11, 0, 11, None));
-        mul_rows.push(ins_row_regs(enc_i(56, 1, 5, 1, 0x13), 10, 0, 48, None));
-        mul_rows.push(ins_row_regs(enc_r(0, 1, 1, 6, 1), 11, 48, 11, None));
-        mul_rows.push(ins_row_regs(enc_i(8, 1, 1, 1, 0x13), 10, 0, 10, None));
-        mul_rows.push(ins_row_regs(enc_r(0, 1, 1, 0, 1), 10, (33 + k) as u8, 10, None));
-        mul_rows.push(ins_row_regs(enc_r(0, 1, 1, 3, 1), 10, (33 + k) as u8, 50, None));
-        mul_rows.push(ins_row_regs(enc_r(0, 1, 1, 0, 1), 11, 50, 11, None));
+    // Combine diagonals into base-256 digits. Reuse temp regs 32..36 now that
+    // the byte copies are dead.
+    let lo = MUL_LO; // 32
+    let hi = MUL_HI; // 33
+    let carry = 34u8;
+    let byte = 35u8;
+    let tmp = 36u8;
+    rows.push(row_addi(hi, 0, 0, None)); // hi = 0
+    // k = 0: digit low byte directly initializes lo; carry = S0 >> 8.
+    rows.push(row_i(7, 255, s_reg(0), lo)); // ANDI lo, S0, 255
+    rows.push(row_srli(s_reg(0), 8, carry));
+    for k in 1..15u32 {
+        let sk = s_reg(k);
+        rows.push(row_r(0, 0, sk, carry, sk)); // S_k += carry
+        rows.push(row_i(7, 255, sk, byte)); // byte = S_k & 255
+        rows.push(row_srli(sk, 8, carry)); // carry = S_k >> 8
+        if k < 8 {
+            rows.push(row_slli(byte, 8 * k, tmp));
+            rows.push(row_r(0, 6, lo, tmp, lo)); // OR
+        } else if k == 8 {
+            rows.push(row_r(0, 6, hi, byte, hi));
+        } else {
+            rows.push(row_slli(byte, 8 * (k - 8), tmp));
+            rows.push(row_r(0, 6, hi, tmp, hi));
+        }
     }
+    // k = 15: final carry byte (bounded < 256 for a 64x64 product).
+    rows.push(row_i(7, 255, carry, byte));
+    rows.push(row_slli(byte, 56, tmp));
+    rows.push(row_r(0, 6, hi, tmp, hi));
+    rows
+}
 
-    // ---- divrem64 macro rows (unsigned 64-bit, a7=2) ------------------------
-    // Virtual registers: x33=q, x34=d, x35=r, x36=bit, x37=carry, x38=ge,
-    // x39=mask, x40=tmp.  Restoring division, 64 branchless iterations.
-    let mut div_rows: Vec<(Row, Option<u32>)> = Vec::new();
-    let row_r = |f7: u32, f3: u32, rs1: u8, rs2: u8, rd: u8| -> (Row, Option<u32>) {
-        ins_row_regs(enc_r(f7, 1, 1, f3, 1), rs1, rs2, rd, None)
-    };
-    let row_shift = |f3: u32, rs1: u8, sh: u32, rd: u8| -> (Row, Option<u32>) {
-        ins_row_regs(enc_i(sh, 1, f3, 1, 0x13), rs1, 0, rd, None)
-    };
-    div_rows.push(row_addi(33, 10, 0, None)); // q = a0
-    div_rows.push(row_addi(34, 11, 0, None)); // d = a1
-    div_rows.push(row_addi(35, 0, 0, None));  // r = 0
+/// Branchless unsigned restoring-division core.
+/// Inputs: `q_reg` holds dividend, `d_reg` holds divisor (both preserved only
+/// as specified). Outputs: `q_reg` becomes quotient, `r_reg` remainder.
+fn expand_udiv_core(
+    rows: &mut Vec<(Row, Option<u32>)>,
+    q_reg: u8,
+    d_reg: u8,
+    r_reg: u8,
+) {
+    let bit = 36u8;
+    let carry = 37u8;
+    let ge = 38u8;
+    let mask = 39u8;
+    let tmp = 40u8;
+    rows.push(row_addi(r_reg, 0, 0, None)); // r = 0
     for _ in 0..64 {
-        div_rows.push(row_shift(5, 33, 63, 36)); // bit = q >> 63
-        div_rows.push(row_shift(1, 33, 1, 33));  // q <<= 1
-        div_rows.push(row_shift(5, 35, 63, 37)); // carry = r >> 63
-        div_rows.push(row_shift(1, 35, 1, 35));  // r <<= 1
-        div_rows.push(row_r(0, 6, 35, 36, 35));  // r |= bit
-        div_rows.push(row_r(0, 3, 35, 34, 40));  // tmp = r < d (sltu)
-        div_rows.push(ins_row_regs(enc_i(1, 1, 4, 1, 0x13), 40, 0, 38, None)); // ge = tmp ^ 1 (xori)
-        div_rows.push(row_r(0, 6, 38, 37, 38));  // ge |= carry
-        div_rows.push(row_r(0x20, 0, 0, 38, 39)); // mask = 0 - ge (sub)
-        div_rows.push(row_r(0, 7, 34, 39, 40));  // tmp = d & mask
-        div_rows.push(row_r(0x20, 0, 35, 40, 35)); // r -= tmp (sub)
-        div_rows.push(row_r(0, 6, 33, 38, 33));  // q |= ge
+        rows.push(row_srli(q_reg, 63, bit)); // bit = q >> 63
+        rows.push(row_slli(q_reg, 1, q_reg)); // q <<= 1
+        rows.push(row_srli(r_reg, 63, carry)); // carry = r >> 63
+        rows.push(row_slli(r_reg, 1, r_reg)); // r <<= 1
+        rows.push(row_r(0, 6, r_reg, bit, r_reg)); // r |= bit
+        rows.push(row_r(0, 3, r_reg, d_reg, tmp)); // tmp = (r < d) (SLTU)
+        rows.push(row_i(4, 1, tmp, ge)); // ge = tmp ^ 1 (XORI)
+        rows.push(row_r(0, 6, ge, carry, ge)); // ge |= carry
+        rows.push(row_r(0x20, 0, 0, ge, mask)); // mask = 0 - ge (SUB)
+        rows.push(row_r(0, 7, d_reg, mask, tmp)); // tmp = d & mask (AND)
+        rows.push(row_r(0x20, 0, r_reg, tmp, r_reg)); // r -= tmp
+        rows.push(row_r(0, 6, q_reg, ge, q_reg)); // q |= ge
     }
-    // write a0 = q, a1 = r; the last row explicitly returns to the next RV
-    // instruction (not into mul rows, which follow in this expansion).
-    div_rows.push(row_addi(10, 33, 0, None));
-    let mut tail = row_addi(11, 35, 0, None);
-    tail.1 = Some(next_upc);
-    div_rows.push(tail);
+}
 
-    // ---- header / dispatch layout ------------------------------------------
-    // 0 addi x32=1; 1 beq a7,x0,HALT; 2 beq a7,x32,MUL;
-    // 3 addi x33=2; 4 beq a7,x33,DIV_CHECK; 5 trap; 6 HALT;
-    // 7 beq a1,x0,trap; 8.. div rows; .. mul rows (last overall)
-    const HALT_IDX: u32 = 6;
-    const DIV_CHECK_IDX: u32 = 7;
-    const TRAP_IDX: u32 = 5;
-    let mul_idx = (8 + div_rows.len()) as u32;
+fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
+    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
+    if rd == 0 {
+        // Writes to x0 are discarded; keep the one-row NOP convention.
+        return vec![(Row::default(), None)];
+    }
+    let mut rows = match i.op {
+        Op::Mul | Op::Mulh | Op::Mulhsu | Op::Mulhu | Op::Mulw => {
+            let mut rows = expand_mul_product(rs1, rs2);
+            match i.op {
+                Op::Mul => rows.push(row_addi(rd, MUL_LO, 0, None)),
+                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
+                Op::Mulw => rows.push(row_addiw(MUL_LO, rd)),
+                Op::Mulh => {
+                    // hi -= s_a*b + s_b*a (s = sign mask from arithmetic shift)
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35)); // mask_a & b
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_srai(rs2, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs1, 35)); // mask_b & a
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                Op::Mulhsu => {
+                    // rs1 signed, rs2 unsigned: hi -= s_a*b
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                _ => unreachable!(),
+            }
+            rows
+        }
+        Op::Div | Op::Divu | Op::Rem | Op::Remu | Op::Divw | Op::Divuw | Op::Remw
+        | Op::Remuw => {
+            let signed = matches!(i.op, Op::Div | Op::Rem | Op::Divw | Op::Remw);
+            let word = matches!(
+                i.op,
+                Op::Divw | Op::Divuw | Op::Remw | Op::Remuw
+            );
+            let is_rem = matches!(i.op, Op::Rem | Op::Remu | Op::Remw | Op::Remuw);
+            let ra = 32u8; // prepared dividend / quotient
+            let rb = 33u8; // prepared divisor (also d)
+            let rr = 35u8; // remainder
+            let mask_a = 41u8;
+            let mask_b = 42u8;
+            let mask_q = 44u8;
+            let tmp = 45u8;
+            let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
+            if signed {
+                if word {
+                    rows.push(row_addiw(rs1, ra)); // sext32(rs1)
+                    rows.push(row_srai(ra, 63, mask_a));
+                    rows.push(row_r(0, 4, ra, mask_a, ra)); // XOR
+                    rows.push(row_r(0x20, 0, ra, mask_a, ra)); // SUB -> |a|
+                    rows.push(row_addiw(rs2, rb)); // sext32(rs2)
+                    rows.push(row_srai(rb, 63, mask_b));
+                    rows.push(row_r(0, 4, rb, mask_b, rb));
+                    rows.push(row_r(0x20, 0, rb, mask_b, rb));
+                } else {
+                    rows.push(row_srai(rs1, 63, mask_a));
+                    rows.push(row_r(0, 4, rs1, mask_a, ra));
+                    rows.push(row_r(0x20, 0, ra, mask_a, ra));
+                    rows.push(row_srai(rs2, 63, mask_b));
+                    rows.push(row_r(0, 4, rs2, mask_b, rb));
+                    rows.push(row_r(0x20, 0, rb, mask_b, rb));
+                }
+                expand_udiv_core(&mut rows, ra, rb, rr);
+                // Signed quotient: negate iff signs differ.
+                rows.push(row_r(0, 4, mask_a, mask_b, mask_q));
+                rows.push(row_r(0, 4, ra, mask_q, ra));
+                rows.push(row_r(0x20, 0, ra, mask_q, ra));
+                // Signed remainder follows dividend sign.
+                rows.push(row_r(0, 4, rr, mask_a, rr));
+                rows.push(row_r(0x20, 0, rr, mask_a, rr));
+                // b == 0 edge: quotient all ones, remainder already dividend.
+                rows.push(row_i(3, 1, rb, tmp)); // SLTIU tmp, rb, 1
+                rows.push(row_r(0x20, 0, 0, tmp, tmp)); // mask = 0 - (b==0)
+                rows.push(row_r(0, 6, ra, tmp, ra)); // q |= mask
+            } else if word {
+                // zero-extend low 32 bits for both operands
+                rows.push(row_slli(rs1, 32, ra));
+                rows.push(row_srli(ra, 32, ra));
+                rows.push(row_slli(rs2, 32, rb));
+                rows.push(row_srli(rb, 32, rb));
+                expand_udiv_core(&mut rows, ra, rb, rr);
+            } else {
+                rows.push(row_addi(ra, rs1, 0, None));
+                rows.push(row_addi(rb, rs2, 0, None));
+                expand_udiv_core(&mut rows, ra, rb, rr);
+            }
+            let res = if is_rem { rr } else { ra };
+            if word {
+                rows.push(row_addiw(res, rd)); // sext32 of W result
+            } else {
+                rows.push(row_addi(rd, res, 0, None));
+            }
+            rows
+        }
+        _ => vec![],
+    };
+    if rows.is_empty() {
+        // Defensive; all callers are M ops.
+        rows.push((Row::default(), None));
+    }
+    rows
+}
+
+/// Expand ECALL in the clean RV64IM target: only `a7 == 0` HALT remains.
+/// Normative row sequence (preserves the 3-cycle HALT trace and head count):
+/// row0 dummy `addi x32, x0, 1` (head), row1 `beq a7, x0, HALT`, row2 trap
+/// for any nonzero `a7` (retired c6 selectors included), row3 HALT ecall row.
+fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
+    let _ = next_upc;
     let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
     rows.push(row_addi(32, 0, 1, None));
-    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(HALT_IDX)));
-    rows.push(ins_row_regs(branch_word(1, 1), 17, 32, 0, Some(mul_idx)));
-    rows.push(row_addi(33, 0, 2, None));
-    rows.push(ins_row_regs(branch_word(1, 1), 17, 33, 0, Some(DIV_CHECK_IDX)));
+    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(3)));
     rows.push((Row { trap: true, ..Row::default() }, None));
-    rows.push((Row { ecall: true, rs1: 10, rs2: 17, seq: 0, ..Row::default() }, Some(HALTED_UPC)));
-    rows.push(ins_row_regs(branch_word(1, 1), 11, 0, 0, Some(TRAP_IDX)));
-    assert_eq!(rows.len() as u32, DIV_CHECK_IDX + 1);
-    assert_eq!(rows.len() as u32 + div_rows.len() as u32, mul_idx);
-    rows.extend(div_rows);
-    rows.extend(mul_rows);
+    rows.push((
+        Row {
+            ecall: true,
+            rs1: 10,
+            rs2: 17,
+            seq: 0,
+            ..Row::default()
+        },
+        Some(HALTED_UPC),
+    ));
     rows
 }
 
@@ -812,6 +1005,7 @@ fn expand_instr_inner(i: &Instr, pc: u64, tgt_upc: &dyn Fn(u64) -> u32) -> Vec<(
             rows.extend(expand_ecall(tgt_upc(pc.wrapping_add(4))));
         }
         Op::Fence => push!(Row::default()),
+        op if op.is_m() => rows.extend(expand_muldiv_m(i)),
         op if imm_alu_base(op).is_some() || is_rr_alu(op) => {
             if i.rd == 0 {
                 push!(Row::default());
@@ -1386,189 +1580,156 @@ pub fn run_program(
 }
 
 #[cfg(test)]
-mod mul64_macro_tests {
+mod m_macro_tests {
     use super::*;
+    use crate::riscv::{Machine, Op, alu};
 
-    fn run_macro(a: u64, b: u64) -> VMResult {
-        // addi x10,x0,a ; addi x11,x0,b ; addi x17,x0,1 ; ecall ; addi x17,x0,0 ; ecall
-        let mut code = BTreeMap::new();
-        code.insert(0u64, enc_i((a & 0x7ff) as u32, 0, 0, 10, 0x13));
-        code.insert(4, enc_i((b & 0x7ff) as u32, 0, 0, 11, 0x13));
-        code.insert(8, enc_i(1, 0, 0, 17, 0x13));
-        code.insert(12, 0x0000_0073);
-        code.insert(16, enc_i(0, 0, 0, 17, 0x13));
-        code.insert(20, 0x0000_0073);
-        let p = expand(&code, 0);
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
-        vm.run_padded_with_min(10_000, 64).expect("vm")
+    // Encoders matching the decoder in tests/common (not imported to keep this
+    // module self-contained).
+    fn enc_i(imm: u32, rs1: u32, f3: u32, rd: u32, opc: u32) -> u32 {
+        ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | opc
+    }
+    fn enc_m(op: u32, f3: u32, f7: u32, rs1: u32, rs2: u32, rd: u32) -> u32 {
+        let opc = if op == 0 { 0x33 } else { 0x3B };
+        (f7 << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | opc
     }
 
-    #[test]
-    fn ecall_a7_1_computes_mul64_small() {
-        let r = run_macro(300, 400);
-        assert_eq!(r.regs[10], 120_000);
-        assert_eq!(r.regs[11], 0);
-    }
-
-    fn run_macro_regs(a: u64, b: u64) -> VMResult {
-        // Program: ecall (at pc0, expects a7=1) ; addi x17,x0,0 ; ecall (halt at pc8)
+    fn run_m(op: Op, a: u64, b: u64, rd: u32) -> (VMResult, usize) {
+        let (f3, f7, opc) = match op {
+            Op::Mul => (0, 1, 0),
+            Op::Mulh => (1, 1, 0),
+            Op::Mulhsu => (2, 1, 0),
+            Op::Mulhu => (3, 1, 0),
+            Op::Div => (4, 1, 0),
+            Op::Divu => (5, 1, 0),
+            Op::Rem => (6, 1, 0),
+            Op::Remu => (7, 1, 0),
+            Op::Mulw => (0, 1, 1),
+            Op::Divw => (4, 1, 1),
+            Op::Divuw => (5, 1, 1),
+            Op::Remw => (6, 1, 1),
+            Op::Remuw => (7, 1, 1),
+            _ => unreachable!(),
+        };
+        let word = enc_m(opc, f3, f7, 5, 6, rd);
+        // Avoid helper's broken li64 for now: set regs directly via VM state.
         let mut code = BTreeMap::new();
-        code.insert(0u64, 0x0000_0073);
+        code.insert(0, word);
         code.insert(4, enc_i(0, 0, 0, 17, 0x13));
         code.insert(8, 0x0000_0073);
         let p = expand(&code, 0);
-        let entry = p.upc_of_pc[&0];
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 20);
-        vm.regs[10] = a;
-        vm.regs[11] = b;
-        vm.regs[17] = 1;
-        vm.upc = entry;
-        vm.run(100_000).expect("vm")
+        let rows = p.cycles_of_pc[&0];
+        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
+        vm.regs[5] = a;
+        vm.regs[6] = b;
+        vm.regs[17] = 0;
+        let r = vm.run(100_000).expect("vm");
+        (r, rows)
     }
 
     #[test]
-    fn ecall_a7_1_mul64_kats() {
-        let mut cases: Vec<(u64, u64)> = vec![
-            (0, 0), (1, 0), (0, 1), (1, 1),
-            (u64::MAX, u64::MAX), (u64::MAX, 2),
-            (0x8000_0000_0000_0000, 2),
-            (0xffff_ffff, 0x1_0000_0001),
-            (0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210),
+    fn all_13_ops_semantics_kats_and_row_counts() {
+        let ops = [
+            Op::Mul, Op::Mulh, Op::Mulhsu, Op::Mulhu,
+            Op::Div, Op::Divu, Op::Rem, Op::Remu,
+            Op::Mulw, Op::Divw, Op::Divuw, Op::Remw, Op::Remuw,
         ];
-        let mut s = 0x9e37_79b9_7f4a_7c15u64;
-        for _ in 0..24 {
-            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
-            let a = s;
-            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
-            cases.push((a, s));
+        let mut edge = vec![
+            0u64, 1, 2, 7, u64::MAX, u64::MAX - 1,
+            0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF,
+            0x8000_0000, 0x7FFF_FFFF, 0xFFFF_FFFF,
+            0x0123_4567_89AB_CDEF, 0xFEDC_BA98_7654_3210,
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..8 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            edge.push(seed);
         }
-        let mut printed = false;
-        for (a, b) in cases {
-            let r = run_macro_regs(a, b);
-            if !printed { println!("mul64 KAT trace cycles = {}", r.trace.len()); printed = true; }
-            let want = u128::from(a) * u128::from(b);
-            assert_eq!(r.regs[10], want as u64, "lo a={a:#x} b={b:#x}");
-            assert_eq!(r.regs[11], (want >> 64) as u64, "hi a={a:#x} b={b:#x}");
+        for op in ops {
+            let mut cycles = None;
+            for &a in &edge {
+                for &b in &edge {
+                    let (r, rows) = run_m(op, a, b, 10);
+                    if cycles.is_none() { cycles = Some((rows, r.trace.len())); }
+                    let want = alu(op, a, b);
+                    assert_eq!(r.regs[10], want, "{op:?} a={a:#x} b={b:#x}");
+                    assert_eq!(r.regs[0], 0);
+                    // architectural inputs preserved
+                    assert_eq!(r.regs[5], a);
+                    assert_eq!(r.regs[6], b);
+                }
+            }
+            let (rows, trace) = cycles.unwrap();
+            println!("{op:?}: rows={rows} min_trace={trace}");
+            if matches!(op, Op::Mul | Op::Mulh | Op::Mulhsu | Op::Mulhu | Op::Mulw) {
+                assert!(rows > 1);
+            } else {
+                assert!(rows > 1);
+            }
         }
     }
 
     #[test]
-    fn ecall_a7_1_computes_mul64_high_half() {
-        // x10 = x11 = 2^40 -> product = 2^80 => lo = 0, hi = 2^16
-        let mut code = BTreeMap::new();
-        code.insert(0u64, enc_i(1, 0, 0, 10, 0x13)); // addi x10,x0,1
-        code.insert(4, enc_i(40, 10, 1, 10, 0x13)); // slli x10,x10,40
-        code.insert(8, enc_i(1, 0, 0, 11, 0x13)); // addi x11,x0,1
-        code.insert(12, enc_i(40, 11, 1, 11, 0x13)); // slli x11,x11,40
-        code.insert(16, enc_i(1, 0, 0, 17, 0x13)); // a7=1
-        code.insert(20, 0x0000_0073); // ecall
-        code.insert(24, enc_i(0, 0, 0, 17, 0x13));
-        code.insert(28, 0x0000_0073);
-        let p = expand(&code, 0);
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
-        let r = vm.run_padded_with_min(10_000, 64).expect("vm");
-        assert_eq!(r.regs[10], 0);
-        assert_eq!(r.regs[11], 1 << 16);
+    fn rd_zero_and_alias_preserve_registers() {
+        for op in [Op::Mul, Op::Mulhsu, Op::Div, Op::Divuw, Op::Remw] {
+            let (_, rows0) = run_m(op, 123, 7, 0);
+            assert_eq!(rows0, 1, "{op:?} rd=0 NOP");
+            let (r0, _) = run_m(op, 123, 7, 0);
+            assert_eq!(r0.regs[0], 0);
+            // rd aliases rs1
+            let (r1, _) = run_m(op, 0xFFFF_FFFF_FFFF_FFF9, 7, 5);
+            assert_eq!(r1.regs[5], alu(op, 0xFFFF_FFFF_FFFF_FFF9, 7));
+            // rd aliases rs2
+            let (r2, _) = run_m(op, 123, 0x8000_0000_0000_0007, 6);
+            assert_eq!(r2.regs[6], alu(op, 123, 0x8000_0000_0000_0007));
+        }
     }
 
     #[test]
-    fn ecall_a7_0_still_halts() {
-        let mut code = BTreeMap::new();
-        code.insert(0u64, enc_i(7, 0, 0, 10, 0x13)); // a0=7
-        code.insert(4, enc_i(0, 0, 0, 17, 0x13)); // a7=0
-        code.insert(8, 0x0000_0073); // ecall
-        let p = expand(&code, 0);
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
-        let r = vm.run(10_000).expect("halt");
-        assert_eq!(r.exit_code, 7);
+    fn mul_and_div_edge_cases_match_reference() {
+        for op in [
+            Op::Mul, Op::Mulh, Op::Mulhsu, Op::Mulhu, Op::Div, Op::Divu, Op::Rem, Op::Remu,
+            Op::Mulw, Op::Divw, Op::Divuw, Op::Remw, Op::Remuw,
+        ] {
+            for (a, b) in [
+                (0u64, 0u64),
+                (1, 0),
+                (0, 1),
+                (u64::MAX, 0),
+                (i64::MIN as u64, u64::MAX),
+                (i64::MIN as u64, 1),
+                (0x8000_0000u64, 0xFFFF_FFFF),
+                (i64::MIN as u64, i64::MIN as u64),
+            ] {
+                let (r, _) = run_m(op, a, b, 10);
+                assert_eq!(r.regs[10], alu(op, a, b), "{op:?} {a:#x}/{b:#x}");
+            }
+        }
     }
 
     #[test]
-    fn ecall_unknown_selector_traps() {
+    fn ecall_only_a7_zero_halts_others_trap_and_vm_matches_machine() {
+        // a7=0 halts with a0 exit code.
         let mut code = BTreeMap::new();
-        code.insert(0u64, enc_i(3, 0, 0, 17, 0x13)); // a7=3
-        code.insert(4, 0x0000_0073);
-        let p = expand(&code, 0);
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
-        assert_eq!(vm.run(1000).unwrap_err(), Trap::TrapRow);
-    }
-}
-
-
-#[cfg(test)]
-mod divrem64_macro_tests {
-    use super::*;
-
-    fn run_div(a: u64, b: u64) -> Result<VMResult, Trap> {
-        let mut code = BTreeMap::new();
-        code.insert(0u64, 0x0000_0073); // ecall a7=2
+        code.insert(0, enc_i(7, 0, 0, 10, 0x13));
         code.insert(4, enc_i(0, 0, 0, 17, 0x13));
-        code.insert(8, 0x0000_0073); // halt
+        code.insert(8, 0x0000_0073);
         let p = expand(&code, 0);
-        let entry = p.upc_of_pc[&0];
         let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
-        vm.regs[10] = a;
-        vm.regs[11] = b;
-        vm.regs[17] = 2;
-        vm.upc = entry;
-        vm.run(20_000)
-    }
-
-    #[test]
-    fn ecall_a7_2_divrem64_kats_and_cycles() {
-        let mut cases: Vec<(u64, u64)> = vec![
-            (0, 0), (1, 1), (1, 2), (2, 1), (u64::MAX, 1), (u64::MAX, u64::MAX),
-            (u64::MAX, 2), (1000, 8), (0x8000_0000_0000_0000, 2),
-            (0xffff_ffff_ffff_ffff, 0x1_0000_0001),
-        ];
-        // (0,0) traps separately; use divisor 1 for zero dividend here
-        cases[0] = (0, 1);
-        let mut s = 0x1234_5678_9abc_def1u64;
-        for _ in 0..24 {
-            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
-            let a = s;
-            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
-            let b = s.max(1);
-            cases.push((a, b));
-        }
-        let mut cycles = 0usize;
-        for (a, b) in cases {
-            let r = run_div(a, b).expect("divrem64 vm");
-            if cycles == 0 { cycles = r.trace.len(); println!("divrem64 KAT trace cycles = {}", r.trace.len()); }
-            assert_eq!(r.regs[10], a / b, "q a={a:#x} b={b:#x}");
-            assert_eq!(r.regs[11], a % b, "r a={a:#x} b={b:#x}");
-        }
-        assert!(cycles > 0 && cycles <= 1200, "divrem64 cycles = {cycles}");
-    }
-
-    #[test]
-    fn ecall_a7_2_divisor_zero_traps() {
-        assert_eq!(run_div(42, 0).unwrap_err(), Trap::TrapRow);
-        assert_eq!(run_div(0, 0).unwrap_err(), Trap::TrapRow);
-    }
-
-    #[test]
-    fn ecall_a7_2_preserves_selector_and_other_regs() {
-        let mut code = BTreeMap::new();
-        code.insert(0u64, 0x0000_0073); // ecall a7=2
-        code.insert(4, enc_i(0, 17, 0, 20, 0x13)); // addi x20, x17, 0 (capture selector)
-        code.insert(8, enc_i(0, 0, 0, 17, 0x13));  // a7=0
-        code.insert(12, 0x0000_0073);              // halt
-        let p = expand(&code, 0);
-        let entry = p.upc_of_pc[&0];
-        let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 20);
-        vm.regs[10] = 100;
-        vm.regs[11] = 7;
-        vm.regs[12] = 0xdead_beef;
-        vm.regs[17] = 2;
-        vm.upc = entry;
-        let r = vm.run(20_000).unwrap();
-        assert_eq!(r.regs[20], 2, "a7 selector must be left unchanged");
-        assert_eq!(r.regs[12], 0xdead_beef, "x12 must not be clobbered");
-        assert_eq!(r.regs[10], 14);
-        assert_eq!(r.regs[11], 2);
-        for i in [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 13, 14, 15, 16, 18, 19] {
-            assert_eq!(r.regs[i], 0, "x{i} clobbered");
+        let r = vm.run(1000).expect("halt");
+        assert_eq!(r.exit_code, 7);
+        // Any nonzero selector (including retired 1/2) traps.
+        for sel in [1u32, 2, 3] {
+            let mut code = BTreeMap::new();
+            code.insert(0, enc_i(sel, 0, 0, 17, 0x13));
+            code.insert(4, 0x0000_0073);
+            let p = expand(&code, 0);
+            let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
+            assert_eq!(vm.run(1000).unwrap_err(), Trap::TrapRow, "selector {sel}");
+            let m = Machine::new(code, 0, &BTreeMap::new(), 16).run(1000).unwrap_err();
+            assert_eq!(m, Trap::UnsupportedEcall);
         }
     }
 }

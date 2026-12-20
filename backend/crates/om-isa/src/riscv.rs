@@ -254,6 +254,26 @@ impl Op {
         )
     }
 
+    /// True for the 13 RV64M multiply/divide instructions.
+    pub fn is_m(self) -> bool {
+        matches!(
+            self,
+            Op::Mul
+                | Op::Mulh
+                | Op::Mulhsu
+                | Op::Mulhu
+                | Op::Div
+                | Op::Divu
+                | Op::Rem
+                | Op::Remu
+                | Op::Mulw
+                | Op::Divw
+                | Op::Divuw
+                | Op::Remw
+                | Op::Remuw
+        )
+    }
+
     /// True for the OP-IMM / OP-IMM-32 ALU ops whose B operand is `imm`
     /// (the `imm_ops` set of Python `Machine.step`).
     pub fn is_imm_alu(self) -> bool {

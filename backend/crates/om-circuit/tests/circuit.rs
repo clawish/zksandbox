@@ -339,3 +339,44 @@ fn c7_layout_arithmetic() {
     assert_eq!((ordinary + pw) * 128 + 512, 261_632);
     assert_eq!(st.nw / st.cycles_per_instance, 2_048);
 }
+
+
+#[test]
+fn rv64m_macro_witness_honest_and_corruption_rejected() {
+    let mut prog = vec![
+        addi(5, 0, 123),
+        addi(6, 0, 7),
+        mul(7, 5, 6),
+        divu(8, 7, 6),
+        remw(9, 7, 6),
+        addi(10, 8, 0),
+    ];
+    prog.extend(halt());
+    let (p, vm) = make_trace(&prog);
+    assert_eq!(vm.exit_code, 123);
+    let w = witness(&vm.trace, &PAR, None);
+    let pub_ = public_inputs(&p, vm.exit_code);
+    assert!(check(&w, &pub_, &PAR, Some(&p)), "honest RV64M trace rejected");
+    let cc = Cols::new(&PAR);
+    let n = PAR.cycles();
+    let kp = find(&vm.trace, |r| r.rom.pmul8);
+    let (j, t) = (kp / n, kp % n);
+    for field in ["pw64", "pw32", "pw16", "pw8"] {
+        let mut w2 = w.clone();
+        let col = cc.c(field, 0, t);
+        w2[j][col] = !w2[j][col];
+        assert!(!check(&w2, &pub_, &PAR, Some(&p)), "{field} corruption accepted");
+    }
+    // Corrupt the product output bit of a pmul8 row.
+    let mut w3 = w.clone();
+    let col = cc.c("rdv", 0, t);
+    w3[j][col] = !w3[j][col];
+    assert!(!check(&w3, &pub_, &PAR, Some(&p)), "pmul8 rdv corruption accepted");
+    // Corrupt an architectural result written by the DIVU tail.
+    let kr = find(&vm.trace, |r| r.rom.rd == 8);
+    let (jr, tr) = (kr / n, kr % n);
+    let mut w5 = w.clone();
+    let col5 = cc.c("rdv", 0, tr);
+    w5[jr][col5] = !w5[jr][col5];
+    assert!(!check(&w5, &pub_, &PAR, Some(&p)), "DIVU rdv corruption accepted");
+}

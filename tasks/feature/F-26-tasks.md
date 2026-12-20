@@ -109,7 +109,7 @@ unless noted):
   - **Acceptance:** decoder/reference tests + mapping/emitter tests pass; no
     end-to-end execution is required until F-26.3 macro rows exist. No old
     ECALL precompile selectors in new mappings; do not touch F-26.1 layout math.
-- [ ] **F-26.3 — M macro expansion baseline (functional semantics).** Implement
+- [x] **F-26.3 — M macro expansion baseline (DONE; functional semantics).** Implement
   all 13 M instructions as new c7 multi-row macros writing exactly one
   architectural `rd` per instruction; build the functional baseline before
   optimizing. The retired 230-row `mul64`/779-row `divrem64` precompile

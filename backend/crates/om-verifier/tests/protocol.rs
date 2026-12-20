@@ -637,25 +637,25 @@ fn x0_load_invalid_or_misaligned_rejected_and_valid_accepted_in_ligerito() {
 }
 
 #[test]
-fn divrem64_precompile_proof_smoke() {
-    // a0 = 100; a1 = 7; a7 = 2; ecall (q=14 in a0, r=2 in a1); a7 = 0; ecall halt.
+fn rv64m_macro_proof_smoke() {
+    // 123 * 7 = 861 (MUL macro); 861 /u 7 = 123 (DIVU macro); a0 = 123;
+    // HALT. Exercises both the pmul8-tile multiply and restoring-divide
+    // macro paths under c=7 through a real Ligerito proof.
     let mut prog = vec![
-        addi(10, 0, 100),
-        addi(11, 0, 7),
-        addi(17, 0, 2),
-        ecall(),
-        addi(17, 0, 0),
-        ecall(),
+        addi(5, 0, 123),
+        addi(6, 0, 7),
+        mul(7, 5, 6),
+        divu(8, 7, 6),
+        addi(10, 8, 0),
     ];
-    let _ = &mut prog;
+    prog.extend(halt());
     let (vk, _, _) = make_vk(&prog, PcsMode::Ligerito);
     let derived = Derived::new(&vk);
-    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove divrem64");
-    assert_eq!(inst.exit_code, 14, "quotient in a0 at halt");
+    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove RV64M macros");
+    assert_eq!(inst.exit_code, 123, "quotient in a0 at halt");
     assert!(verify_with_derived(&derived, &inst, (&proof).into()));
     assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
 }
-
 
 #[test]
 fn c7_layout_and_proof_smoke() {

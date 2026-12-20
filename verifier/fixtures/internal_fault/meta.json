@@ -1,7 +1,7 @@
 {
   "t": 1024,
-  "proof_bytes": 149286,
-  "receipt_bytes": 299267,
+  "proof_bytes": 149302,
+  "receipt_bytes": 299299,
   "status": "INTERNAL_FAULT",
   "exit_code": 9
 }

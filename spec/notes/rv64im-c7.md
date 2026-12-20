@@ -1,10 +1,10 @@
-# F-26.1 evidence — c=7 layout + fixtures (RV64IM/c7 clean structure)
+# F-26 evidence — c=7 layout, RV64IM identity and M macro baseline
 
-Draft evidence for `tasks/feature/F-26-tasks.md` F-26.1 and
-`spec/zksandbox.md` §3.6 / changelog 2026-12-20(c)/(d). Only F-26.1 is done;
-no M opcodes are implemented and no 64–80-row multiply claim is made. The old
-c6 constants are replaced cleanly with c7; no dual-layout or c6 compatibility
-branch is carried.
+Evidence for `tasks/feature/F-26-tasks.md` F-26.1, F-26.2 and F-26.3 and
+`spec/zksandbox.md` §3.6 / changelog 2026-12-20(c)/(d). No 64–80-row multiply
+claim is made yet (that is F-26.4); no legacy c6 precompile path is retained.
+The old c6 constants are replaced cleanly with c7; no dual-layout or c6
+compatibility branch is carried.
 
 ## Layout arithmetic (c=7)
 
@@ -31,7 +31,9 @@ branch is carried.
 - Regenerated in place for c7: `backend/reference/vectors/10-cpu/cpu.json`
   (`cycles=128`, `NW=262144`, c7 layout/witness rows) and
   `backend/reference/vectors/11-12/fib_ligerito_test.json`
-  (`T=128`, proof 21,726 B, `ell=18`, components 39).
+  (`T=128`, proof 21,726 B, `ell=18`, components 39 at F-26.1; F-26.3
+  regenerated this vector to **20,990 B**, `ell=18`, components **36** after
+  the clean M-macro/ECALL expansion).
   Generators `om-circuit/examples/regen_cpu_vector.rs` and
   `om-prover/examples/regen_fib_vector.rs` now emit c7; old c6 numbers remain
   historical in notes only.
@@ -59,13 +61,14 @@ T/64):
 | metric (T=256) | historical c6 | c7 | delta |
 |---|---:|---:|---:|
 | instances | 4 | **2** | −2 |
-| proof bytes | 95,734 | **96,214** | −2,640 (−2.8%) |
+| proof bytes | 95,734 | **93,094** | −2,640 (−2.8%) |
 | prover peak RSS (`time -v`) | 95,880 KiB (~93.6 MiB) | **169,080 KiB (~165.1 MiB)** | +73,200 KiB (+76.3%) |
 | prove wall time | 1.60 s | **2.62 s** | +1.02 s (+63.8%) |
 | committed bits/cycle | 2,048 | 2,048 | raw neutral |
 
-(The historical c6 fib vector was T=64 / 18,734 B / ell 17; c7 fib is T=128 /
-21,726 B / ell 18. Raw committed bits/cycle remains 2,048 and each c7 instance
+(The historical c6 fib vector was T=64 / 18,734 B / ell 17; at F-26.1 c7 fib
+was T=128 / 21,726 B / ell 18, now 20,990 B / ell 18 / components 36 after
+F-26.3. Raw committed bits/cycle remains 2,048 and each c7 instance
 has 512 spare bits, but **c7 is not memory-neutral end-to-end at this small T**:
 peak RSS and wall increased materially while proof bytes shrank slightly. No
 end-to-end memory-neutrality claim is made.)
@@ -87,16 +90,19 @@ end-to-end memory-neutrality claim is made.)
   those M instructions with existing i32 canonical masking/sign-extension and
   explicit Wasm divide-by-zero/signed-overflow traps preserved. No end-to-end
   M execution is claimed yet — VM macro rows are F-26.3; ELF execution legs in
-  bridge differential tests are skipped until then.
+  bridge differential tests were skipped at F-26.2 and re-enabled/passed in
+  F-26.3.
 - **Targets:** runtime custom targets (`images/*/runtime-abi/riscv64-none.json`)
   set LLVM features `+m`; active image/hello/fixture build scripts compile with
   `-march=rv64im`.
 - **F-08 fixture refresh after identity:** `verifier/fixtures/ok/` and
   `internal_fault/` were regenerated with `backend.id="rv64im"`, version
   `0.2.0`, `precompiles:[]` (including artifact meta backend `rv64im`). Current
-  c7 proofs are `ok` T=256 / **96,214 B** (receipt 193,111 B) and
-  `internal_fault` T=1024 / **149,286 B** (receipt 299,267 B); `verifier.wasm`
-  is unchanged (`ab7eed2b…b320`), and Node/browser F-08 harnesses pass 20/20.
+  c7 proofs at F-26.2 time were `ok` T=256 / **96,214 B** (receipt 193,111 B)
+  and `internal_fault` T=1024 / **149,286 B** (receipt 299,267 B); F-26.3
+  later rebuilt the closure/fixtures after clean ECALL/M expansion (current
+  numbers above). `verifier.wasm` was unchanged from F-26.1 at F-26.2
+  (`ab7eed2b…b320`), and Node/browser F-08 harnesses pass 20/20.
 - **Identity:** `zkvm-backend::BACKEND_ID="rv64im"` /
   `BACKEND_VERSION="0.2.0"`; current image build scripts emit manifest
   `backend.id="rv64im"`, version `0.2.0`, `precompiles: []` (no legacy c6
@@ -109,6 +115,58 @@ end-to-end memory-neutrality claim is made.)
   identity test, `zkvm-registry` all suites (incl. rv64im manifest identity);
   backend `cargo check --workspace --tests` clean. F-26.1 layout arithmetic is
   untouched.
+
+## F-26.3 — RV64M functional macro baseline
+
+All 13 RV64M ops now expand through the normal `expand` path (no old ECALL
+selector dispatch and no `mul64`/`divrem64` macro path). The only surviving
+ECALL behavior is `a7 == 0` HALT; any nonzero selector traps.
+
+- **Multiply family (`mul/mulh/mulhsu/mulhu/mulw`)** — new 8x8 `pmul8`-tile
+  baseline: extract eight bytes of each operand (`A_i`/`B_j`), compute the 64
+  byte-tile products over the existing 120-bit/cycle pw reserve, sum the 15
+  byte-convolution diagonals, then carry-normalize into low/high 64-bit halves.
+  Signed-high corrections use sign masks (`mulh`: subtract `s_a*b + s_b*a`;
+  `mulhsu`: subtract `s_a*b`; `mulhu`: high directly; `mul`: low directly;
+  `mulw`: `ADDIW` sign-extension of low32). `rd` is written once; `rd == 0`
+  follows the one-row NOP convention.
+- **Divide/remainder family (`div/divu/rem/remu/divw/divuw/remw/remuw`)** —
+  branchless 64-iteration restoring unsigned core (`q = a`, `r = 0`, per-bit
+  shift/compare/subtract/mask), wrapped with abs/sign correction for signed
+  forms, zero-extension/sign-extension for W forms, and branchless `b == 0`
+  quotient override (remainder already returns dividend). RISC-V M v2.0 edge
+  cases match the reference oracle: truncation toward zero, `MIN/-1`, and
+  divide-by-zero.
+- **Measured baseline row counts (via `expand`/VM KATs; no F-26.4 claim):**
+
+| op | rows | op | rows |
+|---|---:|---|---:|
+| `mul` | 203 | `mulhu` | 203 |
+| `mulh` | 209 | `mulhsu` | 206 |
+| `mulw` | 203 | `div`/`rem` | 784 |
+| `divu`/`remu` | 772 | `divw`/`remw` | 786 |
+| `divuw`/`remuw` | 774 | | |
+
+  Multiply baseline is **>128 rows**; the F-26.4 ≤128 (goal 64–80) target is
+  not claimed.
+- **KATs / circuit / proof:** `om-isa` lib KATs cover all 13 ops over an edge ×
+  edge matrix plus seeded random values, rd=0 and rd/rs aliasing, architectural
+  input preservation, divide-by-zero/MIN/-1/W sign-extension, and ECALL
+  a7=1/2/3 traps; `om-circuit/tests/circuit.rs::rv64m_macro_witness_honest_and_corruption_rejected`
+  accepts the honest `mul`+`divu`+`remw` witness and rejects flipped `pw64/
+  pw32/pw16/pw8`, `pmul8` `rdv`, and architectural `rdv` bits;
+  `om-verifier/tests/protocol.rs::rv64m_macro_proof_smoke` proves/verifies a
+  real c7 program executing `mul` + `divu`.
+- **Real bridge ELF/WASM differential (review follow-up):** bridge execution
+  legs are re-enabled now that M macros exist; a new differential program covers
+  all 11 bridge M mappings (`i32.mul/div_s/div_u/rem_s/rem_u`,
+  `i64.mul/div_s/div_u/rem_s/rem_u`) with wrap/sign/unsigned edge operands,
+  compiles via `clang-20 -march=rv64im`, and matches Node Wasm output through
+  `om run`. Existing `i64div`/`f64add`/memory ELF differential legs also run.
+- **Fixtures refreshed after clean expansion:** CPU/fib vectors regenerated
+  (`fib` T=128 / 20,990 B / ell 18 / components 36; om-format non-PCS size
+  14,774 B); F-08 `ok`/`internal_fault` fixtures regenerated for the new
+  `verifier.wasm` closure, Node/browser 20/20.
 
 ## Focused tests run / blockers
 

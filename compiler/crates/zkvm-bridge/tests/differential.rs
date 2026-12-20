@@ -68,11 +68,14 @@ fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
     cmd.arg(&asm).arg("-o").arg(&elf);
     let st = cmd.status().unwrap();
     assert!(st.success(), "clang link failed for {tag}");
-    // F-26.2: the toolchain emits RV64IM M instructions, while the backend VM's
-    // M macro rows land in F-26.3. Keep the clang/lld compile check and skip
-    // backend execution until macro expansion exists.
-    let _ = expected;
+    // F-26.3: M macro rows now exist, so execute the real RV64IM ELF too.
+    let run = std::process::Command::new(om_fork.join("target/release/om"))
+        .args(["run","--elf"]).arg(&elf)
+        .args(["--ram-log-words","16","--input-log-words","12","--output-log-words","8"])
+        .output().unwrap();
     let _ = std::fs::remove_file(&asm); let _ = std::fs::remove_file(&elf);
+    let so = String::from_utf8_lossy(&run.stdout);
+    assert!(so.contains(&format!("exit_code: {}", expected)), "{tag}: {so}");
 }
 
 #[test]
@@ -118,4 +121,56 @@ fn differential_fixtures_match_node_wasm_reference() {
     assert!(node_ref(&w, "div0").starts_with("TRAP:"));
     let e = emit_i32_module(&w).unwrap();
     assert!(e.asm.contains("call wasm_trap"));
+}
+
+
+#[test]
+fn rv64m_bridge_mappings_execute_and_match_node_wasm_reference() {
+    // Real RV64IM ELF differential for every M mapping used by the bridge:
+    // i32 mul/div/rem (signed + unsigned), i64 mul/div/rem (signed + unsigned).
+    // Each check pushes 1 iff the emitted code agrees with the Wasm result;
+    // main returns the count of passing checks (all 11 => 11).
+    let mut body = vec![0x00]; // local decl count = 0
+    let mut checks = 0usize;
+    let push_i32 = |body: &mut Vec<u8>, v: i64| {
+        body.push(0x41);
+        body.extend(encode_i64_leb(v));
+    };
+    let push_i64 = |body: &mut Vec<u8>, v: i64| {
+        body.push(0x42);
+        body.extend(encode_i64_leb(v));
+    };
+    let check32 = |body: &mut Vec<u8>, a: i64, b: i64, op: u8, want: i64| {
+        push_i32(body, a);
+        push_i32(body, b);
+        body.push(op);
+        push_i32(body, want);
+        body.push(0x46); // i32.eq
+    };
+    let check64 = |body: &mut Vec<u8>, a: i64, b: i64, op: u8, want: i64| {
+        push_i64(body, a);
+        push_i64(body, b);
+        body.push(op);
+        push_i64(body, want);
+        body.push(0x51); // i64.eq
+    };
+    check32(&mut body, -7, 6, 0x6c, -42); checks += 1; // i32.mul sign
+    check32(&mut body, 0x4000_0000, 4, 0x6c, 0); checks += 1; // i32.mul wraps 32
+    check32(&mut body, -7, 2, 0x6d, -3); checks += 1; // i32.div_s
+    check32(&mut body, -2, 2, 0x6e, 0x7fff_ffff); checks += 1; // i32.div_u 0xfffffffe/2
+    check32(&mut body, -7, 2, 0x6f, -1); checks += 1; // i32.rem_s
+    check32(&mut body, -2, i64::from(i32::MIN), 0x70, 0x7fff_fffe); checks += 1; // i32.rem_u
+    check64(&mut body, -7, 6, 0x7e, -42); checks += 1; // i64.mul
+    check64(&mut body, -7, 2, 0x7f, -3); checks += 1; // i64.div_s
+    check64(&mut body, -2, 2, 0x80, i64::MAX); checks += 1; // i64.div_u
+    check64(&mut body, -7, 2, 0x81, -1); checks += 1; // i64.rem_s
+    check64(&mut body, -2, i64::MIN, 0x82, i64::MAX - 1); checks += 1; // i64.rem_u
+    for _ in 1..checks {
+        body.push(0x6a); // i32.add
+    }
+    body.push(0x0b);
+    let w = module(body, 0x7f, None);
+    let expected = format!("{checks}");
+    assert_eq!(node_ref(&w, "rv64m_all"), expected);
+    maybe_elf_compare(&w, &expected, "rv64m_all", true);
 }
