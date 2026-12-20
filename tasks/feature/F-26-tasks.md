@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.6 next (first RV64IM image carries both entries); F-26.7 remains.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `mulpair` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`, renamed in F-26.9); F-26.9 DONE (rename + legacy cleanup); F-26.10 DONE (fresh `divrempair` fused div/rem precompile + peephole, evidence `spec/notes/f26.9-f26.10-pairs.md`); F-26.6 next (first RV64IM image carries both entries); F-26.11 probe-code extraction from production crates; F-26.7 remains.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -302,6 +302,15 @@ unless noted):
   - **Acceptance:** new image runs real workload paths, all gates pass, real
     proof evidence/blocker recorded. Do not alter layout arithmetic or claim
     64–80 unless F-26.4 measured it.
+
+- [ ] **F-26.11 — move probe-only P-09/P-10 code out of production crates (owner direction 2026-12-20; before F-26.7 close).**
+  Extract probe-only features and code from production crates into `probes/` (separate non-production crate or archived patch/source tree with reproduction notes):
+  - remove feature flags `p09_w8192`, `p09_w8192_full`, `p09_w4096`, `p10_w4096_direct` from production Cargo manifests (om-isa, om-format, om-circuit, om-protocol, om-prover, om-sdk, om-verifier, om) and all ~94 cfg sites;
+  - move probe-only witness fields/helpers (`pw_x2048`/`pw_x4096` etc.), probe opcodes/instruction variants, probe circuit gadgets/constraints, probe tests (`p09_probe*`, `p10_probe`, feature-gated blocks in tests/circuit.rs) and probe-only examples (`p09_stats` if not kept as a neutral layout-stats tool) out of production code;
+  - production crates must compile/test with no probe feature symbols and default `FIELDS=41`, c6 layout unchanged (NW=131,072, used=131,072, 0 spare, rho=15, s1_rows=25,538);
+  - preserve P-07–P-10 reports/results as historical evidence; archived probe code must be reproducible (document exact patch/commit/base and commands) but must not be compiled into production builds; do not delete probe results or rewrite evidence;
+  - keep the existing P-09/P-10 evidence claims as historical; update TASKS/PLAN and note in `spec/notes/`.
+
 - [ ] **F-26.7 — evidence + close.** Add `spec/notes/rv64im-c7.md` containing:
   ruling, layout arithmetic, c7 measurements (proof bytes/RSS/wall vs
   historical c6 figures), M instruction KAT matrix, actual multiply/divide row
