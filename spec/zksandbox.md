@@ -95,7 +95,7 @@ The module is one layer with two pluggable halves and one fixed contract. Everyt
 
 | Component | What it is | Replaceable? | Pinned by |
 |---|---|---|---|
-| **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64I strict, no M — carrying the JS language) | **Yes** — via the artifact's backend selector | runtime `image_id` |
+| **Proof backends** (inside the module) | proof machines: each a backend + language bundle (the first is the module's own fork of open-magnetar — RV64IM target with M macro-expanded, see §3.6; older pinned images use RV64I strict — carrying the JS language) | **Yes** — via the artifact's backend selector | runtime `image_id` |
 | **Receipt** | `{v, image_id, artifact_hash, seal, input_hash, step_limit, run_memory_limit, max_cycles, output_hash, steps_used, status, outbound_requests}` | No — the stable contract | this spec §3.3 |
 | **AOT toolchain** | compile factory (bundle → subset-check → WASM → wasm→riscv → artifact) | Yes, versioned | `compiler_image` |
 
@@ -151,7 +151,7 @@ manifest = {
 }
 ```
 
-Every field is normative. The reference v1 backend identity is `backend.id = "rv64i"` with a separate `version` string; upstream lineage (open-magnetar, MIT) is recorded in LICENSE/NOTICE/provenance docs, not in the manifest id.
+Every field is normative. Existing pinned 0.1.x images use `backend.id = "rv64i"` with a separate `version` string; RV64IM images (2026-12-20 ruling, §3.6) use `backend.id = "rv64im"` with their own `version`. Old receipts stay pinned to their `rv64i` image; upstream lineage (open-magnetar, MIT) is recorded in LICENSE/NOTICE/provenance docs, not in the manifest id.
 
 - `backend.pcs` / `backend.pcs_profile` / `backend.hash_profile` are **pinned at the module
   boundary** (rulings ⑤⑥, 2026-12-13). The only admissible values are `ligerito`,
@@ -222,7 +222,7 @@ meta     = canonical JSON:
            { "backend": "<backend id>", "language": "js",
              "compiler_image": "<96 hex>", "image_id": "<96 hex>",
              "payload_len": n, "payload_sha384": "<96 hex>" }
-payload  = the RV64I ELF produced by stage 4
+payload  = the RV64IM (or pinned legacy RV64I) ELF produced by stage 4
 artifact_hash = SHA-384( "zksandbox/artifact/v1\0" || artifact_bytes )
 ```
 
@@ -504,7 +504,7 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   below read and write runtime memory only. There is no host-supplied variant of any slot,
   so there is no admission step, no `IO-B6`, and no `host_float_impl` flag.
 - **pure slots** — the result is a pure function of the arguments, computed in the runtime
-  (`crypto.sha256` is the in-runtime RV64I implementation, or a backend **precompile** where
+  (`crypto.sha256` is the in-runtime RV64I/RV64IM implementation, or a backend **precompile** where
   the module's backend provides one — a precompile is *in the circuit*, hence proven, and
   is not a host call).
 - **commit slots** — return no value; the runtime appends bytes to the output region
@@ -522,67 +522,77 @@ The I/O surface is **closed and statically known**. The v1 slot table lives in
   (e.g. an Ed25519 verify ≈ 10M cycles under soft-multiply) is beyond the monolithic
   cycle ceiling; a script that needs it depends on a backend precompile. This is recorded
   as an open design item, not a host call.
-- **64×64 multiply and divide are precompiles, not an ISA extension** (ruling 2026-12-13).
-  The runtime target stays **RV64I strict (no M)**: the multiplication check
-  (`a × b = lo:hi`) is a gadget inside the backend circuit, so a multiply-light script pays
-  nothing and a multiply-heavy one pays per call instead of ≈522 cycles each. The M
-  extension was the alternative and is **not planned**. `spec/notes/oq13-gadget-decode.md`
-  established that a selector needs no new column because the packed ROM flag word `rf`
-  already has **16 free bits (48..63)**.
-  **RULED 2026-12-17 (layout c=6):** the backend fork's SIMD instance is widened to
-  **64 cycles (`c=6`), `NW = 131,072` bits**. Per-cycle fields are `1,920×64 = 122,880` +
-  the fixed 512-bit instance state = `123,392` used, leaving **7,680 bits/instance (120
-  bits/cycle)** reserved for precompile gadget witness. Committed bits per cycle is
-  unchanged (`131,072/64 = 2,048 = 8,192/4`), so this costs **no memory** versus the old
-  4-cycle layout; `S_in`/`S_out` stay 256 bits each (162 used, ~94 spare each). **Both Tier-1
-  precompiles (`mul64`, `divrem64`) are mandatory v1 requirements.** See §3.6 and F-04p.
-  Division is the multiply check plus a range check on the remainder.
+- **RV64IM ISA with macro-expanded M; precompiles are accelerators (RULED 2026-12-20).**
+  RISC-V fixes the instruction semantics; the backend circuit is ours. The runtime ISA
+  target is **RV64IM**, and every M instruction (`mul`, `mulh`, `mulhsu`, `mulhu`,
+  `div`, `divu`, `rem`, `remu`) executes as a multi-row macro expansion with no
+  architecturally fixed latency. This supersedes the 2026-12-13 "M not planned" and
+  the 2026-12-17 precompile-only v1 rulings for RV64IM images; existing RV64I `c=6`
+  images and their receipts stay pinned/verifiable. Precompiles remain the mechanism
+  for fused two-result operations (the lo/hi multiply pair, the div/rem pair) and
+  Tier-2/3 gadgets, all closed and image-pinned.
+  **RULED 2026-12-20 (layout `c=7`):** a SIMD instance covers **128 cycles** (`c=7`)
+  with **`NW = 262,144` bits**. Per-cycle ordinary fields `1,920` plus the
+  **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) are `2,040×128 = 261,120`, plus the
+  fixed 512-bit instance state (`S_in`/`S_out`, 256 bits each) = `261,632` used,
+  leaving **512 bits/instance (4 bits/cycle)** spare. Committed bits per cycle stays
+  **2,048** (`262,144/128`), so the layout is raw-memory-neutral versus `c=6`. The
+  reserve is `15,360 bits/instance` (120 bits/cycle) — unchanged per cycle.
+  **Multiply target:** one 64×64→128 product within at most one 128-cycle instance's
+  capacity (**≤128 trace rows**; design goal **64–80 rows**), using the 120-bit/cycle
+  reserve with no per-cycle widening. This is a design/acceptance target, not yet a
+  measured result: the existing 230-row `mul64` remains the implementation until its
+  replacement passes KATs and proof measurement. Macros may cross SIMD-instance
+  boundaries; "one row capacity" is a row-count bound, not an alignment requirement.
 - Side-channel outputs are part of the receipt and opaque to the backend.
 
 ### 3.6 Precompiles — the module's own set
 
-**Ruling 2026-12-14: we build our own, and only what our language needs.** A
-precompile is a gadget *inside the backend circuit*: the proof covers it, it costs far less
-than the same operation as runtime instructions, and it is not a host call (§3.5). The
-fork has **no precompile surface today** (`ECALL` with `a7 ≠ 0` is unprovable), so this is
-fork work — feature **F-04p**. The list below is the module's menu; everything outside it
-does not exist, and scripts must not be able to reach anything else.
+**Ruling 2026-12-14, updated 2026-12-20: we build our own, and only what our language
+needs.** A precompile is a gadget *inside the backend circuit*: the proof covers it, it
+costs far less than the same operation as runtime instructions, and it is not a host
+call (§3.5). The `ECALL` selector surface (F-04p) is the existing invocation mechanism;
+`mul64`/`divrem64` are the c=6 Tier-1 entries. For RV64IM images, M instructions are the
+baseline and precompiles remain optional accelerators (fused lo/hi or div/rem pairs, and
+Tier-2/3). The list below is the module's menu; everything outside it does not exist,
+and scripts must not be able to reach anything else.
 
 **Design rules (apply to every entry).**
 
 1. **One invocation mechanism.** `ecall` with the selector in a register, arguments in
    `a0`/`a1`, result where the selector was — the shape zkDTVM's `syscalls.rs` already
    uses, so the design is a known-good reference rather than an invention.
-2. **Precompiles use the reserved precompile witness pool, paid per use — no unbounded
-   per-cycle widening.** **RULED 2026-12-17 (layout c=6):** a SIMD instance covers **64
-   cycles** (`c=6`) with **`NW = 131,072` bits**; per-cycle fields are `1,920×64 = 122,880`
-   plus the 512-bit instance state (`123,392` used), leaving **7,680 bits/instance (120
-   bits/cycle)** reserved for precompile gadget witness. Committed bits per cycle stays
-   **2,048** (`131,072/64 = 8,192/4`), so the re-layout costs **no memory** versus the
-   old 4-cycle instance; `S_in`/`S_out` remain 256 bits each. The reserve is partitioned
-   into new witness fields of power-of-two widths per cycle summing to ≤120 bits. A
-   precompile may not exceed this reserve; if a gadget needs more, re-layout by raising
-   `c` (NW doubles with `c`, bits/cycle stays 2,048) or accept a wider witness with its
-   memory cost measured. Decode selectors live in the 16 free bits of `rf` (48..63).
+2. **Gadgets use the reserved witness pool, paid per use — no unbounded per-cycle
+   widening.** **RULED 2026-12-20 (layout c=7):** a SIMD instance covers **128 cycles**
+   (`c=7`) with **`NW = 262,144` bits**; per-cycle ordinary fields `1,920` + the
+   **120-bit/cycle reserve** (`pw64/pw32/pw16/pw8`) = `2,040×128 = 261,120`, plus the
+   fixed 512-bit instance state (`261,632` used), leaving **512 bits/instance (4
+   bits/cycle)** spare. Committed bits per cycle stays **2,048** (`262,144/128`), so the
+   layout is raw-memory-neutral versus `c=6`; the reserve is `15,360 bits/instance`.
+   The present c=6/RV64I images retain their **64-cycle, `NW=131,072`, 7,680-bit
+   reserve** layout. A gadget may not exceed the 120-bit/cycle pool; if it needs more,
+   it requires a separately ruled layout change (raising `c` with `NW` doubles keeps
+   2,048 bits/cycle) or a measured wider-witness ruling. Decode selectors live in the
+   16 free bits of `rf` (48..63).
 3. **Each one is a separately-accepted feature** with its own KAT vectors and its own
    measured cycle cost. A precompile is never bundled in silently.
 4. **The menu is closed and image-pinned.** It is listed in the manifest next to `slots`;
    a script can call a precompile only if its image has it, exactly like a slot.
 
-**Tier 1 — required for the runtime to be usable at all.**
+**Tier 1 — legacy c=6/RV64I precompiles and optional RV64IM fused accelerators.**
 
-| Precompile | Why | Reference |
-|---|---|---|
-| `mul64` — 64×64 → 128-bit product | the runtime's multiply today is a soft libcall at ≈522 cycles per multiply (measured). This is the single biggest cycle saver in the runtime, and the reason the M extension is not planned. **RULED 2026-12-17: `mul64` is a mandatory v1 requirement** — the v1 budget is baseline T = 2^18 (262,144 cycles, ~473 MiB prover RSS) with a <1 GiB ceiling at T = 2^19; `numberToString` at soft-multiply cost needs T = 2^20–2^22 (1.8–6.4 GiB), and conversion is 99.5% multiply | zkDTVM's 32-bit `alu/mul.rs` chip (row layout), not portable as-is |
-| `divrem64` — 64-bit quotient + remainder | division is the multiply check plus a range check on the remainder; without it, `%` and `/` stay ≈500+ cycles. **RULED 2026-12-17: mandatory v1 precompile** (both Tier-1 entries are mandatory) | zkDTVM's `alu/divrem.rs` |
+| Precompile | Status |
+|---|---|
+| `mul64` — 64×64 → 128-bit product | Implemented for c=6/RV64I images (230 cycles/call; F-04p). On RV64IM, native M `mul`/`mulhu` macros are the baseline; `mul64` may remain as an optional **fused lo/hi accelerator** (one macro returning both halves) where the image declares it, subject to KATs and measured cost. |
+| `divrem64` — 64-bit quotient + remainder | Implemented for c=6/RV64I images (779 cycles/call). On RV64IM, native `div`/`rem` macros are the baseline; a fused div/rem accelerator may remain where declared and accepted. |
 
-**RULED 2026-12-17: higher tiers compose from the Tier-1 leaves.** 256-bit arithmetic,
-field towers and curve operations are ordinary proven library code over `mul64`/`divrem64`
-(the proof covers the whole execution), not separate gadgets; a new precompile is added
-only for a hot primitive that cannot be composed efficiently. SHA-256/Keccak are the
-exception — their work is 32-bit add/XOR/rotate with no multiply — so their worthwhile
-precompiles are block-level (`sha256_compress`/`sha256_extend`, `keccak_permute` on
-demand), consuming the Tier-2 format.
+**Tier composition (2026-12-20).** On RV64IM images, 256-bit arithmetic, field towers
+and curve operations compose as ordinary proven library code over the M instructions (or
+their fused precompiles); a new precompile is added only for a hot primitive that cannot
+be composed efficiently. SHA-256/Keccak remain the non-composable exception — their work
+is 32-bit add/XOR/rotate with no multiply — so their worthwhile precompiles are
+block-level (`sha256_compress`/`sha256_extend`, `keccak_permute` on demand), consuming
+the Tier-2 format. The 2026-12-17 tier rule for c=6 images is unchanged historically.
 
 **Tier 2 — cheap wins on the module's own hot paths.**
 
@@ -600,7 +610,10 @@ port them speculatively — each is a circuit component someone must justify wit
 **Explicitly excluded.** Private-input channels (zkDTVM's `HINT_*`) — they are unproven
 inputs, the exact thing the no-hostcall ruling removed. Debug channels. Ethereum-specific
 helpers (jumpdest scan, RLP branch scan, …). A general-purpose runtime has no use for
-them. The 2026-12-17(b) c=6 / `NW = 131,072` ruling gives precompile witness headroom (7,680 bits/instance); the old "zero-headroom" constraint applies only to the fixed c=2 layout it replaced.
+them. The 2026-12-20 c=7 / `NW = 262,144` ruling gives 120 bits/cycle (15,360/instance) of
+precompile/gadget witness headroom at 2,048 committed bits/cycle; the legacy c=6 layout
+keeps its 7,680 bits/instance for pinned RV64I images, and the old "zero-headroom"
+constraint applies only to the fixed c=2 layout it replaced.
 
 ### 3.7 Verification paths
 
@@ -724,20 +737,23 @@ describes code v1 writes anyway — and violating any one of them forces a rewri
 How one run actually happens — the mechanics the rest of the spec assumes:
 
 1. **Compile (publisher side, once per script).** Stage 4 emits the artifact (§3.2): the
-   script's own RV64I code plus the image's runtime library (F-RT — builtins, softfloat,
-   slot implementations, the step counter). Nothing is translated or linked at run time.
-2. **Run.** The backend's vCPU executes the artifact's RV64I instructions against the
-   input region. One virtual cycle = **one trace row**; an instruction is one cycle
-   except register-amount shifts (5–6). The trace is then padded with `HALTED` rows to
-   `T`, the next power of two above the real length (the padding rows are not zero
-   rows). The exact count — the trace length before padding — is held by the prover
-   only. The vCPU counts nothing and has no limit logic; it executes.
+   script's own RV64IM code (RV64I plus M) plus the image's runtime library (F-RT —
+   builtins, softfloat, slot implementations, the step counter). Nothing is translated or
+   linked at run time. Legacy c=6 images remain RV64I-strict.
+2. **Run.** The backend's vCPU executes the artifact's RV64IM instructions against the
+   input region. One virtual cycle = **one trace row**; an ordinary instruction is one
+   cycle except register-amount shifts (5–6), while an M instruction expands to a
+   multi-row macro sequence (multiply target 64–80 rows; division is longer). The trace
+   is then padded with `HALTED` rows to `T`, the next power of two above the real length
+   (the padding rows are not zero rows). The exact count — the trace length before
+   padding — is held by the prover only. The vCPU counts nothing and has no limit logic;
+   it executes.
 3. **Steps.** The runtime in the artifact keeps its own counter: `addi` (increment) +
    `bgeu` (compare with `step_limit`) at each wasm-instruction boundary. One step is
-   whatever stage 4 emits for one wasm op — many RV64I instructions, not one. Reaching
+   whatever stage 4 emits for one wasm op — many RV64IM instructions, not one. Reaching
    the limit halts the guest cleanly and reports `status = STEP_LIMIT`.
-4. **No hardware cycle counter in the runtime.** RV64I strict has no CSR and no
-   `rdcycle` (opcode `0x73` accepts ECALL and EBREAK only). The runtime maintains a
+4. **No hardware cycle counter in the runtime.** RV64IM (without Zicsr) has no CSR and
+   no `rdcycle` (opcode `0x73` accepts ECALL and EBREAK only). The runtime maintains a
    **software cycle counter** and charges each wasm op / runtime call from the bridge's
    pinned conservative cycle-cost table (charged cycles ≥ actual trace cycles). Before a
    charge would exceed `max_cycles`, the runtime halts cleanly with `STEP_LIMIT` and the
@@ -804,7 +820,7 @@ LEB128 encodings, no padding, no custom sections except a single deterministic
 `.zksandbox` metadata section, function and type indices assigned in source order, and no
 debug-name sections.
 
-**Stage 4 mapping table.** The wasm→RV64I mapping is **data**, not code, at
+**Stage 4 mapping table.** The wasm→RV64IM mapping is **data**, not code, at
 `compiler/crates/zkvm-bridge/mapping.toml`. It MUST be a total function over the stage-3
 instruction set, and the emitter MUST satisfy these invariants:
 
@@ -1135,7 +1151,7 @@ on the registry without changing this contract.
 | 10 | Seal size for a trivial program | **closed by F-VS**: 85,862 B at T=2^8, growing **logarithmically** with T (~40–60 KB per doubling; 605 KB at T=2^22). Prover *memory* is the only linear dimension (≈1.6–1.85 KiB/cycle) |
 | 11 | Stage-1 bundler byte-stability at its pinned version | **closed 2026-12-19: pinned esbuild 0.28.2 is byte-stable** — repeated local bundle of the fixture entry is byte-identical (sha256 `ee16fc3c22d1adac1ab141fcce9f555622f7cfd5e4a2f1c7b1d7ed3d5d3644dd`), and F-02.3-ci runs the two-runner hash-comparison job; Rust in-crate fallback not needed. |
 | 12 | Out-of-core proving (disk-backed witness/commit/opening) | open — the prover today is fully in-memory; peak RSS ∝ T is the binding constraint for long runs. Question: can the witness/commit/PCS-open phases run disk-backed, at what peak-RAM reduction and what wall-clock penalty? Decides whether chunked proving (F-06b) is needed at all |
-| 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14) | **menu decided; implementation open.** Tier 1 `mul64` + `divrem64`, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred until a workload asks, private-input and EVM helpers excluded. **Decode question closed by 2026-12-17(b):** c=6 / `NW = 131,072` with 7,680 bits/instance (120 bits/cycle) reserved for precompile witness; the old NW=8192 / zero-headroom statement is superseded. Division = multiply check + remainder range check |
+| 13 | Backend precompiles — the menu and its rules are now §3.6 (ruling 2026-12-14; updated 2026-12-20) | **M extension adopted; precompiles remain optional accelerators.** RV64IM executes M instructions as macro expansions (c=7, `NW=262,144`, 2,048 bits/cycle, 120 bits/cycle reserve); fused lo/hi multiply and div/rem precompiles are permitted optional accelerators, Tier 2 `sha256_compress` / `sha256_extend` (+ `keccak_permute` on demand), Tier 3 deferred, private-input and EVM helpers excluded. Legacy c=6/RV64I images retain `mul64`+`divrem64`; the 2026-12-17 decode answer (120 bits/cycle reserve) carries forward. |
 | 14 | Hash profile at the backend boundary: SHA-256 vs SHA-384 | **closed: SHA-384** (ruling ⑥, 2026-12-13). Measured at T=2^19: +19.3% proof bytes, +3.7% prover peak, no measurable time; SHA-256's ~2^85 quantum (BHT) collision cost sits below the 120-bit bar the rest of the system is built to. One-time: the profile feeds `program_digest`/`vk_digest`, so it cannot be re-pinned later |
 | 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
@@ -1330,3 +1346,4 @@ Rules:
 | 2026-12-20 (a) | **Ruling: minimal attested output (receipt v2) — commitments leave the guest (§3.3.1).** The proof traces only script execution; the guest emits `u64be(steps_used) || u64be(outbound_len) || outbound_bytes || result_bytes` and the backend exit code. The guest MUST NOT hash artifact/input/output/outbound or assemble the claim JSON; all SHA-384 commitments, `image_id`, hashes, outbound digest, status map and limit checks are derived natively by host/verifier from attested bytes + supplied bytes; new reject `VR-B9` for malformed attested output; `v=2` receipts use this, `v=1` receipts keep the old claim-tuple rules. V-01 item 2 rewritten. Motivated by P-04/P-05: ~1.8M of hello's ~1.9M cycles were SHA-384 over the 28,640 B ELF in the shim (our own V-01 design, not an om requirement). Task F-23; F-21 superseded by F-23. |
 
 | 2026-12-20 (b) | **Clean spec: no legacy attestation format.** §3.3.1 is the single scheme — the interim v2/v1 dual versioning is dropped (no released history); receipt `v` stays `1` as format discriminator. §3.3 receipt field comments, the seal-coverage block and the field-authority table rewritten to the native-derivation rule; §3.4 `VR-B2`/`VR-B5`/`VR-B8` reworded, `VR-B9` added. Clarified scope: module-bookkeeping hashing leaves the guest; script-requested hashing (`crypto.sha256` etc.) remains traced and proven. F-23 brief updated. |
+| 2026-12-20 (c) | **Ruling: RV64IM via macro-expanded M; layout c=7; multiply target ≤128 rows (goal 64–80).** RISC-V is the instruction-set contract; the backend circuit is ours. The runtime target becomes **RV64IM** and all M instructions execute as multi-row macros (no architecturally fixed latency). Supersedes the 2026-12-13 "M not planned" and 2026-12-17 precompile-only rules for RV64IM images; existing c=6/RV64I images and receipts stay pinned (`backend.id="rv64i"` vs new `"rv64im"`). **Layout c=7:** 128 cycles/instance, `NW=262,144`, 2,048 bits/cycle — 1,920 ordinary fields + 120-bit reserve (`2,040×128=261,120`) + 512 state = 261,632 used, 512 spare/instance (raw-memory-neutral vs c6). One 64×64→128 multiply target ≤128 rows (goal 64–80) within the 120-bit/cycle reserve and no width widening; c=6's 64 rows cannot hold 80. Fused lo/hi and div/rem precompiles remain permitted as optional, separately accepted image-pinned accelerators; precompile-only Tier-1 mandate is superseded for RV64IM. Target is a ruling/acceptance goal, not yet measured — existing 230-row `mul64` stands until replaced by a KAT/proof-measured macro; signed M/div semantics, c7 prover RSS/proof-size measurement and new image keys are acceptance gates. Task F-26. |

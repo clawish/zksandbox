@@ -73,6 +73,12 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | V-05 | Verifier/receipt layer and release acceptance | `spec/zksandbox.md` §7 V-05; `tasks/verify/V-05-tasks.md` | DONE (`spec/notes/v05-evidence.md`) |
 | V-06 | Close RT-6b adapter gaps before F-07 claim | `spec/zksandbox.md` §7 | DONE |
 
+### Active — ruled 2026-12-20
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | OPEN — ruled 2026-12-20; implementation pending |
+
 ### Phase 4 — 0.2.x backlog (parked)
 
 | ID | Instruction | Spec | State |
