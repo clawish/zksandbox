@@ -79,6 +79,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 |---|---|---|---|
 | P-06 | c=6 64-cycle multiply-fit probe (feasibility; report/gate) | `spec/zksandbox.md` §3.6; `spec/notes/mul64-design.md`; `tasks/probe/P-06-tasks.md` | DONE — owner ruling: c7 required; old c6 macro/precompiles retired (`spec/notes/p06-c6-mul-fit.md`) |
 | P-07 | c/W layout width probe: W=2,048 vs 4,096 across c5–c7 (proof cost + wide multiply; report/gate) | `spec/zksandbox.md` §3.6, §4.3; `spec/notes/rv64im-c7.md`; `tasks/probe/P-07-tasks.md` | DONE — `WIDTH_LOSES`; no width change (`spec/notes/p07-width-layout-probe.md`) |
+| P-08 | W=8,192 two-row multiply probe (c5 vs c6; interface feasibility + net cost) | `spec/zksandbox.md` §3.6, §4.3; `spec/notes/p07-width-layout-probe.md`; `tasks/probe/P-08-tasks.md` | OPEN — owner-authorized 2026-12-20 |
 | F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | IN PROGRESS — F-26.1 DONE (c=7 layout/fixtures/smoke/measurement) and F-26.2 DONE (RV64IM decoder/emitter/target/identity) and F-26.3 DONE (RV64M functional macro baseline, row counts/KATs/proof smoke/bridge differential) and F-26.4 round-2 (mul 93 / mulw 29; high 174/177/180 miss ≤128; fused-MAC 139>120 pw, lane-select upper bound 167, 4x4/Karatsuba blockers — pending owner ruling, `spec/notes/rv64im-c7.md`); F-26.5…F-26.7 open |
 
 ### Additional active — 2026-12-20(e)
