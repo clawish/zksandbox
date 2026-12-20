@@ -311,8 +311,11 @@ unless noted):
   Tick F-26 in `TASKS.md`/`tasks/PLAN.md` only when all gates pass; explicitly
   report any unmet target instead of narrowing acceptance silently.
 
-- [ ] **F-26.9 — legacy precompile cleanup (owner direction 2026-12-20).**
-  Remove remaining retired `mul64`/`divrem64` active code and names outside
+- [ ] **F-26.9 — legacy precompile cleanup + `mulpair` rename (owner direction 2026-12-20).**
+  Rename the F-26.5 entry `glue_mul` → `mulpair` (selectors a7=7/8/9, ABI and 192-slot
+  behavior unchanged) in spec §3.6, om-isa, manifest/registry, zkvm-bridge peephole
+  names, tests and fixtures; historical evidence note may retain the old name with a
+  rename note. Remove remaining retired `mul64`/`divrem64` active code and names outside
   historical pinned-image data/parsing: `zkvm-runtime` soft/precompile aliases
   (`mul64_soft`, `mul64_precompile`, `divrem64_soft`, `divrem64_precompile`),
   old cycle-cost comments/lists, stale `om-isa` `rf` precompile comments/flags,
@@ -321,8 +324,7 @@ unless noted):
   artifacts/intact pins unchanged. No new selector/ABI, no layout/wire/
   `backend.id` change, no compatibility path reintroduced.
 - [ ] **F-26.10 — fused div/rem precompile + lowering (owner direction 2026-12-20; later in first batch).**
-  Fresh fused q+r entry (working name `divrempair64`; final name pending owner
-  ruling) with fresh selectors (not retired a7=1/2; avoid a7=0/3/4/5/6/7/8/9):
+  Fresh fused q+r entry named `divrempair` (owner ruling 2026-12-20(j)) with fresh selectors (not retired a7=1/2; avoid a7=0/3/4/5/6/7/8/9):
   operands `a0=x`, `a1=y`, results `a0=q`, `a1=r`, preserving unrelated regs.
   Modes cover unsigned 64 (`divu`+`remu`), signed 64 (`div`+`rem`), unsigned W
   (`divuw`+`remuw`), signed W (`divw`+`remw`), matching RV64M edge semantics

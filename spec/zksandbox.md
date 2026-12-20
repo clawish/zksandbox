@@ -579,18 +579,18 @@ exist, and scripts must not be able to reach anything else.
 | `mul64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (230 cycles/call; F-04p); not carried forward and not a compatibility requirement. The new fused lo/hi multiply-pair accelerator ("glue mul") is a fresh image-pinned entry, defined by new ABI/name in F-26.5. |
 | `divrem64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (779 cycles/call); new fused div/rem accelerator is a fresh optional entry if accepted. |
 
-**Fresh RV64IM fused multiply-pair entry — `glue_mul` (F-26.5, accepted).** This is a
+**Fresh RV64IM fused multiply-pair entry — `mulpair` (F-26.5; named by owner ruling 2026-12-20(j)).** This is a
 new closed-menu Tier-1 entry for RV64IM images; the retired `mul64`/`divrem64` names,
 selectors (`a7=1/2`), and ABIs are not reused. `ecall` with the selector in `a7`:
 
 | selector `a7` | entry | operands | results |
 |---|---|---|---|
-| `7` | `glue_mul` (unsigned×unsigned) | `a0 = x`, `a1 = y` | `a0 = lo64(x*y)`, `a1 = mulhu(x,y)` |
-| `8` | `glue_mul` (signed×unsigned) | `a0 = x` signed, `a1 = y` unsigned | `a0 = lo64(x*y)`, `a1 = mulhsu(x,y)` |
-| `9` | `glue_mul` (signed×signed) | `a0 = x` signed, `a1 = y` signed | `a0 = lo64(x*y)`, `a1 = mulh(x,y)` |
+| `7` | `mulpair` (unsigned×unsigned) | `a0 = x`, `a1 = y` | `a0 = lo64(x*y)`, `a1 = mulhu(x,y)` |
+| `8` | `mulpair` (signed×unsigned) | `a0 = x` signed, `a1 = y` unsigned | `a0 = lo64(x*y)`, `a1 = mulhsu(x,y)` |
+| `9` | `mulpair` (signed×signed) | `a0 = x` signed, `a1 = y` signed | `a0 = lo64(x*y)`, `a1 = mulh(x,y)` |
 
 The manifest `precompiles` list for new RV64IM images uses the single entry name
-`"glue_mul"` (or is empty if the image does not expose it); historical pinned RV64I
+`"mulpair"` (or is empty if the image does not expose it); historical pinned RV64I
 manifests retain their old menu only for historical parsing. The invocation writes
 exactly `a0` (low) and `a1` (high), preserves `a2–a6` and the original selector value
 in `a7`, and leaves all other architectural registers unchanged. `a7=0` remains HALT;
@@ -600,8 +600,9 @@ fields/columns); on production c6 it executes **192 trace slots** per invocation
 (5 selector-dispatch + 173 full-product core + 12 branchless sign-correction + 2 result
 copies; 194 static ROM rows including local trap/HALT rows). Cost is public padded `T`
 (F-27), with no guest cycle meter/cost table. The fused div/rem pair is scheduled
-later in the first RV64IM batch (F-26.10); no selector or ABI is allocated yet, and a
-separate owner ruling will fix its name/selectors/modes. The `zkvm-bridge` lowering peephole matches only the exact hazard-free triple
+later in the first RV64IM batch (F-26.10); its entry name is `divrempair` (owner ruling
+2026-12-20(j)), with no selector/ABI allocated yet; a separate ruling will fix its
+selectors/modes. The `zkvm-bridge` lowering peephole matches only the exact hazard-free triple
 `mul t, a0, a1; mulh{u,su,h} a1, a0, a1; mv a0, t` (with `t` not aliasing sources/x0/sp)
 and emits the corresponding `a7=7/8/9` selector while preserving the original `a7` and
 temporary's final value; partial pairs, mixed source registers, aliasing/partial result
@@ -1372,3 +1373,4 @@ Rules:
 | 2026-12-20 (h) | **F-26.5 fresh fused multiply-pair precompile (`glue_mul`) accepted; F-26.4 parked by owner direction.** Added the fresh RV64IM closed-menu entry `glue_mul` with selectors `a7=7/8/9` (unsigned×unsigned, signed×unsigned, signed×signed), operands `a0/a1`, results `a0=lo64`/`a1=high64`, preserving `a2–a6` and `a7`; unknown selectors (including retired `a7=1/2` and reserved `3/4/5`) trap; imported from existing rows only, 192 executed slots on c6/194 ROM rows, built from one full 64×64 product core plus branchless sign correction. `zkvm-bridge` peephole lowers only exact hazard-free canonical `mul` + `mulh*` + low-move triples; all other M instructions stay baseline. Manifest menu validation admits only `glue_mul` on RV64IM (historical RV64I pinned manifests remain parse-only); fused div/rem is deferred with no selector/ABI. F-26.4 remains parked at its measured miss (mul93/mulw29/high174–180, target≤128 unmet) by owner direction. |
 
 | 2026-12-20 (i) | **Owner direction: fused div/rem precompile added later in the first RV64IM batch; legacy precompile cleanup scheduled.** F-26.10 will define/accept a fresh fused quotient+remainder entry (working name `divrempair64`, no selector/ABI yet) sharing one divider core across RV64M div/rem modes, with a separate lowering slice; F-26.9 removes remaining retired `mul64`/`divrem64` active code/names outside historical pinned-image parsing. No layout, wire, backend-id, or image-pin change; no retired selector/compatibility path reintroduced. |
+| 2026-12-20 (j) | **Owner naming ruling: fused entries are `mulpair` and `divrempair`.** Renames F-26.5 `glue_mul` → `mulpair` (same ABI, selectors a7=7/8/9); reserves `divrempair` as the F-26.10 entry name (selectors/ABI to be fixed when built). No layout, wire, backend-id, or behavior change. |
