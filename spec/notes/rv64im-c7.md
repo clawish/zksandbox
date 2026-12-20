@@ -8,14 +8,16 @@ compatibility branch is carried.
 
 ## Terminology (c, W, NW, T)
 
-- `c` is **log2(cycles per SIMD instance)**: one instance has `2^c` rows
-  (`c=5`: 32, `c=6`: 64, `c=7`: 128). It is not total run cycles and does not
-  encode row width.
+- `c` is **log2(cycles per SIMD instance)**: one SIMD instance covers `2^c`
+  execution cycles (`c=5`: 32 cycles, `c=6`: 64 cycles, `c=7`: 128 cycles).
+  It is not total run cycles and does not encode width.
 - `NW` is the committed bits (columns) per instance; `W = NW / 2^c` is committed
   bits per cycle. Name a layout by `(c, W)`: c7 at W=2,048 is `NW=262,144`;
   doubling per-cycle width at c7 (W=4,096) gives `NW=524,288`.
-- Holding `NW` fixed and doubling `W` halves the rows: the old c6 box
-  (`NW=131,072`) at W=4,096 is `c=5` (32 cycles), not "c6 at 32 cycles".
+- Holding `NW` fixed and doubling `W` halves cycles per instance: the old c6
+  box (`NW=131,072`) at W=4,096 is `c=5` (32 cycles), not "c6 at 32 cycles".
+- Use **cycles**, not "rows", when naming instance capacity: c6 is **64
+  cycles**, c7 is **128 cycles**. A trace row is one execution cycle.
 - `T` is the public padded trace length in cycles (`T >= 2^c`). Witness cost
   scales with `T x W`, independent of the layout label.
 
