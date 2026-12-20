@@ -139,7 +139,7 @@ fn keygen_pins_profile_and_four_operations_roundtrip() {
 
     let proved = prove(&vk_blob, &elf, b"", DEFAULT_MAX_CYCLES).expect("prove");
     assert_eq!(proved.exit_code, 0);
-    assert_eq!(proved.t, 128);
+    assert_eq!(proved.t, 64);
     assert_eq!(proved.output, exec.output);
     let verified = verify(&vk_blob, &proved.instance_blob, &proved.proof_blob)
         .expect("verify accepts");

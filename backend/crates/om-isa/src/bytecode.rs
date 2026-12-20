@@ -1304,16 +1304,44 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
     rows
 }
 
-/// Expand ECALL in the clean RV64IM target: only `a7 == 0` HALT remains.
-/// Normative row sequence (preserves the 3-cycle HALT trace and head count):
-/// row0 dummy `addi x32, x0, 1` (head), row1 `beq a7, x0, HALT`, row2 trap
-/// for any nonzero `a7` (retired c6 selectors included), row3 HALT ecall row.
+/// Expand ECALL in the clean RV64IM target:
+/// - `a7 == 0`: HALT (3 executed slots: head, branch, ecall-halt);
+/// - `a7 == 7/8/9`: fresh fused multiply-pair `glue_mul`
+///   (unsigned×unsigned / signed×unsigned / signed×signed high);
+/// - any other `a7` (including retired 1/2 and reserved 3/4/5): trap.
+///
+/// The glue path uses existing ALU/pmul8 rows only (no new fields/columns):
+/// 5 selector-dispatch slots + 173-slot full product core + 12 branchless
+/// sign-correction slots + 2 final result copies = 192 executed slots. The
+/// ROM expansion is 194 rows including the local trap and HALT rows.
 fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
     let _ = next_upc;
     let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
-    rows.push(row_addi(32, 0, 1, None));
-    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(3)));
+    // 0: head; x62 = 7 (fresh glue_mul selector base).
+    rows.push(row_addi(62, 0, 7, None));
+    // 1: a7 == 0 -> HALT row 6.
+    rows.push(ins_row_regs(branch_word(1, 1), 17, 0, 0, Some(6)));
+    // 2: x62 = a7 - 7 (mode 0/1/2 for selectors 7/8/9).
+    rows.push(row_r(0x20, 0, 17, 62, 62));
+    // 3: x63 = (a7 - 7 < 3) unsigned.
+    rows.push(row_i(3, 3, 62, 63));
+    // 4: valid selector (x63 != 0) -> glue start row 7; else fall to trap 5.
+    rows.push((
+        Row {
+            rs1: 63,
+            rs2: 0,
+            sub: true,
+            br: true,
+            f_eq: true,
+            inv: true,
+            tgt: LOCAL_TGT_BASE | 7,
+            ..Row::default()
+        },
+        None,
+    ));
+    // 5: trap row.
     rows.push((Row { trap: true, ..Row::default() }, None));
+    // 6: HALT ecall row (a7 == 0, a0 exit code).
     rows.push((
         Row {
             ecall: true,
@@ -1324,6 +1352,24 @@ fn expand_ecall(next_upc: u32) -> Vec<(Row, Option<u32>)> {
         },
         Some(HALTED_UPC),
     ));
+    // 7..: full unsigned 64x64 product (lo in S0/46, hi in 33).
+    rows.extend(expand_mul_full(10, 11));
+    // Branchless signed-high correction from mode x62 in 0/1/2.
+    rows.push(row_srai(10, 63, 32)); // signA
+    rows.push(row_r(0, 7, 32, 11, 34)); // cA = signA & y
+    rows.push(row_i(3, 1, 62, 35)); // sltiu(mode, 1)
+    rows.push(row_addi(36, 35, u32::MAX, None)); // maskA = mode>0 ? -1 : 0
+    rows.push(row_r(0, 7, 34, 36, 37)); // corrA
+    rows.push(row_r(0x20, 0, 33, 37, 33)); // hi -= corrA
+    rows.push(row_srai(11, 63, 38)); // signB
+    rows.push(row_r(0, 7, 38, 10, 39)); // cB = signB & x
+    rows.push(row_i(3, 2, 62, 40)); // sltiu(mode, 2)
+    rows.push(row_addi(41, 40, u32::MAX, None)); // maskB = mode==2 ? -1 : 0
+    rows.push(row_r(0, 7, 39, 41, 42)); // corrB
+    rows.push(row_r(0x20, 0, 33, 42, 33)); // hi -= corrB
+    // Final architectural results: a0=lo, a1=hi.
+    rows.push(row_addi(10, 46, 0, None));
+    rows.push(row_addi(11, 33, 0, None));
     rows
 }
 
@@ -2151,8 +2197,9 @@ mod m_macro_tests {
         let mut vm = VirtualMachine::new(p, &BTreeMap::new(), 16);
         let r = vm.run(1000).expect("halt");
         assert_eq!(r.exit_code, 7);
-        // Any nonzero selector (including retired 1/2) traps.
-        for sel in [1u32, 2, 3] {
+        // Unknown/retired/reserved selectors trap; 7/8/9 are the fresh
+        // glue_mul selectors handled in dedicated KATs below.
+        for sel in [1u32, 2, 3, 4, 5, 6, 10, 0xffff_ffff] {
             let mut code = BTreeMap::new();
             code.insert(0, enc_i(sel, 0, 0, 17, 0x13));
             code.insert(4, 0x0000_0073);
@@ -2163,4 +2210,75 @@ mod m_macro_tests {
             assert_eq!(m, Trap::UnsupportedEcall);
         }
     }
+    #[test]
+    fn glue_mul_precompile_kats_selectors_traps_and_preservation() {
+        // Program: glue ECALL; copy a7 to x5 (prove selector preserved);
+        // clear a7; HALT.
+        let mut code = BTreeMap::new();
+        code.insert(0, 0x0000_0073); // ecall
+        code.insert(4, enc_i(0, 17, 0, 5, 0x13)); // addi x5, a7, 0
+        code.insert(8, enc_i(0, 0, 0, 17, 0x13)); // addi a7, x0, 0
+        code.insert(12, 0x0000_0073); // halt ecall
+        let p = expand(&code, 0);
+        assert_eq!(p.cycles_of_pc[&0], 194, "static ecall expansion rows");
+        let mut edges = vec![
+            0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
+            u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
+            0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210,
+            0xffff_ffff_ffff_fffe, 0x1234_5678_9abc_def0, 0xdead_beef_cafe_babe,
+        ];
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..8 {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+            edges.push(seed);
+        }
+        for &sel in &[7u64, 8, 9] {
+            for &a in &edges {
+                for &b in &edges[..8] {
+                    let (lo, hi) = crate::riscv::glue_mul(a, b, sel).unwrap();
+                    let (want_lo, want_hi) = match sel {
+                        7 => (alu(Op::Mul, a, b), alu(Op::Mulhu, a, b)),
+                        8 => (alu(Op::Mul, a, b), alu(Op::Mulhsu, a, b)),
+                        _ => (alu(Op::Mul, a, b), alu(Op::Mulh, a, b)),
+                    };
+                    assert_eq!((lo, hi), (want_lo, want_hi), "ref {sel} {a:#x} {b:#x}");
+                    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 16);
+                    vm.regs[10] = a;
+                    vm.regs[11] = b;
+                    vm.regs[12] = 0x1234_5678_9abc_def0;
+                    vm.regs[3] = 0xdead_beef;
+                    vm.regs[17] = sel;
+                    let r = vm.run(1000).expect("glue ecall");
+                    assert_eq!(r.regs[10], want_lo, "lo {sel} {a:#x} {b:#x}");
+                    assert_eq!(r.regs[11], want_hi, "hi {sel} {a:#x} {b:#x}");
+                    assert_eq!(r.regs[5], sel, "a7 preserved");
+                    assert_eq!(r.regs[12], 0x1234_5678_9abc_def0, "a2 preserved");
+                    assert_eq!(r.regs[3], 0xdead_beef, "unrelated register preserved");
+                    assert_eq!(r.regs[0], 0);
+                    if a == 0 && b == 0 {
+                        let glue_rows = r.trace.iter().filter(|t| t.rom.rpc == 0).count();
+                        assert_eq!(glue_rows, 192, "executed glue_mul trace slots");
+                    }
+                    let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
+                    m.regs[10] = a; m.regs[11] = b; m.regs[12] = 0x1234_5678_9abc_def0;
+                    m.regs[3] = 0xdead_beef; m.regs[17] = sel;
+                    let mr = m.run(1000).expect("machine glue ecall");
+                    assert_eq!((mr.regs[10], mr.regs[11]), (want_lo, want_hi));
+                    assert_eq!(mr.regs[5], sel);
+                    assert_eq!(mr.regs[12], 0x1234_5678_9abc_def0);
+                    assert_eq!(mr.regs[3], 0xdead_beef);
+                }
+            }
+        }
+        // Unknown selectors trap cleanly in both VM (TrapRow) and Machine.
+        for sel in [1u64, 2, 3, 4, 5, 6, 10, 11, u64::MAX] {
+            let mut m = Machine::new(code.clone(), 0, &BTreeMap::new(), 16);
+            m.regs[10] = 3; m.regs[11] = 5; m.regs[17] = sel;
+            assert_eq!(m.run(100).unwrap_err(), Trap::UnsupportedEcall, "sel {sel}");
+            let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 16);
+            vm.regs[10] = 3; vm.regs[11] = 5; vm.regs[17] = sel;
+            assert_eq!(vm.run(100).unwrap_err(), Trap::TrapRow, "sel {sel}");
+        }
+    }
+
 }

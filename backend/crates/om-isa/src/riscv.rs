@@ -501,6 +501,27 @@ pub fn decode(word: u32) -> Instr {
 ///
 /// # Panics
 /// On a non-ALU/non-M `op`, matching Python's `ValueError` programmer error.
+/// Fresh F-26.5 fused multiply-pair ABI (`glue_mul` selectors 7/8/9):
+/// `a0 = x`, `a1 = y` -> `a0 = lo64(x*y)`, `a1 = high64` with unsigned,
+/// signed-x/unsigned-y, or signed-x/signed-y semantics. Returns `None` for
+/// any other selector (unknown/retired/unsupported).
+pub fn glue_mul(x: u64, y: u64, selector: u64) -> Option<(u64, u64)> {
+    let lo = x.wrapping_mul(y);
+    let hi = match selector {
+        7 => (((x as u128) * (y as u128)) >> 64) as u64,
+        8 => {
+            let p = (x as i64 as i128) * (y as i128);
+            (p >> 64) as u64
+        }
+        9 => {
+            let p = (x as i64 as i128) * (y as i64 as i128);
+            (p >> 64) as u64
+        }
+        _ => return None,
+    };
+    Some((lo, hi))
+}
+
 pub fn alu(op: Op, a: u64, b: u64) -> u64 {
     let sh = (b & 63) as u32;
     let shw = (b & 31) as u32;
@@ -736,11 +757,14 @@ impl Machine {
             }
             Op::Fence => {}
             Op::Ecall => {
-                if r[17] != 0 {
-                    return Err(Trap::UnsupportedEcall);
+                if r[17] == 0 {
+                    self.instret += 1;
+                    return Ok(Some(r[10]));
                 }
-                self.instret += 1;
-                return Ok(Some(r[10]));
+                let (lo, hi) = glue_mul(r[10], r[11], r[17])
+                    .ok_or(Trap::UnsupportedEcall)?;
+                self.wr(10, lo);
+                self.wr(11, hi);
             }
             op => {
                 if let Some((nb, sg)) = op.load_info() {

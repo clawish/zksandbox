@@ -350,10 +350,16 @@ fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
 /// fits its old slice, otherwise fall back to the generic MVP+memory64 emitter.
 pub fn emit_i32_module(bytes: &[u8]) -> Result<Emitted, String> {
     match emit_i32_module_fast(bytes) {
-        Ok(e) => Ok(e),
+        Ok(e) => Ok(Emitted {
+            asm: crate::peephole::peephole_glue_mul(&e.asm),
+            ops_used: e.ops_used,
+        }),
         Err(_) => {
             let (asm, ops_used, _entry) = crate::generic::emit_generic(bytes)?;
-            Ok(Emitted { asm, ops_used })
+            Ok(Emitted {
+                asm: crate::peephole::peephole_glue_mul(&asm),
+                ops_used,
+            })
         }
     }
 }

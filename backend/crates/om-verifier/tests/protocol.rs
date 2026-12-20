@@ -658,6 +658,26 @@ fn rv64m_macro_proof_smoke() {
 }
 
 #[test]
+fn glue_mul_precompile_proof_smoke() {
+    // Fresh fused pair selector a7=9 (signed x signed), inputs a0=7, a1=-3:
+    // lo = -21, hi = -1; low result becomes exit code.
+    let mut prog = vec![
+        addi(10, 0, 7),
+        addi(11, 0, -3),
+        addi(17, 0, 9),
+        ecall(),
+        addi(17, 0, 0),
+    ];
+    prog.extend(halt());
+    let (vk, _, _) = make_vk(&prog, PcsMode::Ligerito);
+    let derived = Derived::new(&vk);
+    let (inst, proof) = prove_instance(&vk, b"", None).expect("prove glue_mul");
+    assert_eq!(inst.exit_code, (-21i64) as u64);
+    assert!(verify_with_derived(&derived, &inst, (&proof).into()));
+    assert!(verify_strict_with_derived(&derived, &inst, &proof).is_ok());
+}
+
+#[test]
 fn c6_layout_and_proof_smoke() {
     let f = fixture();
     assert_eq!(f.derived.cpu_params.log_cycles, 6);

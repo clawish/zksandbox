@@ -43,8 +43,12 @@ pub const PINNED_PCS_R: u8 = 2;
 pub const PINNED_PCS_T: u32 = 0;
 /// Closed v1 slot table (`spec/zksandbox.md` §3.1/§3.5).
 pub const CLOSED_SLOTS: &[&str] = &["output.write", "crypto.sha256", "outbound.request"];
-/// Tier-1 precompile menu entries admitted by this image profile.
-pub const KNOWN_PRECOMPILES: &[&str] = &["mul64", "divrem64"];
+/// Current RV64IM closed-menu precompile entry admitted for new images
+/// (F-26.5 fresh fused multiply-pair; legacy `mul64`/`divrem64` are not
+/// accepted on RV64IM manifests).
+pub const KNOWN_PRECOMPILES: &[&str] = &["glue_mul"];
+/// Historical RV64I pinned-image menu retained only for parsing old manifests.
+pub const HISTORICAL_RV64I_PRECOMPILES: &[&str] = &["mul64", "divrem64"];
 
 /// An explicit boundary reject with a pinned rule ID (`IO-B4`/`IO-B5`/`IO-B7`/`IO-B8`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,9 +410,16 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         return Err(io_b7(format!("manifest slots {slots:?} do not match the closed v1 slot table")));
     }
     let precompiles = string_array(&json, "manifest", "precompiles")?;
+    let allowed_precompiles: &[&str] = if b_id == "rv64im" {
+        KNOWN_PRECOMPILES
+    } else {
+        HISTORICAL_RV64I_PRECOMPILES
+    };
     for (i, p) in precompiles.iter().enumerate() {
-        if !KNOWN_PRECOMPILES.contains(&p.as_str()) {
-            return Err(io_b7(format!("manifest precompile {p:?} is not in the known v1 menu")));
+        if !allowed_precompiles.contains(&p.as_str()) {
+            return Err(io_b7(format!(
+                "manifest precompile {p:?} is not in the allowed menu for backend.id={b_id:?}"
+            )));
         }
         if precompiles[..i].contains(p) {
             return Err(io_b7(format!("manifest precompile {p:?} is duplicated")));

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 pub mod emit;
 pub mod generic;
+pub mod peephole;
 pub fn mapping_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mapping.toml")
 }

@@ -446,3 +446,42 @@ fn f264_round2_prototype_witness_counts() {
     assert_eq!(t_sum, 124);
     println!("witness counts: 4x4={t4}, 4packed={}, 4summed={t_sum}, 8x8={t8}, 8x8+19acc={t_acc} (carries {c_acc}, {c8}, {_c4x4}, {c_sum})", 4*t4x4);
 }
+
+#[test]
+fn glue_mul_precompile_witness_honest_and_corruption_rejected() {
+    let mut prog = vec![
+        addi(10, 0, 7),
+        addi(11, 0, -3),
+        addi(17, 0, 9), // glue_mul signed x signed
+        ecall(),
+        addi(17, 0, 0),
+        addi(12, 0, 55),
+    ];
+    prog.extend(halt());
+    let (p, vm) = make_trace(&prog);
+    // 7 * -3 = -21: low = ...ffeb, signed-high = -1.
+    assert_eq!(vm.regs[10], (-21i64) as u64);
+    assert_eq!(vm.regs[11], u64::MAX);
+    assert_eq!(vm.regs[12], 55, "unrelated register preserved");
+    let w = witness(&vm.trace, &PAR, None);
+    let pub_ = public_inputs(&p, vm.exit_code);
+    assert!(check(&w, &pub_, &PAR, Some(&p)), "honest glue_mul trace rejected");
+    let cc = Cols::new(&PAR);
+    let n = PAR.cycles();
+    let kp = find(&vm.trace, |r| r.rom.pmul8);
+    let (j, t) = (kp / n, kp % n);
+    for field in ["pw64", "pw32", "pw16", "pw8"] {
+        let mut w2 = w.clone();
+        let col = cc.c(field, 0, t);
+        w2[j][col] = !w2[j][col];
+        assert!(!check(&w2, &pub_, &PAR, Some(&p)), "{field} corruption accepted");
+    }
+    // Corrupt the final architectural low-half copy row (last rd=a0 row;
+    // the earlier one is the setup addi a0, x0, 7).
+    let kres = vm.trace.iter().rposition(|r| r.rom.rd == 10).expect("final a0 copy");
+    let (jr, tr) = (kres / n, kres % n);
+    let mut w3 = w.clone();
+    let col = cc.c("rdv", 0, tr);
+    w3[jr][col] = !w3[jr][col];
+    assert!(!check(&w3, &pub_, &PAR, Some(&p)), "glue_mul result rdv corruption accepted");
+}

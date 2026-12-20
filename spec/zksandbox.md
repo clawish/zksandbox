@@ -579,6 +579,34 @@ exist, and scripts must not be able to reach anything else.
 | `mul64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (230 cycles/call; F-04p); not carried forward and not a compatibility requirement. The new fused lo/hi multiply-pair accelerator ("glue mul") is a fresh image-pinned entry, defined by new ABI/name in F-26.5. |
 | `divrem64` (legacy c6) | **Retired for RV64IM.** Implemented only for historical c=6/RV64I images (779 cycles/call); new fused div/rem accelerator is a fresh optional entry if accepted. |
 
+**Fresh RV64IM fused multiply-pair entry — `glue_mul` (F-26.5, accepted).** This is a
+new closed-menu Tier-1 entry for RV64IM images; the retired `mul64`/`divrem64` names,
+selectors (`a7=1/2`), and ABIs are not reused. `ecall` with the selector in `a7`:
+
+| selector `a7` | entry | operands | results |
+|---|---|---|---|
+| `7` | `glue_mul` (unsigned×unsigned) | `a0 = x`, `a1 = y` | `a0 = lo64(x*y)`, `a1 = mulhu(x,y)` |
+| `8` | `glue_mul` (signed×unsigned) | `a0 = x` signed, `a1 = y` unsigned | `a0 = lo64(x*y)`, `a1 = mulhsu(x,y)` |
+| `9` | `glue_mul` (signed×signed) | `a0 = x` signed, `a1 = y` signed | `a0 = lo64(x*y)`, `a1 = mulh(x,y)` |
+
+The manifest `precompiles` list for new RV64IM images uses the single entry name
+`"glue_mul"` (or is empty if the image does not expose it); historical pinned RV64I
+manifests retain their old menu only for historical parsing. The invocation writes
+exactly `a0` (low) and `a1` (high), preserves `a2–a6` and the original selector value
+in `a7`, and leaves all other architectural registers unchanged. `a7=0` remains HALT;
+retired/reserved/unknown selectors (`1/2`, `3/4/5`, `6`, `10+`, etc.) trap cleanly.
+The macro uses the existing 120-bit/cycle `pw` reserve and existing rows only (no new
+fields/columns); on production c6 it executes **192 trace slots** per invocation
+(5 selector-dispatch + 173 full-product core + 12 branchless sign-correction + 2 result
+copies; 194 static ROM rows including local trap/HALT rows). Cost is public padded `T`
+(F-27), with no guest cycle meter/cost table. The optional fused div/rem pair is
+explicitly **deferred** (no selector or ABI is allocated; a future ruling would define
+it). The `zkvm-bridge` lowering peephole matches only the exact hazard-free triple
+`mul t, a0, a1; mulh{u,su,h} a1, a0, a1; mv a0, t` (with `t` not aliasing sources/x0/sp)
+and emits the corresponding `a7=7/8/9` selector while preserving the original `a7` and
+temporary's final value; partial pairs, mixed source registers, aliasing/partial result
+patterns and ordinary M instructions remain baseline RV64M instructions.
+
 **Tier composition (2026-12-20).** On RV64IM images, 256-bit arithmetic, field towers
 and curve operations compose as ordinary proven library code over the M instructions (or
 the new fused pair precompiles); a new precompile is added only for a hot primitive that
@@ -1341,3 +1369,4 @@ Rules:
 | 2026-12-20 (e) | **Ruling: remove guest metering/step-cycle limits; charge public padded `T`.** Removed our wrapper layer, not OM core: `zkrt_op`, `cycle_cost`, guest step/cycle counters, `steps_used`, `step_limit`, `max_cycles`, guest `STEP_LIMIT`/cycle-budget outcomes. Host executes/traces first, then knows `T`; it admits `(A,T)` against prover memory/scratch and refuses pre-proof if insufficient (out-of-model, no receipt); another host with enough capacity can prove. Verifier may cap `T ≤ policy_max_T` from proof `log_t`; no host-reported cost field is trusted. Receipt, bound region, and attested envelope shrink (no step_limit/max_cycles/steps_used; envelope `outbound_len||outbound_bytes||result_bytes`); exit code 5 (`STEP_LIMIT`) retired. Keep guest semantic limits: `run_memory_limit`, `max_call_depth`, `max_output_bytes`. Need format-version/task rollout (F-27) and cleanup of tests/fixtures. |
 | 2026-12-20 (f) | **Layout/instance comparison evidence documented (no ruling change).** Added `spec/notes/layout-instance-comparison.md` with c5–c7 × W=2,048–8,192 arithmetic, P-07–P-10 built-circuit slot counts and production-profile proof measurements, and the rationale for current c7@2,048 vs empirical c6@2,048 and wide layouts. Production remains c7@2,048; c6@2,048 is faster/lower-RSS at comparable bytes in probes but was not adopted; W=4,096/8,192 lose globally outside multiply-only workloads; a layout change requires an owner ruling plus production measurement. |
 | 2026-12-20 (g) | **Owner ruling: production layout returns to c=6 (64 cycles/instance, `NW=131,072`, 2,048 bits/cycle, 120-bit/cycle reserve = 7,680 bits/instance, 0 spare) for RV64IM.** Supersedes 2026-12-20(c) c7 production layout; c7 remains historical P-07–P-10 probe layout (`spec/notes/layout-instance-comparison.md`). c6@2,048 matches c7 multiply slot counts (93/29/174–180), half NW/lower rho, measured faster/lower RSS at comparable bytes; W=4,096/8,192 lose globally outside multiply-only. Multiply target remains ≤128 trace slots (goal64–80) but no longer requires one-instance containment; macros may cross 64-slot c6 instances; no per-cycle width widening. Existing RV64I c6 images/precompiles remain historical; new RV64IM images use backend.id=rv64im and new fixtures. Layout migration task: F-26.8. |
+| 2026-12-20 (h) | **F-26.5 fresh fused multiply-pair precompile (`glue_mul`) accepted; F-26.4 parked by owner direction.** Added the fresh RV64IM closed-menu entry `glue_mul` with selectors `a7=7/8/9` (unsigned×unsigned, signed×unsigned, signed×signed), operands `a0/a1`, results `a0=lo64`/`a1=high64`, preserving `a2–a6` and `a7`; unknown selectors (including retired `a7=1/2` and reserved `3/4/5`) trap; imported from existing rows only, 192 executed slots on c6/194 ROM rows, built from one full 64×64 product core plus branchless sign correction. `zkvm-bridge` peephole lowers only exact hazard-free canonical `mul` + `mulh*` + low-move triples; all other M instructions stay baseline. Manifest menu validation admits only `glue_mul` on RV64IM (historical RV64I pinned manifests remain parse-only); fused div/rem is deferred with no selector/ABI. F-26.4 remains parked at its measured miss (mul93/mulw29/high174–180, target≤128 unmet) by owner direction. |

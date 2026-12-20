@@ -212,3 +212,17 @@ fn accepts_2_0_0_map_set_manifest_and_rejects_io_b11_extension_forms() {
     let bad6 = base.replace("\"spec_version\":\"1.0.0\"", "\"spec_version\":\"2.0.0\",\"extensions\":[\"gc\"]").into_bytes();
     assert_eq!(register_manifest_with_image_id(bad6).unwrap_err().rule_id(), "IO-B11");
 }
+
+#[test]
+fn rv64im_precompile_menu_admits_only_glue_mul() {
+    let raw = fs::read(repo_root().join("verifier/fixtures/ok/manifest.json")).unwrap();
+    let text = String::from_utf8(raw).unwrap();
+    let with_glue = text.replace("\"precompiles\":[]", "\"precompiles\":[\"glue_mul\"]");
+    let m = zkvm_registry::parse_and_validate_manifest(with_glue.as_bytes()).expect("glue_mul rv64im menu");
+    assert_eq!(m.precompiles, vec!["glue_mul".to_string()]);
+    for legacy in ["mul64", "divrem64"] {
+        let bad = text.replace("\"precompiles\":[]", &format!("\"precompiles\":[\"{legacy}\"]"));
+        let e = zkvm_registry::parse_and_validate_manifest(bad.as_bytes()).unwrap_err();
+        assert_eq!(e.rule_id(), "IO-B7", "legacy rv64im menu {legacy}");
+    }
+}

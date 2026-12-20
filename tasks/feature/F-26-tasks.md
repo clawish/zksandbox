@@ -1,6 +1,6 @@
 # F-26 — RV64IM M extension and production layout (c=6; c7 historical)
 
-Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 stopped pending owner ruling; F-26.5–7 remain.**
+Status: **OPEN — RV64IM architecture ruled 2026-12-20; production layout c=6 by owner ruling 2026-12-20(g); F-26.8 DONE (c6 migration complete); F-26.4 PARKED by owner direction (≤128-slot target still unmet); F-26.5 DONE (fresh `glue_mul` fused-pair precompile + peephole, evidence `spec/notes/f26.5-glue-mul.md`); F-26.6–7 remain.**
 Normative references: `spec/zksandbox.md` §2, §3.1, §3.6, §4.3; changelog
 2026-12-20 (c)/(d)/(g); `spec/notes/layout-instance-comparison.md`. This brief
 is instructions; the spec is the contract.
@@ -17,6 +17,13 @@ minimum padded `T=64` cycles. c7 remains historical probe layout only; old
 c6/RV64I precompiles and compatibility branches remain retired. Execute
 **F-26.8** first to migrate production defaults/fixtures; do not treat the
 completed F-26.1–3 c7 snapshots as current production layout.
+
+**Owner direction 2026-12-20 — F-26.4 parked, F-26.5 proceeds:** F-26.4 is
+parked at its measured c6 counts (`mul` 93, `mulw` 29, high `174/177/180`;
+the ≤128-slot target remains unmet, goal 64–80 not achieved). Do not reopen
+F-26.4, do not widen width, and do not weaken the miss. F-26.5 proceeds
+separately with a fresh fused multiply-pair accelerator only; no retired
+`mul64`/`divrem64` compatibility path is restored.
 
 **Ruling summary (do not weaken):**
 - Runtime ISA target is **RV64IM** — all 13 RV64M ops (`mul/mulh/mulhsu/mulhu/div/divu/rem/remu`
@@ -182,7 +189,8 @@ unless noted):
   - **Acceptance:** all 13 semantics KATs green, `om-circuit::check` accepts
     honest witness/rejects corrupt, tiny proof smoke verifies; record baseline
     row counts. Do not claim 64–80 yet; do not retain old `mul64` macro path.
-- [ ] **F-26.4 — row-level multiply optimization (≤128/64–80 target; round 2 open; STOPPED pending owner ruling on c6 multiplier target; F-26.8 c6 layout landed).**
+- [~] **F-26.4 — row-level multiply optimization (≤128/64–80 target; PARKED by owner direction 2026-12-20; c6 result recorded, target still unmet).**
+  **Parked note:** F-26.4 remains parked at mul93/mulw29/high174–180; ≤128 is still not met and no width/field/column/layout change was made. F-26.5 proceeds independently; do not reopen F-26.4.
   **Layout update 2026-12-20(g):** production default is c6@2,048; target is ≤128 trace slots (goal64–80) across 64-slot instances, no one-instance containment and no width widening. Current c6 macro counts remain mul93/mulw29/high174–180; P-09/P-10 wide experiments (c6@4096 DIAG8/P10, c5@8192) are probe evidence only, not production. Do not resume F-26.4 until F-26.8 lands and owner confirms the multiplier target for c6.
   **Owner-authorized width probe DONE:** `spec/notes/p07-width-layout-probe.md` — `WIDTH_LOSES`; do not adopt W=4,096; width costs 17–24% proof bytes / 17–35% RSS at fixed T, wide prototype is 77–83 high-multiply rows (not ≤2) and added gadget rows worsen it. F-26.4 stays stopped pending owner ruling on its round-2 blocker; no width expansion.
   **Round 1 result (3389a7d) — accepted partial:** low schedules meet ≤128
@@ -231,7 +239,25 @@ unless noted):
   - **After success:** workload row-count/T measurements at small comparable T
     (no A=24 T=2^23 locally), update `spec/notes/rv64im-c7.md`, then unblock
     F-26.5. No old `mul64` compatibility retained; F-26.5 is separate.
-- [ ] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering.**
+- [x] **F-26.5 — new fused-pair precompile ("glue mul") + compiler lowering (DONE 2026-12-20; evidence `spec/notes/f26.5-glue-mul.md`).**
+  **Done summary:** spec §3.6 ABI entry `glue_mul` with fresh selectors
+  `a7=7` unsigned×unsigned, `a7=8` signed×unsigned, `a7=9` signed×signed;
+  `a0=x,a1=y -> a0=lo64,a1=high64`; `a2–a6` and original `a7` preserved;
+  unknown/retired/reserved selectors trap; fused div/rem explicitly deferred.
+  Implementation reuses existing rows only: 194 static ECALL ROM rows / 192
+  executed trace slots (5 dispatch + 173 full-product core + 12 branchless
+  sign-correction + 2 copy rows), no new fields/columns/layout/width. Reference
+  oracle `riscv::glue_mul` matches all three modes. Compiler peephole
+  `peephole_glue_mul` rewrites only exact hazard-free canonical
+  `mul t,a0,a1; mulh{u,su,h} a1,a0,a1; mv a0,t` triples, preserving original
+  `a7`/temporary; everything else remains baseline M ops. Manifest menu admits
+  only `glue_mul` on RV64IM (existing fixtures stay empty; historical RV64I
+  manifests parse-only). KATs for every mode/edge/selector trap/preservation,
+  corrupted-witness rejection, c6 default proof smoke, CPU/fib/F-08/verifier
+  refresh, Node 20/20 and deterministic gate PASS. Measured glue_mul 192 slots
+  vs two M macros 267/270/273 (−75/−78/−81); production small guest signed×signed
+  T=256/95,830 B/1.57 s/96,816 KiB vs T=512/119,510 B/1.55 s/108,804 KiB. No
+  guest cycle meter/cost table, no new A24 image pin, no backend.id/wire change.
   Define and build the approved fresh accelerator so 128-bit/signed-high pairs
   do not execute the multiply macro twice. Old `mul64`/`divrem64` names/ABIs
   are retired and not reused as compatibility layers.
