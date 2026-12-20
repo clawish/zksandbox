@@ -26,9 +26,3 @@ om-mosaic = { path = "../om-mosaic" }
 om-spartan = { path = "../om-spartan" }
 om-transcript = { path = "../om-transcript" }
 serde_json = "1"
-
-[features]
-p09_w8192 = []
-p09_w8192_full = ["p09_w8192"]
-p09_w4096 = []
-p10_w4096_direct = []

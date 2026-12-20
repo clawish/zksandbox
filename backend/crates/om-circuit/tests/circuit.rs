@@ -324,7 +324,6 @@ fn c6_layout_arithmetic() {
     use om_circuit::circuit::{FIELDS, Params, num_w_cols, stats};
     assert_eq!(Params::default().log_cycles, 6);
     assert_eq!(FIELDS.len(), 41);
-    assert!(!FIELDS.iter().any(|f| f.name.starts_with("pw_x")), "probe field leaked into default");
     let par = Params { ram_log_words: A, log_cycles: 6 };
     let st = stats(&par);
     let pw: usize = FIELDS.iter().filter(|f| f.name.starts_with("pw")).map(|f| f.width).sum();

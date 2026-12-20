@@ -1,0 +1,2523 @@
+diff --git b/backend/crates/om-circuit/Cargo.toml a/backend/crates/om-circuit/Cargo.toml
+index 17110d0..c8c3eda 100644
+--- b/backend/crates/om-circuit/Cargo.toml
++++ a/backend/crates/om-circuit/Cargo.toml
+@@ -16,3 +16,9 @@ rayon.workspace = true
+ 
+ [dev-dependencies]
+ serde_json = "1"
++
++[features]
++p09_w8192 = ["om-isa/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-isa/p09_w8192_full"]
++p09_w4096 = ["om-isa/p09_w4096"]
++p10_w4096_direct = ["om-isa/p10_w4096_direct"]
+diff --git b/backend/crates/om-circuit/examples/p09_stats.rs a/backend/crates/om-circuit/examples/p09_stats.rs
+new file mode 100644
+index 0000000..0de08c9
+--- /dev/null
++++ a/backend/crates/om-circuit/examples/p09_stats.rs
+@@ -0,0 +1,15 @@
++//! Print probe circuit layout/constraint stats for the active P-09 feature.
++use om_circuit::circuit::{FIELDS, Params, stats};
++
++fn main() {
++    let par = Params::default();
++    let st = stats(&par);
++    let max_rows = st.s1_rows.max(st.s2_rows);
++    let rho = (usize::BITS - (max_rows - 1).leading_zeros()) as usize;
++    println!(
++        "{{\"log_cycles\":{},\"cycles\":{},\"nw\":{},\"used_bits\":{},\"direct_bits_per_cycle\":{},\"virtual_bits_per_cycle\":{},\"state_bits\":{},\"s1_rows\":{},\"s2_rows\":{},\"s1_rows_per_cycle\":{},\"s2_rows_per_cycle\":{},\"s1_nnz\":{},\"s2_nnz\":{},\"rho\":{},\"fields\":{}}}",
++        par.log_cycles, par.cycles(), st.nw, st.used_bits, st.direct_bits_per_cycle,
++        st.virtual_bits_per_cycle, st.direct_bits_per_instance_state, st.s1_rows, st.s2_rows,
++        st.s1_rows_per_cycle, st.s2_rows_per_cycle, st.s1_nnz, st.s2_nnz, rho, FIELDS.len(),
++    );
++}
+diff --git b/backend/crates/om-circuit/src/circuit.rs a/backend/crates/om-circuit/src/circuit.rs
+index 608f9a8..d58d971 100644
+--- b/backend/crates/om-circuit/src/circuit.rs
++++ a/backend/crates/om-circuit/src/circuit.rs
+@@ -41,6 +41,11 @@ impl Default for Params {
+     fn default() -> Self {
+         Params {
+             ram_log_words: 16,
++            #[cfg(feature = "p09_w8192")]
++            log_cycles: 5,
++            #[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
++            log_cycles: 6,
++            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
+             log_cycles: 6,
+         }
+     }
+@@ -240,8 +245,29 @@ macro_rules! fields_with {
+     };
+ }
+ 
++#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
+ pub const FIELDS: [FieldDef; 41] = fields_with!();
+ 
++#[cfg(feature = "p09_w8192")]
++pub const FIELDS: [FieldDef; 50] = fields_with!(
++    // P-09 probe-only W=8192 c5 pw capacity fill: +6,136 bits/cycle
++    // (existing fields 2,040 + 6,136 = 8,176 fields/cycle + 16 state = 8,192).
++    fd("pw_x4096", 4096, Direct, Mosaic, "P-09 probe pw (4096 bits)"),
++    fd("pw_x1024", 1024, Direct, Mosaic, "P-09 probe pw (1024 bits)"),
++    fd("pw_x512", 512, Direct, Mosaic, "P-09 probe pw (512 bits)"),
++    fd("pw_x256", 256, Direct, Mosaic, "P-09 probe pw (256 bits)"),
++    fd("pw_x128", 128, Direct, Mosaic, "P-09 probe pw (128 bits)"),
++    fd("pw_x64", 64, Direct, Mosaic, "P-09 probe pw (64 bits)"),
++    fd("pw_x32", 32, Direct, Mosaic, "P-09 probe pw (32 bits)"),
++    fd("pw_x16", 16, Direct, Mosaic, "P-09 probe pw (16 bits)"),
++    fd("pw_x8", 8, Direct, Mosaic, "P-09 probe pw (8 bits)"),
++);
++
++#[cfg(any(feature = "p09_w4096", feature = "p10_w4096_direct"))]
++pub const FIELDS: [FieldDef; 42] = fields_with!(
++    fd("pw_x2048", 2048, Direct, Mosaic, "P-09/P-10 probe pw (2048 bits)"),
++);
++
+ /// The per-instance state segments (Python `INSTANCE_FIELDS`).
+ pub const INSTANCE_FIELDS: [&str; 2] = ["S_in", "S_out"];
+ 
+@@ -271,7 +297,7 @@ pub fn field(name: &str) -> Option<&'static FieldDef> {
+ /// Bit position of a flag in the packed ROM flag word `rf`
+ /// (Python `FLAG_POS[name]`): the 26 flags in [`FLAG_NAMES`] order,
+ /// then `bsel0..5`, `ln0..7`, `fill0..7` (48 used bits of 64), then the
+-/// precompile selector bits 48..63 (48 and 49 are retired/unassigned;
++/// precompile/probe selector bits 48..63 (48 and 49 are retired/unassigned;
+ /// `pmul8` is bit 50).
+ pub fn flag_pos(name: &str) -> Option<usize> {
+     if let Some(i) = FLAG_NAMES.iter().position(|&n| n == name) {
+@@ -294,6 +320,28 @@ pub fn flag_pos(name: &str) -> Option<usize> {
+         // Bits 48 and 49 were the retired legacy multiply precompile flags
+         // and are intentionally left unassigned (no layout/wire change).
+         "pmul8" => 50,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_mul_lo" => 51,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_mulw" => 52,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_diag8" => 53,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_bswap" => 54,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_mulhu" => 55,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_mulhsu" => 56,
++        #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++        "p09_mulh" => 57,
++        #[cfg(feature = "p10_w4096_direct")]
++        "p10_prod" => 58,
++        #[cfg(feature = "p10_w4096_direct")]
++        "p10_mulw" => 59,
++        #[cfg(feature = "p10_w4096_direct")]
++        "p10_low_lh_pack" => 60,
++        #[cfg(feature = "p10_w4096_direct")]
++        "p10_low_hl_sum" => 61,
+         _ => return None,
+     })
+ }
+@@ -622,9 +670,875 @@ pub fn mul8_witness(a: u64, b: u64) -> u128 {
+     out
+ }
+ 
++#[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
++mod p09_low {
++    use std::sync::OnceLock;
++
++    #[derive(Clone, Debug, PartialEq, Eq)]
++    pub struct Form(pub Vec<usize>);
++
++    fn xor2(a: &Form, b: &Form) -> Form {
++        let (mut i, mut j) = (0usize, 0usize);
++        let mut out = Vec::with_capacity(a.0.len() + b.0.len());
++        while i < a.0.len() && j < b.0.len() {
++            match a.0[i].cmp(&b.0[j]) {
++                std::cmp::Ordering::Less => { out.push(a.0[i]); i += 1; }
++                std::cmp::Ordering::Greater => { out.push(b.0[j]); j += 1; }
++                std::cmp::Ordering::Equal => { i += 1; j += 1; }
++            }
++        }
++        out.extend_from_slice(&a.0[i..]);
++        out.extend_from_slice(&b.0[j..]);
++        Form(out)
++    }
++    fn xor3(a: &Form, b: &Form, c: &Form) -> Form { xor2(&xor2(a, b), c) }
++    fn xor_many(fs: &[Form]) -> Form {
++        let mut out = Form(Vec::new());
++        for f in fs { out = xor2(&out, f); }
++        out
++    }
++
++    #[derive(Clone, Debug)]
++    pub enum Adder {
++        Fa(Form, Form, Form, usize),
++        Ha(Form, Form, usize),
++    }
++
++    #[derive(Clone, Debug)]
++    pub struct Net {
++        pub partial_desc: Vec<(u8, u8, u8, u8)>,
++        pub adders: Vec<Adder>,
++        pub product: Vec<Form>,
++        pub final_carry: Option<Form>,
++        pub partial_bits: usize,
++        pub pw_bits: usize,
++        pub constraint_rows: usize,
++    }
++
++    pub fn net() -> &'static Net {
++        static NET: OnceLock<Net> = OnceLock::new();
++        NET.get_or_init(build)
++    }
++
++    fn build() -> Net {
++        let mut cols: Vec<Vec<Form>> = vec![Vec::new(); 64];
++        let mut partial_desc = Vec::new();
++        let mut next = 0usize;
++        for ai in 0..8u8 {
++            for bj in 0..8u8 {
++                for x in 0..8u8 {
++                    for y in 0..8u8 {
++                        let wt = 8 * usize::from(ai + bj) + usize::from(x + y);
++                        if wt >= 64 { continue; }
++                        cols[wt].push(Form(vec![next]));
++                        partial_desc.push((ai, bj, x, y));
++                        next += 1;
++                    }
++                }
++            }
++        }
++        let partial_bits = next;
++        let mut adders: Vec<Adder> = Vec::new();
++        loop {
++            let maxc = cols.iter().map(Vec::len).max().unwrap_or(0);
++            if maxc <= 2 { break; }
++            let mut new: Vec<Vec<Form>> = vec![Vec::new(); cols.len() + 2];
++            for (col, forms) in cols.iter().enumerate() {
++                let mut v = forms.clone();
++                while v.len() >= 3 {
++                    let c = v.pop().unwrap();
++                    let b = v.pop().unwrap();
++                    let a = v.pop().unwrap();
++                    let sum = xor3(&a, &b, &c);
++                    if col + 1 >= 64 {
++                        // Carry out of bit 63 is discarded modulo 2^64.
++                        new[col].push(sum);
++                        continue;
++                    }
++                    let carry = next;
++                    next += 1;
++                    adders.push(Adder::Fa(a, b, c, carry));
++                    new[col].push(sum);
++                    new[col + 1].push(Form(vec![carry]));
++                }
++                for f in v { new[col].push(f); }
++            }
++            cols = new[..64].to_vec();
++        }
++        let mut product: Vec<Form> = Vec::with_capacity(64);
++        let mut carry: Option<Form> = None;
++        for k in 0..64usize {
++            let mut inputs = if k < cols.len() { cols[k].clone() } else { Vec::new() };
++            if let Some(c) = carry.take() { inputs.push(c); }
++            if k == 63 {
++                product.push(xor_many(&inputs));
++                carry = None;
++                continue;
++            }
++            match inputs.len() {
++                0 => product.push(Form(Vec::new())),
++                1 => product.push(inputs.pop().unwrap()),
++                2 => {
++                    let b = inputs.pop().unwrap();
++                    let a = inputs.pop().unwrap();
++                    let cv = next;
++                    next += 1;
++                    adders.push(Adder::Ha(a.clone(), b.clone(), cv));
++                    product.push(xor2(&a, &b));
++                    carry = Some(Form(vec![cv]));
++                }
++                3 => {
++                    let c = inputs.pop().unwrap();
++                    let b = inputs.pop().unwrap();
++                    let a = inputs.pop().unwrap();
++                    let cv = next;
++                    next += 1;
++                    adders.push(Adder::Fa(a.clone(), b.clone(), c.clone(), cv));
++                    product.push(xor3(&a, &b, &c));
++                    carry = Some(Form(vec![cv]));
++                }
++                other => panic!("p09 low64 final column {k} has {other} inputs"),
++            }
++        }
++        assert_eq!(partial_bits, 2080);
++        assert_eq!(next, 4033);
++        assert_eq!(product.len(), 64);
++        let constraint_rows = partial_bits + adders.len() + product.len();
++        Net { partial_desc, adders, product, final_carry: carry, partial_bits, pw_bits: next, constraint_rows }
++    }
++
++    #[inline]
++    fn get_bit(bits: &[u64], i: usize) -> bool { (bits[i >> 6] >> (i & 63)) & 1 == 1 }
++    #[inline]
++    fn set_bit(bits: &mut [u64], i: usize) {
++        bits[i >> 6] |= 1u64 << (i & 63);
++    }
++    fn eval(f: &Form, bits: &[u64]) -> bool {
++        let mut acc = false;
++        for &i in &f.0 { acc ^= get_bit(bits, i); }
++        acc
++    }
++    /// Compute the 4,033 probe pw witness bits (as 64 words covering the
++    /// 4,096-bit `pw_x4096` field) for an unsigned low64 product.
++    pub fn witness_words(a: u64, b: u64) -> Vec<u64> {
++        let net = net();
++        let mut bits = vec![0u64; 64];
++        for (idx, &(ai, bj, x, y)) in net.partial_desc.iter().enumerate() {
++            let av = (a >> (8 * usize::from(ai) + usize::from(x))) & 1;
++            let bv = (b >> (8 * usize::from(bj) + usize::from(y))) & 1;
++            if av & bv == 1 { set_bit(&mut bits, idx); }
++        }
++        for ad in &net.adders {
++            match ad {
++                Adder::Fa(fa, fb, fc, carry) => {
++                    let x = eval(fa, &bits);
++                    let y = eval(fb, &bits);
++                    let z = eval(fc, &bits);
++                    if (x & y) | (x & z) | (y & z) { set_bit(&mut bits, *carry); }
++                }
++                Adder::Ha(fa, fb, carry) => {
++                    if eval(fa, &bits) & eval(fb, &bits) { set_bit(&mut bits, *carry); }
++                }
++            }
++        }
++        bits
++    }
++}
++
++#[cfg(feature = "p09_w4096")]
++mod p09_diag {
++    use std::sync::OnceLock;
++
++    #[derive(Clone, Debug, PartialEq, Eq)]
++    pub struct Form(pub Vec<usize>);
++    fn xor2(a: &Form, b: &Form) -> Form {
++        let (mut i, mut j) = (0usize, 0usize);
++        let mut out = Vec::with_capacity(a.0.len() + b.0.len());
++        while i < a.0.len() && j < b.0.len() {
++            match a.0[i].cmp(&b.0[j]) {
++                std::cmp::Ordering::Less => { out.push(a.0[i]); i += 1; }
++                std::cmp::Ordering::Greater => { out.push(b.0[j]); j += 1; }
++                std::cmp::Ordering::Equal => { i += 1; j += 1; }
++            }
++        }
++        out.extend_from_slice(&a.0[i..]);
++        out.extend_from_slice(&b.0[j..]);
++        Form(out)
++    }
++    fn xor3(a: &Form, b: &Form, c: &Form) -> Form { xor2(&xor2(a, b), c) }
++    #[derive(Clone, Debug)]
++    pub enum Adder {
++        Fa(Form, Form, Form, usize),
++        Ha(Form, Form, usize),
++    }
++    #[derive(Clone, Debug)]
++    pub struct Net {
++        pub partial: Vec<(u8, u8, u8)>, // (lane, i, j) in witness index order
++        pub adders: Vec<Adder>,
++        pub product: Vec<Form>,
++        pub partial_bits: usize,
++        pub pw_bits: usize,
++        pub constraint_rows: usize,
++    }
++    pub fn net() -> &'static Net {
++        static NET: OnceLock<Net> = OnceLock::new();
++        NET.get_or_init(build)
++    }
++    fn build() -> Net {
++        let mut cols: Vec<Vec<Form>> = vec![Vec::new(); 24];
++        let mut partial = Vec::new();
++        let mut next = 0usize;
++        for lane in 0..8u8 {
++            for i in 0..8u8 {
++                for j in 0..8u8 {
++                    let idx = next;
++                    next += 1;
++                    cols[usize::from(i + j)].push(Form(vec![idx]));
++                    partial.push((lane, i, j));
++                }
++            }
++        }
++        let partial_bits = next;
++        let mut adders: Vec<Adder> = Vec::new();
++        loop {
++            let maxc = cols.iter().map(Vec::len).max().unwrap_or(0);
++            if maxc <= 2 { break; }
++            let mut new: Vec<Vec<Form>> = vec![Vec::new(); cols.len() + 2];
++            for (col, forms) in cols.iter().enumerate() {
++                let mut v = forms.clone();
++                while v.len() >= 3 {
++                    let c = v.pop().unwrap();
++                    let b = v.pop().unwrap();
++                    let a = v.pop().unwrap();
++                    let sum = xor3(&a, &b, &c);
++                    let carry = next;
++                    next += 1;
++                    adders.push(Adder::Fa(a, b, c, carry));
++                    new[col].push(sum);
++                    new[col + 1].push(Form(vec![carry]));
++                }
++                for f in v { new[col].push(f); }
++            }
++            cols = new;
++        }
++        let mut product = Vec::with_capacity(19);
++        let mut carry: Option<Form> = None;
++        for k in 0..19usize {
++            let mut inputs = if k < cols.len() { cols[k].clone() } else { Vec::new() };
++            if let Some(c) = carry.take() { inputs.push(c); }
++            match inputs.len() {
++                0 => product.push(Form(Vec::new())),
++                1 => product.push(inputs.pop().unwrap()),
++                2 => {
++                    let b = inputs.pop().unwrap(); let a = inputs.pop().unwrap();
++                    let cv = next; next += 1;
++                    adders.push(Adder::Ha(a.clone(), b.clone(), cv));
++                    product.push(xor2(&a, &b));
++                    carry = Some(Form(vec![cv]));
++                }
++                3 => {
++                    let c = inputs.pop().unwrap(); let b = inputs.pop().unwrap(); let a = inputs.pop().unwrap();
++                    let cv = next; next += 1;
++                    adders.push(Adder::Fa(a.clone(), b.clone(), c.clone(), cv));
++                    product.push(xor3(&a, &b, &c));
++                    carry = Some(Form(vec![cv]));
++                }
++                other => panic!("p09 diag column {k} has {other} inputs"),
++            }
++        }
++        assert_eq!(partial_bits, 512);
++        assert_eq!(next, 1016);
++        assert_eq!(product.len(), 19);
++        assert!(carry.is_none(), "unexpected diag final carry");
++        let constraint_rows = partial_bits + adders.len() + 19 + 45;
++        Net { partial, adders, product, partial_bits, pw_bits: next, constraint_rows }
++    }
++    #[inline] fn get_bit(bits: &[u64], i: usize) -> bool { (bits[i >> 6] >> (i & 63)) & 1 == 1 }
++    #[inline] fn set_bit(bits: &mut [u64], i: usize) { bits[i >> 6] |= 1u64 << (i & 63); }
++    fn eval(f: &Form, bits: &[u64]) -> bool {
++        let mut acc = false;
++        for &i in &f.0 { acc ^= get_bit(bits, i); }
++        acc
++    }
++    pub fn witness_words(a: u64, b: u64) -> Vec<u64> {
++        let net = net();
++        let mut bits = vec![0u64; 16];
++        for (idx, &(lane, i, j)) in net.partial.iter().enumerate() {
++            let av = (a >> (8 * usize::from(lane) + usize::from(i))) & 1;
++            let bv = (b >> (8 * usize::from(lane) + usize::from(j))) & 1;
++            if av & bv == 1 { set_bit(&mut bits, idx); }
++        }
++        for ad in &net.adders {
++            match ad {
++                Adder::Fa(fa, fb, fc, carry) => {
++                    let x = eval(fa, &bits); let y = eval(fb, &bits); let z = eval(fc, &bits);
++                    if (x & y) | (x & z) | (y & z) { set_bit(&mut bits, *carry); }
++                }
++                Adder::Ha(fa, fb, carry) => {
++                    if eval(fa, &bits) & eval(fb, &bits) { set_bit(&mut bits, *carry); }
++                }
++            }
++        }
++        bits
++    }
++}
++
++#[cfg(feature = "p09_w8192_full")]
++mod p09_kara {
++    //! P-09 W=8192 full-product Karatsuba network (base-18 schoolbook
++    //! leaves) with direct signed-high correction. Every partial product and
++    //! adder carry is a probe `pw` witness bit; linear forms may also refer to
++    //! the two 64-bit inputs and the field constant one.
++    use std::sync::OnceLock;
++
++    const CONST: u32 = 128;
++    const PW_BASE: u32 = 129;
++    const BASE: usize = 18;
++    const CAP: usize = 6136;
++
++    #[derive(Clone, Debug, PartialEq, Eq)]
++    pub struct Form(pub Vec<u32>);
++
++    impl Form {
++        fn empty() -> Form { Form(Vec::new()) }
++        fn pw(idx: usize) -> Form { Form(vec![PW_BASE + idx as u32]) }
++        fn input_v1(i: usize) -> Form { Form(vec![i as u32]) }
++        fn input_v2(i: usize) -> Form { Form(vec![64 + i as u32]) }
++        fn one() -> Form { Form(vec![CONST]) }
++    }
++
++    fn xor_form(a: &Form, b: &Form) -> Form {
++        let (mut i, mut j) = (0usize, 0usize);
++        let mut out = Vec::with_capacity(a.0.len() + b.0.len());
++        while i < a.0.len() && j < b.0.len() {
++            match a.0[i].cmp(&b.0[j]) {
++                std::cmp::Ordering::Less => { out.push(a.0[i]); i += 1; }
++                std::cmp::Ordering::Greater => { out.push(b.0[j]); j += 1; }
++                std::cmp::Ordering::Equal => { i += 1; j += 1; }
++            }
++        }
++        out.extend_from_slice(&a.0[i..]);
++        out.extend_from_slice(&b.0[j..]);
++        Form(out)
++    }
++    fn xor3(a: &Form, b: &Form, c: &Form) -> Form { xor_form(&xor_form(a, b), c) }
++    fn invert(f: &Form) -> Form { xor_form(f, &Form::one()) }
++
++    #[derive(Clone, Debug)]
++    pub enum Con {
++        And(Form, Form, usize),
++        Fa(Form, Form, Form, usize),
++        Ha(Form, Form, usize),
++    }
++
++    pub struct Net {
++        pub cons: Vec<Con>,
++        pub pw_bits: usize,
++        pub product: Vec<Form>,
++        pub high: Vec<Form>,
++        pub high_hsu: Vec<Form>,
++        pub high_h: Vec<Form>,
++    }
++
++    pub fn net() -> &'static Net {
++        static NET: OnceLock<Net> = OnceLock::new();
++        NET.get_or_init(build)
++    }
++
++    struct Builder {
++        n: usize,
++        cons: Vec<Con>,
++    }
++
++    impl Builder {
++        fn new() -> Builder { Builder { n: 0, cons: Vec::new() } }
++
++        fn and(&mut self, a: &Form, b: &Form) -> Form {
++            if a.0.is_empty() || b.0.is_empty() { return Form::empty(); }
++            if a == b { return a.clone(); }
++            if a.0.contains(&CONST) || b.0.contains(&CONST) {
++                panic!("p09 Karatsuba AND with constant form");
++            }
++            let idx = self.n;
++            self.n += 1;
++            self.cons.push(Con::And(a.clone(), b.clone(), idx));
++            Form::pw(idx)
++        }
++
++        fn half(&mut self, a: &Form, b: &Form) -> (Form, Form) {
++            let idx = self.n;
++            self.n += 1;
++            self.cons.push(Con::Ha(a.clone(), b.clone(), idx));
++            (xor_form(a, b), Form::pw(idx))
++        }
++
++        fn full(&mut self, a: &Form, b: &Form, c: &Form) -> (Form, Form) {
++            let idx = self.n;
++            self.n += 1;
++            self.cons.push(Con::Fa(a.clone(), b.clone(), c.clone(), idx));
++            (xor3(a, b, c), Form::pw(idx))
++        }
++
++        fn reduce_cols(&mut self, mut cols: Vec<Vec<Form>>, width: usize) -> Vec<Form> {
++            if cols.len() < width { cols.resize_with(width, Vec::new); }
++            cols.truncate(width);
++            loop {
++                let maxc = cols.iter().map(Vec::len).max().unwrap_or(0);
++                if maxc <= 2 { break; }
++                let mut new_cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++                for k in 0..width {
++                    let mut v = std::mem::take(&mut cols[k]);
++                    while v.len() >= 3 {
++                        let c = v.pop().unwrap();
++                        let b = v.pop().unwrap();
++                        let a = v.pop().unwrap();
++                        let (sum, carry) = self.full(&a, &b, &c);
++                        new_cols[k].push(sum);
++                        if k + 1 < width { new_cols[k + 1].push(carry); }
++                    }
++                    new_cols[k].extend(v);
++                }
++                cols = new_cols;
++            }
++            let mut out = Vec::with_capacity(width);
++            let mut carry: Option<Form> = None;
++            for k in 0..width {
++                let mut ins = std::mem::take(&mut cols[k]);
++                if let Some(c) = carry.take() { ins.push(c); }
++                match ins.len() {
++                    0 => out.push(Form::empty()),
++                    1 => out.push(ins.pop().unwrap()),
++                    2 => {
++                        let b = ins.pop().unwrap();
++                        let a = ins.pop().unwrap();
++                        let (s, c) = self.half(&a, &b);
++                        out.push(s);
++                        carry = Some(c);
++                    }
++                    3 => {
++                        let c = ins.pop().unwrap();
++                        let b = ins.pop().unwrap();
++                        let a = ins.pop().unwrap();
++                        let (s, cy) = self.full(&a, &b, &c);
++                        out.push(s);
++                        carry = Some(cy);
++                    }
++                    other => panic!("p09 Karatsuba column {k} has {other} tokens"),
++                }
++            }
++            out
++        }
++
++        fn add_nums(&mut self, nums: &[Vec<Form>], width: usize) -> Vec<Form> {
++            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++            for num in nums {
++                for (k, f) in num.iter().enumerate() {
++                    if k < width && !f.0.is_empty() { cols[k].push(f.clone()); }
++                }
++            }
++            self.reduce_cols(cols, width)
++        }
++
++        fn schoolbook(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
++            let n = a.len();
++            let m = b.len();
++            let width = n + m;
++            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++            for i in 0..n {
++                for j in 0..m {
++                    if !a[i].0.is_empty() && !b[j].0.is_empty() {
++                        let p = self.and(&a[i], &b[j]);
++                        cols[i + j].push(p);
++                    }
++                }
++            }
++            self.reduce_cols(cols, width)
++        }
+ 
++        fn karatsuba(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
++            let mut a = trim(a.to_vec());
++            let mut b = trim(b.to_vec());
++            if a.len().max(b.len()) <= BASE {
++                return self.schoolbook(&a, &b);
++            }
++            let mut l = a.len().max(b.len());
++            if l % 2 == 1 { l += 1; }
++            a.resize(l, Form::empty());
++            b.resize(l, Form::empty());
++            let k = l / 2;
++            let a0 = a[..k].to_vec();
++            let a1 = a[k..].to_vec();
++            let b0 = b[..k].to_vec();
++            let b1 = b[k..].to_vec();
++            let p0 = self.karatsuba(&a0, &b0);
++            let p1 = self.karatsuba(&a1, &b1);
++            let sa = self.add_nums(&[a0, a1], k + 1);
++            let sb = self.add_nums(&[b0, b1], k + 1);
++            let p2 = self.karatsuba(&sa, &sb);
++            let width = 2 * l;
++            let pad = |x: &[Form]| -> Vec<Form> {
++                let mut v = x.to_vec();
++                v.resize(width, Form::empty());
++                v.truncate(width);
++                v
++            };
++            let notp0: Vec<Form> = pad(&p0).iter().map(invert).collect();
++            let notp1: Vec<Form> = pad(&p1).iter().map(invert).collect();
++            let mut two = vec![Form::empty(); width];
++            if width > 1 { two[1] = Form::one(); }
++            let d = self.add_nums(&[pad(&p2), notp0, notp1, two], width);
++            let mut shifted_d = vec![Form::empty(); width];
++            if k < width {
++                shifted_d[k..].clone_from_slice(&d[..width - k]);
++            }
++            let p1p = pad(&p1);
++            let mut shifted_p1 = vec![Form::empty(); width];
++            if 2 * k < width {
++                shifted_p1[2 * k..].clone_from_slice(&p1p[..width - 2 * k]);
++            }
++            self.add_nums(&[pad(&p0), shifted_d, shifted_p1], width)
++        }
++    }
++
++    fn trim(mut x: Vec<Form>) -> Vec<Form> {
++        while x.len() > 1 && x.last().unwrap().0.is_empty() { x.pop(); }
++        if x.is_empty() { x.push(Form::empty()); }
++        x
++    }
++
++    fn neg_bits(bits: &[Form]) -> Vec<Form> {
++        bits.iter().map(invert).collect()
++    }
++
++    fn build() -> Net {
++        let mut b = Builder::new();
++        let a: Vec<Form> = (0..64).map(Form::input_v1).collect();
++        let bb: Vec<Form> = (0..64).map(Form::input_v2).collect();
++        let product = b.karatsuba(&a, &bb);
++        assert_eq!(product.len(), 128);
++        let high = product[64..128].to_vec();
++        let c1: Vec<Form> = (0..64).map(|j| b.and(&a[63], &bb[j])).collect();
++        let c2: Vec<Form> = (0..64).map(|j| b.and(&bb[63], &a[j])).collect();
++        let mut one_num = vec![Form::empty(); 64];
++        one_num[0] = Form::one();
++        let high_hsu = b.add_nums(&[high.clone(), neg_bits(&c1), one_num.clone()], 64);
++        let high_h = b.add_nums(&[high_hsu.clone(), neg_bits(&c2), one_num], 64);
++        assert!(b.n <= CAP, "p09 Karatsuba pw bits {} > {CAP}", b.n);
++        Net {
++            cons: b.cons,
++            pw_bits: b.n,
++            product,
++            high,
++            high_hsu,
++            high_h,
++        }
++    }
++
++    fn eval(f: &Form, a: u64, b: u64, bits: &[bool]) -> bool {
++        let mut acc = false;
++        for &tok in &f.0 {
++            if tok < 64 {
++                acc ^= ((a >> tok) & 1) == 1;
++            } else if tok < 128 {
++                acc ^= ((b >> (tok - 64)) & 1) == 1;
++            } else if tok == CONST {
++                acc ^= true;
++            } else {
++                acc ^= bits[(tok - PW_BASE) as usize];
++            }
++        }
++        acc
++    }
++
++    /// Evaluate all probe pw witnesses for one row.
++    pub fn witness_words(a: u64, b: u64) -> Vec<u64> {
++        let net = net();
++        let mut bits = vec![false; net.pw_bits];
++        for con in &net.cons {
++            match con {
++                Con::And(x, y, out) => {
++                    bits[*out] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
++                }
++                Con::Fa(x, y, z, carry) => {
++                    let vx = eval(x, a, b, &bits);
++                    let vy = eval(y, a, b, &bits);
++                    let vz = eval(z, a, b, &bits);
++                    bits[*carry] = (vx & vy) | (vx & vz) | (vy & vz);
++                }
++                Con::Ha(x, y, carry) => {
++                    bits[*carry] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
++                }
++            }
++        }
++        let mut words = vec![0u64; 96]; // 6,144 logical pw bits cover the 6,136-bit fill
++        for (i, &v) in bits.iter().enumerate() {
++            if v { words[i >> 6] |= 1u64 << (i & 63); }
++        }
++        words
++    }
++}
+ 
++#[cfg(feature = "p10_w4096_direct")]
++mod p10_gadget {
++    //! P-10 probe W=4096 direct multi-slot gadget: one fixed selected-half
++    //! 32x32 Karatsuba product network plus 64 selector-mux witnesses and a
++    //! 32-bit modular adder. Bit i of row `imm` selects high32 of v1 (i=0)
++    //! and high32 of v2 (i=1) for the 32-bit product operands.
++    use std::sync::OnceLock;
++
++    const CONST: u32 = 128;
++    const PW_BASE: u32 = 129;
++    const BASE: usize = 18;
++    const CAP: usize = 2048;
++
++    #[derive(Clone, Debug, PartialEq, Eq)]
++    pub struct Form(pub Vec<u32>);
++    impl Form {
++        fn empty() -> Form { Form(Vec::new()) }
++        fn pw(idx: usize) -> Form { Form(vec![PW_BASE + idx as u32]) }
++        fn one() -> Form { Form(vec![CONST]) }
++    }
++    fn xor_form(a: &Form, b: &Form) -> Form {
++        let (mut i, mut j) = (0usize, 0usize);
++        let mut out = Vec::with_capacity(a.0.len() + b.0.len());
++        while i < a.0.len() && j < b.0.len() {
++            match a.0[i].cmp(&b.0[j]) {
++                std::cmp::Ordering::Less => { out.push(a.0[i]); i += 1; }
++                std::cmp::Ordering::Greater => { out.push(b.0[j]); j += 1; }
++                std::cmp::Ordering::Equal => { i += 1; j += 1; }
++            }
++        }
++        out.extend_from_slice(&a.0[i..]);
++        out.extend_from_slice(&b.0[j..]);
++        Form(out)
++    }
++    fn xor3(a: &Form, b: &Form, c: &Form) -> Form { xor_form(&xor_form(a, b), c) }
++    fn invert(f: &Form) -> Form { xor_form(f, &Form::one()) }
++
++    #[derive(Clone, Debug)]
++    pub enum Con {
++        MuxA(usize),
++        MuxB(usize),
++        And(Form, Form, usize),
++        Fa(Form, Form, Form, usize),
++        Ha(Form, Form, usize),
++    }
++
++    pub struct Net {
++        pub cons: Vec<Con>,
++        pub product: Vec<Form>,
++        pub sum: Vec<Form>,
++        pub pw_bits: usize,
++    }
++    pub fn net() -> &'static Net {
++        static NET: OnceLock<Net> = OnceLock::new();
++        NET.get_or_init(build)
++    }
++
++    struct Builder { n: usize, cons: Vec<Con> }
++    impl Builder {
++        fn new() -> Builder { Builder { n: 0, cons: Vec::new() } }
++        fn and(&mut self, a: &Form, b: &Form) -> Form {
++            if a.0.is_empty() || b.0.is_empty() { return Form::empty(); }
++            if a == b { return a.clone(); }
++            if a.0.contains(&CONST) || b.0.contains(&CONST) {
++                panic!("p10 AND with constant form");
++            }
++            let idx = self.n; self.n += 1;
++            self.cons.push(Con::And(a.clone(), b.clone(), idx));
++            Form::pw(idx)
++        }
++        fn half(&mut self, a: &Form, b: &Form) -> (Form, Form) {
++            let idx = self.n; self.n += 1;
++            self.cons.push(Con::Ha(a.clone(), b.clone(), idx));
++            (xor_form(a, b), Form::pw(idx))
++        }
++        fn full(&mut self, a: &Form, b: &Form, c: &Form) -> (Form, Form) {
++            let idx = self.n; self.n += 1;
++            self.cons.push(Con::Fa(a.clone(), b.clone(), c.clone(), idx));
++            (xor3(a, b, c), Form::pw(idx))
++        }
++        fn reduce_cols(&mut self, mut cols: Vec<Vec<Form>>, width: usize) -> Vec<Form> {
++            if cols.len() < width { cols.resize_with(width, Vec::new); }
++            cols.truncate(width);
++            loop {
++                let maxc = cols.iter().map(Vec::len).max().unwrap_or(0);
++                if maxc <= 2 { break; }
++                let mut new_cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++                for k in 0..width {
++                    let mut v = std::mem::take(&mut cols[k]);
++                    while v.len() >= 3 {
++                        let c = v.pop().unwrap();
++                        let b = v.pop().unwrap();
++                        let a = v.pop().unwrap();
++                        let (sum, carry) = self.full(&a, &b, &c);
++                        new_cols[k].push(sum);
++                        if k + 1 < width { new_cols[k + 1].push(carry); }
++                    }
++                    new_cols[k].extend(v);
++                }
++                cols = new_cols;
++            }
++            let mut out = Vec::with_capacity(width);
++            let mut carry: Option<Form> = None;
++            for k in 0..width {
++                let mut ins = std::mem::take(&mut cols[k]);
++                if let Some(c) = carry.take() { ins.push(c); }
++                match ins.len() {
++                    0 => out.push(Form::empty()),
++                    1 => out.push(ins.pop().unwrap()),
++                    2 => {
++                        let b = ins.pop().unwrap(); let a = ins.pop().unwrap();
++                        let (s, c) = self.half(&a, &b);
++                        out.push(s); carry = Some(c);
++                    }
++                    3 => {
++                        let c = ins.pop().unwrap(); let b = ins.pop().unwrap(); let a = ins.pop().unwrap();
++                        let (s, cy) = self.full(&a, &b, &c);
++                        out.push(s); carry = Some(cy);
++                    }
++                    other => panic!("p10 column {k} has {other} tokens"),
++                }
++            }
++            out
++        }
++        fn add_nums(&mut self, nums: &[Vec<Form>], width: usize) -> Vec<Form> {
++            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++            for num in nums {
++                for (k, f) in num.iter().enumerate() {
++                    if k < width && !f.0.is_empty() { cols[k].push(f.clone()); }
++                }
++            }
++            self.reduce_cols(cols, width)
++        }
++        fn schoolbook(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
++            let n = a.len(); let m = b.len(); let width = n + m;
++            let mut cols: Vec<Vec<Form>> = vec![Vec::new(); width];
++            for i in 0..n {
++                for j in 0..m {
++                    if !a[i].0.is_empty() && !b[j].0.is_empty() {
++                        let p = self.and(&a[i], &b[j]);
++                        cols[i + j].push(p);
++                    }
++                }
++            }
++            self.reduce_cols(cols, width)
++        }
++        fn karatsuba(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
++            let trim = |x: &[Form]| -> Vec<Form> {
++                let mut v = x.to_vec();
++                while v.len() > 1 && v.last().unwrap().0.is_empty() { v.pop(); }
++                if v.is_empty() { v.push(Form::empty()); }
++                v
++            };
++            let mut a = trim(a); let mut b = trim(b);
++            if a.len().max(b.len()) <= BASE { return self.schoolbook(&a, &b); }
++            let mut l = a.len().max(b.len());
++            if l % 2 == 1 { l += 1; }
++            a.resize(l, Form::empty()); b.resize(l, Form::empty());
++            let k = l / 2;
++            let a0 = a[..k].to_vec(); let a1 = a[k..].to_vec();
++            let b0 = b[..k].to_vec(); let b1 = b[k..].to_vec();
++            let p0 = self.karatsuba(&a0, &b0);
++            let p1 = self.karatsuba(&a1, &b1);
++            let sa = self.add_nums(&[a0, a1], k + 1);
++            let sb = self.add_nums(&[b0, b1], k + 1);
++            let p2 = self.karatsuba(&sa, &sb);
++            let width = 2 * l;
++            let pad = |x: &[Form]| -> Vec<Form> {
++                let mut v = x.to_vec();
++                v.resize(width, Form::empty()); v.truncate(width); v
++            };
++            let notp0: Vec<Form> = pad(&p0).iter().map(invert).collect();
++            let notp1: Vec<Form> = pad(&p1).iter().map(invert).collect();
++            let mut two = vec![Form::empty(); width];
++            if width > 1 { two[1] = Form::one(); }
++            let d = self.add_nums(&[pad(&p2), notp0, notp1, two], width);
++            let mut shifted_d = vec![Form::empty(); width];
++            if k < width { shifted_d[k..].clone_from_slice(&d[..width - k]); }
++            let p1p = pad(&p1);
++            let mut shifted_p1 = vec![Form::empty(); width];
++            if 2 * k < width { shifted_p1[2 * k..].clone_from_slice(&p1p[..width - 2 * k]); }
++            self.add_nums(&[pad(&p0), shifted_d, shifted_p1], width)
++        }
++        fn add32_mod(&mut self, a: &[Form], b: &[Form]) -> Vec<Form> {
++            assert_eq!(a.len(), 32); assert_eq!(b.len(), 32);
++            let mut out = Vec::with_capacity(32);
++            let (s0, mut carry) = self.half(&a[0], &b[0]);
++            out.push(s0);
++            for k in 1..31 {
++                let (s, c) = self.full(&a[k], &b[k], &carry);
++                out.push(s); carry = c;
++            }
++            // Bit 31 discards the carry out of the 32-bit sum.
++            out.push(xor3(&a[31], &b[31], &carry));
++            out
++        }
++    }
+ 
++    fn build() -> Net {
++        let mut b = Builder::new();
++        // Mux witness allocation 0..64.
++        for i in 0..32 { b.n += 1; b.cons.push(Con::MuxA(i)); }
++        for j in 0..32 { b.n += 1; b.cons.push(Con::MuxB(j)); }
++        // Selected 32-bit operand forms: low bit XOR mux diff.
++        let a: Vec<Form> = (0..32).map(|i| Form(vec![i as u32, PW_BASE + i as u32])).collect();
++        let bb: Vec<Form> = (0..32).map(|j| Form(vec![64 + j as u32, PW_BASE + 32 + j as u32])).collect();
++        let product = b.karatsuba(&a, &bb);
++        assert_eq!(product.len(), 64);
++        let v1_low: Vec<Form> = (0..32).map(|i| Form(vec![i as u32])).collect();
++        let sum = b.add32_mod(&product[..32], &v1_low);
++        assert!(b.n <= CAP, "p10 gadget pw bits {} > {CAP}", b.n);
++        Net { cons: b.cons, product, sum, pw_bits: b.n }
++    }
++
++    fn eval(f: &Form, a: u64, b: u64, bits: &[bool]) -> bool {
++        let mut acc = false;
++        for &tok in &f.0 {
++            if tok < 64 { acc ^= ((a >> tok) & 1) == 1; }
++            else if tok < 128 { acc ^= ((b >> (tok - 64)) & 1) == 1; }
++            else if tok == CONST { acc ^= true; }
++            else { acc ^= bits[(tok - PW_BASE) as usize]; }
++        }
++        acc
++    }
++
++    pub fn witness_words(a: u64, b: u64, imm: u64) -> Vec<u64> {
++        let net = net();
++        let mut bits = vec![false; net.pw_bits];
++        let sel_a = (imm & 1) != 0;
++        let sel_b = (imm & 2) != 0;
++        for con in &net.cons {
++            match con {
++                Con::MuxA(i) => {
++                    let diff = ((a >> i) & 1) ^ ((a >> (i + 32)) & 1) == 1;
++                    bits[*i] = sel_a & diff;
++                }
++                Con::MuxB(j) => {
++                    let diff = ((b >> j) & 1) ^ ((b >> (j + 32)) & 1) == 1;
++                    bits[32 + *j] = sel_b & diff;
++                }
++                Con::And(x, y, out) => {
++                    bits[*out] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
++                }
++                Con::Fa(x, y, z, carry) => {
++                    let vx = eval(x, a, b, &bits);
++                    let vy = eval(y, a, b, &bits);
++                    let vz = eval(z, a, b, &bits);
++                    bits[*carry] = (vx & vy) | (vx & vz) | (vy & vz);
++                }
++                Con::Ha(x, y, carry) => {
++                    bits[*carry] = eval(x, a, b, &bits) & eval(y, a, b, &bits);
++                }
++            }
++        }
++        let mut words = vec![0u64; 32]; // 2,048 bits
++        for (i, &v) in bits.iter().enumerate() {
++            if v { words[i >> 6] |= 1u64 << (i & 63); }
++        }
++        words
++    }
++}
+ 
+ // ---------------------------------------------------------------------------
+ // Constraint construction
+@@ -749,6 +1663,62 @@ impl B<'_> {
+             self.bitf("pw8", idx - 112, t)
+         }
+     }
++    #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
++    fn ppw(&self, idx: usize, t: usize) -> SparseRow {
++        assert!(idx < 4033, "P-09 low64 pw index {idx}");
++        self.bitf("pw_x4096", idx, t)
++    }
++    #[cfg(feature = "p09_w4096")]
++    fn ppw(&self, idx: usize, t: usize) -> SparseRow {
++        assert!(idx < 1016, "P-09 diag pw index {idx}");
++        self.bitf("pw_x2048", idx, t)
++    }
++    #[cfg(feature = "p09_w8192_full")]
++    fn ppw_full(&self, idx: usize, t: usize) -> SparseRow {
++        let (field, bit) = if idx < 4096 { ("pw_x4096", idx) }
++            else if idx < 5120 { ("pw_x1024", idx - 4096) }
++            else if idx < 5632 { ("pw_x512", idx - 5120) }
++            else if idx < 5888 { ("pw_x256", idx - 5632) }
++            else if idx < 6016 { ("pw_x128", idx - 5888) }
++            else if idx < 6080 { ("pw_x64", idx - 6016) }
++            else if idx < 6112 { ("pw_x32", idx - 6080) }
++            else if idx < 6128 { ("pw_x16", idx - 6112) }
++            else if idx < 6136 { ("pw_x8", idx - 6128) }
++            else { panic!("P-09 full pw index {idx} exceeds 6,136-bit fill"); };
++        self.bitf(field, bit, t)
++    }
++    #[cfg(feature = "p10_w4096_direct")]
++    fn ppw10(&self, idx: usize, t: usize) -> SparseRow {
++        assert!(idx < 2048, "P-10 pw index {idx}");
++        self.bitf("pw_x2048", idx, t)
++    }
++    #[cfg(feature = "p10_w4096_direct")]
++    fn p10form(&self, f: &p10_gadget::Form, t: usize) -> SparseRow {
++        let mut out = SparseRow::new();
++        for &tok in &f.0 {
++            if tok < 64 { add_into(&mut out, &self.bitf("v1", tok as usize, t)); }
++            else if tok < 128 { add_into(&mut out, &self.bitf("v2", (tok - 64) as usize, t)); }
++            else if tok == 128 { add_into(&mut out, &one(self.cc.one)); }
++            else { add_into(&mut out, &self.ppw10((tok - 129) as usize, t)); }
++        }
++        out
++    }
++    #[cfg(feature = "p09_w8192_full")]
++    fn kform(&self, f: &p09_kara::Form, t: usize) -> SparseRow {
++        let mut out = SparseRow::new();
++        for &tok in &f.0 {
++            if tok < 64 {
++                add_into(&mut out, &self.bitf("v1", tok as usize, t));
++            } else if tok < 128 {
++                add_into(&mut out, &self.bitf("v2", (tok - 64) as usize, t));
++            } else if tok == 128 {
++                add_into(&mut out, &one(self.cc.one));
++            } else {
++                add_into(&mut out, &self.ppw_full((tok - 129) as usize, t));
++            }
++        }
++        out
++    }
+     /// `i`-th adder sum bit (a linear form).
+     fn s(&self, i: usize, t: usize) -> SparseRow {
+         add(&[
+@@ -1003,6 +1973,29 @@ pub fn build(params: &Params) -> Built {
+         );
+         #[allow(unused_mut)]
+         let mut special_gate = vec![one_form.clone(), h.f("pmul8", t)];
++        #[cfg(feature = "p09_w8192")]
++        {
++            special_gate.push(h.f("p09_mul_lo", t));
++            special_gate.push(h.f("p09_mulw", t));
++        }
++        #[cfg(feature = "p09_w4096")]
++        {
++            special_gate.push(h.f("p09_diag8", t));
++            special_gate.push(h.f("p09_bswap", t));
++        }
++        #[cfg(feature = "p09_w8192_full")]
++        {
++            special_gate.push(h.f("p09_mulhu", t));
++            special_gate.push(h.f("p09_mulhsu", t));
++            special_gate.push(h.f("p09_mulh", t));
++        }
++        #[cfg(feature = "p10_w4096_direct")]
++        {
++            special_gate.push(h.f("p10_prod", t));
++            special_gate.push(h.f("p10_mulw", t));
++            special_gate.push(h.f("p10_low_lh_pack", t));
++            special_gate.push(h.f("p10_low_hl_sum", t));
++        }
+         s2.push(
+             add(&special_gate),
+             add(&[
+@@ -1195,9 +2188,197 @@ pub fn build(params: &Params) -> Built {
+             );
+         }
+ 
++        #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
++        {
++            let pnet = p09_low::net();
++            let ppw_lin = |f: &p09_low::Form| -> SparseRow {
++                let forms: Vec<SparseRow> = f.0.iter().map(|&i| h.ppw(i, t)).collect();
++                add(&forms)
++            };
++            for (idx, &(ai, bj, x, y)) in pnet.partial_desc.iter().enumerate() {
++                s1.push(
++                    h.bitf("v1", 8 * usize::from(ai) + usize::from(x), t),
++                    h.bitf("v2", 8 * usize::from(bj) + usize::from(y), t),
++                    h.ppw(idx, t),
++                    "p09low-partial",
++                );
++            }
++            for ad in &pnet.adders {
++                match ad {
++                    p09_low::Adder::Fa(x, y, z, c) => {
++                        let (rx, ry, rz) = (ppw_lin(x), ppw_lin(y), ppw_lin(z));
++                        s1.push(
++                            add(&[rx.clone(), rz.clone()]),
++                            add(&[ry.clone(), rz.clone()]),
++                            add(&[h.ppw(*c, t), rz]),
++                            "p09low-fa",
++                        );
++                    }
++                    p09_low::Adder::Ha(x, y, c) => {
++                        s1.push(ppw_lin(x), ppw_lin(y), h.ppw(*c, t), "p09low-ha");
++                    }
++                }
++            }
++            for (k, pk) in pnet.product.iter().enumerate() {
++                let eq = add(&[ppw_lin(pk), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mul_lo", t), eq, SparseRow::new(), "p09low-result-lo");
++                let pw_form = if k < 32 { &pnet.product[k] } else { &pnet.product[31] };
++                let eqw = add(&[ppw_lin(pw_form), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mulw", t), eqw, SparseRow::new(), "p09low-result-w");
++            }
++            let _ = &pnet.final_carry;
++        }
+ 
++        #[cfg(feature = "p09_w8192_full")]
++        {
++            let knet = p09_kara::net();
++            for con in &knet.cons {
++                match con {
++                    p09_kara::Con::And(x, y, out) => {
++                        s1.push(h.kform(x, t), h.kform(y, t), h.ppw_full(*out, t), "p09kara-and");
++                    }
++                    p09_kara::Con::Fa(x, y, z, carry) => {
++                        let (rx, ry, rz) = (h.kform(x, t), h.kform(y, t), h.kform(z, t));
++                        s1.push(
++                            add(&[rx.clone(), rz.clone()]),
++                            add(&[ry.clone(), rz.clone()]),
++                            add(&[h.ppw_full(*carry, t), rz]),
++                            "p09kara-fa",
++                        );
++                    }
++                    p09_kara::Con::Ha(x, y, carry) => {
++                        s1.push(h.kform(x, t), h.kform(y, t), h.ppw_full(*carry, t), "p09kara-ha");
++                    }
++                }
++            }
++            for k in 0..64usize {
++                let lo = add(&[h.kform(&knet.product[k], t), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mul_lo", t), lo, SparseRow::new(), "p09kara-result-lo");
++                let wsrc = if k < 32 { &knet.product[k] } else { &knet.product[31] };
++                let w = add(&[h.kform(wsrc, t), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mulw", t), w, SparseRow::new(), "p09kara-result-w");
++                let hu = add(&[h.kform(&knet.high[k], t), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mulhu", t), hu, SparseRow::new(), "p09kara-result-hu");
++                let hsu = add(&[h.kform(&knet.high_hsu[k], t), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mulhsu", t), hsu, SparseRow::new(), "p09kara-result-hsu");
++                let hs = add(&[h.kform(&knet.high_h[k], t), h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_mulh", t), hs, SparseRow::new(), "p09kara-result-h");
++            }
++        }
+ 
++        #[cfg(feature = "p10_w4096_direct")]
++        {
++            let net = p10_gadget::net();
++            for con in &net.cons {
++                match con {
++                    p10_gadget::Con::MuxA(i) => {
++                        s1.push(
++                            h.bitf("imm", 0, t),
++                            add(&[h.bitf("v1", *i, t), h.bitf("v1", *i + 32, t)]),
++                            h.ppw10(*i, t),
++                            "p10-mux-a",
++                        );
++                    }
++                    p10_gadget::Con::MuxB(j) => {
++                        s1.push(
++                            h.bitf("imm", 1, t),
++                            add(&[h.bitf("v2", *j, t), h.bitf("v2", *j + 32, t)]),
++                            h.ppw10(32 + *j, t),
++                            "p10-mux-b",
++                        );
++                    }
++                    p10_gadget::Con::And(x, y, out) => {
++                        s1.push(h.p10form(x, t), h.p10form(y, t), h.ppw10(*out, t), "p10-and");
++                    }
++                    p10_gadget::Con::Fa(x, y, z, carry) => {
++                        let (rx, ry, rz) = (h.p10form(x, t), h.p10form(y, t), h.p10form(z, t));
++                        s1.push(
++                            add(&[rx.clone(), rz.clone()]),
++                            add(&[ry.clone(), rz.clone()]),
++                            add(&[h.ppw10(*carry, t), rz]),
++                            "p10-fa",
++                        );
++                    }
++                    p10_gadget::Con::Ha(x, y, carry) => {
++                        s1.push(h.p10form(x, t), h.p10form(y, t), h.ppw10(*carry, t), "p10-ha");
++                    }
++                }
++            }
++            for k in 0..64usize {
++                let prod = h.p10form(&net.product[k], t);
++                s1.push(
++                    h.f("p10_prod", t),
++                    add(&[prod.clone(), h.bitf("rdv", k, t)]),
++                    SparseRow::new(),
++                    "p10-result-prod",
++                );
++                let wsrc = if k < 32 { prod.clone() } else { h.p10form(&net.product[31], t) };
++                s1.push(
++                    h.f("p10_mulw", t),
++                    add(&[wsrc, h.bitf("rdv", k, t)]),
++                    SparseRow::new(),
++                    "p10-result-mulw",
++                );
++                let psrc = if k < 32 { prod } else { h.bitf("v1", k, t) };
++                s1.push(
++                    h.f("p10_low_lh_pack", t),
++                    add(&[psrc, h.bitf("rdv", k, t)]),
++                    SparseRow::new(),
++                    "p10-result-lh-pack",
++                );
++                let ssrc = if k < 32 {
++                    SparseRow::new()
++                } else {
++                    h.p10form(&net.sum[k - 32], t)
++                };
++                s1.push(
++                    h.f("p10_low_hl_sum", t),
++                    add(&[ssrc, h.bitf("rdv", k, t)]),
++                    SparseRow::new(),
++                    "p10-result-hl-sum",
++                );
++            }
++        }
+ 
++        #[cfg(feature = "p09_w4096")]
++        {
++            let dnet = p09_diag::net();
++            let dpw = |f: &p09_diag::Form| -> SparseRow {
++                let forms: Vec<SparseRow> = f.0.iter().map(|&i| h.ppw(i, t)).collect();
++                add(&forms)
++            };
++            for (idx, &(lane, i, j)) in dnet.partial.iter().enumerate() {
++                s1.push(
++                    h.bitf("v1", 8 * usize::from(lane) + usize::from(i), t),
++                    h.bitf("v2", 8 * usize::from(lane) + usize::from(j), t),
++                    h.ppw(idx, t),
++                    "p09diag-partial",
++                );
++            }
++            for ad in &dnet.adders {
++                match ad {
++                    p09_diag::Adder::Fa(x, y, z, c) => {
++                        let (rx, ry, rz) = (dpw(x), dpw(y), dpw(z));
++                        s1.push(add(&[rx.clone(), rz.clone()]), add(&[ry.clone(), rz.clone()]), add(&[h.ppw(*c, t), rz]), "p09diag-fa");
++                    }
++                    p09_diag::Adder::Ha(x, y, c) => {
++                        s1.push(dpw(x), dpw(y), h.ppw(*c, t), "p09diag-ha");
++                    }
++                }
++            }
++            for k in 0..64usize {
++                let prod = if k < 19 { dpw(&dnet.product[k]) } else { SparseRow::new() };
++                let eq = add(&[prod, h.bitf("rdv", k, t)]);
++                s1.push(h.f("p09_diag8", t), eq, SparseRow::new(), "p09diag-result");
++            }
++            for i in 0..64usize {
++                let byte = i / 8;
++                let bit = i % 8;
++                let src = 8 * (7 - byte) + bit;
++                let eq = add(&[h.bitf("v1", src, t), h.bitf("rdv", i, t)]);
++                s1.push(h.f("p09_bswap", t), eq, SparseRow::new(), "p09bswap");
++            }
++        }
+     }
+     // Slot-0 / instance-level rows tying S_in / S_out to the cycle fields.
+     s2.push(
+@@ -1414,6 +2595,21 @@ pub fn rom_fields(row: &Row) -> RomFields {
+         | (u64::from(row.ln) << 32)
+         | (u64::from(row.fill) << 40)
+         | (u64::from(row.pmul8) << 50);
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    let rf = rf
++        | (u64::from(row.p09_mul_lo) << 51)
++        | (u64::from(row.p09_mulw) << 52)
++        | (u64::from(row.p09_diag8) << 53)
++        | (u64::from(row.p09_bswap) << 54)
++        | (u64::from(row.p09_mulhu) << 55)
++        | (u64::from(row.p09_mulhsu) << 56)
++        | (u64::from(row.p09_mulh) << 57);
++    #[cfg(feature = "p10_w4096_direct")]
++    let rf = rf
++        | (u64::from(row.p10_prod) << 58)
++        | (u64::from(row.p10_mulw) << 59)
++        | (u64::from(row.p10_low_lh_pack) << 60)
++        | (u64::from(row.p10_low_hl_sum) << 61);
+     RomFields {
+         imm: row.imm,
+         kc: row.kc,
+@@ -1745,6 +2941,62 @@ pub fn witness_packed(
+                 put_subword(words, o_pw32 + t * 32, ((m8 >> 64) & 0xffff_ffff) as u64);
+                 put_subword(words, o_pw16 + t * 16, ((m8 >> 96) & 0xffff) as u64);
+                 put_subword(words, o_pw8 + t * 8, ((m8 >> 112) & 0xff) as u64);
++                #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
++                {
++                    let o_probe = cc.offset("pw_x4096");
++                    let bits = p09_low::witness_words(cf.v1, cf.v2);
++                    for (wi, &word) in bits.iter().enumerate() {
++                        put_u64(words, o_probe + t * 4096 + wi * 64, word);
++                    }
++                }
++                #[cfg(feature = "p09_w8192_full")]
++                {
++                    let bits = p09_kara::witness_words(cf.v1, cf.v2);
++                    let fields: [(&str, usize, usize); 9] = [
++                        ("pw_x4096", 0, 4096),
++                        ("pw_x1024", 4096, 1024),
++                        ("pw_x512", 5120, 512),
++                        ("pw_x256", 5632, 256),
++                        ("pw_x128", 5888, 128),
++                        ("pw_x64", 6016, 64),
++                        ("pw_x32", 6080, 32),
++                        ("pw_x16", 6112, 16),
++                        ("pw_x8", 6128, 8),
++                    ];
++                    for (field, start, width) in fields {
++                        let base = cc.offset(field) + t * width;
++                        if width >= 64 {
++                            for wi in 0..width / 64 {
++                                put_u64(words, base + wi * 64, bits[(start / 64) + wi]);
++                            }
++                        } else {
++                            let mut val = 0u64;
++                            for i in 0..width {
++                                let idx = start + i;
++                                if (bits[idx >> 6] >> (idx & 63)) & 1 == 1 {
++                                    val |= 1u64 << i;
++                                }
++                            }
++                            put_subword(words, base, val);
++                        }
++                    }
++                }
++                #[cfg(feature = "p10_w4096_direct")]
++                {
++                    let o_probe = cc.offset("pw_x2048");
++                    let bits = p10_gadget::witness_words(cf.v1, cf.v2, cf.rom.imm);
++                    for (wi, &word) in bits.iter().enumerate() {
++                        put_u64(words, o_probe + t * 2048 + wi * 64, word);
++                    }
++                }
++                #[cfg(all(feature = "p09_w4096", not(feature = "p10_w4096_direct")))]
++                {
++                    let o_probe = cc.offset("pw_x2048");
++                    let bits = p09_diag::witness_words(cf.v1, cf.v2);
++                    for (wi, &word) in bits.iter().enumerate() {
++                        put_u64(words, o_probe + t * 2048 + wi * 64, word);
++                    }
++                }
+             }
+             let s_in = state_in_words(trace, j * n, exit_code);
+             let s_out = state_out_words(trace, j * n + n - 1, exit_code);
+diff --git b/backend/crates/om-circuit/tests/circuit.rs a/backend/crates/om-circuit/tests/circuit.rs
+index 8e17a5c..bfc315c 100644
+--- b/backend/crates/om-circuit/tests/circuit.rs
++++ a/backend/crates/om-circuit/tests/circuit.rs
+@@ -324,6 +324,7 @@ fn c6_layout_arithmetic() {
+     use om_circuit::circuit::{FIELDS, Params, num_w_cols, stats};
+     assert_eq!(Params::default().log_cycles, 6);
+     assert_eq!(FIELDS.len(), 41);
++    assert!(!FIELDS.iter().any(|f| f.name.starts_with("pw_x")), "probe field leaked into default");
+     let par = Params { ram_log_words: A, log_cycles: 6 };
+     let st = stats(&par);
+     let pw: usize = FIELDS.iter().filter(|f| f.name.starts_with("pw")).map(|f| f.width).sum();
+diff --git b/backend/crates/om-circuit/tests/p09_probe.rs a/backend/crates/om-circuit/tests/p09_probe.rs
+new file mode 100644
+index 0000000..7639ae9
+--- /dev/null
++++ a/backend/crates/om-circuit/tests/p09_probe.rs
+@@ -0,0 +1,97 @@
++//! P-09 probe tests: real W=8192/c5 direct one-row `mul`/`mulw` circuit.
++#![cfg(feature = "p09_w8192")]
++
++mod common;
++
++use std::collections::BTreeMap;
++
++use common::*;
++use om_circuit::circuit::{
++    Cols, Params, check, public_inputs, stats, violations, witness,
++};
++use om_isa::bytecode::{VirtualMachine, expand};
++use om_isa::riscv::{Op, alu};
++
++fn run_direct(instrs: &[u32], regs: &[(u32, u64)]) -> (om_isa::bytecode::Program, om_isa::bytecode::VMResult) {
++    let par = Params::default();
++    assert_eq!(par.log_cycles, 5);
++    let (code, entry) = program(instrs);
++    let p = expand(&code, entry);
++    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++    for &(r, v) in regs { vm.regs[r as usize] = v; }
++    let r = vm.run_padded_with_min(10_000, par.cycles()).expect("vm");
++    (p, r)
++}
++
++#[test]
++fn p09_direct_low_row_kats_and_witness_check() {
++    let par = Params::default();
++    let vals = [0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
++                u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
++                0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
++    for op in [Op::Mul, Op::Mulw] {
++        for &a in &vals {
++            for &b in &vals[..vals.len().min(6)] {
++                let word = if op == Op::Mul { mul(10, 5, 6) } else { mulw(10, 5, 6) };
++                let mut prog = vec![word];
++                prog.extend(halt());
++                // Now preset inputs via VM state after construction is simpler:
++                let (code, entry) = program(&prog);
++                let p = expand(&code, entry);
++                let rows = p.cycles_of_pc[&entry];
++                assert_eq!(rows, 1, "{op:?} direct row count");
++                let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++                vm.regs[5] = a;
++                vm.regs[6] = b;
++                let r = vm.run_padded_with_min(1000, par.cycles()).expect("vm");
++                assert_eq!(r.regs[10], alu(op, a, b), "{op:?} {a:#x} {b:#x}");
++                assert_eq!(r.regs[5], a);
++                assert_eq!(r.regs[6], b);
++            }
++        }
++    }
++    // Honest witness check + corruption rejection on one direct mul row.
++    let mut prog = vec![mul(10, 5, 6)];
++    prog.extend(halt());
++    let (p, r) = run_direct(&prog, &[(5, 0x0123_4567_89ab_cdef), (6, 0xfedc_ba98_7654_3210)]);
++    assert_eq!(r.regs[10], 0x0123_4567_89ab_cdefu64.wrapping_mul(0xfedc_ba98_7654_3210));
++    let w = witness(&r.trace, &par, None);
++    let pub_ = public_inputs(&p, r.exit_code);
++    assert!(check(&w, &pub_, &par, Some(&p)), "honest direct mul rejected");
++    let trace_idx = r.trace.iter().position(|rec| rec.rom.p09_mul_lo).expect("direct row");
++    let cc = Cols::new(&par);
++    let n = par.cycles();
++    let (j, t) = (trace_idx / n, trace_idx % n);
++    // Flip partial, carry, and result witness classes.
++    for (field, bit) in [("pw_x4096", 0usize), ("pw_x4096", 2080), ("pw_x4096", 4032), ("rdv", 0)] {
++        let mut w2 = w.clone();
++        let col = cc.c(field, bit, t);
++        w2[j][col] = !w2[j][col];
++        let v = violations(&w2, &pub_, &par, Some(&p));
++        assert!(!v.is_empty(), "corruption {field}[{bit}] not rejected");
++    }
++    // mulw sign-extension direct row check.
++    let mut progw = vec![mulw(10, 5, 6)];
++    progw.extend(halt());
++    let (_pw, rw) = run_direct(&progw, &[(5, 0xffff_ffff_ffff_ffff), (6, 3)]);
++    assert_eq!(rw.regs[10], 0xffff_ffff_ffff_fffd);
++    // rd=0 NOP convention and source/destination aliases.
++    for (op, enc) in [(Op::Mul, mul as fn(u32,u32,u32)->u32), (Op::Mulw, mulw)] {
++        for &(a, b) in &[(0xffff_ffff_ffff_fff9u64, 7u64),
++                         (0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210),
++                         (i64::MIN as u64, i64::MIN as u64)] {
++            // rd = 0
++            let mut p0 = vec![enc(0, 5, 6)]; p0.extend(halt());
++            let (_, r0) = run_direct(&p0, &[(5, a), (6, b)]);
++            assert_eq!(r0.regs[0], 0);
++            // rd = rs1
++            let mut p1 = vec![enc(5, 5, 6)]; p1.extend(halt());
++            let (_, r1) = run_direct(&p1, &[(5, a), (6, b)]);
++            assert_eq!(r1.regs[5], alu(op, a, b));
++            // rd = rs2
++            let mut p2 = vec![enc(6, 5, 6)]; p2.extend(halt());
++            let (_, r2) = run_direct(&p2, &[(5, a), (6, b)]);
++            assert_eq!(r2.regs[6], alu(op, a, b));
++        }
++    }
++}
+diff --git b/backend/crates/om-circuit/tests/p09_probe_w4096.rs a/backend/crates/om-circuit/tests/p09_probe_w4096.rs
+new file mode 100644
+index 0000000..7b0c20d
+--- /dev/null
++++ a/backend/crates/om-circuit/tests/p09_probe_w4096.rs
+@@ -0,0 +1,99 @@
++//! P-09 probe tests: real W=4096/c6 DIAG8 direct multiply schedule.
++#![cfg(feature = "p09_w4096")]
++
++mod common;
++
++use std::collections::BTreeMap;
++
++use common::*;
++use om_circuit::circuit::{Cols, Params, check, public_inputs, violations, witness};
++use om_isa::bytecode::{VirtualMachine, expand};
++use om_isa::riscv::{Op, alu};
++
++#[test]
++fn p09_w4096_diag8_kats_rows_and_corruption() {
++    let par = Params::default();
++    assert_eq!(par.log_cycles, 6);
++    let vals = [0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
++                u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
++                0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
++    let ops = [
++        (Op::Mul, mul as fn(u32,u32,u32)->u32, 31usize),
++        (Op::Mulw, mulw as fn(u32,u32,u32)->u32, 16),
++        (Op::Mulhu, mulhu, 77),
++        (Op::Mulhsu, mulhsu, 80),
++        (Op::Mulh, mulh, 83),
++    ];
++    for (op, enc, want_rows) in ops {
++        for &a in &vals {
++            for &b in &vals[..vals.len().min(5)] {
++                let mut prog = vec![enc(10, 5, 6)];
++                prog.extend(halt());
++                let (code, entry) = program(&prog);
++                let p = expand(&code, entry);
++                assert_eq!(p.cycles_of_pc[&entry], want_rows, "{op:?} rows");
++                let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++                vm.regs[5] = a;
++                vm.regs[6] = b;
++                let r = vm.run_padded_with_min(100_000, par.cycles()).expect("vm");
++                assert_eq!(r.regs[10], alu(op, a, b), "{op:?} {a:#x} {b:#x}");
++                assert_eq!(r.regs[5], a);
++                assert_eq!(r.regs[6], b);
++            }
++        }
++    }
++    // rd=0 NOP convention and source/destination aliases for all five ops.
++    for &(op, enc, _) in &ops {
++        let mut p0 = vec![enc(0, 5, 6)]; p0.extend(halt());
++        let (code0, entry0) = program(&p0);
++        let pr0 = expand(&code0, entry0);
++        assert_eq!(pr0.cycles_of_pc[&entry0], 1, "{op:?} rd=0 NOP row");
++        let mut vm0 = VirtualMachine::new(pr0, &BTreeMap::new(), 11);
++        vm0.regs[5] = 0xdead_beef_cafe_babe; vm0.regs[6] = u64::MAX;
++        let r0 = vm0.run_padded_with_min(100_000, par.cycles()).expect("vm");
++        assert_eq!(r0.regs[0], 0);
++        let a = 0xffff_ffff_ffff_fff9u64;
++        let b = 0x8000_0000_0000_0007u64;
++        for &(rd, check_reg) in &[(5u32, 5usize), (6u32, 6usize)] {
++            let mut pa = vec![enc(rd, 5, 6)]; pa.extend(halt());
++            let (ca, ea) = program(&pa);
++            let pra = expand(&ca, ea);
++            let mut vma = VirtualMachine::new(pra, &BTreeMap::new(), 11);
++            vma.regs[5] = a; vma.regs[6] = b;
++            let ra = vma.run_padded_with_min(100_000, par.cycles()).expect("vm");
++            assert_eq!(ra.regs[check_reg], alu(op, a, b), "{op:?} alias rd={rd}");
++        }
++    }
++    // Honest DIAG8 witness check + corruption rejection.
++    let mut prog = vec![mul(10, 5, 6)];
++    prog.extend(halt());
++    let (code, entry) = program(&prog);
++    let p = expand(&code, entry);
++    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++    let a = 0x0123_4567_89ab_cdefu64;
++    let b = 0xfedc_ba98_7654_3210u64;
++    vm.regs[5] = a; vm.regs[6] = b;
++    let r = vm.run_padded_with_min(100_000, par.cycles()).expect("vm");
++    assert_eq!(r.regs[10], a.wrapping_mul(b));
++    let w = witness(&r.trace, &par, None);
++    let pub_ = public_inputs(&p, r.exit_code);
++    assert!(check(&w, &pub_, &par, Some(&p)), "honest DIAG8 mul rejected");
++    let trace_idx = r.trace.iter().position(|rec| rec.rom.p09_diag8).expect("diag row");
++    let cc = Cols::new(&par);
++    let n = par.cycles();
++    let (j, t) = (trace_idx / n, trace_idx % n);
++    for (field, bit) in [("pw_x2048", 0usize), ("pw_x2048", 512), ("pw_x2048", 1015), ("rdv", 0)] {
++        let mut w2 = w.clone();
++        let col = cc.c(field, bit, t);
++        w2[j][col] = !w2[j][col];
++        assert!(!violations(&w2, &pub_, &par, Some(&p)).is_empty(),
++            "corruption {field}[{bit}] not rejected");
++    }
++    // bswap row corruption rejection too.
++    let bidx = r.trace.iter().position(|rec| rec.rom.p09_bswap).expect("bswap row");
++    let (jb, tb) = (bidx / n, bidx % n);
++    let mut wb = w.clone();
++    let col = cc.c("rdv", 0, tb);
++    wb[jb][col] = !wb[jb][col];
++    assert!(!violations(&wb, &pub_, &par, Some(&p)).is_empty(), "bswap corruption accepted");
++}
+diff --git b/backend/crates/om-circuit/tests/p09_probe_w8192_full.rs a/backend/crates/om-circuit/tests/p09_probe_w8192_full.rs
+new file mode 100644
+index 0000000..d207b4f
+--- /dev/null
++++ a/backend/crates/om-circuit/tests/p09_probe_w8192_full.rs
+@@ -0,0 +1,112 @@
++//! P-09 probe tests: real W=8192/c5 one-row Karatsuba multiply for all five
++//! RV64M multiply instructions.
++#![cfg(feature = "p09_w8192_full")]
++
++mod common;
++
++use std::collections::BTreeMap;
++
++use common::*;
++use om_circuit::circuit::{Cols, Params, check, public_inputs, violations, witness};
++use om_isa::bytecode::{VirtualMachine, expand};
++use om_isa::riscv::{Op, alu};
++
++fn run(enc: fn(u32, u32, u32) -> u32, op: Op, a: u64, b: u64, rd: u32) -> (om_isa::bytecode::Program, om_isa::bytecode::VMResult, usize) {
++    let par = Params::default();
++    let mut prog = vec![enc(rd, 5, 6)];
++    prog.extend(halt());
++    let (code, entry) = program(&prog);
++    let p = expand(&code, entry);
++    let rows = p.cycles_of_pc[&entry];
++    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++    vm.regs[5] = a;
++    vm.regs[6] = b;
++    let r = vm.run_padded_with_min(100_000, par.cycles()).expect("vm");
++    assert_eq!(r.regs[rd as usize], if rd == 0 { 0 } else { alu(op, a, b) },
++        "{op:?} a={a:#x} b={b:#x} rd={rd}");
++    if rd != 5 { assert_eq!(r.regs[5], a); }
++    if rd != 6 { assert_eq!(r.regs[6], b); }
++    (p, r, rows)
++}
++
++#[test]
++fn p09_w8192_full_kats_witness_and_corruption() {
++    let par = Params::default();
++    assert_eq!(par.log_cycles, 5);
++    let mut vals = vec![
++        0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
++        u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
++        0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210,
++        0xffff_ffff_ffff_fffe, 0x1234_5678_9abc_def0, 0xdead_beef_cafe_babe,
++    ];
++    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
++    for _ in 0..6 {
++        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
++        vals.push(seed);
++    }
++    let ops = [
++        (Op::Mul, mul as fn(u32, u32, u32) -> u32, "p09_mul_lo"),
++        (Op::Mulw, mulw, "p09_mulw"),
++        (Op::Mulhu, mulhu, "p09_mulhu"),
++        (Op::Mulhsu, mulhsu, "p09_mulhsu"),
++        (Op::Mulh, mulh, "p09_mulh"),
++    ];
++    for &(op, enc, flag) in &ops {
++        for &a in &vals {
++            for &b in &vals[..6] {
++                let (_, _, rows) = run(enc, op, a, b, 10);
++                assert_eq!(rows, 1, "{op:?} direct row count");
++            }
++        }
++        // rd=0 is the one-row NOP convention, semantics/handle preserved.
++        let (_, r0, rows0) = run(enc, op, 0xdead_beef_cafe_babe, u64::MAX, 0);
++        assert_eq!(rows0, 1);
++        assert_eq!(r0.regs[0], 0);
++        // rd aliases rs1 and rs2.
++        let a = 0xffff_ffff_ffff_fff9u64;
++        let b = 0x8000_0000_0000_0007u64;
++        let (_, r1, _) = run(enc, op, a, b, 5);
++        assert_eq!(r1.regs[5], alu(op, a, b));
++        let (_, r2, _) = run(enc, op, 123, b, 6);
++        assert_eq!(r2.regs[6], alu(op, 123, b));
++        // Honest witness check for a low and a signed-high row; corruption
++        // checks exercise shared network partial/carry bits and gated result.
++        if op == Op::Mul || op == Op::Mulh {
++            let a = 0x0123_4567_89ab_cdefu64;
++            let b = 0xfedc_ba98_7654_3210u64;
++            let (p, r, _) = run(enc, op, a, b, 10);
++            let idx = r.trace.iter().position(|rec| rec.rom.flag(flag) == Some(true))
++                .expect("direct high/low row");
++            let w = witness(&r.trace, &par, None);
++            let pub_ = public_inputs(&p, r.exit_code);
++            assert!(check(&w, &pub_, &par, Some(&p)), "honest {flag} rejected");
++            let cc = Cols::new(&par);
++            let n = par.cycles();
++            let (j, t) = (idx / n, idx % n);
++            let flips: &[(&str, usize)] = if op == Op::Mul {
++                &[("pw_x4096", 0), ("pw_x1024", 0), ("pw_x4096", 4095),
++                  ("pw_x64", 0), ("rdv", 0)]
++            } else {
++                &[("rdv", 0)]
++            };
++            for &(field, bit) in flips {
++                let mut w2 = w.clone();
++                let col = cc.c(field, bit, t);
++                w2[j][col] = !w2[j][col];
++                assert!(!violations(&w2, &pub_, &par, Some(&p)).is_empty(),
++                    "{flag} corruption {field}[{bit}] not rejected");
++            }
++        }
++    }
++    // Signed edge pairs explicitly match RV64M reference.
++    for &(op, enc, _) in &ops {
++        for &(a, b) in &[
++            (0u64, 0u64), (1, 0), (0, 1), (u64::MAX, 0),
++            (i64::MIN as u64, u64::MAX), (i64::MIN as u64, 1),
++            (0x8000_0000u64, 0xffff_ffff), (i64::MIN as u64, i64::MIN as u64),
++        ] {
++            let (_, r, _) = run(enc, op, a, b, 10);
++            assert_eq!(r.regs[10], alu(op, a, b));
++        }
++    }
++}
+diff --git b/backend/crates/om-circuit/tests/p10_probe.rs a/backend/crates/om-circuit/tests/p10_probe.rs
+new file mode 100644
+index 0000000..ed2e5b0
+--- /dev/null
++++ a/backend/crates/om-circuit/tests/p10_probe.rs
+@@ -0,0 +1,172 @@
++//! P-10 probe tests: real c6@4096 direct multi-slot RV64M multiply circuit.
++#![cfg(feature = "p10_w4096_direct")]
++
++mod common;
++
++use std::collections::BTreeMap;
++
++use common::*;
++use om_circuit::circuit::{Cols, Params, check, public_inputs, violations, witness};
++use om_isa::bytecode::{VirtualMachine, expand};
++use om_isa::riscv::{Op, alu};
++
++fn run(enc: fn(u32, u32, u32) -> u32, op: Op, a: u64, b: u64, rd: u32) -> (om_isa::bytecode::Program, om_isa::bytecode::VMResult, usize) {
++    let par = Params::default();
++    assert_eq!(par.log_cycles, 6);
++    let mut prog = vec![enc(rd, 5, 6)];
++    prog.extend(halt());
++    let (code, entry) = program(&prog);
++    let p = expand(&code, entry);
++    let rows = p.cycles_of_pc[&entry];
++    let mut vm = VirtualMachine::new(p.clone(), &BTreeMap::new(), 11);
++    vm.regs[5] = a;
++    vm.regs[6] = b;
++    let r = vm.run_padded_with_min(100_000, par.cycles()).expect("vm");
++    assert_eq!(r.regs[rd as usize], if rd == 0 { 0 } else { alu(op, a, b) });
++    if rd != 5 { assert_eq!(r.regs[5], a); }
++    if rd != 6 { assert_eq!(r.regs[6], b); }
++    (p, r, rows)
++}
++
++#[test]
++fn p10_direct_multislot_kats_and_witness() {
++    let par = Params::default();
++    let mut vals = vec![
++        0u64, 1, 2, 7, 0xff, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff,
++        u64::MAX, u64::MAX - 1, 0x8000_0000_0000_0000,
++        0x7fff_ffff_ffff_ffff, 0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210,
++        0xffff_ffff_ffff_fffe, 0x1234_5678_9abc_def0, 0xdead_beef_cafe_babe,
++    ];
++    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
++    for _ in 0..8 {
++        seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
++        vals.push(seed);
++    }
++    let ops = [
++        (Op::Mul, mul as fn(u32, u32, u32) -> u32, 4usize),
++        (Op::Mulw, mulw, 1),
++        (Op::Mulhu, mulhu, 14),
++        (Op::Mulhsu, mulhsu, 17),
++        (Op::Mulh, mulh, 20),
++    ];
++    for &(op, enc, want_rows) in &ops {
++        for &a in &vals {
++            for &b in &vals[..7] {
++                let (_, _, rows) = run(enc, op, a, b, 10);
++                assert_eq!(rows, want_rows, "{op:?} direct slot count");
++            }
++        }
++        // rd=0 NOP convention.
++        let (_, r0, rows0) = run(enc, op, 0xdead_beef_cafe_babe, u64::MAX, 0);
++        assert_eq!(rows0, 1);
++        assert_eq!(r0.regs[0], 0);
++        // aliases rd=rs1, rd=rs2.
++        let a = 0xffff_ffff_ffff_fff9u64;
++        let b = 0x8000_0000_0000_0007u64;
++        let (_, r1, _) = run(enc, op, a, b, 5);
++        assert_eq!(r1.regs[5], alu(op, a, b));
++        let (_, r2, _) = run(enc, op, 123, b, 6);
++        assert_eq!(r2.regs[6], alu(op, 123, b));
++    }
++    // Explicit signed/W edges.
++    for &(op, enc, _) in &ops {
++        for &(a, b) in &[
++            (0u64, 0u64), (1, 0), (0, 1), (u64::MAX, 0),
++            (i64::MIN as u64, u64::MAX), (i64::MIN as u64, 1),
++            (0x8000_0000u64, 0xffff_ffff), (i64::MIN as u64, i64::MIN as u64),
++            (0x7fff_ffffu64, 0x8000_0000), (0xffff_ffff_ffff_ffff, 0xffff_ffff),
++        ] {
++            let (_, r, _) = run(enc, op, a, b, 10);
++            assert_eq!(r.regs[10], alu(op, a, b));
++        }
++    }
++    // Honest witness and corruption checks: low direct macro phases.
++    let a = 0x0123_4567_89ab_cdefu64;
++    let b = 0xfedc_ba98_7654_3210u64;
++    let (p, r, _) = run(mul, Op::Mul, a, b, 10);
++    let w = witness(&r.trace, &par, None);
++    let pub_ = public_inputs(&p, r.exit_code);
++    assert!(check(&w, &pub_, &par, Some(&p)), "honest p10 mul rejected");
++    let cc = Cols::new(&par);
++    let n = par.cycles();
++    let mrows: Vec<usize> = r.trace.iter().enumerate()
++        .filter(|(_, rec)| rec.rom.p10_prod || rec.rom.p10_mulw
++            || rec.rom.p10_low_lh_pack || rec.rom.p10_low_hl_sum)
++        .map(|(i, _)| i).collect();
++    assert_eq!(mrows.len(), 3, "mul has three probe gadget phases");
++    let (j0, t0) = (mrows[0] / n, mrows[0] % n);
++    for (field, bit) in [("pw_x2048", 0usize), ("pw_x2048", 32), ("pw_x2048", 64),
++                         ("pw_x2048", 512), ("pw_x2048", 1500)] {
++        let mut w2 = w.clone();
++        let col = cc.c(field, bit, t0);
++        w2[j0][col] = !w2[j0][col];
++        assert!(!violations(&w2, &pub_, &par, Some(&p)).is_empty(),
++            "p10 corruption {field}[{bit}] not rejected");
++    }
++    // Corrupt each phase result (Row1 product, Row2 pack, Row3 sum) and final
++    // ordinary add row (the architectural rd write).
++    let mut phase_rows = mrows.clone();
++    let final_idx = r.trace.iter().enumerate()
++        .find(|(_, rec)| rec.rom.rd == 10 && !rec.rom.p10_prod && !rec.rom.p10_mulw
++            && !rec.rom.p10_low_lh_pack && !rec.rom.p10_low_hl_sum)
++        .map(|(i, _)| i).expect("final mul add row");
++    phase_rows.push(final_idx);
++    for idx in phase_rows {
++        let (j, t) = (idx / n, idx % n);
++        let mut w2 = w.clone();
++        let col = cc.c("rdv", 0, t);
++        w2[j][col] = !w2[j][col];
++        assert!(!violations(&w2, &pub_, &par, Some(&p)).is_empty(),
++            "p10 rdv corruption at trace row {idx} not rejected");
++    }
++    // Honest signed-high witness check and final rdv corruption.
++    let (ph, rh, _) = run(mulh, Op::Mulh, a, b, 10);
++    let wh = witness(&rh.trace, &par, None);
++    let pubh = public_inputs(&ph, rh.exit_code);
++    assert!(check(&wh, &pubh, &par, Some(&ph)), "honest p10 mulh rejected");
++    let hidx = rh.trace.iter().enumerate()
++        .rev().find(|(_, rec)| rec.rom.rd == 10).map(|(i, _)| i).expect("mulh rd row");
++    let mut wh2 = wh.clone();
++    let colh = cc.c("rdv", 0, hidx % n);
++    wh2[hidx / n][colh] = !wh2[hidx / n][colh];
++    assert!(!violations(&wh2, &pubh, &par, Some(&ph)).is_empty(),
++        "p10 mulh final rdv corruption not rejected");
++    // Corrupt the first product phase and a combine intermediate in mulh.
++    let pidx = rh.trace.iter().enumerate()
++        .find(|(_, rec)| rec.rom.p10_prod).map(|(i, _)| i).expect("mulh product row");
++    let cidx = rh.trace.iter().enumerate()
++        .find(|(_, rec)| !rec.rom.p10_prod && rec.rom.rd >= 32)
++        .map(|(i, _)| i).expect("mulh combine intermediate");
++    for idx in [pidx, cidx] {
++        let (j, t) = (idx / n, idx % n);
++        let mut w2 = wh.clone();
++        let col = cc.c("rdv", 0, t);
++        w2[j][col] = !w2[j][col];
++        assert!(!violations(&w2, &pubh, &par, Some(&ph)).is_empty(),
++            "p10 high intermediate rdv corruption at {idx} not rejected");
++    }
++    // Boundary test: register-relay macro crossing c6@4096 slot 63->0.
++    // Find a prefix that places the first product phase in slot 63.
++    let mut found = None;
++    for prepend in 0..70usize {
++        let mut prog: Vec<u32> = vec![addi(0, 0, 0); prepend];
++        prog.push(mul(10, 5, 6));
++        prog.extend(halt());
++        let (code, entry) = program(&prog);
++        let pp = expand(&code, entry);
++        let mut vm = VirtualMachine::new(pp.clone(), &BTreeMap::new(), 11);
++        vm.regs[5] = a; vm.regs[6] = b;
++        let rr = vm.run_padded_with_min(100_000, par.cycles()).expect("vm");
++        if let Some(idx) = rr.trace.iter().position(|rec| rec.rom.p10_prod) {
++            if idx % par.cycles() == par.cycles() - 1 {
++                assert_eq!(rr.regs[10], a.wrapping_mul(b));
++                let wb = witness(&rr.trace, &par, None);
++                let pubb = public_inputs(&pp, rr.exit_code);
++                assert!(check(&wb, &pubb, &par, Some(&pp)), "cross-boundary mul rejected");
++                found = Some((prepend, idx));
++                break;
++            }
++        }
++    }
++    assert!(found.is_some(), "could not place p10 mul across slot 63->0 boundary");
++}
+diff --git b/backend/crates/om-format/Cargo.toml a/backend/crates/om-format/Cargo.toml
+index 499feb0..f082e75 100644
+--- b/backend/crates/om-format/Cargo.toml
++++ a/backend/crates/om-format/Cargo.toml
+@@ -26,3 +26,9 @@ om-mosaic = { path = "../om-mosaic" }
+ om-spartan = { path = "../om-spartan" }
+ om-transcript = { path = "../om-transcript" }
+ serde_json = "1"
++
++[features]
++p09_w8192 = []
++p09_w8192_full = ["p09_w8192"]
++p09_w4096 = []
++p10_w4096_direct = []
+diff --git b/backend/crates/om-format/src/lib.rs a/backend/crates/om-format/src/lib.rs
+index 25b5f78..a5de2ed 100644
+--- b/backend/crates/om-format/src/lib.rs
++++ a/backend/crates/om-format/src/lib.rs
+@@ -95,6 +95,11 @@ pub const REG_P: usize = 2;
+ pub const SHOUT_GROUPS: usize = 6;
+ /// `T <= 2^MAX_LOG_T` (§11.3, `keygen.MAX_LOG_T`).
+ /// SIMD instance log-cycles (`c = 6`: 64 slots/instance, `NW = 131,072`).
++#[cfg(feature = "p09_w8192")]
++pub const LOG_CYCLES: usize = 5;
++#[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
++pub const LOG_CYCLES: usize = 6;
++#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
+ pub const LOG_CYCLES: usize = 6;
+ pub const MAX_LOG_T: u32 = 40;
+ 
+diff --git b/backend/crates/om-isa/Cargo.toml a/backend/crates/om-isa/Cargo.toml
+index 0fc4a24..b6a188a 100644
+--- b/backend/crates/om-isa/Cargo.toml
++++ a/backend/crates/om-isa/Cargo.toml
+@@ -8,3 +8,9 @@ repository.workspace = true
+ description = "RV64IM decoder, interpreter, virtual-instruction expansion and bytecode ROM for Open Magnetar (spec 09)"
+ 
+ [dependencies]
++
++[features]
++p09_w8192 = []
++p09_w8192_full = ["p09_w8192"]
++p09_w4096 = []
++p10_w4096_direct = []
+diff --git b/backend/crates/om-isa/src/bytecode.rs a/backend/crates/om-isa/src/bytecode.rs
+index 1337ff7..fadc511 100644
+--- b/backend/crates/om-isa/src/bytecode.rs
++++ a/backend/crates/om-isa/src/bytecode.rs
+@@ -188,6 +188,39 @@ pub struct Row {
+     pub ldsw: bool,
+     /// Precompile 8x8 tile row (rf bit 50): rdv = (v1 & 0xff) * (v2 & 0xff).
+     pub pmul8: bool,
++    /// P-09 probe direct low64 multiply row (rf bit 51).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_mul_lo: bool,
++    /// P-09 probe direct low32 sign-extended multiply row (rf bit 52).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_mulw: bool,
++    /// P-09 probe DIAG8 diagonal gadget row (rf bit 53).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_diag8: bool,
++    /// P-09 probe byte-reverse row (rf bit 54).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_bswap: bool,
++    /// P-09 probe direct unsigned-high multiply row (rf bit 55).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_mulhu: bool,
++    /// P-09 probe direct signed-unsigned-high multiply row (rf bit 56).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_mulhsu: bool,
++    /// P-09 probe direct signed-signed-high multiply row (rf bit 57).
++    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++    pub p09_mulh: bool,
++    /// P-10 probe 32x32 selected-half product row (rf bit 58).
++    #[cfg(feature = "p10_w4096_direct")]
++    pub p10_prod: bool,
++    /// P-10 probe low32 sign-extended product row (rf bit 59).
++    #[cfg(feature = "p10_w4096_direct")]
++    pub p10_mulw: bool,
++    /// P-10 probe packed low-half product + v1 high row (rf bit 60).
++    #[cfg(feature = "p10_w4096_direct")]
++    pub p10_low_lh_pack: bool,
++    /// P-10 probe shifted sum product + v1 low row (rf bit 61).
++    #[cfg(feature = "p10_w4096_direct")]
++    pub p10_low_hl_sum: bool,
+     /// 6-bit one-hot (or zero): which bit of `rs2` conditions a shift stage.
+     pub bsel: u8,
+     /// Load: byte lanes copied from the extracted word.
+@@ -233,6 +266,28 @@ impl Row {
+             "ldsh" => self.ldsh,
+             "ldsw" => self.ldsw,
+             "pmul8" => self.pmul8,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_mul_lo" => self.p09_mul_lo,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_mulw" => self.p09_mulw,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_diag8" => self.p09_diag8,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_bswap" => self.p09_bswap,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_mulhu" => self.p09_mulhu,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_mulhsu" => self.p09_mulhsu,
++            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
++            "p09_mulh" => self.p09_mulh,
++            #[cfg(feature = "p10_w4096_direct")]
++            "p10_prod" => self.p10_prod,
++            #[cfg(feature = "p10_w4096_direct")]
++            "p10_mulw" => self.p10_mulw,
++            #[cfg(feature = "p10_w4096_direct")]
++            "p10_low_lh_pack" => self.p10_low_lh_pack,
++            #[cfg(feature = "p10_w4096_direct")]
++            "p10_low_hl_sum" => self.p10_low_hl_sum,
+             _ => return None,
+         })
+     }
+@@ -840,6 +895,96 @@ fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
+     rows
+ }
+ 
++/// P-09 W=4096 DIAG8 multiply schedule: one bswap row + byte shifts +
++/// one 8-lane diagonal gadget row per diagonal. Reuses the existing direct
++/// low64 combine or the 46-row full combine.
++#[cfg(feature = "p09_w4096")]
++fn expand_p09_diag_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
++    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
++    let b_rev = 33u8;
++    let vtmp = 34u8;
++    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
++    rows.push((
++        Row {
++            rs1: rs2,
++            rd: b_rev,
++            p09_bswap: true,
++            ..Row::default()
++        },
++        None,
++    ));
++    let mut add_diag = |rows: &mut Vec<(Row, Option<u32>)>, k: u32| {
++        let vreg = if k == 7 {
++            b_rev
++        } else if k < 7 {
++            let sh = 8 * (7 - k);
++            rows.push(row_srli(b_rev, sh, vtmp));
++            vtmp
++        } else {
++            let sh = 8 * (k - 7);
++            rows.push(row_slli(b_rev, sh, vtmp));
++            vtmp
++        };
++        rows.push((
++            Row {
++                rs1,
++                rs2: vreg,
++                rd: mul_s(k),
++                p09_diag8: true,
++                ..Row::default()
++            },
++            None,
++        ));
++    };
++    match i.op {
++        Op::Mul => {
++            for k in 0..=7u32 { add_diag(&mut rows, k); }
++            let lo = mul_s(0);
++            let tmp = MUL_TILE_TMP;
++            for k in 1..=7u32 {
++                rows.push(row_slli(mul_s(k), 8 * k, tmp));
++                rows.push(row_r(0, 0, lo, tmp, lo));
++            }
++            rows.push(row_addi(rd, lo, 0, None));
++        }
++        Op::Mulw => {
++            for k in 0..=3u32 { add_diag(&mut rows, k); }
++            let lo = mul_s(0);
++            let tmp = MUL_TILE_TMP;
++            for k in 1..=3u32 {
++                rows.push(row_slli(mul_s(k), 8 * k, tmp));
++                rows.push(row_r(0, 0, lo, tmp, lo));
++            }
++            rows.push(row_addiw(lo, rd));
++        }
++        Op::Mulhu | Op::Mulh | Op::Mulhsu => {
++            for k in 0..=14u32 { add_diag(&mut rows, k); }
++            expand_mul_full_combine(&mut rows);
++            match i.op {
++                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
++                Op::Mulhsu => {
++                    rows.push(row_srai(rs1, 63, 34));
++                    rows.push(row_r(0, 7, 34, rs2, 35));
++                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                    rows.push(row_addi(rd, MUL_HI, 0, None));
++                }
++                Op::Mulh => {
++                    rows.push(row_srai(rs1, 63, 34));
++                    rows.push(row_r(0, 7, 34, rs2, 35));
++                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                    rows.push(row_srai(rs2, 63, 34));
++                    rows.push(row_r(0, 7, 34, rs1, 35));
++                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                    rows.push(row_addi(rd, MUL_HI, 0, None));
++                }
++                _ => unreachable!(),
++            }
++        }
++        _ => unreachable!(),
++    }
++    rows
++}
++
+ /// Branchless unsigned restoring-division core.
+ /// Inputs: `q_reg` holds dividend, `d_reg` holds divisor (both preserved only
+ /// as specified). Outputs: `q_reg` becomes quotient, `r_reg` remainder.
+@@ -871,9 +1016,119 @@ fn expand_udiv_core(
+     }
+ }
+ 
++#[cfg(feature = "p10_w4096_direct")]
++fn p10_prod_row(rs1: u8, rs2: u8, rd: u8, sel_a: bool, sel_b: bool) -> (Row, Option<u32>) {
++    let imm = u64::from(sel_a) | (u64::from(sel_b) << 1);
++    (
++        Row {
++            rs1,
++            rs2,
++            rd,
++            p10_prod: true,
++            imm,
++            ..Row::default()
++        },
++        None,
++    )
++}
+ 
++#[cfg(feature = "p10_w4096_direct")]
++fn expand_p10_mul(i: &Instr) -> Vec<(Row, Option<u32>)> {
++    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
++    let r0 = 32u8; // P00 = A0*B0
++    let r1 = 33u8; // low32(A0*B1) | (A1 << 32)
++    let r2 = 34u8; // (low32(T1) + low32(A1*B0)) << 32
++    vec![
++        p10_prod_row(rs1, rs2, r0, false, false),
++        (
++            Row {
++                rs1,
++                rs2,
++                rd: r1,
++                p10_low_lh_pack: true,
++                imm: 2,
++                ..Row::default()
++            },
++            None,
++        ),
++        (
++            Row {
++                rs1: r1,
++                rs2,
++                rd: r2,
++                p10_low_hl_sum: true,
++                imm: 1,
++                ..Row::default()
++            },
++            None,
++        ),
++        row_r(0, 0, r0, r2, rd),
++    ]
++}
+ 
++#[cfg(feature = "p10_w4096_direct")]
++fn expand_p10_high_unsigned(i: &Instr, dst: u8) -> Vec<(Row, Option<u32>)> {
++    let (rs1, rs2) = (i.rs1, i.rs2);
++    let p00 = 32u8;
++    let p01 = 33u8;
++    let p10 = 34u8;
++    let p11 = 35u8;
++    let c = 36u8;
++    let c64 = 37u8;
++    let cshift = 38u8;
++    let c64shift = 39u8;
++    let t1 = 40u8;
++    let t2 = 41u8;
++    let clshift = 42u8;
++    let lowsum = 43u8;
++    let carry = 44u8;
++    vec![
++        p10_prod_row(rs1, rs2, p00, false, false),
++        p10_prod_row(rs1, rs2, p01, false, true),
++        p10_prod_row(rs1, rs2, p10, true, false),
++        p10_prod_row(rs1, rs2, p11, true, true),
++        row_r(0, 0, p01, p10, c),       // C = P01 + P10 (mod 2^64)
++        row_r(0, 3, c, p01, c64),       // c64 = (P01 + P10) overflow
++        row_srli(c, 32, cshift),        // C >> 32 (low 32 bits)
++        row_slli(c64, 32, c64shift),    // overflow bit into high bit 32
++        row_r(0, 0, p11, cshift, t1),   // P11 + (C>>32)
++        row_r(0, 0, t1, c64shift, t2),  // + overflow contribution
++        row_slli(c, 32, clshift),       // (C low32) << 32
++        row_r(0, 0, p00, clshift, lowsum),
++        row_r(0, 3, lowsum, p00, carry),// carry out of P00 + low-shift
++        row_r(0, 0, t2, carry, dst),
++    ]
++}
+ 
++#[cfg(feature = "p10_w4096_direct")]
++fn expand_p10_high(i: &Instr) -> Vec<(Row, Option<u32>)> {
++    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
++    let tmp = 32u8;
++    let corr = 33u8;
++    match i.op {
++        Op::Mulhu => expand_p10_high_unsigned(i, rd),
++        Op::Mulhsu => {
++            let hi = 45u8;
++            let mut rows = expand_p10_high_unsigned(i, hi);
++            rows.push(row_srai(rs1, 63, tmp));
++            rows.push(row_r(0, 7, tmp, rs2, corr));
++            rows.push(row_r(0x20, 0, hi, corr, rd));
++            rows
++        }
++        Op::Mulh => {
++            let hi = 45u8;
++            let mut rows = expand_p10_high_unsigned(i, hi);
++            rows.push(row_srai(rs1, 63, tmp));
++            rows.push(row_r(0, 7, tmp, rs2, corr));
++            rows.push(row_r(0x20, 0, hi, corr, hi));
++            rows.push(row_srai(rs2, 63, tmp));
++            rows.push(row_r(0, 7, tmp, rs1, corr));
++            rows.push(row_r(0x20, 0, hi, corr, rd));
++            rows
++        }
++        _ => unreachable!(),
++    }
++}
+ 
+ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
+     let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
+@@ -883,37 +1138,90 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
+     }
+     let mut rows = match i.op {
+         Op::Mul => {
+-            let mut rows = expand_mul_low(rs1, rs2, 7);
+-            rows.push(row_addi(rd, mul_s(0), 0, None));
+-            rows
++            #[cfg(feature = "p10_w4096_direct")]
++            {
++                expand_p10_mul(i)
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192"))]
++            {
++                vec![(Row { rs1, rs2, rd, p09_mul_lo: true, ..Row::default() }, None)]
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w4096"))]
++            {
++                expand_p09_diag_m(i)
++            }
++            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
++            {
++                let mut rows = expand_mul_low(rs1, rs2, 7);
++                rows.push(row_addi(rd, mul_s(0), 0, None));
++                rows
++            }
+         }
+         Op::Mulw => {
+-            let mut rows = expand_mul_low(rs1, rs2, 3);
+-            rows.push(row_addiw(mul_s(0), rd));
+-            rows
++            #[cfg(feature = "p10_w4096_direct")]
++            {
++                vec![(Row { rs1, rs2, rd, p10_mulw: true, imm: 0, ..Row::default() }, None)]
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192"))]
++            {
++                vec![(Row { rs1, rs2, rd, p09_mulw: true, ..Row::default() }, None)]
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w4096"))]
++            {
++                expand_p09_diag_m(i)
++            }
++            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
++            {
++                let mut rows = expand_mul_low(rs1, rs2, 3);
++                rows.push(row_addiw(mul_s(0), rd));
++                rows
++            }
+         }
+         Op::Mulhu | Op::Mulh | Op::Mulhsu => {
+-            let mut rows = expand_mul_full(rs1, rs2);
+-            match i.op {
+-                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
+-                Op::Mulhsu => {
+-                    rows.push(row_srai(rs1, 63, 34));
+-                    rows.push(row_r(0, 7, 34, rs2, 35));
+-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+-                    rows.push(row_addi(rd, MUL_HI, 0, None));
+-                }
+-                Op::Mulh => {
+-                    rows.push(row_srai(rs1, 63, 34));
+-                    rows.push(row_r(0, 7, 34, rs2, 35));
+-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+-                    rows.push(row_srai(rs2, 63, 34));
+-                    rows.push(row_r(0, 7, 34, rs1, 35));
+-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+-                    rows.push(row_addi(rd, MUL_HI, 0, None));
++            #[cfg(feature = "p10_w4096_direct")]
++            {
++                return expand_p10_high(i);
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192_full"))]
++            {
++                let row = match i.op {
++                    Op::Mulhu => Row { rs1, rs2, rd, p09_mulhu: true, ..Row::default() },
++                    Op::Mulhsu => Row { rs1, rs2, rd, p09_mulhsu: true, ..Row::default() },
++                    Op::Mulh => Row { rs1, rs2, rd, p09_mulh: true, ..Row::default() },
++                    _ => unreachable!(),
++                };
++                return vec![(row, None)];
++            }
++            #[cfg(all(not(feature = "p10_w4096_direct"), not(feature = "p09_w8192_full")))]
++            {
++                #[cfg(feature = "p09_w4096")]
++                let mut rows = expand_p09_diag_m(i);
++                #[cfg(not(feature = "p09_w4096"))]
++                let mut rows = expand_mul_full(rs1, rs2);
++                #[cfg(not(feature = "p09_w4096"))]
++                {
++                    match i.op {
++                        Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
++                        Op::Mulhsu => {
++                            rows.push(row_srai(rs1, 63, 34));
++                            rows.push(row_r(0, 7, 34, rs2, 35));
++                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                            rows.push(row_addi(rd, MUL_HI, 0, None));
++                        }
++                        Op::Mulh => {
++                            rows.push(row_srai(rs1, 63, 34));
++                            rows.push(row_r(0, 7, 34, rs2, 35));
++                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                            rows.push(row_srai(rs2, 63, 34));
++                            rows.push(row_r(0, 7, 34, rs1, 35));
++                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
++                            rows.push(row_addi(rd, MUL_HI, 0, None));
++                        }
++                        _ => unreachable!(),
++                    }
+                 }
+-                _ => unreachable!(),
++                rows
+             }
+-            rows
+         }
+         Op::Div | Op::Divu | Op::Rem | Op::Remu | Op::Divw | Op::Divuw | Op::Remw
+         | Op::Remuw => {
+@@ -1699,7 +2007,62 @@ impl VirtualMachine {
+         let rdv = if row.pmul8 {
+             (v1 & 0xff) * (v2 & 0xff)
+         } else {
+-            d.rdv
++            #[allow(unused_mut)]
++            let mut v = d.rdv;
++            #[cfg(feature = "p10_w4096_direct")]
++            {
++                if row.p10_prod || row.p10_mulw || row.p10_low_lh_pack || row.p10_low_hl_sum {
++                    let sel_a = (row.imm & 1) != 0;
++                    let sel_b = (row.imm & 2) != 0;
++                    let au = if sel_a { v1 >> 32 } else { v1 & M32 };
++                    let bv = if sel_b { v2 >> 32 } else { v2 & M32 };
++                    let prod = au.wrapping_mul(bv);
++                    if row.p10_prod {
++                        v = prod;
++                    } else if row.p10_mulw {
++                        v = sext(prod & M32, 32) as u64;
++                    } else if row.p10_low_lh_pack {
++                        v = (prod & M32) | (v1 & !M32);
++                    } else {
++                        let t2 = prod & M32;
++                        let t1 = v1 & M32;
++                        v = ((t1 + t2) & M32) << 32;
++                    }
++                }
++            }
++            #[cfg(feature = "p09_w8192")]
++            {
++                if row.p09_mul_lo {
++                    v = v1.wrapping_mul(v2);
++                } else if row.p09_mulw {
++                    v = sext(v1.wrapping_mul(v2) & M32, 32) as u64;
++                }
++            }
++            #[cfg(feature = "p09_w4096")]
++            {
++                if row.p09_diag8 {
++                    let mut sum = 0u64;
++                    for lane in 0..8u32 {
++                        let a = (v1 >> (8 * lane)) & 0xff;
++                        let b = (v2 >> (8 * lane)) & 0xff;
++                        sum += a * b;
++                    }
++                    v = sum;
++                } else if row.p09_bswap {
++                    v = v1.swap_bytes();
++                }
++            }
++            #[cfg(feature = "p09_w8192_full")]
++            {
++                if row.p09_mulhu {
++                    v = crate::riscv::alu(Op::Mulhu, v1, v2);
++                } else if row.p09_mulhsu {
++                    v = crate::riscv::alu(Op::Mulhsu, v1, v2);
++                } else if row.p09_mulh {
++                    v = crate::riscv::alu(Op::Mulh, v1, v2);
++                }
++            }
++            v
+         };
+         let rd = row.rd;
+         if rd == 0 {
+@@ -1860,6 +2223,35 @@ mod m_macro_tests {
+             }
+             let (rows, trace) = cycles.unwrap();
+             println!("{op:?}: rows={rows} min_trace={trace}");
++            #[cfg(feature = "p10_w4096_direct")]
++            let expected = match op {
++                Op::Mul => Some(4),
++                Op::Mulw => Some(1),
++                Op::Mulhu => Some(14),
++                Op::Mulhsu => Some(17),
++                Op::Mulh => Some(20),
++                _ => None,
++            };
++            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192_full"))]
++            let expected = match op {
++                Op::Mul | Op::Mulw | Op::Mulhu | Op::Mulhsu | Op::Mulh => Some(1),
++                _ => None,
++            };
++            #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
++            let expected = match op {
++                Op::Mul | Op::Mulw => Some(1),
++                _ => None,
++            };
++            #[cfg(feature = "p09_w4096")]
++            let expected = match op {
++                Op::Mul => Some(31),
++                Op::Mulw => Some(16),
++                Op::Mulhu => Some(77),
++                Op::Mulhsu => Some(80),
++                Op::Mulh => Some(83),
++                _ => None,
++            };
++            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
+             let expected = match op {
+                 Op::Mul => Some(93),
+                 Op::Mulw => Some(29),
+diff --git b/backend/crates/om-protocol/Cargo.toml a/backend/crates/om-protocol/Cargo.toml
+index aa5971d..71056c0 100644
+--- b/backend/crates/om-protocol/Cargo.toml
++++ a/backend/crates/om-protocol/Cargo.toml
+@@ -20,3 +20,9 @@ om-router = { path = "../om-router" }
+ om-spartan = { path = "../om-spartan" }
+ om-sumcheck = { path = "../om-sumcheck" }
+ om-transcript = { path = "../om-transcript" }
++
++[features]
++p09_w8192 = ["om-circuit/p09_w8192", "om-format/p09_w8192", "om-isa/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-circuit/p09_w8192_full", "om-format/p09_w8192_full", "om-isa/p09_w8192_full"]
++p09_w4096 = ["om-circuit/p09_w4096", "om-format/p09_w4096", "om-isa/p09_w4096"]
++p10_w4096_direct = ["om-circuit/p10_w4096_direct", "om-format/p10_w4096_direct", "om-isa/p10_w4096_direct"]
+diff --git b/backend/crates/om-protocol/src/keygen.rs a/backend/crates/om-protocol/src/keygen.rs
+index 78ca414..be4d331 100644
+--- b/backend/crates/om-protocol/src/keygen.rs
++++ a/backend/crates/om-protocol/src/keygen.rs
+@@ -24,6 +24,11 @@ pub const MAX_LOG_T: u32 = 40;
+ /// `keygen.LOG_CYCLES`: `c = 6` slots per SIMD instance (2026-12-20(g)
+ /// production ruling: 64 slots/instance, `NW = 131,072`, 7,680 reserve
+ /// bits/instance, 0 spare at 2,048 committed bits/cycle).
++#[cfg(feature = "p09_w8192")]
++pub const LOG_CYCLES: u32 = 5;
++#[cfg(all(not(feature = "p09_w8192"), any(feature = "p09_w4096", feature = "p10_w4096_direct")))]
++pub const LOG_CYCLES: u32 = 6;
++#[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
+ pub const LOG_CYCLES: u32 = 6;
+ /// Register Twist address bits (`keygen.REG_A`).
+ pub const REG_A: usize = 6;
+diff --git b/backend/crates/om-prover/Cargo.toml a/backend/crates/om-prover/Cargo.toml
+index c86b976..9fec19a 100644
+--- b/backend/crates/om-prover/Cargo.toml
++++ a/backend/crates/om-prover/Cargo.toml
+@@ -26,3 +26,9 @@ om-transcript = { path = "../om-transcript" }
+ om-format = { path = "../om-format" }
+ om-isa = { path = "../om-isa" }
+ serde_json = "1"
++
++[features]
++p09_w8192 = ["om-circuit/p09_w8192", "om-format/p09_w8192", "om-isa/p09_w8192", "om-protocol/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-circuit/p09_w8192_full", "om-format/p09_w8192_full", "om-isa/p09_w8192_full", "om-protocol/p09_w8192_full"]
++p09_w4096 = ["om-circuit/p09_w4096", "om-format/p09_w4096", "om-isa/p09_w4096", "om-protocol/p09_w4096"]
++p10_w4096_direct = ["om-circuit/p10_w4096_direct", "om-format/p10_w4096_direct", "om-isa/p10_w4096_direct", "om-protocol/p10_w4096_direct"]
+diff --git b/backend/crates/om-sdk/Cargo.toml a/backend/crates/om-sdk/Cargo.toml
+index 809ac25..0460204 100644
+--- b/backend/crates/om-sdk/Cargo.toml
++++ a/backend/crates/om-sdk/Cargo.toml
+@@ -14,3 +14,9 @@ om-prover = { path = "../om-prover" }
+ om-transcript = { path = "../om-transcript" }
+ om-verifier = { path = "../om-verifier" }
+ zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
++
++[features]
++p09_w8192 = ["om-format/p09_w8192", "om-prover/p09_w8192", "om-verifier/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-format/p09_w8192_full", "om-prover/p09_w8192_full", "om-verifier/p09_w8192_full"]
++p09_w4096 = ["om-format/p09_w4096", "om-prover/p09_w4096", "om-verifier/p09_w4096"]
++p10_w4096_direct = ["om-format/p10_w4096_direct", "om-prover/p10_w4096_direct", "om-verifier/p10_w4096_direct"]
+diff --git b/backend/crates/om-verifier/Cargo.toml a/backend/crates/om-verifier/Cargo.toml
+index 3419e38..eb80a3d 100644
+--- b/backend/crates/om-verifier/Cargo.toml
++++ a/backend/crates/om-verifier/Cargo.toml
+@@ -30,3 +30,9 @@ om-mosaic = { path = "../om-mosaic" }
+ om-prover = { path = "../om-prover" }
+ om-transcript = { path = "../om-transcript" }
+ serde_json = "1"
++
++[features]
++p09_w8192 = ["om-circuit/p09_w8192", "om-format/p09_w8192", "om-isa/p09_w8192", "om-protocol/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-circuit/p09_w8192_full", "om-format/p09_w8192_full", "om-isa/p09_w8192_full", "om-protocol/p09_w8192_full"]
++p09_w4096 = ["om-circuit/p09_w4096", "om-format/p09_w4096", "om-isa/p09_w4096", "om-protocol/p09_w4096"]
++p10_w4096_direct = ["om-circuit/p10_w4096_direct", "om-format/p10_w4096_direct", "om-isa/p10_w4096_direct", "om-protocol/p10_w4096_direct"]
+diff --git b/backend/crates/om/Cargo.toml a/backend/crates/om/Cargo.toml
+index 0a08630..0889d2f 100644
+--- b/backend/crates/om/Cargo.toml
++++ a/backend/crates/om/Cargo.toml
+@@ -13,3 +13,9 @@ path = "src/main.rs"
+ 
+ [dependencies]
+ om-sdk = { path = "../om-sdk" }
++
++[features]
++p09_w8192 = ["om-sdk/p09_w8192"]
++p09_w8192_full = ["p09_w8192", "om-sdk/p09_w8192_full"]
++p09_w4096 = ["om-sdk/p09_w4096"]
++p10_w4096_direct = ["om-sdk/p10_w4096_direct"]

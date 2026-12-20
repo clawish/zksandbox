@@ -188,39 +188,6 @@ pub struct Row {
     pub ldsw: bool,
     /// Precompile 8x8 tile row (rf bit 50): rdv = (v1 & 0xff) * (v2 & 0xff).
     pub pmul8: bool,
-    /// P-09 probe direct low64 multiply row (rf bit 51).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_mul_lo: bool,
-    /// P-09 probe direct low32 sign-extended multiply row (rf bit 52).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_mulw: bool,
-    /// P-09 probe DIAG8 diagonal gadget row (rf bit 53).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_diag8: bool,
-    /// P-09 probe byte-reverse row (rf bit 54).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_bswap: bool,
-    /// P-09 probe direct unsigned-high multiply row (rf bit 55).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_mulhu: bool,
-    /// P-09 probe direct signed-unsigned-high multiply row (rf bit 56).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_mulhsu: bool,
-    /// P-09 probe direct signed-signed-high multiply row (rf bit 57).
-    #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-    pub p09_mulh: bool,
-    /// P-10 probe 32x32 selected-half product row (rf bit 58).
-    #[cfg(feature = "p10_w4096_direct")]
-    pub p10_prod: bool,
-    /// P-10 probe low32 sign-extended product row (rf bit 59).
-    #[cfg(feature = "p10_w4096_direct")]
-    pub p10_mulw: bool,
-    /// P-10 probe packed low-half product + v1 high row (rf bit 60).
-    #[cfg(feature = "p10_w4096_direct")]
-    pub p10_low_lh_pack: bool,
-    /// P-10 probe shifted sum product + v1 low row (rf bit 61).
-    #[cfg(feature = "p10_w4096_direct")]
-    pub p10_low_hl_sum: bool,
     /// 6-bit one-hot (or zero): which bit of `rs2` conditions a shift stage.
     pub bsel: u8,
     /// Load: byte lanes copied from the extracted word.
@@ -266,28 +233,6 @@ impl Row {
             "ldsh" => self.ldsh,
             "ldsw" => self.ldsw,
             "pmul8" => self.pmul8,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_mul_lo" => self.p09_mul_lo,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_mulw" => self.p09_mulw,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_diag8" => self.p09_diag8,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_bswap" => self.p09_bswap,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_mulhu" => self.p09_mulhu,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_mulhsu" => self.p09_mulhsu,
-            #[cfg(any(feature = "p09_w8192", feature = "p09_w4096"))]
-            "p09_mulh" => self.p09_mulh,
-            #[cfg(feature = "p10_w4096_direct")]
-            "p10_prod" => self.p10_prod,
-            #[cfg(feature = "p10_w4096_direct")]
-            "p10_mulw" => self.p10_mulw,
-            #[cfg(feature = "p10_w4096_direct")]
-            "p10_low_lh_pack" => self.p10_low_lh_pack,
-            #[cfg(feature = "p10_w4096_direct")]
-            "p10_low_hl_sum" => self.p10_low_hl_sum,
             _ => return None,
         })
     }
@@ -895,96 +840,6 @@ fn expand_mul_full(a: u8, b: u8) -> Vec<(Row, Option<u32>)> {
     rows
 }
 
-/// P-09 W=4096 DIAG8 multiply schedule: one bswap row + byte shifts +
-/// one 8-lane diagonal gadget row per diagonal. Reuses the existing direct
-/// low64 combine or the 46-row full combine.
-#[cfg(feature = "p09_w4096")]
-fn expand_p09_diag_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
-    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
-    let b_rev = 33u8;
-    let vtmp = 34u8;
-    let mut rows: Vec<(Row, Option<u32>)> = Vec::new();
-    rows.push((
-        Row {
-            rs1: rs2,
-            rd: b_rev,
-            p09_bswap: true,
-            ..Row::default()
-        },
-        None,
-    ));
-    let mut add_diag = |rows: &mut Vec<(Row, Option<u32>)>, k: u32| {
-        let vreg = if k == 7 {
-            b_rev
-        } else if k < 7 {
-            let sh = 8 * (7 - k);
-            rows.push(row_srli(b_rev, sh, vtmp));
-            vtmp
-        } else {
-            let sh = 8 * (k - 7);
-            rows.push(row_slli(b_rev, sh, vtmp));
-            vtmp
-        };
-        rows.push((
-            Row {
-                rs1,
-                rs2: vreg,
-                rd: mul_s(k),
-                p09_diag8: true,
-                ..Row::default()
-            },
-            None,
-        ));
-    };
-    match i.op {
-        Op::Mul => {
-            for k in 0..=7u32 { add_diag(&mut rows, k); }
-            let lo = mul_s(0);
-            let tmp = MUL_TILE_TMP;
-            for k in 1..=7u32 {
-                rows.push(row_slli(mul_s(k), 8 * k, tmp));
-                rows.push(row_r(0, 0, lo, tmp, lo));
-            }
-            rows.push(row_addi(rd, lo, 0, None));
-        }
-        Op::Mulw => {
-            for k in 0..=3u32 { add_diag(&mut rows, k); }
-            let lo = mul_s(0);
-            let tmp = MUL_TILE_TMP;
-            for k in 1..=3u32 {
-                rows.push(row_slli(mul_s(k), 8 * k, tmp));
-                rows.push(row_r(0, 0, lo, tmp, lo));
-            }
-            rows.push(row_addiw(lo, rd));
-        }
-        Op::Mulhu | Op::Mulh | Op::Mulhsu => {
-            for k in 0..=14u32 { add_diag(&mut rows, k); }
-            expand_mul_full_combine(&mut rows);
-            match i.op {
-                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
-                Op::Mulhsu => {
-                    rows.push(row_srai(rs1, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs2, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_addi(rd, MUL_HI, 0, None));
-                }
-                Op::Mulh => {
-                    rows.push(row_srai(rs1, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs2, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_srai(rs2, 63, 34));
-                    rows.push(row_r(0, 7, 34, rs1, 35));
-                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                    rows.push(row_addi(rd, MUL_HI, 0, None));
-                }
-                _ => unreachable!(),
-            }
-        }
-        _ => unreachable!(),
-    }
-    rows
-}
-
 /// Branchless unsigned restoring-division core.
 /// Inputs: `q_reg` holds dividend, `d_reg` holds divisor (both preserved only
 /// as specified). Outputs: `q_reg` becomes quotient, `r_reg` remainder.
@@ -1016,119 +871,9 @@ fn expand_udiv_core(
     }
 }
 
-#[cfg(feature = "p10_w4096_direct")]
-fn p10_prod_row(rs1: u8, rs2: u8, rd: u8, sel_a: bool, sel_b: bool) -> (Row, Option<u32>) {
-    let imm = u64::from(sel_a) | (u64::from(sel_b) << 1);
-    (
-        Row {
-            rs1,
-            rs2,
-            rd,
-            p10_prod: true,
-            imm,
-            ..Row::default()
-        },
-        None,
-    )
-}
 
-#[cfg(feature = "p10_w4096_direct")]
-fn expand_p10_mul(i: &Instr) -> Vec<(Row, Option<u32>)> {
-    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
-    let r0 = 32u8; // P00 = A0*B0
-    let r1 = 33u8; // low32(A0*B1) | (A1 << 32)
-    let r2 = 34u8; // (low32(T1) + low32(A1*B0)) << 32
-    vec![
-        p10_prod_row(rs1, rs2, r0, false, false),
-        (
-            Row {
-                rs1,
-                rs2,
-                rd: r1,
-                p10_low_lh_pack: true,
-                imm: 2,
-                ..Row::default()
-            },
-            None,
-        ),
-        (
-            Row {
-                rs1: r1,
-                rs2,
-                rd: r2,
-                p10_low_hl_sum: true,
-                imm: 1,
-                ..Row::default()
-            },
-            None,
-        ),
-        row_r(0, 0, r0, r2, rd),
-    ]
-}
 
-#[cfg(feature = "p10_w4096_direct")]
-fn expand_p10_high_unsigned(i: &Instr, dst: u8) -> Vec<(Row, Option<u32>)> {
-    let (rs1, rs2) = (i.rs1, i.rs2);
-    let p00 = 32u8;
-    let p01 = 33u8;
-    let p10 = 34u8;
-    let p11 = 35u8;
-    let c = 36u8;
-    let c64 = 37u8;
-    let cshift = 38u8;
-    let c64shift = 39u8;
-    let t1 = 40u8;
-    let t2 = 41u8;
-    let clshift = 42u8;
-    let lowsum = 43u8;
-    let carry = 44u8;
-    vec![
-        p10_prod_row(rs1, rs2, p00, false, false),
-        p10_prod_row(rs1, rs2, p01, false, true),
-        p10_prod_row(rs1, rs2, p10, true, false),
-        p10_prod_row(rs1, rs2, p11, true, true),
-        row_r(0, 0, p01, p10, c),       // C = P01 + P10 (mod 2^64)
-        row_r(0, 3, c, p01, c64),       // c64 = (P01 + P10) overflow
-        row_srli(c, 32, cshift),        // C >> 32 (low 32 bits)
-        row_slli(c64, 32, c64shift),    // overflow bit into high bit 32
-        row_r(0, 0, p11, cshift, t1),   // P11 + (C>>32)
-        row_r(0, 0, t1, c64shift, t2),  // + overflow contribution
-        row_slli(c, 32, clshift),       // (C low32) << 32
-        row_r(0, 0, p00, clshift, lowsum),
-        row_r(0, 3, lowsum, p00, carry),// carry out of P00 + low-shift
-        row_r(0, 0, t2, carry, dst),
-    ]
-}
 
-#[cfg(feature = "p10_w4096_direct")]
-fn expand_p10_high(i: &Instr) -> Vec<(Row, Option<u32>)> {
-    let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
-    let tmp = 32u8;
-    let corr = 33u8;
-    match i.op {
-        Op::Mulhu => expand_p10_high_unsigned(i, rd),
-        Op::Mulhsu => {
-            let hi = 45u8;
-            let mut rows = expand_p10_high_unsigned(i, hi);
-            rows.push(row_srai(rs1, 63, tmp));
-            rows.push(row_r(0, 7, tmp, rs2, corr));
-            rows.push(row_r(0x20, 0, hi, corr, rd));
-            rows
-        }
-        Op::Mulh => {
-            let hi = 45u8;
-            let mut rows = expand_p10_high_unsigned(i, hi);
-            rows.push(row_srai(rs1, 63, tmp));
-            rows.push(row_r(0, 7, tmp, rs2, corr));
-            rows.push(row_r(0x20, 0, hi, corr, hi));
-            rows.push(row_srai(rs2, 63, tmp));
-            rows.push(row_r(0, 7, tmp, rs1, corr));
-            rows.push(row_r(0x20, 0, hi, corr, rd));
-            rows
-        }
-        _ => unreachable!(),
-    }
-}
 
 fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
     let (rs1, rs2, rd) = (i.rs1, i.rs2, i.rd);
@@ -1138,90 +883,37 @@ fn expand_muldiv_m(i: &Instr) -> Vec<(Row, Option<u32>)> {
     }
     let mut rows = match i.op {
         Op::Mul => {
-            #[cfg(feature = "p10_w4096_direct")]
-            {
-                expand_p10_mul(i)
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192"))]
-            {
-                vec![(Row { rs1, rs2, rd, p09_mul_lo: true, ..Row::default() }, None)]
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w4096"))]
-            {
-                expand_p09_diag_m(i)
-            }
-            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
-            {
-                let mut rows = expand_mul_low(rs1, rs2, 7);
-                rows.push(row_addi(rd, mul_s(0), 0, None));
-                rows
-            }
+            let mut rows = expand_mul_low(rs1, rs2, 7);
+            rows.push(row_addi(rd, mul_s(0), 0, None));
+            rows
         }
         Op::Mulw => {
-            #[cfg(feature = "p10_w4096_direct")]
-            {
-                vec![(Row { rs1, rs2, rd, p10_mulw: true, imm: 0, ..Row::default() }, None)]
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192"))]
-            {
-                vec![(Row { rs1, rs2, rd, p09_mulw: true, ..Row::default() }, None)]
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w4096"))]
-            {
-                expand_p09_diag_m(i)
-            }
-            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
-            {
-                let mut rows = expand_mul_low(rs1, rs2, 3);
-                rows.push(row_addiw(mul_s(0), rd));
-                rows
-            }
+            let mut rows = expand_mul_low(rs1, rs2, 3);
+            rows.push(row_addiw(mul_s(0), rd));
+            rows
         }
         Op::Mulhu | Op::Mulh | Op::Mulhsu => {
-            #[cfg(feature = "p10_w4096_direct")]
-            {
-                return expand_p10_high(i);
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192_full"))]
-            {
-                let row = match i.op {
-                    Op::Mulhu => Row { rs1, rs2, rd, p09_mulhu: true, ..Row::default() },
-                    Op::Mulhsu => Row { rs1, rs2, rd, p09_mulhsu: true, ..Row::default() },
-                    Op::Mulh => Row { rs1, rs2, rd, p09_mulh: true, ..Row::default() },
-                    _ => unreachable!(),
-                };
-                return vec![(row, None)];
-            }
-            #[cfg(all(not(feature = "p10_w4096_direct"), not(feature = "p09_w8192_full")))]
-            {
-                #[cfg(feature = "p09_w4096")]
-                let mut rows = expand_p09_diag_m(i);
-                #[cfg(not(feature = "p09_w4096"))]
-                let mut rows = expand_mul_full(rs1, rs2);
-                #[cfg(not(feature = "p09_w4096"))]
-                {
-                    match i.op {
-                        Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
-                        Op::Mulhsu => {
-                            rows.push(row_srai(rs1, 63, 34));
-                            rows.push(row_r(0, 7, 34, rs2, 35));
-                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                            rows.push(row_addi(rd, MUL_HI, 0, None));
-                        }
-                        Op::Mulh => {
-                            rows.push(row_srai(rs1, 63, 34));
-                            rows.push(row_r(0, 7, 34, rs2, 35));
-                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                            rows.push(row_srai(rs2, 63, 34));
-                            rows.push(row_r(0, 7, 34, rs1, 35));
-                            rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
-                            rows.push(row_addi(rd, MUL_HI, 0, None));
-                        }
-                        _ => unreachable!(),
-                    }
+            let mut rows = expand_mul_full(rs1, rs2);
+            match i.op {
+                Op::Mulhu => rows.push(row_addi(rd, MUL_HI, 0, None)),
+                Op::Mulhsu => {
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
                 }
-                rows
+                Op::Mulh => {
+                    rows.push(row_srai(rs1, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs2, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_srai(rs2, 63, 34));
+                    rows.push(row_r(0, 7, 34, rs1, 35));
+                    rows.push(row_r(0x20, 0, MUL_HI, 35, MUL_HI));
+                    rows.push(row_addi(rd, MUL_HI, 0, None));
+                }
+                _ => unreachable!(),
             }
+            rows
         }
         Op::Div | Op::Divu | Op::Rem | Op::Remu | Op::Divw | Op::Divuw | Op::Remw
         | Op::Remuw => {
@@ -2007,62 +1699,7 @@ impl VirtualMachine {
         let rdv = if row.pmul8 {
             (v1 & 0xff) * (v2 & 0xff)
         } else {
-            #[allow(unused_mut)]
-            let mut v = d.rdv;
-            #[cfg(feature = "p10_w4096_direct")]
-            {
-                if row.p10_prod || row.p10_mulw || row.p10_low_lh_pack || row.p10_low_hl_sum {
-                    let sel_a = (row.imm & 1) != 0;
-                    let sel_b = (row.imm & 2) != 0;
-                    let au = if sel_a { v1 >> 32 } else { v1 & M32 };
-                    let bv = if sel_b { v2 >> 32 } else { v2 & M32 };
-                    let prod = au.wrapping_mul(bv);
-                    if row.p10_prod {
-                        v = prod;
-                    } else if row.p10_mulw {
-                        v = sext(prod & M32, 32) as u64;
-                    } else if row.p10_low_lh_pack {
-                        v = (prod & M32) | (v1 & !M32);
-                    } else {
-                        let t2 = prod & M32;
-                        let t1 = v1 & M32;
-                        v = ((t1 + t2) & M32) << 32;
-                    }
-                }
-            }
-            #[cfg(feature = "p09_w8192")]
-            {
-                if row.p09_mul_lo {
-                    v = v1.wrapping_mul(v2);
-                } else if row.p09_mulw {
-                    v = sext(v1.wrapping_mul(v2) & M32, 32) as u64;
-                }
-            }
-            #[cfg(feature = "p09_w4096")]
-            {
-                if row.p09_diag8 {
-                    let mut sum = 0u64;
-                    for lane in 0..8u32 {
-                        let a = (v1 >> (8 * lane)) & 0xff;
-                        let b = (v2 >> (8 * lane)) & 0xff;
-                        sum += a * b;
-                    }
-                    v = sum;
-                } else if row.p09_bswap {
-                    v = v1.swap_bytes();
-                }
-            }
-            #[cfg(feature = "p09_w8192_full")]
-            {
-                if row.p09_mulhu {
-                    v = crate::riscv::alu(Op::Mulhu, v1, v2);
-                } else if row.p09_mulhsu {
-                    v = crate::riscv::alu(Op::Mulhsu, v1, v2);
-                } else if row.p09_mulh {
-                    v = crate::riscv::alu(Op::Mulh, v1, v2);
-                }
-            }
-            v
+            d.rdv
         };
         let rd = row.rd;
         if rd == 0 {
@@ -2223,35 +1860,6 @@ mod m_macro_tests {
             }
             let (rows, trace) = cycles.unwrap();
             println!("{op:?}: rows={rows} min_trace={trace}");
-            #[cfg(feature = "p10_w4096_direct")]
-            let expected = match op {
-                Op::Mul => Some(4),
-                Op::Mulw => Some(1),
-                Op::Mulhu => Some(14),
-                Op::Mulhsu => Some(17),
-                Op::Mulh => Some(20),
-                _ => None,
-            };
-            #[cfg(all(not(feature = "p10_w4096_direct"), feature = "p09_w8192_full"))]
-            let expected = match op {
-                Op::Mul | Op::Mulw | Op::Mulhu | Op::Mulhsu | Op::Mulh => Some(1),
-                _ => None,
-            };
-            #[cfg(all(feature = "p09_w8192", not(feature = "p09_w8192_full")))]
-            let expected = match op {
-                Op::Mul | Op::Mulw => Some(1),
-                _ => None,
-            };
-            #[cfg(feature = "p09_w4096")]
-            let expected = match op {
-                Op::Mul => Some(31),
-                Op::Mulw => Some(16),
-                Op::Mulhu => Some(77),
-                Op::Mulhsu => Some(80),
-                Op::Mulh => Some(83),
-                _ => None,
-            };
-            #[cfg(not(any(feature = "p09_w8192", feature = "p09_w4096", feature = "p10_w4096_direct")))]
             let expected = match op {
                 Op::Mul => Some(93),
                 Op::Mulw => Some(29),

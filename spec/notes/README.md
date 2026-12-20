@@ -39,6 +39,7 @@ spec wins.
 | [`f26.5-glue-mul.md`](./f26.5-glue-mul.md) | F-26.5 fresh fused multiply-pair precompile (`mulpair`, originally `glue_mul`) ABI, implementation, peephole, tests and measurements |
 | [`f26.9-f26.10-pairs.md`](./f26.9-f26.10-pairs.md) | F-26.9 legacy precompile cleanup + `mulpair` rename and F-26.10 fused `divrempair` precompile, peephole, tests and measurements |
 | [`t-cost-metering-removal.md`](./t-cost-metering-removal.md) | F-27 guest-metering removal, receipt `v=2` contract, host `T` admission/verifier policy, vectors/fixtures and before/after measurements |
+| [`f26.11-probe-extraction.md`](./f26.11-probe-extraction.md) | F-26.11 extraction of P-09/P-10 probe features/code/tests/examples from production into `probes/` archive with reproduction notes |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

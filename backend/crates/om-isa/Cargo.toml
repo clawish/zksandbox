@@ -8,9 +8,3 @@ repository.workspace = true
 description = "RV64IM decoder, interpreter, virtual-instruction expansion and bytecode ROM for Open Magnetar (spec 09)"
 
 [dependencies]
-
-[features]
-p09_w8192 = []
-p09_w8192_full = ["p09_w8192"]
-p09_w4096 = []
-p10_w4096_direct = []
