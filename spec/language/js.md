@@ -34,12 +34,12 @@ image.
 
 - **Name:** provable JS, artifact language field value `js`
 - **Contract:** for any program in this language, `output_bytes` is a pure function of
-  `(artifact_hash, input_hash, step_limit, run_memory_limit, max_cycles)` — byte-identical on every node,
+  `(artifact_hash, input_hash, run_memory_limit)` — byte-identical on every node,
   every platform, every year (framework §4). Limits are *inputs* to the function, not
   environment.
-- **Target:** RV64I strict (no M) via the AOT pipeline (framework §5), per the 2026-12-13
-  backend ruling. The language is machine-independent: an RV64 successor inherits this
-  definition unchanged. The numeric law (annex A) is written against IEEE-754 binary64,
+- **Target:** RV64IM via the AOT pipeline (framework §5), per the 2026-12-20 ruling.
+  The language is machine-independent: an RV64 successor inherits this definition
+  unchanged. The numeric law (annex A) is written against IEEE-754 binary64,
   never against a host libm.
 - **Profile switch:** whether f64 arithmetic and annex A number-to-string conversion are available is a
   per-image manifest field `language.floats` (framework §3.1). This spec does not fork
@@ -352,8 +352,6 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 
 | Limit | Enforced | v1 value | Status on trip |
 |---|---|---|---|
-| steps | run | `step_limit` from the I/O boundary; counted as **runtime steps** — the runtime counts its own steps, commits the count in the bound claim tuple, and halts cleanly at the limit (framework §3.3). A backend trap is outside the receipt model | `STEP_LIMIT` |
-| cycles (prover capacity) | run | `max_cycles` from the I/O boundary, derived by the host from its prover memory budget; the runtime self-counts backend cycles and halts cleanly **before** exceeding it, emitting `STEP_LIMIT` with the `cycle budget exhausted` reason | `STEP_LIMIT` |
 | memory | run | manifest `max_image_memory_bytes`, lowered by `run_memory_limit` | `MEMORY_LIMIT` |
 | call depth | run | manifest `max_call_depth` = 1024 | `CALL_DEPTH_LIMIT` |
 | output size | run | manifest `max_output_bytes` | `OUTPUT_LIMIT` |
@@ -363,13 +361,15 @@ fires; adding a rule here REQUIRES adding its vector in the same commit.
 | JSON nesting depth | run | 64 | R-21 (catchable) |
 
 No static recursion check is claimed — bounding recursion statically is undecidable in
-general; the frame cap is the contract.
+general; the frame cap is the contract. **No guest step/cycle meter exists**
+(2026-12-20(e)): proof cost is the public padded trace `T`, admitted by the host before
+proving; `STEP_LIMIT`/cycle-budget outcomes and `steps_used` are removed.
 
 ### 4.2 Status enum (pinned)
 
 ```
 OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
-   | STEP_LIMIT | MEMORY_LIMIT | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | INTERNAL_FAULT
+   | MEMORY_LIMIT | CALL_DEPTH_LIMIT | OUTPUT_LIMIT | INTERNAL_FAULT
 ```
 
 **Catchability split** — this is normative, because it changes the language:
@@ -377,7 +377,7 @@ OK | ARRAY_BOUNDS | SHAPE_MISMATCH | STRING_BOUNDARY | UNCAUGHT
 - **Catchable by `try/catch`:** `ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`.
   These are program-level faults. A caught fault never reaches `status`; it surfaces as
   an `Error` value with a pinned message (annex C.2).
-- **Terminal:** `UNCAUGHT`, `STEP_LIMIT`, `MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT`,
+- **Terminal:** `UNCAUGHT`, `MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT`,
   `INTERNAL_FAULT`.
   Resource exhaustion MUST NOT be catchable — catching a step-limit trip would make
   the limit meaningless. `UNCAUGHT` covers any error value that escapes the program, whether the
@@ -390,8 +390,8 @@ supposed to reach it; it exists so that an runtime-internal fault is a defined h
 that still produces a receipt, never a backend trap. It is terminal and never catchable.
 
 `status` appears in the receipt (framework §3.3) and is part of the seal claim; its
-`exit_code` values are pinned in framework §3.3 (`OK = 0` … `INTERNAL_FAULT = 9`, in the
-enum order above). A catchable fault reaches `status` **only when uncaught**.
+`exit_code` values are pinned in framework §3.3 (`OK = 0` … `INTERNAL_FAULT = 9`, with
+code 5 retired/unused). A catchable fault reaches `status` **only when uncaught**.
 
 ### 4.3 Outcome document
 
@@ -400,8 +400,6 @@ On any non-`OK` status, `output_bytes` is replaced by this canonical JSON docume
 the partial writes are discarded:
 
 ```json
-{ "status": "STEP_LIMIT", "error": { "name": "Error", "message": "step limit exceeded" } }
-{ "status": "STEP_LIMIT", "error": { "name": "Error", "message": "cycle budget exhausted" } }
 { "status": "ARRAY_BOUNDS", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "SHAPE_MISMATCH", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
 { "status": "STRING_BOUNDARY", "error": { "name": "Error", "message": "<pinned, annex C.2>" } }
@@ -429,9 +427,8 @@ Invariants:
 
 - **The document's `status` MUST equal the receipt's `status`.** They are two views of
   one fact; divergence is a conformance bug.
-- The document is **minimal**: it does not repeat `steps_used` or `memory_used`. The step
-  count lives in the claim tuple (framework §3.3), which the runtime commits once;
-  repeating it in this document would create two sources of truth that can diverge.
+- The document is **minimal**: it does not repeat `memory_used` or any cost field; cost is
+  the proof-visible padded `T` (framework §4.3).
 - Keys are emitted in the order shown (creation order).
 - `output_hash` commits to this document exactly as it commits to `ok` output.
 
@@ -447,7 +444,7 @@ Invariants:
 | slot | `slot/` | `crypto.sha256` known-answer, `__seed()` known-answer against a fixed seed (idempotence), `output.write` ordering, `outbound.request` ordering and its receipt field — all against the in-runtime implementations |
 | reject | `reject/` | **one case per rule JS-B1…JS-B19** — proves the reject fires with the cited ID |
 | determinism | `determinism/` | same input → same `output_hash` across: the independent vector generator, the compiled artifact, repeated runs; plus bundle-hash identity across the CI OS matrix (framework §7) |
-| limits | `limits/` | step trip, cycle-budget trip (`max_cycles`), memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
+| limits | `limits/` | memory trip, frame trip, output cap, one case per catchable fault (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`) caught **and** uncaught, `UNCAUGHT` for a program `throw`, and one case per remaining reachable runtime fault (R-08, R-09, R-17, R-21). `INTERNAL_FAULT` is not script-reachable: its check is a verifier-side synthetic receipt (framework §7) |
 
 ### 5.1 Case format
 
@@ -676,10 +673,9 @@ is **catchable**; it reaches `status` only when uncaught (§4.2).
 | R-17 | `Error` | `slot argument is not JSON-shaped` | `__call` argument is not JSON-shaped | `UNCAUGHT` |
 | R-21 | `Error` | `JSON nesting depth exceeded` | canonical JSON nesting exceeds 64 | `UNCAUGHT` |
 
-The four limit messages in §4.3 (`step limit exceeded`, `cycle budget exhausted`,
-`memory limit exceeded`, `allocation size overflow`, plus frame/output limit reasons) are
-**outcome reasons, not Error values**: they are terminal, never catchable, and are not in
-this fault table.
+The limit messages in §4.3 (`memory limit exceeded`, `allocation size overflow`, plus
+frame/output limit reasons) are **outcome reasons, not Error values**: they are terminal,
+never catchable, and are not in this fault table.
 
 `R-04`…`R-07`, `R-10`…`R-12`, `R-14`…`R-16`, `R-18`, `R-20` are **reserved**; `R-13` is
 retired (2026-12-13 — there are no host-supplied slots) and is not reused; `R-19` is
@@ -774,7 +770,8 @@ shape/JSON fault — it is not silently turned into `{}` or `[]`.
 **Cost/model.** Entries live in runtime linear memory under the §4.1 model and count
 against `run_memory_limit`. Hashing and growth strategy are implementation-defined and
 unobservable; iteration order is insertion order, never bucket order, so the hash function
-cannot leak. Adversarial keys may be slow but are metered and end at `STEP_LIMIT`.
+cannot leak. Adversarial keys may be slow but are bounded by `run_memory_limit` and the
+host's trace/`T` capacity.
 
 ### D.2 `bigint` — `BigInt`
 
@@ -840,8 +837,8 @@ rational arithmetic, not the runtime implementation) generating vectors for hard
 cases, special values, signed zeros and boundaries, plus reject vectors for the still-banned
 functions. A released function without full vector coverage stays in JS-B17.
 
-**Cost.** Calls are charged conservatively at the worst-case path (not data-dependent) so
-step and cycle metering stay deterministic.
+**Cost.** Calls execute a deterministic worst-case path (not data-dependent); the proof
+cost is the resulting trace length/padded `T`, with no guest step/cycle meter.
 
 ### D.4 `number-formats` — exact `Number` conversions
 
@@ -863,8 +860,9 @@ lowercase digits. `-0` prints as `0` in decimal forms (`(-0).toFixed(2)` = `"0.0
 **Faults.** `toFixed` digits outside 0…100 → R-19; `toExponential` digits outside 0…100 or
 `toPrecision` p outside 1…100 → R-11; radix not an integer in 2…36 → R-10. All catchable.
 
-**Cost.** Conversion work is charged in steps/cycles by digit/limb count (worst case).
-No host formatting may enter the proof.
+**Cost.** Conversion work executes deterministically by digit/limb count (worst case);
+the resulting trace length/padded `T` determines proof cost. No host formatting may enter
+the proof.
 
 ### D.5 `gc` — deterministic collection, language-visible consequences
 
@@ -879,9 +877,9 @@ consequences:
   deterministically at the **same allocation** for the same input (the collection schedule
   is a function of allocation history, never wall-clock or host memory pressure).
 - `output_hash` and `status` are identical to a no-GC reference run given the same
-  limits. `steps_used` and the cycle counter include the collector's metered work (the
-  no-GC build and the GC build are different images and may report different `steps_used`,
-  but each is deterministic for its own image).
+  limits. There is no guest step/cycle meter; collector work is ordinary trace work and
+  is reflected in the padded `T` (the no-GC and GC builds are different images and may
+  have different trace lengths, each deterministic for its own image).
 - Cyclic structures (an array or record that contains itself) are collectable; the
   collector's handling of a cycle is not observable.
 
@@ -907,3 +905,4 @@ consequences:
 | 2026-12-18 (c) | Naming cleanup: `max_image_memory` → `max_image_memory_bytes`, `max_frames` → `max_call_depth`, status `FRAME_LIMIT` → `CALL_DEPTH_LIMIT` (exit code 7 unchanged). |
 
 | 2026-12-19 | **Annex D added: 0.2.x deferred extensions pre-written, inactive for v1.** Activation via manifest `language.spec_version` 2.0.0 + sorted `language.extensions` (`map-set`, `bigint`, `libm`, `number-formats`, `gc`); D.1 `Map`/`Set` surface, primitive-key law, insertion order, array-returning iteration; D.2 `BigInt` literals/operators/`typeof "bigint"`/faults; D.3 correctly-rounded `Math` transcendentals + `**` with a pinned high-precision implementation and independent oracle; D.4 exact `toFixed`/`toPrecision`/`toExponential`/radix `toString`; D.5 GC language consequences. Fault rows R-04/05/06/07/10/11/12/14/19 declared for Annex D only. OQ 8 closed (manifest already records ECMA-262-2024 / 15.0.0). |
+| 2026-12-20 (e) | **Remove guest step/cycle metering.** `steps_used`, `step_limit`, `max_cycles`, `STEP_LIMIT`/cycle-budget outcomes, and the cycle counter are removed with framework §4.3; proof cost is public padded `T`, admitted host-side. Remaining guest limits: memory, call depth, output size. Exit code 5 retired/unused. |

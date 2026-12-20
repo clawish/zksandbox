@@ -80,6 +80,12 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | P-06 | c=6 64-cycle multiply-fit probe (feasibility; report/gate) | `spec/zksandbox.md` §3.6; `spec/notes/mul64-design.md`; `tasks/probe/P-06-tasks.md` | DONE — owner ruling: c7 required; old c6 macro/precompiles retired (`spec/notes/p06-c6-mul-fit.md`) |
 | F-26 | RV64IM M extension via macro rows + c=7 layout | `spec/zksandbox.md` §3.6, §3.1, §4.3; `tasks/feature/F-26-tasks.md` | IN PROGRESS — F-26.1 DONE (c=7 layout/fixtures/smoke/measurement) and F-26.2 DONE (RV64IM decoder/emitter/target/identity) and F-26.3 DONE (RV64M functional macro baseline, row counts/KATs/proof smoke/bridge differential `spec/notes/rv64im-c7.md`); F-26.4…F-26.7 open |
 
+### Additional active — 2026-12-20(e)
+
+| ID | Instruction | Spec | State |
+|---|---|---|---|
+| F-27 | Remove guest metering; charge public padded `T` | `spec/zksandbox.md` §4.3, §1.1, §3.3–§3.5; `tasks/feature/F-27-tasks.md` | OPEN — 2026-12-20(e); coordinate with F-26.6 |
+
 ### Phase 4 — 0.2.x backlog (parked)
 
 | ID | Instruction | Spec | State |

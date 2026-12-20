@@ -171,8 +171,9 @@ unless noted):
     No double-write/alias/partial-result hazards when `rd` equals an operand.
   - **Tests/evidence:** KATs for every supported mode and edge, selector/unknown
     -selector traps, no-change to unrelated registers, proof smoke, measured
-    row/cost versus two separate M macros, and updated runtime metering cost.
-    Old names absent from the new manifest and active code.
+    row/cost versus two separate M macros. No guest cycle meter is introduced;
+    cost is public padded `T` (2026-12-20(e), F-27). Old names absent from the
+    new manifest and active code.
 - [ ] **F-26.6 — RV64IM/c7 runtime + softfloat integration and new image.**
   Rebuild the product runtime cleanly on the new structure (no c6 branches).
   - **Codegen/runtime:** replace soft-int helpers (`__muldi3`, `mul128`,
@@ -181,18 +182,19 @@ unless noted):
     `mul128` using `mul`/`mulhu` or the fused entry; build `images/js-v1` and
     `runtime-abi` with `-march=rv64im` / target features `+m`; make sure mapping
     and linker don't pull hand-written RV64I multiply/divide loops for normal
-    arithmetic. Update runtime conservative cycle-cost table (`cycle.rs` pins)
-    for the measured M/macro costs so `max_cycles` remains conservative;
-    update numeric/cycle-cost notes.
+    arithmetic. Do not update/create a guest cycle-cost table or `max_cycles`
+    (removed by 2026-12-20(e); see F-27); cost is measured from real trace rows/T.
   - **Image/manifest:** new c7/RV64IM manifest with `backend.id="rv64im"`,
     new version, new precompile menu only (legacy c6 names gone), new ELF/vk/
     image_id/artifact packaging; package scripts/build docs updated. Old c6
     artifacts are historical only; do not add compatibility branches.
   - **Gates:** F-07 v1 vector runner 102/102, runtime integration,
-    section-4.3 metering/limits, negative/fuzz/release gates; proof smoke on the
+    section-4.3 execution/limits, negative/fuzz/release gates; proof smoke on the
     new image; record real A=24 proof evidence (or a named host-memory blocker
-    with exact command/size and no fabricated success). Registry tests exercise
-    the new `rv64im` image cleanly; no old `mul64`/`divrem64` active selector.
+    with exact command/size and no fabricated success). Coordinate with F-27:
+    no guest `cycle_cost`/`zkrt_op` meter or `step_limit`/`max_cycles` fields.
+    Registry tests exercise the new `rv64im` image cleanly; no old
+    `mul64`/`divrem64` active selector.
   - **Acceptance:** new image runs real workload paths, all gates pass, real
     proof evidence/blocker recorded. Do not alter layout arithmetic or claim
     64–80 unless F-26.4 measured it.
