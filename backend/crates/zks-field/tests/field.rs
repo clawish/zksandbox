@@ -1,6 +1,6 @@
 //! Ports of `reference/tests/test_field.py` plus the known-answer values
 //! of `docs/spec/01-fields.md` / CONVENTIONS C1. Exact expected values
-//! below were produced by the Python reference `openmagnetar.field.K`.
+//! below were produced by the Python reference `zksref.field.K`.
 
 use zks_field::K;
 

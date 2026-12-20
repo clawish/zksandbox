@@ -257,7 +257,7 @@ mod tests {
     fn digest_slices_matches_concatenated() {
         let a = b"hello ";
         let b = &[0u8; 73];
-        let c = b"world of open magnetar";
+        let c = b"world of zksandbox";
         let mut full = Vec::new();
         full.extend_from_slice(a);
         full.extend_from_slice(b);
