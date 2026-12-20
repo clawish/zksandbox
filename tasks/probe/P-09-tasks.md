@@ -10,6 +10,8 @@ probe-only code, no production layout/spec change).
 `backend/crates/om-circuit/src/circuit.rs` (`FIELDS`, `Params`, `build`,
 `witness_packed`, `flag_pos`, `pmul8`); `backend/crates/om-protocol/src/keygen.rs`;
 `backend/crates/om-format/src/lib.rs`; `tasks/README.md`.
+**Probe design proposal (non-normative, read before coding):**
+`spec/notes/p09-wide-row-m-gadget-design.md` — row/flag interface, field-capacity splits, low64 Dadda network, high-multiply options, `DIAG8` shape, gating and proof evidence.
 
 ## Job
 
@@ -60,6 +62,8 @@ committed under a probe path). Baseline constants:
 `om-format::LOG_CYCLES`; FIELDS lives in `om-circuit/src/circuit.rs`.
 
 ## What to build and validate
+
+First turn `spec/notes/p09-wide-row-m-gadget-design.md` into the concrete probe circuit plan (row mode/flags, field names, constraints and witness equations); record any deviation in the final report. A probe/model count alone is not acceptance.
 
 ### Step 1 — actual W=8,192 direct single-row multiply (highest priority)
 
