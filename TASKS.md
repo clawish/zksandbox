@@ -130,7 +130,7 @@
 
 - [ ] **F-33** — full in-proof credit-transfer demo: array JSON shapes + large-script `js-v1` link range — **OPEN** (owner 2026-12-21; brief `tasks/feature/F-33-tasks.md`). F-33a `JSON.parse` array-of shapes in lowerer (`compileJsonParse` currently `unsupported shape kind array`); F-33b range-safe `js-v1` trampolines (JAL out of range for larger scripts; new image identity + evidence refresh); F-33c extend `examples/credit-transfer.js` to apply balances array + outbound declaration, update README/tests.
 
-- [ ] **F-29** — npm packaging + first `@zksandbox` publish (later; depends on F-26.6 + F-28) — **OPEN**, owner created org `zksandbox`; first package `@zksandbox/cli` (bin `zks`), later `@zksandbox/verifier`/SDK; prepare + `npm pack` dry-run, publish only on owner GO; brief in `tasks/feature/F-29-tasks.md`
+- [ ] **F-29** — npm packaging + first `@zksandbox` publish (later; depends on F-26.6 + F-28) — **OPEN**, owner created org `zksandbox`; first package `@zksandbox/cli` (bin `zks`), later `@zksandbox/verifier`/SDK; package at `packages/cli`; `.github/workflows/publish.yml` publishes on merge to `main` (secret `NPM_TOKEN`, provenance, version-skip; owner ruling 2026-12-21(m)); prepare + `npm pack` dry-run first; brief in `tasks/feature/F-29-tasks.md`
 
 ## Phase 4 — 0.2.x backlog (parked)
 
