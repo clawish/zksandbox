@@ -10,14 +10,14 @@ MLE claim to a claim on the packed polynomial P over K.
 
 ## Resolved questions
 
-All six outline questions are resolved below. Choices that the paper does not dictate are marked **[OM-choice]**.
+All six outline questions are resolved below. Choices that the paper does not dictate are marked **[ZKS-choice]**.
 
-1. **RS domain and additive FFT.** **[OM-choice]** LCH novel-polynomial-basis additive NTT over the GF(2)-subspace `U_m = span{X^0, …, X^{m-1}}`, so the evaluation point `ω_q` is the K element with integer value `q` (4.3). *Why:* the monomial packing basis of C1 already gives a canonical subspace basis; no basis search or field-tower structure is needed, and the point list is just `0, 1, 2, …`.
-2. **Recursion shape.** **[OM-choice]** All levels use rate `ρ = 1/4` (`r = 2`), fold arity 4 or 5, and the final polynomial has `2^6` entries (4.6, 4.7).
-3. **Conjectured profile.** **[OM-choice]** Yes: `conjectured-100`, opt-in, non-provable, for comparison only (4.7).
-4. **Merkle.** **[OM-choice]** Binary tree, `leaf = H(0x00 ‖ column)`, `node = H(0x01 ‖ l ‖ r)`, deduplicated multi-path, ascending order (4.2).
+1. **RS domain and additive FFT.** **[ZKS-choice]** LCH novel-polynomial-basis additive NTT over the GF(2)-subspace `U_m = span{X^0, …, X^{m-1}}`, so the evaluation point `ω_q` is the K element with integer value `q` (4.3). *Why:* the monomial packing basis of C1 already gives a canonical subspace basis; no basis search or field-tower structure is needed, and the point list is just `0, 1, 2, …`.
+2. **Recursion shape.** **[ZKS-choice]** All levels use rate `ρ = 1/4` (`r = 2`), fold arity 4 or 5, and the final polynomial has `2^6` entries (4.6, 4.7).
+3. **Conjectured profile.** **[ZKS-choice]** Yes: `conjectured-100`, opt-in, non-provable, for comparison only (4.7).
+4. **Merkle.** **[ZKS-choice]** Binary tree, `leaf = H(0x00 ‖ column)`, `node = H(0x01 ‖ l ‖ r)`, deduplicated multi-path, ascending order (4.2).
 5. **Ring switching.** Written out fully for `β_j = X^j` in 4.5. The tensor-algebra step is implemented with the right-coordinate vector `t ∈ K^128` of `K ⊗_B K`.
-6. **Single point only.** **[OM-choice]** The PCS opens one point per proof. Batching across points and polynomials is the job of MosaicPCS (05).
+6. **Single point only.** **[ZKS-choice]** The PCS opens one point per proof. Batching across points and polynomials is the job of MosaicPCS (05).
 
 ## Specification
 
@@ -47,7 +47,7 @@ Let `H` be the configured hash with digest length `h_len` (32 for sha256 and sha
     hash_node(l, r)   = H(0x01 ‖ l ‖ r)
     empty             = H(0x02)
 
-**[OM-choice]** A tree over `M ≥ 1` leaves has depth `D = ceil(log2 M)` (`D = 0` for `M = 1`). The leaf layer is `hash_leaf(leaf_i)` for `i < M`, padded on the right with `empty` to `2^D` entries. Layer `j+1` is `hash_node` of consecutive pairs of layer `j` (entry `2i`, `2i+1`). The root is the single entry of layer `D`. The verifier knows `M` from the parameters; `M` is not hashed into the root. In Ligerito `M` is always a power of two, so padding never occurs there; it exists for other users (05, 12).
+**[ZKS-choice]** A tree over `M ≥ 1` leaves has depth `D = ceil(log2 M)` (`D = 0` for `M = 1`). The leaf layer is `hash_leaf(leaf_i)` for `i < M`, padded on the right with `empty` to `2^D` entries. Layer `j+1` is `hash_node` of consecutive pairs of layer `j` (entry `2i`, `2i+1`). The root is the single entry of layer `D`. The verifier knows `M` from the parameters; `M` is not hashed into the root. In Ligerito `M` is always a power of two, so padding never occurs there; it exists for other users (05, 12).
 
 **Ligerito leaf.** The leaf for codeword position `q` of a level is the *column* `(c_0[q], …, c_{R-1}[q])`, all `R = 2^k` rows at position `q`, serialized as the concatenation of the 16-byte encodings (C1) in row order `0..R-1`. Length `16·R` bytes.
 
@@ -64,7 +64,7 @@ So at each level, siblings that are themselves on a queried path are omitted (de
 
 ### 4.3 Reed–Solomon over K by additive NTT
 
-**Domain.** **[OM-choice]** For `m ≥ 0` let `β_b = X^b` (the K element with integer value `2^b`) and `U_m = span_{GF(2)}{β_0, …, β_{m-1}}`. The point list is `ω_q = Σ_b q_b β_b`, which is the K element with integer value `q`, for `q ∈ [0, 2^m)`. The `U_m` are nested, so a longer codeword (smaller rate) extends a shorter one as a prefix. *Why:* it is the subspace the monomial packing basis already provides, with no search, and the Merkle position index is the point itself. Because every `U_m ⊂ U_{128}` is a subspace of a field, no coset or shift is used.
+**Domain.** **[ZKS-choice]** For `m ≥ 0` let `β_b = X^b` (the K element with integer value `2^b`) and `U_m = span_{GF(2)}{β_0, …, β_{m-1}}`. The point list is `ω_q = Σ_b q_b β_b`, which is the K element with integer value `q`, for `q ∈ [0, 2^m)`. The `U_m` are nested, so a longer codeword (smaller rate) extends a shorter one as a prefix. *Why:* it is the subspace the monomial packing basis already provides, with no search, and the Merkle position index is the point itself. Because every `U_m ⊂ U_{128}` is a subspace of a field, no coset or shift is used.
 
 **Vanishing polynomials and basis.** For `i ≥ 0`: `W_i(x) = Π_{u ∈ U_i} (x − u)` (so `W_0 = x`), which is GF(2)-linear in `x`, and `Ŵ_i(x) = W_i(x) / W_i(β_i)`. Then `Ŵ_i(β_i) = 1` and `Ŵ_i` vanishes on `U_i`. The *novel basis* is
 `X_j(x) = Π_{b : j_b = 1} Ŵ_b(x)` for `j ≥ 0` (`j_b` the bits of `j`), a degree-`j` polynomial, with `X_0 = 1`.
@@ -96,11 +96,11 @@ This is an RS code (evaluations of a polynomial of degree `< 2^μ` on a subspace
 
 ### 4.4 Ligerito
 
-The structure follows Novakovic–Angeris (ePrint 2025/1187): reshape the polynomial into a matrix, encode the rows with a linear code, commit to the columns, then reduce the evaluation claim by a short sum-check, a recursive commitment to the folded polynomial, and a handful of column queries whose consistency is added to the next level's inner-product claim as extra weight. The following is **our** instantiation, written from the structure of that paper and the needs of this spec; the paper treats a small base field with an extension challenge field. **[OM-choice]** *Mapping onto K:* here the base field, code alphabet, and challenge field are all `K`, so there is no separate extension field. Every challenge is a K element and every message is a vector over K. The consequence for soundness (the proximity-gap term is `~N/|K|` with no extension gain) is accounted in 4.7.
+The structure follows Novakovic–Angeris (ePrint 2025/1187): reshape the polynomial into a matrix, encode the rows with a linear code, commit to the columns, then reduce the evaluation claim by a short sum-check, a recursive commitment to the folded polynomial, and a handful of column queries whose consistency is added to the next level's inner-product claim as extra weight. The following is **our** instantiation, written from the structure of that paper and the needs of this spec; the paper treats a small base field with an extension challenge field. **[ZKS-choice]** *Mapping onto K:* here the base field, code alphabet, and challenge field are all `K`, so there is no separate extension field. Every challenge is a K element and every message is a vector over K. The consequence for soundness (the proximity-gap term is `~N/|K|` with no extension gain) is accounted in 4.7.
 
 **Parameters** `(n, ks, rs, ts)`; `L = |ks|` committed levels. Set `n_0 = n`, `n_{i+1} = n_i − k_i`, and the final size `n_L = n − Σ k_i ≥ 1`. Level `i` has fold arity `k_i`, rate `2^{-r_i}`, `t_i` queries, `R_i = 2^{k_i}` rows, `C_i = 2^{n_i − k_i} = 2^{n_{i+1}}` columns, codeword length `N_i = 2^{n_{i+1} + r_i}`.
 
-**Matrix reshape. [OM-choice]** The table `f_i ∈ K^{2^{n_i}}` is read as an `R_i × C_i` matrix `W_i[a][j] = f_i[a + R_i·j]`. The row index is the **low** `k_i` index bits (variables `x_1..x_{k_i}`) and the column index `j` is the high bits. *Why:* C3 binds the low variables first, so binding `x_1..x_{k_i}` to challenges `ρ` is exactly the row combination `Σ_a eq(ρ,a) W_i[a][·]`, giving the folded table `g[j] = f_i~(ρ, j)` of `n_{i+1}` variables in C2 order.
+**Matrix reshape. [ZKS-choice]** The table `f_i ∈ K^{2^{n_i}}` is read as an `R_i × C_i` matrix `W_i[a][j] = f_i[a + R_i·j]`. The row index is the **low** `k_i` index bits (variables `x_1..x_{k_i}`) and the column index `j` is the high bits. *Why:* C3 binds the low variables first, so binding `x_1..x_{k_i}` to challenges `ρ` is exactly the row combination `Σ_a eq(ρ,a) W_i[a][·]`, giving the folded table `g[j] = f_i~(ρ, j)` of `n_{i+1}` variables in C2 order.
 
 **Commitment of a level.** Row `a` is encoded `c_a = Enc_{RS[n_{i+1}, r_i]}(W_i[a][·])` (length `N_i`). The Merkle leaves are the columns `col_i(q) = (c_0[q], …, c_{R_i-1}[q])`, `q < N_i` (4.2). The root is `root_i`. `commit` returns `root_0`; `root_i` for `i ≥ 1` is sent in the proof.
 
@@ -139,7 +139,7 @@ where the verifier knows `b_i` as a sparse list of **product-form terms**: `b_i[
 
 ### 4.4a Gap amplification: `gs_i > 1` (normative)
 
-**[OM-choice]** Let `g = gs_i ≥ 1` be the repetition count of level `i` and `s = ceil(log2 g)`. With `g = 1` (`s = 0`) everything below degenerates to 4.4, byte for byte. Write `m_i = n_i − k_i` (variables of one folded row), so `N_i = 2^{m_i + r_i}`, and redefine `n_{i+1} = m_i + s_i` (4.4 had `s_i = 0`); the final size is `n_L = n_{L-1} − k_{L-1} + s_{L-1}`.
+**[ZKS-choice]** Let `g = gs_i ≥ 1` be the repetition count of level `i` and `s = ceil(log2 g)`. With `g = 1` (`s = 0`) everything below degenerates to 4.4, byte for byte. Write `m_i = n_i − k_i` (variables of one folded row), so `N_i = 2^{m_i + r_i}`, and redefine `n_{i+1} = m_i + s_i` (4.4 had `s_i = 0`); the final size is `n_L = n_{L-1} − k_{L-1} + s_{L-1}`.
 
 **Idea.** Fold the committed matrix `W_i` with `g` independent challenge vectors `ρ^{(0)}, …, ρ^{(g-1)}` (`ρ^{(0)}` is the sum-check's), put all `g` folded rows into **one** next-level polynomial `F` (block `j` of `F` is `g^{(j)} = f_i(ρ^{(j)}, ·)`), and let the same `t_i` opened columns check every block. No folded row is sent in the clear and no extra Merkle tree is committed; the price is `s` extra variables.
 
@@ -198,7 +198,7 @@ Iterating the theorem from level 0 (where `R_0` with `b_0 = eq(r, ·)` says the 
 
 ### 4.5 Ring switching
 
-Setting (paper §4.3, Diamond–Posen ePrint 2024/504, 2025-09 revision, §3: Construction 3.1, Theorem 3.5, Remark 3.4, specialised to our basis; the paper's general B-basis `(β_v)` with `β_0 = 1` is `β_j = X^j`. The 2024-07 revision numbered this §4 and ran the sum-check over the tensor algebra without the `ρ` batching. Comparison and the two [OM-choice] deviations: 13.9(2)). `κ = 7`, `128 = 2^κ`. Let `w ∈ B^{2^ℓ}` with `ℓ ≥ 8`, `n = ℓ − κ`.
+Setting (paper §4.3, Diamond–Posen ePrint 2024/504, 2025-09 revision, §3: Construction 3.1, Theorem 3.5, Remark 3.4, specialised to our basis; the paper's general B-basis `(β_v)` with `β_0 = 1` is `β_j = X^j`. The 2024-07 revision numbered this §4 and ran the sum-check over the tensor algebra without the `ρ` batching. Comparison and the two [ZKS-choice] deviations: 13.9(2)). `κ = 7`, `128 = 2^κ`. Let `w ∈ B^{2^ℓ}` with `ℓ ≥ 8`, `n = ℓ − κ`.
 
 **Packing.** `P ∈ K^{2^n}`, `P[v] = Σ_{j<128} X^j · w[j + 128 v]` (C1, C2). Equivalently the K integer value of `P[v]` has bit `j` equal to `w[j + 128v]`. This is `K.pack` on consecutive 128-bit blocks.
 
@@ -222,7 +222,7 @@ The key identity: the element `ŝ = Σ_v eq(r_hi, v) ⊗ P[v]` has left coordina
 5. The verifier computes `a~(r_s)` by the **tensor recursion**: start from `T_0 = 1 ⊗ 1` (right coordinates `t = (1, 0, …, 0)`); for `u = 1..n` update
    `T ← T · ((1 + r_{7+u}) ⊗ (1 + z_u) + r_{7+u} ⊗ z_u)`, `z = r_s`,
    where multiplying `T = Σ_i β_i ⊗ t_i` by a pure tensor `x ⊗ y` is `t'_m = y · Σ_i bit_m(x · β_i) · t_i` (`x·β_i` is a K product; `bit_m` its integer-value bit). Finally `a~(r_s) = Σ_i eq(ρ, i) · t_i`. (Reason: `T = Σ_v eq(r_hi, v) ⊗ eq(z, v)` has right coordinates `t_i = Σ_v E_i(v) eq(z,v)`, the MLE of `E_i` at `z`.) Cost: `O(n·128)` K multiplications plus `O(n·128²)` bit operations. The reference also implements the direct `O(2^n)` evaluation (`mle_eval` of the `a` table) for cross-checking.
-6. The verifier rejects if `a~(r_s) = 0` **[OM-choice]** (probability `≤ n/|K|` over honest `r_s`; avoids a division by zero). Otherwise it outputs the PCS claim **`P~(r_s) = v` with `v = F / a~(r_s)`**.
+6. The verifier rejects if `a~(r_s) = 0` **[ZKS-choice]** (probability `≤ n/|K|` over honest `r_s`; avoids a division by zero). Otherwise it outputs the PCS claim **`P~(r_s) = v` with `v = F / a~(r_s)`**.
 
 **Output.** `(r_s, v)`; the PCS (4.1) then proves `P~(r_s) = v` on the same transcript. `RingSwitchProof = (s, sum-check messages)`: `2048 + 32n` bytes.
 
@@ -232,7 +232,7 @@ The key identity: the element `ŝ = Σ_v eq(r_hi, v) ⊗ P[v]` has left coordina
 
 `LigeritoParams` is the tuple `(n, ks, rs, ts)` of 4.4. Constraints: `L ≥ 1`, all `k_i, r_i, t_i ≥ 1`, `Σ k_i < n`, and `N_i ≥ t_i` is not required (queries are sampled with replacement and then deduplicated).
 
-**[OM-choice] Default schedule.** `r_i = 2` (rate `1/4`) at every level. The final polynomial has `n_L = 6` variables. The fold arities are obtained by splitting `n − 6` into `L = ceil((n−6)/5)` parts as evenly as possible, larger parts first (`schedule(n)` in `ligerito.py`: `n = 20 → [5,5,4]`, `22 → [4,4,4,4]`, `24 → [5,5,4,4]`). *Why:* arity 4–5 keeps each leaf at 256–512 bytes, balancing column payload against path length; rate 1/4 sits near the query-count/proof-size knee (see the rate sweep in 4.7). These are tunable without protocol change since `LigeritoParams` is in the verifying key (12).
+**[ZKS-choice] Default schedule.** `r_i = 2` (rate `1/4`) at every level. The final polynomial has `n_L = 6` variables. The fold arities are obtained by splitting `n − 6` into `L = ceil((n−6)/5)` parts as evenly as possible, larger parts first (`schedule(n)` in `ligerito.py`: `n = 20 → [5,5,4]`, `22 → [4,4,4,4]`, `24 → [5,5,4,4]`). *Why:* arity 4–5 keeps each leaf at 256–512 bytes, balancing column payload against path length; rate 1/4 sits near the query-count/proof-size knee (see the rate sweep in 4.7). These are tunable without protocol change since `LigeritoParams` is in the verifying key (12).
 
 ### 4.7 Parameter profiles and soundness
 

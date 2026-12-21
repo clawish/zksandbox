@@ -9,11 +9,11 @@ Reference model: `reference/zksref/proof_format.py` (`encode_vk/decode_vk`, `enc
 
 ## 12.1 Conventions
 
-**[OM-choice] Hand-written canonical format** (the outline's question): no serde. Every object has exactly one valid encoding, and a parser MUST reject everything else.
+**[ZKS-choice] Hand-written canonical format** (the outline's question): no serde. Every object has exactly one valid encoding, and a parser MUST reject everything else.
 
 * Integers are little-endian: `u8`, `u32le`, `u64le`. A `K` element is its 16-byte encoding (C1); every 16-byte string is a valid element, so there is no non-canonical `K`.
 * Hashes and roots are `H.digest_size` bytes (32 for `sha256`, `sha3-256`).
-* **Length rule [OM-choice].** A length is transmitted only where it is *not* a function of already-known data. The proof is parsed with the knowledge of `(vk, T)`; the numbers of
+* **Length rule [ZKS-choice].** A length is transmitted only where it is *not* a function of already-known data. The proof is parsed with the knowledge of `(vk, T)`; the numbers of
   sum-check rounds, message sizes and evaluations are all functions of `(vk, T)` (11.2, 12.3). The only length prefixes are the `u32` counts of columns and of authentication hashes inside Ligerito openings
   (12.3), plus the explicit `u64le` lengths of the variable data in the vk and the instance.
 * **No trailing bytes.** After the last field the input MUST be exhausted; a shorter or longer input is rejected. Parsers MUST reject truncated input.
@@ -36,7 +36,7 @@ Reference model: `reference/zksref/proof_format.py` (`encode_vk/decode_vk`, `enc
 | PCS | `u8 mode` (0 Ligerito, 1 transparent mock), `u8 profile` (0 `provable-120`, 1 `test`), `u8 r`, `u32le t` (queries per level; used by the `test` profile, 0 otherwise) |
 
 Parameters derived from the vk are not stored: the ROM, `s_1`, `s_2`, `R_sh`, `R_st`, the layout, the component list, the Mosaic layout and the Ligerito parameters `(n, ks, rs, ts, gs)`
-(derived by `make_params` for `provable-120`, so `gs` need not be stored; 04 integration notes). **[OM-choice]** The vk carries the code and data images (11.2).
+(derived by `make_params` for `provable-120`, so `gs` need not be stored; 04 integration notes). **[ZKS-choice]** The vk carries the code and data images (11.2).
 `vk_digest = H("zksref/vk/v1" ‖ encode_vk(vk))`.
 
 ## 12.3 Public instance (`ZKSI`, version 1)
@@ -62,7 +62,7 @@ Fields follow the transcript order of 11.5/11.8. `n = log2 T`, `s = n − 2`, `�
 | 9 | Mosaic (05.4) | sum-check `(ℓ, 2)`; `v_G` |
 | 10 | PCS | **Ligerito:** ring switching `s` (128) and sum-check `(ℓ − 7, 2)`; then the Ligerito proof, grouped (not interleaved per level): first the roots `L − 1` (digest each); then, per level `i = 0..L−1`, the sum-check `(k_i, 2)`; then, per level `i`, the opening: `u32 c_i` (number of distinct queried columns, `≤ t_i`), `c_i` columns of `2^{k_i}` `K`, `u32 h_i`, `h_i` hashes (the deduplicated Merkle multi-path of 04.2, in the order produced by `MerkleTree.open`); finally `f_L`, `2^{n_L}` `K`. **Transparent mock:** `G` as `2^ℓ/8` bytes, bit `i` = bit `i mod 8` of byte `i/8` (test only) |
 
-**[OM-choice]** The Ligerito framing differs from 04's request (derive the path length from the query set): explicit `u32` counts keep the parser free of transcript replay. The Merkle path length is checked by `verify_multi`
+**[ZKS-choice]** The Ligerito framing differs from 04's request (derive the path length from the query set): explicit `u32` counts keep the parser free of transcript replay. The Merkle path length is checked by `verify_multi`
 (wrong count: reject). A parser rejects `c_i > t_i`.
 
 ## 12.5 Size
@@ -94,9 +94,9 @@ in `test_size_model`. The proof size is `4 + 2 + |digest| + 16·N_K + |Ligerito 
 
 ## Resolved questions
 
-1. **Serialization**: hand-written canonical format, 12.1. **[OM-choice]**
-2. **Lengths**: derived from `(vk, T)`, except the Ligerito counts and the vk/instance data lengths. **[OM-choice]**
-3. **vk content**: parameters, code and data images, PCS profile; the digest covers all of it. **[OM-choice]**
+1. **Serialization**: hand-written canonical format, 12.1. **[ZKS-choice]**
+2. **Lengths**: derived from `(vk, T)`, except the Ligerito counts and the vk/instance data lengths. **[ZKS-choice]**
+3. **vk content**: parameters, code and data images, PCS profile; the digest covers all of it. **[ZKS-choice]**
 
 ## Requests to other sections
 

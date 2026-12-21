@@ -28,8 +28,9 @@ wire change; no compatibility alias).
   in the registry: full vk-profile/magic validation applies only to runnable
   (`rv64im`) manifests, so the historical pinned bytes stay inspectable.
 - Residual active `om` prefixes swept: no `OMVK`/`OMIN`/`OMPF` remain in active
-  code; only the intentional retirement notes and historical notes/provenance/
-  probe archives keep `om` lineage.
+  code; active spec prose and the protocol-spec mirror annotation
+  `[OM-choice]`→`[ZKS-choice]` were renamed; only intentional retirement notes
+  and historical notes/provenance/probe archives keep `om` lineage.
 
 ## Rebuilt identities (deterministic)
 

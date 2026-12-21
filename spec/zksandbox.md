@@ -698,7 +698,7 @@ F-RT runtime library, not the minimal hello/claim shim:
   exists (2026-12-20(e));
 - emit the minimal attested output of §3.3.1 (binary envelope) as the backend public
   output; result bytes stay separate for `output_hash`/consumers;
-- pass a real proof and receipt through `om`/`zkvm-backend`/F-08 wasm on the
+- pass a real proof and receipt through `zks`/`zkvm-backend`/F-08 wasm on the
   production A=24 image (or explicitly labelled low-A host exception); no mock
   counters, shim-only limits, or host-side claim stitching.
 
@@ -1037,7 +1037,7 @@ hand-built receipt fields, fake seals, or fixture guests:
 3. **Verify both ways:** the real low-A (`js-v1-a20`, A=20; no A=28) proof and
    canonical v2 nine-field receipt MUST verify with the shipping F-08
    `verifier.wasm` (manifest + artifact + output + bound region) and the
-   direct backend/`om verify` path; at least one tamper case (changed output
+   direct backend/`zks verify` path; at least one tamper case (changed output
    bytes) MUST reject with `VR-B6`.
 4. One documented deterministic command runs the whole check on a 12 GiB host,
    with evidence recorded; task instructions and slices are in
@@ -1109,7 +1109,7 @@ lowering:
 
 1. **Cross-verifier receipt matrix:** over real fixtures and a V-01 receipt/seal,
    the shipping F-08 `verifier.wasm`, host `zkvm-receipt` rules, and
-   `zkvm-backend`/`om verify` MUST agree on valid receipts, synthetic
+   `zkvm-backend`/`zks verify` MUST agree on valid receipts, synthetic
    `INTERNAL_FAULT`, and every `VR-B1…B8` negative. Deterministic
    mutation/fuzz cases over malformed JSON/hex/field types/lengths/overflow/
    canonicality must reject deterministically with no panic/OOM/hang and report
@@ -1472,4 +1472,4 @@ Rules:
 | 2026-12-21 (h) | **Owner ruling: adopt Semantic Versioning 2.0.0 for release/package versions; retire the 2026-12-19(j) patch-per-commit/99-patch rule.** Versions are release labels, not commit counts; `develop` integrates, `main` is the released line; one release cut = merge `develop`→`main`, one annotated tag `vX.Y.Z` on the resulting `main` commit, push, release notes. Pre-1.0 `0.MINOR.PATCH`: PATCH fixes/docs/internal with unchanged contract; MINOR backwards-compatible features or explicitly ruled scope/contract changes (0.x breaking changes bump MINOR and are called out); 1.0.0 first stable/audited contract, then MAJOR on incompatible changes. Pre-releases `-rc.N`/`-beta.N`; npm latest only on final, prereleases next/beta. First public release `v0.1.0`; development commits before it are not numbered. Wire/image/spec versions remain independent axes; never derive one from another. Written policy: `docs/versioning.md`. |
 | 2026-12-21 (i) | **Owner ruling: fork protocol domains and test labels are `zksandbox`/`zks`, not `openmagnetar`/`om`.** Renamed the five active hash domain separators (`openmagnetar/transcript/v1`→`zksandbox/transcript/v1`, `openmagnetar/zkvm/v1`→`zksandbox/zkvm/v1`, `openmagnetar/transparent-G/v1`→`zksandbox/transparent-G/v1`, `openmagnetar/vk/v1`→`zksandbox/vk/v1`, `open-magnetar/program/v1`→`zksandbox/program/v1`) and opaque transcript test labels (`om/test`→`zks/test`, `om/sc`→`zks/sc`, `om/x`→`zks/x`, `om/t`→`zks/t`, `om/sc/skip`→`zks/sc/skip`) in host code and the Python reference; regenerated all reference vectors, verifier fixtures/evidence, image manifests (`js-v1` `aaee2414…`, `js-v1-a20` `03b74712…`, extension images), deterministic `verifier.wasm` (756,036 B, sha256 `81cb3892…`) and V-01/V-05 evidence. No layout/circuit/field/receipt-format/`backend.id`/wire-structure change; historical notes, lineage and upstream protocol-spec mirror keep the old labels. Evidence: `spec/notes/f30-domain-label-rename.md`. |
 | 2026-12-21 (j) | **Public CLI contract ruling.** Add `zks compile <script.js> -o <bundle.zks>`; make `zks run` the full user flow (execute → prove → verify → receipt) with a single source (`.zks` bundle or `.js` script), `--input` text / `--input-file` raw bytes, `--seed-hex`, and `--no-prove` for a clearly marked local-only unproven execution. Define the `.zks` bundle and the cosmetic suffix scheme (`.elf`, `.zks`, `.vk`, `.proof`, `.instance`, `.artifact`, `.region`, `.json`). Raw backend verbs remain an escape hatch. Implementation task: F-31. |
-| 2026-12-21 (k) | **Binary magic tags renamed out of `om` (fork identity).** Canonical blob headers: `OMVK`→`ZKSV`, `OMIN`→`ZKSI`, `OMPF`→`ZKSP` (`ZKSBART` artifact magic unchanged). Header-only change; fields/layout/semantics unchanged. Because `encode_vk`/proof/instance bytes include the magic, all verifying keys, image IDs, proofs, fixtures, vectors and evidence are regenerated; pre-release wire change, no compatibility alias. |
+| 2026-12-21 (k) | **Binary magic tags renamed out of `om` (fork identity).** Canonical blob headers: `OMVK`→`ZKSV`, `OMIN`→`ZKSI`, `OMPF`→`ZKSP` (`ZKSBART` artifact magic unchanged). Header-only change; fields/layout/semantics unchanged. Residual active `om` prefixes swept (active spec prose and the protocol-spec mirror annotation `[OM-choice]`→`[ZKS-choice]`). Because `encode_vk`/proof/instance bytes include the magic, all verifying keys, image IDs, proofs, fixtures, vectors and evidence are regenerated; pre-release wire change, no compatibility alias. |

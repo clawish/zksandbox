@@ -3,7 +3,7 @@
 This file fixes the decisions that more than one spec section depends on.
 Every section MUST follow it. If a section needs to change a convention, it
 changes this file first and records the change in the "Change log" at the
-bottom. All items here are **[OM-choice]** unless noted.
+bottom. All items here are **[ZKS-choice]** unless noted.
 
 ## C1. Fields
 

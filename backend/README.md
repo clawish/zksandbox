@@ -65,7 +65,7 @@ reference/            Stdlib-only Python reference model (package `zksref`) and 
 - **Not zero-knowledge**: proofs reveal information about the execution trace and witness. Do not prove secret inputs.
 - **ISA scope**: RV64IM backend (RV64I + all 13 M operations; no A/F/D/C extensions). The example guest tooling under `guest/` targets the RV64I-compatible subset of that ISA.
 - **Post-quantum hash bound**: SHA-256 provides ~85-bit quantum collision resistance (BHT bound); use `--hash sha384` for ~128-bit quantum collision resistance.
-- **Attribution and provenance**: see [`PROVENANCE.md`](PROVENANCE.md) and the dual-license files; protocol details documented as **[OM-choice]** in `docs/spec/` keep their historical notation.
+- **Attribution and provenance**: see [`PROVENANCE.md`](PROVENANCE.md) and the dual-license files; protocol details documented as **[ZKS-choice]** in `docs/spec/` keep their historical notation.
 
 ## License
 

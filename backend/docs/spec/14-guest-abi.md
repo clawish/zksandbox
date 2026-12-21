@@ -10,9 +10,9 @@ termination, and the host SDK API.
 
 ## Resolved questions
 
-1. **Rust target.** **[OM-choice]** A custom target JSON shipped in `guest/rust/riscv64i-zks-none-elf.json`, built with `-Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem`. Rationale: the example uses an RV64I-compatible target without `M`/`C`; compiler_builtins supplies `__muldi3`, `__udivdi3` and similar as libcalls, so no `M` instructions are needed.
-2. **Atomics and std.** **[OM-choice]** `no_std` + `alloc` only in v1, with a bump allocator that never frees and lives between `__heap_start` and `__heap_end`. The target sets `max-atomic-width = 0`, `atomic-cas = false`, single-threaded.
-3. **I/O model.** **[OM-choice]** Both regions are memory-mapped. The input is part of `M_0`; the output is checked by the final-memory claim (C6). The "digest computed by the verifier" proposal is dropped: the verifier works with the raw input and output bytes, because it must evaluate `M̃_0` (input part) and the expected output MLE itself. The only digest is the program digest (14.3).
+1. **Rust target.** **[ZKS-choice]** A custom target JSON shipped in `guest/rust/riscv64i-zks-none-elf.json`, built with `-Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem`. Rationale: the example uses an RV64I-compatible target without `M`/`C`; compiler_builtins supplies `__muldi3`, `__udivdi3` and similar as libcalls, so no `M` instructions are needed.
+2. **Atomics and std.** **[ZKS-choice]** `no_std` + `alloc` only in v1, with a bump allocator that never frees and lives between `__heap_start` and `__heap_end`. The target sets `max-atomic-width = 0`, `atomic-cas = false`, single-threaded.
+3. **I/O model.** **[ZKS-choice]** Both regions are memory-mapped. The input is part of `M_0`; the output is checked by the final-memory claim (C6). The "digest computed by the verifier" proposal is dropped: the verifier works with the raw input and output bytes, because it must evaluate `M̃_0` (input part) and the expected output MLE itself. The only digest is the program digest (14.3).
 
 ## Specification
 
@@ -20,7 +20,7 @@ Items marked **(normative)** bind the prover, verifier and reference model. Item
 
 ### 14.1 Parameters and memory map (normative)
 
-Verifying-key parameters (all `[OM-choice]` defaults in brackets):
+Verifying-key parameters (all `[ZKS-choice]` defaults in brackets):
 
 | Name | Meaning | Default |
 |---|---|---|
@@ -29,7 +29,7 @@ Verifying-key parameters (all `[OM-choice]` defaults in brackets):
 | `O` | output region has `2^O` words | 8 |
 | `MAX_CODE` | maximum number of instructions | 2^20 |
 
-Constraints: `1 <= I, O` and `max(I,O) + 1 <= A`. **[OM-choice]** `I` and `O` are verifying-key parameters, not per-proof: the final-memory claim and the output subcube have a fixed shape, which keeps the key, the circuit's public-input layout and the proof format fixed-size. A program that needs a larger region is run under another key. The key also fixes `A` and `MAX_CODE` (section 12 serializes them) and the hash profile.
+Constraints: `1 <= I, O` and `max(I,O) + 1 <= A`. **[ZKS-choice]** `I` and `O` are verifying-key parameters, not per-proof: the final-memory claim and the output subcube have a fixed shape, which keeps the key, the circuit's public-input layout and the proof format fixed-size. A program that needs a larger region is run under another key. The key also fixes `A` and `MAX_CODE` (section 12 serializes them) and the hash profile.
 
 Let `M = max(I, O)` and `N = 2^A`. All positions below are RAM word indices `w` (byte address `RAM_BASE + 8w`):
 
@@ -41,7 +41,7 @@ Let `M = max(I, O)` and `N = 2^A`. All positions below are RAM word indices `w` 
   out_base = in_base + 2^M     output region, 2^O words (aligned to 2^O)
 ```
 
-`in_base` and `out_base` are multiples of `2^M`, so both regions are aligned power-of-two blocks. In the MLE of RAM the output region is the subcube with the `A - O` high variables fixed to `out_base >> O`. **[OM-choice]** The input region comes first and the output region second, both at the top of RAM, so that the stack can sit directly below them and both regions are aligned whatever `I` and `O` are. Unused words in the `2^M` window are always zero. `STACK_SIZE` is a tooling choice (default 64 KiB); the protocol only requires data segments to lie below `in_base` (14.2).
+`in_base` and `out_base` are multiples of `2^M`, so both regions are aligned power-of-two blocks. In the MLE of RAM the output region is the subcube with the `A - O` high variables fixed to `out_base >> O`. **[ZKS-choice]** The input region comes first and the output region second, both at the top of RAM, so that the stack can sit directly below them and both regions are aligned whatever `I` and `O` are. Unused words in the `2^M` window are always zero. `STACK_SIZE` is a tooling choice (default 64 KiB); the protocol only requires data segments to lie below `in_base` (14.2).
 
 The initial register file is all zero (section 09) except that the runtime sets `sp` itself. The loader does not set registers.
 

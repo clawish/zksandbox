@@ -75,7 +75,7 @@ Every output bit has at most one source. `|supp R_sh| = 12512`
 (`2080 + 2080 + 4096 + 1552 + 560 + 2048 + 64 + 32`). The reference test checks `R_sh` against an
 independent integer implementation of all kinds for all valid amounts (`test_router.py::ShiftSpecTest`).
 
-**`R̃_sh(r_o, r_u, r_h)`** with `r_h = r_{h_lo} ∥ r_{h_hi}` (9 coordinates, **[OM-choice]**
+**`R̃_sh(r_o, r_u, r_h)`** with `r_h = r_{h_lo} ∥ r_{h_hi}` (9 coordinates, **[ZKS-choice]**
 no closed form, an `O(|supp R|) ≤ O(H·64)` algorithm): compute `e_o = eq_table(r_o)`, `e_u = eq_table(r_u)`,
 `e_h = eq_table(r_h)` (`64 + 64 + 512` entries) and return `Σ_{(o,u,h) ∈ supp} e_o[o]·e_u[u]·e_h[h]`:
 `2·12512` multiplications. Rationale: `R` is a fixed public relation; the verifier can precompute the
@@ -85,7 +85,7 @@ translation structure of kinds 0–2.)
 **Sum-check.** `n + 6 + 6 + 3` variables (`j`, `u`, `h_lo`, `h_hi`), **degree 4**, summand
 `eq(r_j,j)·X(u,j)·Q_lo(h_lo,j)·Q_hi(h_hi,j)·R_{r_o}(u,h)`. Degree in `j`: 4 (this is the extra degree the
 two-factor selector costs); degree 2 in `u` and in each `h` variable, sent with degree 4 everywhere
-(C3 uses one degree per sum-check). **[OM-choice]** uniform degree 4, 4 elements per round.
+(C3 uses one degree per sum-check). **[ZKS-choice]** uniform degree 4, 4 elements per round.
 Prover sends `evals = [X~(s_u∥s_j), Q~_lo(s_{h_lo}∥s_j), Q~_hi(s_{h_hi}∥s_j)]`.
 Output claims: `(shift/src, s_u ∥ s_j, ·)`, `(shift/qlo, s_{h_lo} ∥ s_j, ·)`, `(shift/qhi, s_{h_hi} ∥ s_j, ·)`.
 The `Q` claims go to the bytecode Shout as read-value claims at cycle point `s_j` (07, 11).
@@ -150,10 +150,10 @@ Each router instance is one sum-check, so the error is `D·m_total/F` with `(D, 
 ### 8.5 Resolved questions
 
 1. **Shift routings.** Fully enumerated, 8.2: all kinds `× 64` amounts, invalid combinations empty. SRA/SRAW sign fill and the W-variant
-   sign extension are repeated sources (`u = 63`, `u = 31`). **[OM-choice]** SEXT32/ZEXT32 are kinds 6 and 7 (C7) rather than separate
+   sign extension are repeated sources (`u = 63`, `u = 31`). **[ZKS-choice]** SEXT32/ZEXT32 are kinds 6 and 7 (C7) rather than separate
    instructions, so sub-word loads and `addiw`-style extensions reuse the shift router.
 2. **Split.** `h = (amount 6 bits, kind 3 bits)` (C7) rather than `√H`-balanced, so `Q_lo` is the amount field of the bytecode row and `Q_hi`
-   the kind field; `|h_lo| = 64`, `|h_hi| = 8`. **[OM-choice]**
+   the kind field; `|h_lo| = 64`, `|h_hi| = 8`. **[ZKS-choice]**
 3. **`R̃`.** `O(|supp|)` algorithms above (12512 and 512 terms). A closed form is not needed.
 4. **Register-amount shifts** are expanded by 09 into static routings; the barrel-shifter proposal (6 conditional shifts by `1,2,4,8,16,32`) is
    in 09's hands. This section only requires every executed routing to have a valid `(amt, kind)`.

@@ -32,7 +32,7 @@ outside `[0, 2^32)`.
 
 ### 5.2 Layout algorithm (Q1, Q2)
 
-**[OM-choice]** The layout is a deterministic function of the list
+**[ZKS-choice]** The layout is a deterministic function of the list
 `L = [(id_i, ℓ_i)]` and a parameter `ℓ_min` from the verifying key, so the
 prover and verifier compute it independently and the layout carries no proof
 data.
@@ -71,7 +71,7 @@ zero elsewhere (including the tail).
 `G` into `2^(ℓ−7)` elements of `K` (128 bits per element, C1; ring switching
 of 04 requires `ℓ ≥ 7`). The PCS (04) has a minimum number of variables `μ_min`
 for its packed polynomial (a verifying-key parameter of the Ligerito
-configuration). **[OM-choice]**
+configuration). **[ZKS-choice]**
 
     ℓ_min = 7 + μ_min
 
@@ -79,7 +79,7 @@ so `ℓ ≥ 7 + μ_min` always holds, and a small program does not produce a `G`
 too small for the PCS; the extra space is zeros. Components with `ℓ_i < 7` are
 legal: they occupy part of one packed `K` element.
 
-**Wasted space (Q2).** **[OM-choice]** `ℓ` is the *minimal* admissible value
+**Wasted space (Q2).** **[ZKS-choice]** `ℓ` is the *minimal* admissible value
 (above), and the zero tail is committed and encoded like any other region. The
 waste is `2^ℓ − N_tot` bits. When `ℓ = ceil_log2(N_tot)` it is less than half
 of `G` (and exactly 0 if `N_tot` is a power of two); when `ℓ_min` forces `ℓ`
@@ -118,7 +118,7 @@ transcript and the verifying key; Mosaic absorbs only the values.
 
 1. `absorb_ks(mos/batch/claims, [v_0, …, v_{n−1}])`
 2. `γ ← challenge_k(mos/batch/gamma)`; `α_j = γ^j` for `j = 0 … n−1` (so
-   `α_0 = 1`). **[OM-choice]** powers of one challenge rather than `n`
+   `α_0 = 1`). **[ZKS-choice]** powers of one challenge rather than `n`
    independent `α_j`: one squeeze, and the soundness loss is only `(n−1)/|K|`.
    **Cap (normative):** `n ≤ 256`. The error `(n−1)/|K|` is a single-challenge error of degree `n−1`; it stays below `2^{-120}` only for `n ≤ 256` (`255/2^{128} < 2^{-120}`), so provers and verifiers MUST reject a claim list with `n > 256` (above that, independent `γ` per 256-claim chunk would be needed, which this version does not specify). 11 fixes the list; its length is independent of `T` (11 integration notes: 68 claims in the reference run, at most 128 budgeted).
    (This is the paper's `α_i` with the specific choice `α_i = γ^i`; it agrees
@@ -196,12 +196,12 @@ lifted claim to hold for it.
 
 ### 5.8 Resolved questions
 
-1. **Q1.** **[OM-choice]** Yes, as in 5.2: sort by `(ℓ desc, id asc)`, buddy
+1. **Q1.** **[ZKS-choice]** Yes, as in 5.2: sort by `(ℓ desc, id asc)`, buddy
    (sequential) allocation; the verifier recomputes it from the verifying key.
-2. **Q2.** **[OM-choice]** `ℓ` is minimal subject to `ℓ ≥ 7 + μ_min`, the zero
+2. **Q2.** **[ZKS-choice]** `ℓ` is minimal subject to `ℓ ≥ 7 + μ_min`, the zero
    tail is committed; the waste is at most half of `G` and is a sizing
    concern for section 10 (5.2).
-3. **Q3.** **[OM-choice]** Powers of one `γ` (5.4); loss `(n−1)/|K|`.
+3. **Q3.** **[ZKS-choice]** Powers of one `γ` (5.4); loss `(n−1)/|K|`.
 
 ### 5.9 Reference model and tests
 

@@ -1,6 +1,6 @@
 # 10. CPU circuit
 
-**Status:** draft · **Paper:** §5.1, §2.2(1). The paper gives only the idea (a bit-valued `W`, one SIMD R1CS over B for bit logic, one over K for packed muxes and linear checks); every concrete constraint below is **[OM-choice]**.
+**Status:** draft · **Paper:** §5.1, §2.2(1). The paper gives only the idea (a bit-valued `W`, one SIMD R1CS over B for bit logic, one over K for packed muxes and linear checks); every concrete constraint below is **[ZKS-choice]**.
 
 ## Scope
 The per-instance base R1CS over B (`s_1`) and over K (`s_2`); number of cycles per SIMD instance; the full
@@ -15,7 +15,7 @@ claimed micro-PC. Constants below are for the default parameters (`Params(ram_lo
 
 ## 10.1 Overview and conventions
 
-* One SIMD instance = `2^c` consecutive virtual cycles ("slots" `t = 0 .. 2^c-1`). **[OM-choice] `c = 2`**
+* One SIMD instance = `2^c` consecutive virtual cycles ("slots" `t = 0 .. 2^c-1`). **[ZKS-choice] `c = 2`**
   (4 cycles per instance), justified in 10.2.
 * `W` has one row (witness vector `w`, `NW = 2^13 = 8192` bits) per instance; `z = (w, 1)`, i.e. **`n_x = 0`**
   (06 6.1). All public data is bound through the carry-state segments (10.9).
@@ -30,7 +30,7 @@ claimed micro-PC. Constants below are for the default parameters (`Params(ram_lo
 
 ## 10.2 Cycles per instance (Q1)
 
-**[OM-choice] `c = 2`.** The constraint is that `W`'s row length is a power of two and every segment is an
+**[ZKS-choice] `c = 2`.** The constraint is that `W`'s row length is a power of two and every segment is an
 aligned power-of-two block. All fields have per-cycle widths `64, 32, 16, 8, 4` or `128`, and the per-instance
 state (10.9) has a fixed size of 512 bits that does not scale with `c`. Measured (`cpu_circuit.used_bits`
 vs `num_w_cols`, per instance):
@@ -140,7 +140,7 @@ A B-relation row is `(Σ z)·(Σ z) = Σ z` over bits. Let (all per slot `t`)
 The ripple adder: `cin_{i+1} = maj(v1_i, b'_i, cin_i)` with `b'_i = Bop_i + sub`, and `(a+c)(b+c) = maj(a,b,c) + c`
 over B. For subtraction `v1 - Bop` the carry-out `cout = cin_64` is "no borrow", so `ltu = 1 + cout`; signed
 `lts = ltu + v1_63 + Bop_63`, hence rows 8 and 9. The equality test uses `S = v1 - v2` (the branch rows set
-`sub = 1`) and the OR chain of row 5; `eq = 1 + nw_63`. **[OM-choice]** the chain (63 committed bits, 63
+`sub = 1`) and the OR chain of row 5; `eq = 1 + nw_63`. **[ZKS-choice]** the chain (63 committed bits, 63
 rows) is cheaper in committed bits than a K-relation inverse witness (128 bits).
 
 **Decode use.** The row `ROM[upc]` supplies every flag; the circuit never decodes an instruction word. The
@@ -177,7 +177,7 @@ stage: `cond = bit_k(rs2)`. `OR` is `X + AND`. `LUI/AUIPC/link` use `kc` alone. 
 Twist increment is `rd_val xor old`, with `old = 0` for `x0` (initial register file zero). The ROM invariant of
 09 (every row with `rd = 0` has all result gates zero) gives `T2 = Gs = L = kc = rdslt = 0` and so `rd_val = 0`
 by row 7; the circuit proves it with no extra constraint. A ROM row cannot violate this because the verifier
-derives the ROM (09 9.7). **[OM-choice]** rather than a per-cycle "if rd = 0 then rd_val = 0" mux (64 K
+derives the ROM (09 9.7). **[ZKS-choice]** rather than a per-cycle "if rd = 0 then rd_val = 0" mux (64 K
 products and a word), the invariant is placed in the public ROM. A non-writing cycle (store, branch, NOP)
 has `rd = 0` and the same effect.
 
@@ -185,12 +185,12 @@ has `rd = 0` and the same effect.
 `b_imm = 1`, `sub = 0`). `ridx = (S - RAM_BASE) >> 3`. With `RAM_BASE = 2^31` and `A <= 28`, row 11 forces
 `S_63..S_32 = 0`, `S_31 = 1`, `S_{30..3+A} = 0` when `mem = 1`, so `S ∈ [2^31, 2^31 + 8·2^A)`. Row 9 puts
 `S_{3..2+A}` into `ridx` and zero on non-memory rows (word 0, zero increment, C5); row 10 zeroes the unused
-index bits. Alignment is the B rows of family 14 (thermometer flags `a_h ≥ a_w ≥ a_d`). **[OM-choice]** `A <= 28`
+index bits. Alignment is the B rows of family 14 (thermometer flags `a_h ≥ a_w ≥ a_d`). **[ZKS-choice]** `A <= 28`
 (RAM at most 2 GiB) so that the window check is a pure bit pattern; section 14's default `A` fits.
 
 ## 10.6 Load path (Q4)
 
-**[OM-choice] R1CS in v1, no third router.** For a load the row has `mem = 1` and the flags `ln, fill, ldsb,
+**[ZKS-choice] R1CS in v1, no third router.** For a load the row has `mem = 1` and the flags `ln, fill, ldsb,
 ldsh, ldsw`. The circuit extracts `x3 = rw >> (8·off)` (barrel over the byte offset, three K rows), masks to the
 byte lanes `ln`, and fills lanes `fill` with the sign bit.
 
@@ -222,7 +222,7 @@ equals the routing on stores and the router's zero selector forces `Inc = 0` on 
 ## 10.8 Shift source and output wiring; HALT; trap
 
 * **Shift source.** `shsrc = v1` (K row 8, ungated); the router-shift source `X(u,j)` is `shsrc` (`u < 64`).
-  **[OM-choice]** the shift source word is always `rs1`; register-amount stages read the amount from `rs2`.
+  **[ZKS-choice]** the shift source word is always `rs1`; register-amount stages read the amount from `rs2`.
 * **Shift output.** `Y` is the virtual segment on which the router (08) consumes the Virtual-Spartan claim; the
   row `Gs` (row 6) and row 7 are the only places it is used. `Q_lo` and `Q_hi` are ROM-owned segments.
 * **HALT.** The `HALT` row has `ecall = 1`: K row 13 forces `v2 = reg[x17] = 0`. It sets `seq = 0` (the
@@ -242,7 +242,7 @@ so `upc' = seq + take·(tgt + seq) + dynu`: static rows use `seq`/`tgt` (rows wi
 and a `JALR` row (`seq = tgt = 0`, `take = 0`) uses the committed `dynu`. `upc'` is the `upc` segment of slot
 `t+1`, or `S_out.upc` for slot 3.
 
-**PC tracking [OM-choice].** The RV64I `pc` is not a separate committed word: it is the ROM column `rpc` of the
+**PC tracking [ZKS-choice].** The RV64I `pc` is not a separate committed word: it is the ROM column `rpc` of the
 fetched row, i.e. a function of the micro-PC authenticated by Shout. Branches, `JAL`, `LUI`, `AUIPC` and
 links are static (computed in the ROM), so the only place a dynamic `pc` arises is `JALR`. For `JALR`:
 
@@ -297,19 +297,19 @@ datapath, 5 for the packed memory/loads). Direct bits per cycle: 1108 (+128 stat
 
 ## Resolved questions
 
-1. **Cycles per instance. [OM-choice]** `c = 2` (10.2): 0% padding, 862/123 rows, state 128 bits/cycle.
-2. **B relation vs K relation. [OM-choice]** B: carries (majority), AND, zero-detect, comparison bits,
+1. **Cycles per instance. [ZKS-choice]** `c = 2` (10.2): 0% padding, 862/123 rows, state 128 bits/cycle.
+2. **B relation vs K relation. [ZKS-choice]** B: carries (majority), AND, zero-detect, comparison bits,
    branch decision, sign bits, alignment, TRAP. K: operand and result muxes, word sign-extension, load barrel and
    lane masks, packed copy-bindings (shift source, store sources), RAM address and window, micro-PC update,
    JALR target match, exit-code and ECALL checks. Anything that is a gated 64-bit word is one K row; anything
    that is a per-bit product is B.
-3. **Segment layout / padding. [OM-choice]** Buddy allocation as in 05 (sort by size descending then name);
+3. **Segment layout / padding. [ZKS-choice]** Buddy allocation as in 05 (sort by size descending then name);
    no column of the 8192 is padding (the 64-bit `ridx` uses the 128 columns that were spare).
-4. **Load path. [OM-choice]** R1CS (barrel + lanes + sign fill, 10.6), no third router in v1. Cost 320
+4. **Load path. [ZKS-choice]** R1CS (barrel + lanes + sign fill, 10.6), no third router in v1. Cost 320
    committed bits per cycle; a load router is future work.
-5. **ADD/SUB/SLT via ripple carry over B. [OM-choice]** Yes (10.4), exactly the paper's XOR + majority.
+5. **ADD/SUB/SLT via ripple carry over B. [ZKS-choice]** Yes (10.4), exactly the paper's XOR + majority.
 6. **Public x and cross-step.** `n_x = 0`; the state chain uses `S_in`/`S_out` (06 6.6), (10.9).
-7. **PC tracked.** **[OM-choice]** as the ROM column `rpc` of the fetched row; only JALR needs a dynamic check
+7. **PC tracked.** **[ZKS-choice]** as the ROM column `rpc` of the fetched row; only JALR needs a dynamic check
    (10.9). No separate `pc` witness.
 
 ## Reference model tests

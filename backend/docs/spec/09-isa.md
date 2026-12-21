@@ -1,6 +1,6 @@
 # 09. ISA, virtual instructions and bytecode
 
-**Status:** draft · **Paper:** §2.1, §5 (the paper gives no expansion tables; everything marked **[OM-choice]** is ours)
+**Status:** draft · **Paper:** §2.1, §5 (the paper gives no expansion tables; everything marked **[ZKS-choice]** is ours)
 
 ## Scope
 Supported RV64I instructions and their exact semantics; ECALL/EBREAK handling; the virtual instruction set;
@@ -43,9 +43,9 @@ Writes to `x0` are discarded. Reading `x0` gives 0.
 target that is not 4-aligned or not in the code, and falling off the end of the code). The model raises
 `Trap`; a prover MUST NOT produce a proof for such an execution, and the circuit makes it impossible (10.8).
 
-**[OM-choice] `FENCE.I` is illegal.** It belongs to Zifencei, not RV64I; the guest toolchain never emits it.
+**[ZKS-choice] `FENCE.I` is illegal.** It belongs to Zifencei, not RV64I; the guest toolchain never emits it.
 
-**[OM-choice] Loads into `x0` preserve memory access checks.** A load whose destination is `x0` still sets
+**[ZKS-choice] Loads into `x0` preserve memory access checks.** A load whose destination is `x0` still sets
 `mem = 1`, `b_imm = 1`, `imm`, `rs1`, and the width alignment flags `a_h, a_w, a_d` ( enforcing full address
 range and alignment checks identical to `riscv.Machine`), while setting `ln = fill = 0` and clearing
 `ldsb, ldsh, ldsw` so the datapath produces `L = 0` and `rd_val = 0`, preserving the invariant of 9.3 that
@@ -151,7 +151,7 @@ the one-hot `bsel` (10.4). Stage 0 reads `rs1`; stages 1.. read the virtual regi
 register 32; the last stage writes `rd`. All stages read `rs2` (unchanged until the last write, and the last
 stage reads before it writes), so `rd = rs1` or `rd = rs2` is correct.
 
-**[OM-choice] cycle counts of register shifts: 6 for the 64-bit forms, 5 for the word forms.** A
+**[ZKS-choice] cycle counts of register shifts: 6 for the 64-bit forms, 5 for the word forms.** A
 routing is chosen by the bytecode row, never by a register value, so each cycle can apply one static amount;
 the amount `rs2[5:0]` has six bits, so six conditional stages are necessary in this scheme and a radix-4 stage
 would need a 4-way dynamic choice among routings, which the router cannot do. The word forms need only five
@@ -229,18 +229,18 @@ the image. The verifier evaluates `Val~` of the ROM in time linear in its size (
 
 ## Resolved questions
 
-1. **Which instructions need multi-cycle expansion?** **[OM-choice]** Only register-amount shifts: 6 cycles
+1. **Which instructions need multi-cycle expansion?** **[ZKS-choice]** Only register-amount shifts: 6 cycles
    (64-bit), 5 cycles (word). Everything else, including sub-word loads and stores, is 1 cycle, which matches the
    paper's six-cycle Fibonacci step being mostly 1:1.
-2. **Misaligned access.** **[OM-choice]** Unprovable in v1 (C5), enforced by `a_h, a_w, a_d` rows (10.5).
-3. **FENCE / ECALL / EBREAK / CSR.** **[OM-choice]** `FENCE` = one-cycle NOP (a zero-cycle elision would break the
+2. **Misaligned access.** **[ZKS-choice]** Unprovable in v1 (C5), enforced by `a_h, a_w, a_d` rows (10.5).
+3. **FENCE / ECALL / EBREAK / CSR.** **[ZKS-choice]** `FENCE` = one-cycle NOP (a zero-cycle elision would break the
    pc → micro-PC map used by JALR). `ECALL` = HALT only (C6); `EBREAK` and CSR/other instructions are unprovable.
    There is no input/output syscall; I/O goes through RAM (C6).
 4. **Bytecode columns.** Specified in 9.6; the interface to 07 (Shout) and 10 (circuit).
-5. **Constants instead of PC arithmetic. [OM-choice]** LUI, AUIPC, and the link address are ROM constants (`kc`),
+5. **Constants instead of PC arithmetic. [ZKS-choice]** LUI, AUIPC, and the link address are ROM constants (`kc`),
    because `pc` is public in a Harvard machine. This removes the PC operand mux from the adder (64 committed
    bits per cycle) at the price of 64 more virtual ROM bits that cost the prover nothing.
-6. **JALR and the pc → micro-PC map. [OM-choice]** JALR targets are found by a witness (`dynu`) that the
+6. **JALR and the pc → micro-PC map. [ZKS-choice]** JALR targets are found by a witness (`dynu`) that the
    circuit validates against the ROM (`rpc` of the fetched next row must equal the computed target, and the row
    must be a head row). No arithmetic relation between `pc` and micro-PC is needed, no extra table.
 

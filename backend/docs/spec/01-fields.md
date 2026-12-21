@@ -15,7 +15,7 @@ elements and bit vectors. Index conventions: little-endian, as in §3.
 
     K = GF(2)[X] / (X^128 + X^7 + X^2 + X + 1)
 
-**[OM-choice]** The modulus is `m(X) = X^128 + X^7 + X^2 + X + 1` (the standard
+**[ZKS-choice]** The modulus is `m(X) = X^128 + X^7 + X^2 + X + 1` (the standard
 low-weight irreducible pentanomial of degree 128; as an integer, `(1<<128) | 0x87`).
 Rationale: the cheapest reduction after a carry-less multiply (see 1.6). We do
 not use the POLYVAL/GHASH polynomial, because we do not need its bit-reflected
@@ -37,7 +37,7 @@ is the element whose integer value is `k`. So `t_0 = 0`, `t_1 = 1`, `t_2 = X`,
 `t_3 = X + 1`, `t_4 = X^2`. The `t_k` are pairwise distinct, which is all that
 sum-check interpolation (03) needs. Note `t_k + t_j = t_{k xor j}`.
 
-**[OM-choice]** No subfield tower `GF(2^8), GF(2^16), …` is part of the format.
+**[ZKS-choice]** No subfield tower `GF(2^8), GF(2^16), …` is part of the format.
 Rationale: nothing in the protocol needs it. Optimizations that exploit small
 values (bit-valued tables, `B × K` products) are specializations of arithmetic
 in `K` and MUST NOT change any transcript, proof or commitment byte.
@@ -66,7 +66,7 @@ little-endian bits (C2). Write `i = j + 128·v` with `j ∈ [0, 128)` and
 bits select the bit position within an element, and the high `ℓ−7` bits select
 the element**. This follows C2.
 
-**[OM-choice]** The packing basis is the monomial basis `β_j = X^j`, `j = 0..127`.
+**[ZKS-choice]** The packing basis is the monomial basis `β_j = X^j`, `j = 0..127`.
 Rationale: it makes packing the identity on the encoding (1.2), and ring
 switching (04) needs only that `{β_j}` is a `B`-basis.
 
@@ -141,9 +141,9 @@ changed here). Packing is `K.pack`/`K.unpack`; encodings are
 
 ## Resolved questions
 
-1. Representation of K: `X^128+X^7+X^2+X+1`, polynomial basis (1.1) **[OM-choice]**.
-2. Packing basis: monomial `β_j = X^j` (1.3) **[OM-choice]**.
-3. Subfields: not part of the format (1.1) **[OM-choice]**.
+1. Representation of K: `X^128+X^7+X^2+X+1`, polynomial basis (1.1) **[ZKS-choice]**.
+2. Packing basis: monomial `β_j = X^j` (1.3) **[ZKS-choice]**.
+3. Subfields: not part of the format (1.1) **[ZKS-choice]**.
 4. Byte encoding: 16 bytes little-endian, every string valid (1.2).
 
 ## Requests to other sections

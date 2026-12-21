@@ -48,5 +48,5 @@ Each section depends only on earlier ones in this order:
 
 The paper gives the architecture but leaves out several details. Every choice
 we make that the paper does not dictate MUST be marked in the spec text with
-**[OM-choice]** and a short rationale. That way readers can tell paper-mandated
+**[ZKS-choice]** and a short rationale. That way readers can tell paper-mandated
 behavior from our own decisions.

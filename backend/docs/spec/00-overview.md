@@ -2,7 +2,7 @@
 
 **Status:** draft · **Paper:** §2
 
-This section is informative. It explains how the pieces fit together, collects every **[OM-choice]** of the other sections in one place, and lists where this backend differs from the paper
+This section is informative. It explains how the pieces fit together, collects every **[ZKS-choice]** of the other sections in one place, and lists where this backend differs from the paper
 (Setty, *Magnetar*, ePrint 2026/2423). The normative text is in the numbered sections and in [CONVENTIONS.md](CONVENTIONS.md); if this page disagrees with them, they win.
 
 ## 0.1 What the system proves
@@ -104,7 +104,7 @@ The final-memory claim ties the RAM to the public output. Every committed polyno
 | 14 | [guest-abi](14-guest-abi.md) | ELF loading, memory map, I/O |
 | 15 | [testing](15-testing.md) | conformance and test vectors |
 
-## 0.6 Every **[OM-choice]** (decisions the paper does not dictate)
+## 0.6 Every **[ZKS-choice]** (decisions the paper does not dictate)
 
 Grouped by section; each item points at the section that justifies it. Cross-cutting ones are in [CONVENTIONS.md](CONVENTIONS.md) (C1-C8).
 
@@ -155,4 +155,4 @@ Reading order for a new implementer: CONVENTIONS, 01-03, then 11 (the claim grap
 ## Resolved questions
 
 1. **Machine-readable claim graph.** The claim graph is a table in 11.7 and is *executable* in `protocol.py` (`_mosaic_claims`, `_Plan`, the step order of `prove_instance`/`verify_strict`). A generated table was not
-   needed for the reference model; a Rust implementation SHOULD check its claim order against the vector `reference/vectors/11-12/fib_ligerito_test.json`, which fixes the complete transcript. **[OM-choice]**
+   needed for the reference model; a Rust implementation SHOULD check its claim order against the vector `reference/vectors/11-12/fib_ligerito_test.json`, which fixes the complete transcript. **[ZKS-choice]**

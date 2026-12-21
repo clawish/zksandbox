@@ -28,7 +28,7 @@ the cited theorem: **flagged, I quote this from memory**, not re-derived). Sum-c
 the Ligerito query/fold steps are all RBR: in each round the state "the current claim is false" survives a random
 challenge with probability at most `deg/F` (sum-check round), `deg/F` (random linear combination), or the proximity/query
 probabilities of 04 4.7. So the paper's statement "every round has soundness error at most `2^-120`" is precisely a bound on
-`max_i eps_i`. **Our reading [OM-choice]:** "120 bits" means every RBR error `eps_i <= 2^-120`, so an adversary that
+`max_i eps_i`. **Our reading [ZKS-choice]:** "120 bits" means every RBR error `eps_i <= 2^-120`, so an adversary that
 spends work `W` (hash evaluations) succeeds with probability at most `W * 2^-120`, i.e. the work-to-success ratio
 is `>= 2^120` (13.7 gives the numbers). It does **not** mean that the union of all errors is `2^-120`: 13.3 reports both.
 
@@ -156,7 +156,7 @@ the rate does not help (it makes `N` larger); raising it by 1 bit gains 1 bit an
 3. **Repetition (adopted).** Run the fold of each level with `gs_i` independent challenge vectors, so the gap error is
    `(k N / F)^(gs_i)`. Smallest `gs_i` with `gs_i * (128 - log2(k_i N_i)) >= 120`: `gs_i = 2` for every level and every
    default schedule (`gap` between `205` and `236` bits; with `gs = 1` the levels give `104.7 .. 118.0`). `gs_i = 2` is a lower
-   bound rather than tuned: the next smaller value, 1, fails at every level. **[OM-choice]** `provable-120` = `gs_i` as
+   bound rather than tuned: the next smaller value, 1, fails at every level. **[ZKS-choice]** `provable-120` = `gs_i` as
    computed by `ligerito.gap_reps`, recorded in the verifying key; `conjectured-100` has none.
 
 **Composition (resolves the former audit item).** The `gs_i` folds of a level are put into one next-level polynomial `F` (block `j` = fold `j`, `ceil(log2 gs_i)` extra variables), committed with one root and checked by the shared `t_i` queries; one batching challenge `beta_j` per repetition glues the consistency terms into the next claim (04 4.4a). Per level the errors are `2k/F + t/F + (kN/F)^gs + ((1+rho)/2)^t`: the batching term stays `t/F` because the glue polynomial in `(beta_0, .., beta_{gs-1})` has total degree `<= t`. A repetition costs no second commitment and no extra columns; only `N_i` doubles and the final polynomial grows to `2^(6+L)`.
@@ -237,7 +237,7 @@ source before this section moves to `stable`.
    the carried term is the partially evaluated running claim and each query adds one term whose
    table is a generator row of the code at the queried position. Keeping the list instead of the
    expanded vector is the verifier efficiency device the paper itself reaches for tensorizable
-   codes in its Section 6.6. Two detail differences are recorded as **[OM-choice]** deviations,
+   codes in its Section 6.6. Two detail differences are recorded as **[ZKS-choice]** deviations,
    both on the conservative side: (a) we batch the query terms with powers `beta^m` of a single
    challenge, where the paper's complete batched sum-check uses a fresh random vector; our error
    term is therefore `t/|K|` per level (13.2) instead of the paper's `1/|F|` batching term;
@@ -288,7 +288,7 @@ source before this section moves to `stable`.
    `Σ_u eq(u, r'')·e_u` of steps 8–9. *Error term:* the proof of Theorem 3.5 bounds the batching step by
    `κ/|L|` (Schwartz–Zippel on `S(X_0..X_{κ−1}) = Σ_u (ŝ_u − s_u)·eq(u, X)`) and the sum-check by `2ℓ'/|L|`,
    stated in §3.2 as `(2ℓ' + κ)/|L|`; with `κ = 7`, `ℓ' = n`, `|L| = |K|` this is exactly our
-   `(7 + 2n)/|K|`. *Deviations*, both **[OM-choice]** and neither affecting soundness: (a) the paper's
+   `(7 + 2n)/|K|`. *Deviations*, both **[ZKS-choice]** and neither affecting soundness: (a) the paper's
    prover sends `s' = t'(r')` and the verifier checks `s_ℓ' = (Σ_u eq(u, r'')·e_u)·s'`; we instead
    derive `v = F/a~(r_s)` and reject if `a~(r_s) = 0` (4.5 step 6). When `a~(r_s) ≠ 0` the paper's check
    forces `s' = v`, so the claim handed to the PCS is the same; the extra rejection costs completeness
@@ -327,7 +327,7 @@ source before this section moves to `stable`.
    `(3 log K + 5)T` for writes (§8.2.2, §8.3), i.e. `O(T log K)`, falling to `O(i)` per `2^i`-local
    access (§8.2.3). The same bound applies to our sparse prover: after `i` cycle rounds a group of `2^i`
    cycles holds up to `min(2^i, NK)` addresses. 7.10 now states `O((p+1)·T·a + NK)`. *Differences that
-   come from Magnetar §4.4 or our [OM-choice]s, not from 7.10:* [55]'s core Twist (Figure 9) commits an
+   come from Magnetar §4.4 or our [ZKS-choice]s, not from 7.10:* [55]'s core Twist (Figure 9) commits an
    address-indexed `Inc(k, j)` and runs separate read- and write-checking sum-checks with `Π_i ra_i`
    inside (degree `d + 1` in the cycle variables, which is why its local algorithm is given only for
    `d = 1`); ours has the cycle-only `Inc(o, j)` multiplied by `wa`, the merged `rw` sum-check (item 4)
@@ -336,7 +336,7 @@ source before this section moves to `stable`.
    Hamming-weight sum-checks (§4.1.2, Figure 8, §6.3); our `Δ⋆` (7.2) is Magnetar's binary-field
    replacement and has no counterpart there. Nothing in this item remains open.
 4. ~~**07 7.5 Twist.** The one-sum-check merge of read/write/row-sum with `alpha_0`, and the cycle-first
-   variable order.~~ **Resolved 2026-10-16.** This merge is an **[OM-choice]** deviation from the paper
+   variable order.~~ **Resolved 2026-10-16.** This merge is an **[ZKS-choice]** deviation from the paper
    (Magnetar §4.4 uses one sum-check per identity plus a separate row-sum argument), so there is no paper
    text to match; 7.5 step 3 now carries its own soundness proof (the claim-error polynomial in `(α, β)`
    with the individual claim errors as monomial coefficients, total degree 2; per-variable degree `≤ 3`
@@ -349,7 +349,7 @@ source before this section moves to `stable`.
    `1, r, r², r³`, hence the `4^a_c` products are independent) and derives the `5n + 5a_c + 1` bound by
    Schwartz–Zippel with the resampling conditioning made explicit. Nothing remains open in this item.
 6. ~~**07 7.6 final-memory** and **06 6.6 cross-step** are ours (no paper counterpart).~~
-   **Resolved 2026-10-16 as [OM-choice] designs with in-spec proofs.** There is no source to check
+   **Resolved 2026-10-16 as [ZKS-choice] designs with in-spec proofs.** There is no source to check
    against; correctness rests on the arguments in the sections themselves: 7.6 (the MLE expansion
    `Val_final~ = M_0~ + Σ_j wa~(r_kf, j)Inc~(r_o^f, j)`, now written out, plus Schwartz–Zippel on the
    restricted-table MLE; the same `Val_final − Val_init = Σ_j Inc(j)ra(r, j)` identity is independently
@@ -407,7 +407,7 @@ pass left open):
   from five stages at their own cycle points, folded by `γ`, against `Π_i ra_i · Σ_s γ^s eq(r_s, j)·Val_s(k)`, with `Val_s(r_k)`
   evaluated by the verifier from the program (`read_raf_public_values`), proven as an address phase then a cycle phase
   (`claims/relations/bytecode/read_raf_{address,cycle}_phase.rs`). This is our multi-group Shout (address sum-check, then
-  virtualization over cycles), so the [OM-choice] of 7.4 has a direct counterpart.
+  virtualization over cycles), so the [ZKS-choice] of 7.4 has a direct counterpart.
 * **Output check** (07 7.6): `claims/relations/ram/output_check.rs`, `0 = Σ_k eq(r, k)·mask(k)·(Val_final(k) − Val_io(k))`,
   as on the documentation page.
 * **Prover algorithms** (07 7.10). `jolt-kernels/src/optimized/rw_matrix.rs` and `ram_read_write.rs`: one sparse entry per
@@ -427,7 +427,7 @@ pass left open):
 1. **Row sums and addresses.** Jolt's rw summand has no `Φ_x`: the address is bound by a separate RAF sum-check
    (`claims/relations/ram/raf_evaluation.rs`, `RamAddress(r_c) = Σ_k unmap(k)·ra(k, r_c)`, degree 2; bytecode PC likewise via
    `Int(r_k)`), and row weight by Hamming-weight claims. Ours folds the row sum (`α_{x,0}`) and per-bit address claims into the
-   rw sum-check (07 7.5 step 3, [OM-choice], proved there); per-bit claims are needed because the integer fold
+   rw sum-check (07 7.5 step 3, [ZKS-choice], proved there); per-bit claims are needed because the integer fold
    `Σ_t 2^t k_t` does not exist in characteristic 2.
 2. **One-hot.** Jolt: Booleanity, `eq·Σ_i γ^{2i}(ra_i² − ra_i) = 0` (`claims/geometry/booleanity.rs` `booleanity_output`), and
    Hamming weight `Σ_k ra_i(k, r) = 1` per component (`claims/relations/claim_reductions/hamming_weight.rs`). Ours: `Δ⋆` (07 7.2)
@@ -461,8 +461,8 @@ constants, which the source does not state, against 13.2.
 
 ## Resolved questions
 
-1. **RBR vs. FS.** **[OM-choice]** RBR soundness; "120 bits" = per-round `eps <= 2^-120`; the union bound is reported too (13.1, 13.2).
-2. **Hash.** **[OM-choice]** `sha256` default, collision-search caveat documented, `sha384` profile proposed (13.7).
+1. **RBR vs. FS.** **[ZKS-choice]** RBR soundness; "120 bits" = per-round `eps <= 2^-120`; the union bound is reported too (13.1, 13.2).
+2. **Hash.** **[ZKS-choice]** `sha256` default, collision-search caveat documented, `sha384` profile proposed (13.7).
 
 ## Requests to other sections
 
@@ -478,8 +478,8 @@ constants, which the source does not state, against 13.2.
 
 * 2026-10-16: 04 4.4a now contains the written soundness proof of the repetition composition (Lemmas B/C and the level-reduction theorem), so the "all folds close" part of 13.9(1) is discharged; 13.9(1) now covers only the paper comparison of 04's claim form/query batching/`t` derivation and the exact form of the external Lemma A in [5]. Error terms and ledger numbers are unchanged. ePrint PDF downloads are blocked to automated fetches (Cloudflare), so the three source PDFs are requested in `papers/README.md`.
 
-* 2026-10-16 (audit pass against Magnetar `paper.pdf`, in repo): 13.9(5) resolved (07 7.2 formula is §4.4 verbatim; bound now derived in 7.2); 13.9(4) resolved (the merged Twist sum-check is an [OM-choice] deviation, now proved in 07 7.5 step 3); 13.9(6) resolved as [OM-choice] with in-spec proofs (7.6 MLE expansion written out); 13.9(3) narrowed to informative 7.10 vs [55]; 13.9(2) narrowed to the bibliographic comparison only (04 4.5 is internally proved and cross-checked); 13.9(7) resolved by re-derivation (params regenerates 13.2 exactly; Mosaic claims measured at 68 on the Fibonacci instance and now asserted in `test_protocol.py`). Remaining open: 13.9(1) paper comparison + Lemma A form, 13.9(2) bibliographic, 13.9(3) 7.10 costs — all blocked on the three PDFs in `papers/README.md`.
+* 2026-10-16 (audit pass against Magnetar `paper.pdf`, in repo): 13.9(5) resolved (07 7.2 formula is §4.4 verbatim; bound now derived in 7.2); 13.9(4) resolved (the merged Twist sum-check is an [ZKS-choice] deviation, now proved in 07 7.5 step 3); 13.9(6) resolved as [ZKS-choice] with in-spec proofs (7.6 MLE expansion written out); 13.9(3) narrowed to informative 7.10 vs [55]; 13.9(2) narrowed to the bibliographic comparison only (04 4.5 is internally proved and cross-checked); 13.9(7) resolved by re-derivation (params regenerates 13.2 exactly; Mosaic claims measured at 68 on the Fibonacci instance and now asserted in `test_protocol.py`). Remaining open: 13.9(1) paper comparison + Lemma A form, 13.9(2) bibliographic, 13.9(3) 7.10 costs — all blocked on the three PDFs in `papers/README.md`.
 
-* 2026-10-16 (audit pass against the source PDFs, fetched from the Wayback Machine; see `papers/README.md`): 13.9(1) resolved (Lemma A checked against BCIKS ePrint 2020/654 Theorem 4.1 and its interleaved lift, Diamond–Posen 2024/504 (2024-07) Theorem 2.3; citation of [5] for the `N/|K|` form corrected, since BCHKS's own unique-decoding results need a radius strictly inside ours; 13.5 option 1 rewritten from the full text of TR25-169, still not adopted). 13.9(2) resolved (04 4.5 is Construction 3.1 / Theorem 3.5 / Remark 3.4 of the 2025-09 revision of 2024/504 specialised to `β_j = X^j`, error `(κ + 2ℓ')/|L|` = our `(7 + 2n)/|K|`; two [OM-choice] deviations recorded; the 2024-07 revision's unbatched §4 variant noted). 13.9(3) resolved against the 2025-02 ePrint revision of Twist and Shout (Setty–Thaler only; the CRYPTO version with Zhu was not available): the algorithms of 7.10 match §6.1–6.2, §8.1–8.2 and Appendix B.1, and 7.10's `rw` cost target was corrected from `O(T·(p+1) + NK)` to `O((p+1)·T·a + NK)` (informative only). No protocol, transcript, error-term or ledger change; no code or vectors change. Every 13.9 item is now resolved.
+* 2026-10-16 (audit pass against the source PDFs, fetched from the Wayback Machine; see `papers/README.md`): 13.9(1) resolved (Lemma A checked against BCIKS ePrint 2020/654 Theorem 4.1 and its interleaved lift, Diamond–Posen 2024/504 (2024-07) Theorem 2.3; citation of [5] for the `N/|K|` form corrected, since BCHKS's own unique-decoding results need a radius strictly inside ours; 13.5 option 1 rewritten from the full text of TR25-169, still not adopted). 13.9(2) resolved (04 4.5 is Construction 3.1 / Theorem 3.5 / Remark 3.4 of the 2025-09 revision of 2024/504 specialised to `β_j = X^j`, error `(κ + 2ℓ')/|L|` = our `(7 + 2n)/|K|`; two [ZKS-choice] deviations recorded; the 2024-07 revision's unbatched §4 variant noted). 13.9(3) resolved against the 2025-02 ePrint revision of Twist and Shout (Setty–Thaler only; the CRYPTO version with Zhu was not available): the algorithms of 7.10 match §6.1–6.2, §8.1–8.2 and Appendix B.1, and 7.10's `rw` cost target was corrected from `O(T·(p+1) + NK)` to `O((p+1)·T·a + NK)` (informative only). No protocol, transcript, error-term or ledger change; no code or vectors change. Every 13.9 item is now resolved.
 
 * 2026-10-16 (cross-check against the Jolt source, a16z/jolt commit `21016f4da9a856e94e0a4c2ebb752630852734c0`, read only): the two items the documentation pass left unconfirmed are now confirmed from source, (a) `Val` as an `LT`-sum over earlier writes (07 7.5 step 4; `jolt-claims/src/twist/memory_checking.rs`, `jolt-claims/src/protocols/jolt/relations/ram/val_check.rs`) and (b) the read/write-checking identity (07 7.5 step 3; `.../relations/ram/read_write_checking.rs`, `jolt-claims/src/twist/memory_checking.rs`), both one combined degree-3 sum-check per memory as in ours; `Inc` is cycle-only in that version; 07 7.10's sparse cycle-first rw algorithm, Shout histogram, one-hot index storage and `O(T)` `LT` table match Jolt's kernels (`jolt-kernels/src/optimized/rw_matrix.rs`, `bytecode_read_raf.rs`, `jolt-poly/src/lt.rs`), so 7.10 needs no correction. Design differences recorded (rw without `Φ_x` plus separate RAF and Hamming-weight checks; Booleanity vs `Δ⋆`; empty RAM rows allowed in Jolt; virtual register addresses; `Val`/`Val_final` merged; `Inc` reduction sum-check; prover-configured variable order). No discrepancy that indicates a gap in 07. Docs only: no protocol, transcript, error-term, ledger, code or vector change.

@@ -32,7 +32,7 @@ and `1 + |x| ≤ 2^(ν−1)`. So `w` occupies indices `[0, 2^(ν−1))`, the con
 `1` sits at index `2^(ν−1)`, `x` follows it, then zeros. A row `j` is satisfied
 iff `(A z)_j · (B z)_j = (C z)_j`.
 
-**[OM-choice] Rectangular structures.** The paper assumes square `m × m`
+**[ZKS-choice] Rectangular structures.** The paper assumes square `m × m`
 matrices with `|w| = 1 + |x| = m/2`. We allow `2^ρ` rows and `2^ν` columns
 independently. Rationale: the CPU circuit's constraint count and its column
 count are unrelated; padding one up to the other only costs prover time. The
@@ -72,7 +72,7 @@ For SIMD, fold at the instance point `r_inst`:
     PF     = Σ_u eq(r_inst, u) · (1, x_u)    (a table of length 2^(ν−1)).
 
 The verifier computes `PF` in `O(q·n_x + 2^(ν−1))` and evaluates `PF~` by
-`mle_eval`. **[OM-choice] v1 uses `n_x = 0`**: all public data of Magnetar
+`mle_eval`. **[ZKS-choice] v1 uses `n_x = 0`**: all public data of Magnetar
 (initial and final state) is bound by the cross-step relation (6.6), so
 `P = e_0` (the first unit vector), `PF = e_0` (since `Σ_u eq(r_inst,u) = 1`)
 and `PF~(y') = Π_k (1 + y'_k)`, an `O(ν)` evaluation. The general `x_u` stays
@@ -119,7 +119,7 @@ This section defines one procedure parameterised by a list of `T` relations
 (`T = 1` for Construction 1, SIMD Spartan and BinarySpartan; `T = 2` for
 Virtual Spartan, with relation names `bin` and `fld`) and a transcript prefix
 `P` (below). Call it `Spartan(P, rels, s, W, X)`. Differences from the paper are
-**[OM-choice]**s listed in 6.10.
+**[ZKS-choice]**s listed in 6.10.
 
 *Inputs.* Public: structures (from the verifying key), `s = log q`, and
 `X = (x_u)`. Witness: `W`. The prover is given `W` before the reduction starts.
@@ -153,7 +153,7 @@ The claim is
 
 (the polynomial `g_t`, degree 3 in each variable, `+` is `−`). Its variables are
 bound in the order `x_1 … x_{ρ+s}`: the `ρ` **row variables first**, then the
-`s` **instance variables**. **[OM-choice] row-first**: this follows from C2
+`s` **instance variables**. **[ZKS-choice] row-first**: this follows from C2
 (instance index in the high bits) and C3 (low-to-high), and it lets a prover
 treat one instance at a time during the first `ρ` rounds (6.9). The paper's
 order `(r_inst, r_row)` is merely a notational choice, and soundness does not
@@ -181,7 +181,7 @@ The row challenges are not shared although the instance challenges are,
 because (paper §5.3, footnote 5) the two relations may use different
 univariate-skip parameters. Skip is off in v1 (C3), so sharing them would also
 be sound, and would save `ρ` field elements of challenge; we keep them
-separate to leave the extension open **[OM-choice]**. The round counts are
+separate to leave the extension open **[ZKS-choice]**. The round counts are
 `ρ + s` for every relation by 6.1.
 
 **Step 3, terminal values.** The prover sends `v_{t,A}, v_{t,B}, v_{t,C}`, the
@@ -198,7 +198,7 @@ run `absorb_ks(P/outer/<name_t>/final, [v_{t,A}, v_{t,B}, v_{t,C}])`.
 
     α ← challenge_ks(P/alpha, 3T)        (independent coefficients α_{t,M})
 
-and set `v⋆ = Σ_{t,M} α_{t,M} · v_{t,M}`. **[OM-choice]** independent
+and set `v⋆ = Σ_{t,M} α_{t,M} · v_{t,M}`. **[ZKS-choice]** independent
 coefficients, as in the paper's Construction 2, also for `T = 1` (the paper's
 Construction 1 uses `r, r^2`; independent ones give the same `1/|K|`-class error
 and a single code path).
@@ -323,7 +323,7 @@ the error is `ε_vsp + ε_xs`.
 
 ### 6.6 Cross-step constraints (our design; the paper's Remark 4 omits them)
 
-**[OM-choice]** Relation 3, over B, on the shared `W`. The layout designates two
+**[ZKS-choice]** Relation 3, over B, on the shared `W`. The layout designates two
 **whole segments** `S_in` and `S_out` of the same size `2^λ` columns (`ℓ = λ`,
 neither is `pad`), the carry-in and the carry-out state of an instance, and the
 public vectors `init, fin ∈ B^(2^λ)`. Write `Win(k, u) = W[u][S_in + k]` and
@@ -501,7 +501,7 @@ O(2^λ + s)` field operations (`O(n_x·q)` more if `n_x > 0`).
 
 ### 6.10 Resolved questions
 
-1. **Q1 (cross-step).** Resolved by **[OM-choice]** 6.6: a third B-relation on
+1. **Q1 (cross-step).** Resolved by **[ZKS-choice]** 6.6: a third B-relation on
    segments `S_in`, `S_out` with a shift sum-check using `N~`, public
    `init`/`fin` bound by (X2), (X3), outputting two extra claims at a separate
    point `(r_k, r_u)`. The state that crosses (micro-PC, PC, halted flag, …)
@@ -513,13 +513,13 @@ O(2^λ + s)` field operations (`O(n_x·q)` more if `n_x > 0`).
    elements at the protocol level; the bit structure only affects prover
    arithmetic (6.9). (A B-only structure could use `(Az)` bits to skip `K·K`
    products, but not fewer messages.)
-4. **Q4 (public x).** **[OM-choice]** `n_x = 0` in v1; the public initial and
+4. **Q4 (public x).** **[ZKS-choice]** `n_x = 0` in v1; the public initial and
    final state are `init`, `fin` of 6.6 (their values are derived from the
    verifying key / run header in section 11) and I/O bytes live in RAM, bound
    by `M_0` and the final-memory claim (C6). The mechanism for `n_x > 0` stays
    in the spec (6.1) and in the tests.
 
-Other **[OM-choice]**s: rectangular `(ρ, ν)` (6.1); row-first binding order
+Other **[ZKS-choice]**s: rectangular `(ρ, ν)` (6.1); row-first binding order
 (6.3); separate row challenges (6.3); independent `α` coefficients for every
 `T` (6.3); `v_W` explicit (6.5); segments need not cover all columns, and
 uncovered columns are zero padding (6.5).

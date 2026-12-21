@@ -26,7 +26,7 @@ the canonical encoding of output `y` in the output region".
 6. **Bytecode Shout** (07) discharges every claim on a ROM-owned segment, the register-index claims of step 3 and the selector claims of step 5.
 7. **Mosaic** (05) batches all remaining claims on committed components into one claim on `G`; **ring switching** and **Ligerito** (04) prove it.
 
-The structure is the paper's Construction 3; what the paper leaves open and we fixed is marked **[OM-choice]** below.
+The structure is the paper's Construction 3; what the paper leaves open and we fixed is marked **[ZKS-choice]** below.
 
 ## 11.2 KeyGen
 
@@ -34,7 +34,7 @@ The structure is the paper's Construction 3; what the paper leaves open and we f
 
 **Verifying key content (serialized in 12.2, in this order).** `VK_VERSION`; hash profile; `A, I, O, MAX_CODE`; `program_digest` (14.3); `entry_pc`;
 the code image `{pc ↦ word}`; the data image `m0_program` (non-zero words of the program's RAM image, input region excluded); PCS mode, profile, `r`, `t`.
-**[OM-choice]** The vk is *program-specific and carries the program* (code and data image, `O(|program|)` bytes) rather than only a digest. Rationale: the
+**[ZKS-choice]** The vk is *program-specific and carries the program* (code and data image, `O(|program|)` bytes) rather than only a digest. Rationale: the
 verifier must derive the ROM (09 9.7) and evaluate `M̃_0` (07, C6) itself, both in time linear in the program (07's request); a vk with only a
 digest would need a committed ROM, which is out of scope for v1. `program_digest` is recomputed by the parser and must match.
 
@@ -56,13 +56,13 @@ digest would need a committed ROM, which is out of scope for v1. `program_digest
 | Mosaic layout | `mosaic.compute_layout(direct segment components + auxiliary components, ℓ_min)`; `ℓ_min = 8` for Ligerito, `0` for the transparent mock |
 | Ligerito parameters | `n_L = ℓ − 7`; `make_params(n_L, profile, r)`, or for the `test` profile `schedule(n_L, final = min(6, n_L − 1))` with `t` queries per level |
 
-**[OM-choice]** Component ids: direct segments have id = their index in the layout (0..36); the auxiliary components follow in the order of the table in 11.4.
+**[ZKS-choice]** Component ids: direct segments have id = their index in the layout (0..36); the auxiliary components follow in the order of the table in 11.4.
 The RAM write-address components are *aliases* of the RAM read-address components (`twist/ram/wa/i ↦ twist/ram/ra0/i`, 07.9), so they have no id of their own.
 
 ## 11.3 Statement, trace length and transcript init
 
-**[OM-choice] `T` is per proof** (resolves the outline's Q1): it is part of the public instance, a power of two with `4 ≤ T ≤ 2^40`; the key does not depend on it; the layout, the
-`Twist`/`Shout` parameters and `G` are functions of `(vk, T)`. **[OM-choice] Padding** (Q2): after `HALT` the machine runs `HALTED` cycles (09, C6) until `T`
+**[ZKS-choice] `T` is per proof** (resolves the outline's Q1): it is part of the public instance, a power of two with `4 ≤ T ≤ 2^40`; the key does not depend on it; the layout, the
+`Twist`/`Shout` parameters and `G` are functions of `(vk, T)`. **[ZKS-choice] Padding** (Q2): after `HALT` the machine runs `HALTED` cycles (09, C6) until `T`
 is the least power of two (at least 4) strictly greater than the number of real cycles (`VirtualMachine.run_padded`); the last cycle is always `HALTED`.
 The verifier accepts any `T` that makes the checks pass; nothing in the key bounds it.
 
@@ -173,7 +173,7 @@ the remaining `n` are the cycle point; a segment of width `w = 2^k` has `o = ` i
 | 22 | Shout virtualization and one-hot claims | Shout | per 07 | Mosaic on `shout/bytecode/ra/i` | Mosaic |
 | 23 | `G~(r_G) = v_G` | Mosaic | `r_G ∈ K^ℓ` | ring switching → `P~(r_s) = v` → Ligerito | 04 |
 
-**Shout table and groups [OM-choice].** The Shout table has `2^{a_B}` rows (ROM padded with zero rows) and these columns: 18 *index columns* (bit `t` of `rs1`, `rs2`, `rd`, in this order) and,
+**Shout table and groups [ZKS-choice].** The Shout table has `2^{a_B}` rows (ROM padded with zero rows) and these columns: 18 *index columns* (bit `t` of `rs1`, `rs2`, `rd`, in this order) and,
 for every Spartan or router claim on a ROM-owned *bit field* `φ` of width `w = 2^k` at a point whose first `k` coordinates are `ρ`, one *derived column*
 `D_{φ,ρ}(row) = Σ_o eq(ρ, o)·bit_o(φ(row))` (a `K` element per row, computed by prover and verifier from the public ROM). Its read value is the claimed value:
 `Σ_k ra~(k, c)·D_{φ,ρ}(k) = Σ_o eq(ρ,o)·bit_o~-of-φ~(c) = φ̃(ρ ∥ c)`, the segment's MLE at the claim's point. So a bit-level claim on a segment becomes an ordinary
@@ -222,16 +222,16 @@ By Lemma 5 and Theorem 1 of the paper the soundness error of the whole protocol 
 07 (7.2–7.6), 08 (8.4), 05 (`(2ℓ + n − 1)/|K|`), 04. Two terms are new here and have the stated form: the RAM bit check of 11.6 step 4 is deterministic given Twist's binding (error `0`), and the derived Shout columns
 are public functions of the claim points (error `0`; the claim that Shout checks is exactly the segment evaluation). The soundness of the Fiat–Shamir transform (round-by-round) is in 13.
 
-## 11.10 Resolved questions and **[OM-choice]** summary
+## 11.10 Resolved questions and **[ZKS-choice]** summary
 
-1. **`T`** is per proof, in the instance (11.3). **[OM-choice]**
-2. **Padding** after `HALT`: `HALTED` self-loop row, no effect on registers or RAM (C6, 10.9); `T` the least power of two strictly above the real cycle count. **[OM-choice]**
-3. **vk carries the program** and is bound by its digest; `vk_digest` first in the transcript (11.2, 11.3). **[OM-choice]**
-4. **Derived Shout columns** turn bit-level segment claims into read-value claims (11.7). **[OM-choice]**
-5. **RAM `wv = rv + y_0`** with `y_0` sent by the prover; the store router takes `y_0` at the Spartan point instead of a separate random `inc_extra` point. **[OM-choice]**
-6. **RAM address bits** are bound to `ridx` by a deterministic check; `ridx` is 64 bits wide so that its point equals that of `rw` (10 integration notes). **[OM-choice]**
-7. **Six Shout groups**, no address-bit claims into Shout. **[OM-choice]**
-8. **Transparent mock PCS** (`pcs = "transparent"`): test-only, reveals `G`; **MUST NOT** be used for anything but tests, and a vk with it records the mode so that its proofs cannot pass under a Ligerito key (the mode is part of `vk_digest`). **[OM-choice]**
+1. **`T`** is per proof, in the instance (11.3). **[ZKS-choice]**
+2. **Padding** after `HALT`: `HALTED` self-loop row, no effect on registers or RAM (C6, 10.9); `T` the least power of two strictly above the real cycle count. **[ZKS-choice]**
+3. **vk carries the program** and is bound by its digest; `vk_digest` first in the transcript (11.2, 11.3). **[ZKS-choice]**
+4. **Derived Shout columns** turn bit-level segment claims into read-value claims (11.7). **[ZKS-choice]**
+5. **RAM `wv = rv + y_0`** with `y_0` sent by the prover; the store router takes `y_0` at the Spartan point instead of a separate random `inc_extra` point. **[ZKS-choice]**
+6. **RAM address bits** are bound to `ridx` by a deterministic check; `ridx` is 64 bits wide so that its point equals that of `rw` (10 integration notes). **[ZKS-choice]**
+7. **Six Shout groups**, no address-bit claims into Shout. **[ZKS-choice]**
+8. **Transparent mock PCS** (`pcs = "transparent"`): test-only, reveals `G`; **MUST NOT** be used for anything but tests, and a vk with it records the mode so that its proofs cannot pass under a Ligerito key (the mode is part of `vk_digest`). **[ZKS-choice]**
 
 ## Requests to other sections
 

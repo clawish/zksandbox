@@ -39,7 +39,7 @@ binds it at init (2.3).
 
 ### 2.3 State and initialization
 
-**[OM-choice]** (Q1) The transcript is a **hash chain**, not a duplex sponge: a
+**[ZKS-choice]** (Q1) The transcript is a **hash chain**, not a duplex sponge: a
 state `S` (`digest_size` bytes) and a squeeze counter `c` (a non-negative
 integer). Rationale: the same construction works for every hash profile, it is
 a few lines of code, and it is cheap to verify inside the zkVM guest.
@@ -53,7 +53,7 @@ a few lines of code, and it is cheap to verify inside the zkVM guest.
 `zksref/transcript/v1` is fixed by this section; any change of the
 construction MUST change it.
 
-**[OM-choice]** (Q2) What is bound at init is only the protocol label and the
+**[ZKS-choice]** (Q2) What is bound at init is only the protocol label and the
 profile id. Everything else (verifying-key digest, program/bytecode digest,
 trace length, public input and output, parameters) is **absorbed by 11
 immediately after init, and before any prover commitment**, in the order that 11
@@ -94,7 +94,7 @@ different labels are independent even at the same counter.
   bytes, little-endian, per C1. Every outcome is valid and uniform.
 * `challenge_ks(label, n)`: `n` successive calls `challenge_k(label)` (the
   counter distinguishes them). `n = 0` returns `[]` and squeezes nothing.
-* `challenge_nonzero_k(label)` **[OM-choice]** (Q4): repeat
+* `challenge_nonzero_k(label)` **[ZKS-choice]** (Q4): repeat
   `x ← challenge_k(label)` until `x ≠ 0` and return it. Each attempt consumes
   one counter value, so the procedure is deterministic and verifier and prover
   agree. The probability of a retry is `2^−128`. The same loop applies to any
@@ -106,7 +106,7 @@ different labels are independent even at the same counter.
   `v mod 2^bits` (the low `bits` bits). This is **exactly uniform** on
   `[0, 2^bits)` because the domain is a power of two. `bits > 64` is an error,
   and for larger domains the caller draws several indices. `bits = 0` returns 0
-  and still consumes one counter value. **[OM-choice]** (Q3), no rejection
+  and still consumes one counter value. **[ZKS-choice]** (Q3), no rejection
   sampling is used anywhere. Domains that are not powers of two (for example a
   non-power-of-two column count) are not sampled this way. They MUST be avoided
   by the sections that define them.
@@ -117,7 +117,7 @@ needs distinct indices says so and defines the rejection loop as above.
 
 ### 2.6 Proof-of-work grinding
 
-**[OM-choice]** (Q5) Grinding is **not** part of v1 and the default parameters
+**[ZKS-choice]** (Q5) Grinding is **not** part of v1 and the default parameters
 claim 120-bit provable security without it. A future parameter set MAY add it
 as follows: after absorbing the last prover message the prover finds a
 `u64` nonce such that, on a clone of the transcript after
@@ -165,7 +165,7 @@ case-sensitive.
 
 ### 2.8 Test vectors
 
-Known answers for the following script, with `protocol_label = b"om/test"`:
+Known answers for the following script, with `protocol_label = b"zks/test"`:
 
     absorb_bytes(b"test/bytes", b"hello")
     absorb_k(b"test/k", K(0x0123456789ABCDEF))
@@ -175,17 +175,17 @@ Known answers for the following script, with `protocol_label = b"om/test"`:
     nz = challenge_nonzero_k(b"test/nz")
     i20 = challenge_index(b"test/idx", 20);  i64 = challenge_index(b"test/idx64", 64)
 
-`sha256`: init state `094b8233cc2f99bca7fee328a3f2b29eb4bff8915e3eb5b3adf0bbe8206e9882`
+`sha256`: init state `240afa77ae0813cc69b80f193f12dad755286d13dd95c77986b1873498166c14`
 
 | output | value |
 |---|---|
-| c1 | `4c85162be45b05c1f59f2b12a15c73dc` |
-| c2 | `5733c6c44ed9f94c5a1519ac574aa4c7` |
-| cs[0] | `f35bcd020b3cf51f3426741a833a144b` |
-| cs[1] | `967a1c72fbdd750ccf143c4dfa6a500c` |
-| nz | `37410dd286009e56ddb0b277a12a7c6b` |
-| i20 | `316459` |
-| i64 | `12779998978630712155` |
+| c1 | `09cd59f97226c4eb3f1aa49c2c361d7a` |
+| c2 | `f7d5f7db892e04186af2d6eda1faaa78` |
+| cs[0] | `8c0e90597cb46af8d00946c469b019f1` |
+| cs[1] | `afb82def2294ac9f236ca4aa075f0646` |
+| nz | `acd2398681bdba0ac13165ee6d52d9fe` |
+| i20 | `555562` |
+| i64 | `2398153820719645194` |
 
 (K values as 32-hex of the 16-byte encoding.) `sha3-256` and `sha384` vectors
 are in `reference/vectors/02-transcript/transcript.json`, which is generated
@@ -204,13 +204,13 @@ determinism, framing, counter, retry loop, index range, and the JSON vectors).
 
 ## Resolved questions
 
-1. Construction: hash chain with the byte layout of 2.3–2.5 **[OM-choice]**.
+1. Construction: hash chain with the byte layout of 2.3–2.5 **[ZKS-choice]**.
 2. Init binding: protocol label and profile id only; 11 absorbs the rest right
-   after, vk digest first (2.3) **[OM-choice]**.
+   after, vk digest first (2.3) **[ZKS-choice]**.
 3. Index sampling: low bits of the first 8 bytes, exact for powers of two (2.5)
-   **[OM-choice]**.
-4. Exclusion sampling: counter-driven re-squeeze loop (2.5) **[OM-choice]**.
-5. Grinding: off in v1, optional procedure in 2.6 **[OM-choice]**.
+   **[ZKS-choice]**.
+4. Exclusion sampling: counter-driven re-squeeze loop (2.5) **[ZKS-choice]**.
+5. Grinding: off in v1, optional procedure in 2.6 **[ZKS-choice]**.
 
 ## Requests to other sections
 

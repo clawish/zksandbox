@@ -76,7 +76,7 @@ are independent in the span of `1,r,r²,r³`, and distinct coordinates use
 distinct variables), so a sum of a non-empty set of them is non-zero. Its
 degree in `r` is at most `3a_c`.
 
-**Resampling rule [OM-choice].** `c_h = 0` iff `r_h ∈ {ω, ω²}`, the primitive
+**Resampling rule [ZKS-choice].** `c_h = 0` iff `r_h ∈ {ω, ω²}`, the primitive
 cube roots of unity in `GF(4) ⊂ K`. The verifier draws
 
     repeat: r ← challenge_ks(label ‖ b"/r", a_c)   until every c_h ≠ 0.
@@ -162,7 +162,7 @@ bits through C1's packing). The verifier evaluates `Val~_h(r_k)` itself, in
 `rv_{g,h} = rv~_h(r_g)`, where `rv_h(j) = Σ_k ra(k,j)·Val_h(k)` is the value read in
 cycle `j`, and optionally the address-bit claims `f_{g,t} = f~_t(r_g)`,
 `f_t(j) = Σ_k k_t·ra(k,j)` for `t = 0..a−1` (`k_t` = bit `t`, `t = 0` the LSB).
-**[OM-choice]** Multiple groups in one instance (the paper says “a constant number
+**[ZKS-choice]** Multiple groups in one instance (the paper says “a constant number
 of cycle points”) because the bytecode is read by claims at the Spartan point, the
 register-index claims of Twist, and the router selectors. Rationale: one
 virtualization and one one-hot check for all of them.
@@ -237,7 +237,7 @@ the CPU circuit (RAM address). Twist absorbs all of these claims itself (step 1)
 2. For `x = 0..p`: `α_{x,0} ← challenge_nonzero_k(L‖b"/alpha0")`, `α_{x,1..a} ← challenge_ks(L‖b"/alpha", a)`.
    Then `β ← challenge_ks(L‖b"/beta", p+1)`.
    `Φ_x(k) = α_{x,0} + Σ_t α_{x,t+1}·k_t`.
-3. **Read/write sum-check** (label `L‖b"/rw"`). **[OM-choice]** One sum-check for all `p+1`
+3. **Read/write sum-check** (label `L‖b"/rw"`). **[ZKS-choice]** One sum-check for all `p+1`
    accesses and for the address-bit and row-sum claims (the paper uses one per identity),
    binding the **cycle variables first, then the address variables** (domain index
    `j + T·k`; the committed tables keep C2 order, only the sum-check domain differs. Rationale: the
@@ -255,7 +255,7 @@ the CPU circuit (RAM address). Twist absorbs all of these claims itself (step 1)
    `V~ = Val~(r_k, r_o, r_j)`, `I~ = Inc~(r_o ∥ r_j)`; `p + 3` elements, absorbed
    `L‖b"/rw/evals"`. Verifier check: final value
    `= eq(r_c,r_j)·[ Σ_x β_x ε_x (V~ + Φ̃_x(r_k)) + β_p ε_p I~ ]`, with `Φ̃_x(r_k) = α_{x,0} + Σ_t α_{x,t+1}(r_k)_{t+1}`.
-   **Row-sum check [OM-choice].** The `α_{x,0}` terms fold the paper's separate
+   **Row-sum check [ZKS-choice].** The `α_{x,0}` terms fold the paper's separate
    row-sum-one sum-check into this one (as in Shout, 7.4). The identities are
    homogeneous in `ra`, so without `α_{x,0}` an all-zero address would satisfy them;
    with it the equality forces `Σ_k ra_x~(k, r_c) = 1`. Combined with 7.2 this is weight exactly one.
@@ -359,7 +359,7 @@ at `(r_col, r_inst)` must be given to Twist as `r_o = ` the 6 column-bit coordin
 segment (`rs1`, `rs2` values, `rd` written value, RAM read value, RAM written word) with the column bit
 `o` in the low 6 index bits of its column index, and `Inc` likewise as committed `o + 64·j`.
 
-### 7.9 Parameters [OM-choice]
+### 7.9 Parameters [ZKS-choice]
 
 The vk fixes `(a, d)` per instance; `d | a`.
 
@@ -433,13 +433,13 @@ peak 6–8 MiB above the live heap (was about 50 MiB), and the RAM Twist takes a
 
 ### 7.11 Resolved questions
 
-1. **d.** Registers `d = 2` (`d = 1` allowed); RAM and bytecode `a_c ≤ 4`, 7.9. **[OM-choice]**
+1. **d.** Registers `d = 2` (`d = 1` allowed); RAM and bytecode `a_c ≤ 4`, 7.9. **[ZKS-choice]**
 2. **RAM address space.** Bounded, word-addressed, `2^A` words in the vk; out-of-range is unprovable (C5).
 3. **`M_0`.** The verifier evaluates `M_0~` itself; `m0_eval` is a callable. It is sparse (data segments and inputs, C6), so `O(nnz)`.
-4. **Outputs.** The final-memory claim of 7.6 on the output region, not explicit output cycles. **[OM-choice]** Rationale: no extra cycles, one sum-check of `n` rounds, and the output region is an aligned
+4. **Outputs.** The final-memory claim of 7.6 on the output region, not explicit output cycles. **[ZKS-choice]** Rationale: no extra cycles, one sum-check of `n` rounds, and the output region is an aligned
    subcube.
 5. **Prover algorithm.** Informative only, 7.10.
-6. Also **[OM-choice]**: one `rw` sum-check for all accesses with the row-sum folded in via `α_{x,0}`;
+6. Also **[ZKS-choice]**: one `rw` sum-check for all accesses with the row-sum folded in via `α_{x,0}`;
    cycle-first variable order; multi-group Shout claims; shared `(r, ρ)` across components.
 
 ### 7.12 Reference model
@@ -479,6 +479,6 @@ write address), `test_vectors_07_08.py`. Vectors: `reference/vectors/07-twist-sh
 
 * 2026-10-16 (13): Shout batching error corrected from `2a + 1` to `2a + 2` in 7.4 (the `β` batching is a separate degree-1 challenge, 13.2 note 2). `params.py` already uses `tot_num = 2·rom_a + 2`.
 
-* 2026-10-16 (audit 13.9): 7.2 soundness now derives the `(5n + 5a_c + 1)/F` bound explicitly (formula checked verbatim against Magnetar §4.4); 7.5 step 3 gained the "Why the merge is sound" proof for our [OM-choice] one-sum-check merge and cycle-first order; 7.6 spells out the `Val_final~` MLE expansion. No protocol, transcript, or error-term changes, so vectors are unchanged. See 13.9 items 3–6 for the resulting audit status.
+* 2026-10-16 (audit 13.9): 7.2 soundness now derives the `(5n + 5a_c + 1)/F` bound explicitly (formula checked verbatim against Magnetar §4.4); 7.5 step 3 gained the "Why the merge is sound" proof for our [ZKS-choice] one-sum-check merge and cycle-first order; 7.6 spells out the `Val_final~` MLE expansion. No protocol, transcript, or error-term changes, so vectors are unchanged. See 13.9 items 3–6 for the resulting audit status.
 
 * 2026-10-16 (audit 13.9(3), against ePrint 2025/105, February 2025 revision): 7.10's algorithms were checked against [55] §6.1–6.2, §8.1–8.2 and Appendix B.1 and now cite them; the `rw` cost target was corrected from `O(T·(p+1) + NK)` to `O((p+1)·T·a + NK)` (the paper's worst case is `O(T log K)`). 7.10 is informative, so no protocol, transcript or vector change.
