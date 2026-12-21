@@ -106,7 +106,7 @@ ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
 clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Oz \
-  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
+  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
   -fuse-ld=lld -static -Wl,--gc-sections -Wl,--icf=all -Wl,-s -Wl,--build-id=none -Wl,-z,max-page-size=8 \
@@ -115,7 +115,7 @@ clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUT_WORD)) \
   -Wl,--defsym=__stack_size=65536 \
-  "$ROOT/backend/guest/rt/start.S" "$IMG/runtime_shim.c" \
+  "$ROOT/engine/guest/rt/start.S" "$IMG/runtime_shim.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softint.S" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \
@@ -123,7 +123,7 @@ clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O
   "$ABI_DIR/softfloat_symbols.S" \
   "$ASM" "$ABI_LIB" -o "$ELF"
 
-ZKS="${ZKS:-$ROOT/backend/target/release/zks}"
+ZKS="${ZKS:-$ROOT/engine/target/release/zks}"
 VK="$OUT/vk.bin"
 "$ZKS" keygen --elf "$ELF" --out "$VK" --hash sha384 \
   --ram-log-words "$A" --input-log-words "$I" --output-log-words "$O" \

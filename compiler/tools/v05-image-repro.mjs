@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../..');
 const IMG = path.join(REPO, 'images/js-v1-a20');
-const ZKS = process.env.ZKS || path.join(REPO, 'backend/target/release/zks');
+const ZKS = process.env.ZKS || path.join(REPO, 'engine/target/release/zks');
 
 function sha384(buf) { return crypto.createHash('sha384').update(buf).digest('hex'); }
 function fail(msg) { console.error(`V05B FAIL ${msg}`); process.exit(1); }
@@ -29,7 +29,7 @@ function eqBytes(label, a, b) {
   if (!Buffer.from(a).equals(Buffer.from(b))) fail(`${label} differs`);
 }
 
-if (!fs.existsSync(ZKS)) fail(`backend zks binary missing at ${ZKS} (build backend release zks first)`);
+if (!fs.existsSync(ZKS)) fail(`engine zks binary missing at ${ZKS} (build engine release zks first)`);
 const manifestBytes = fs.readFileSync(path.join(IMG, 'manifest.json'));
 const manifest = JSON.parse(manifestBytes.toString('utf8'));
 const evidenceText = fs.readFileSync(path.join(REPO, 'spec/notes/v01-evidence.md'), 'utf8');

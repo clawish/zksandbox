@@ -38,8 +38,8 @@ fn emitted_memory_store_load_runs_in_om_and_matches_node() {
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
     // Optional local ELF differential
-    let backend_dir = std::path::PathBuf::from(std::env::var("ZKS_BACKEND_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
-    if std::process::Command::new("clang-20").arg("--version").output().is_err() || !backend_dir.join("target/release/zks").exists() {
+    let engine_dir = std::path::PathBuf::from(std::env::var("ZKS_ENGINE_DIR").unwrap_or_else(|_| format!("{}/../../../engine", env!("CARGO_MANIFEST_DIR"))));
+    if std::process::Command::new("clang-20").arg("--version").output().is_err() || !engine_dir.join("target/release/zks").exists() {
         return;
     }
     let asm_path = std::env::temp_dir().join(format!("zkvm-mem-{}.s", std::process::id()));
@@ -48,16 +48,16 @@ fn emitted_memory_store_load_runs_in_om_and_matches_node() {
     let ram = 2147483648usize; let inw = 57344usize; let outw = 61440usize;
     let st = std::process::Command::new("clang-20")
         .args(["--target=riscv64","-march=rv64im","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-nostdlib","-static"])
-        .arg(format!("-Wl,-T,{}", backend_dir.join("guest/link.ld").display()))
+        .arg(format!("-Wl,-T,{}", engine_dir.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__input_base={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__output_base={}", ram + 8*outw))
         .args(["-Wl,--defsym=__stack_size=65536"])
-        .arg(backend_dir.join("guest/rt/start.S")).arg(&asm_path).arg("-o").arg(&elf_path)
+        .arg(engine_dir.join("guest/rt/start.S")).arg(&asm_path).arg("-o").arg(&elf_path)
         .status().unwrap();
     assert!(st.success());
-    let run = std::process::Command::new(backend_dir.join("target/release/zks"))
+    let run = std::process::Command::new(engine_dir.join("target/release/zks"))
         .args(["run","--elf"]).arg(&elf_path)
         .args(["--ram-log-words","16","--input-log-words","12","--output-log-words","8"])
         .output().unwrap();

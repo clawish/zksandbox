@@ -35,7 +35,7 @@ function check(label, out) {
 try {
   const problems = [];
   problems.push(...check('zksandbox-verifier', tree(path.join(REPO, 'verifier/Cargo.toml'))));
-  problems.push(...check('zks-verifier', tree(path.join(REPO, 'backend/Cargo.toml'), ['-p', 'zks-verifier'])));
+  problems.push(...check('zks-verifier', tree(path.join(REPO, 'engine/Cargo.toml'), ['-p', 'zks-verifier'])));
   if (problems.length) {
     for (const p of problems) console.log(`FAIL [dep-check] ${p}`);
     console.log('RESULT [dep-check]: FAIL');

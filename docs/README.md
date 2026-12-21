@@ -7,7 +7,7 @@ User-facing documentation only. Developer material lives elsewhere:
   [`../spec/language/js.md`](../spec/language/js.md))
 - **Developer plan / tasks:** [`../tasks/PLAN.md`](../tasks/PLAN.md) and
   [`../TASKS.md`](../TASKS.md)
-- **Implementation:** `compiler/`, `verifier/`, `backend/`, `images/`, `vectors/`
+- **Implementation:** `compiler/`, `verifier/`, `engine/`, `images/`, `vectors/`
 
 ## Guides
 

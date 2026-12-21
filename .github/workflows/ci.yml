@@ -79,11 +79,11 @@ jobs:
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
-      - name: Build backend release zks CLI
-        working-directory: backend
+      - name: Build engine release zks CLI
+        working-directory: engine
         run: cargo build --locked --release -p zks
       - name: Backend CLI tests (raw verbs + public compile/run --no-prove)
-        working-directory: backend
+        working-directory: engine
         run: cargo test --locked -p zks --test cli
       - name: V-01a claim-runtime tests
         run: python3 images/js-v1-a20/test_claim_runtime.py
@@ -170,8 +170,8 @@ jobs:
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
-      - name: Build backend release zks CLI
-        working-directory: backend
+      - name: Build engine release zks CLI
+        working-directory: engine
         run: cargo build --locked --release -p zks
       - name: V-05 release-gate evidence negative tests
         run: node --test compiler/tools/v05-release-gate.test.mjs

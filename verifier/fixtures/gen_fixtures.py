@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the F-08 real-seal verifier fixtures (run once; checked in).
 
-Uses clang-20 + backend/target/release/zks to build two minimal guest ELFs under
+Uses clang-20 + engine/target/release/zks to build two minimal guest ELFs under
 the pinned provable-120/sha384/ligerito profile (A=11,I=8,O=8), keygen, construct
 canonical manifest/artifact/bound-region, prove, and write:
   verifier/fixtures/<name>/{manifest.json,artifact.bin,receipt.json,output.bin,region.bin,guest.elf}
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-ZKS = Path(os.environ.get("ZKS", ROOT / "backend/target/release/zks"))
+ZKS = Path(os.environ.get("ZKS", ROOT / "engine/target/release/zks"))
 CLANG = os.environ.get("CLANG", str(Path.home() / ".local/bin/clang-20"))
 A, I, O = 11, 8, 8
 RUN_MEMORY_LIMIT = 8192

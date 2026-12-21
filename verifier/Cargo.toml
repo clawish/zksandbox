@@ -8,9 +8,9 @@ license = "MIT"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zks-format = { path = "../backend/crates/zks-format" }
-zks-transcript = { path = "../backend/crates/zks-transcript" }
-zks-verifier = { path = "../backend/crates/zks-verifier" }
+zks-format = { path = "../engine/crates/zks-format" }
+zks-transcript = { path = "../engine/crates/zks-transcript" }
+zks-verifier = { path = "../engine/crates/zks-verifier" }
 zkvm-receipt = { path = "../compiler/crates/zkvm-receipt" }
 
 [profile.release]

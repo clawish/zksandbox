@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """RT-6a exact cycle threshold measurement via `zks run` bisection."""
 import subprocess, sys
-ZKS = sys.argv[1] if len(sys.argv) > 1 else "backend/target/release/zks"
+ZKS = sys.argv[1] if len(sys.argv) > 1 else "engine/target/release/zks"
 ELF = sys.argv[2]
 def ok(budget):
     p = subprocess.run([ZKS, "run", "--elf", ELF,

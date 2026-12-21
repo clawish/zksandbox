@@ -3,7 +3,7 @@
 > User guide. Normative CLI contract: [`../spec/zksandbox.md`](../spec/zksandbox.md) §4.4.
 > No receipt-format, circuit/layout, manifest-schema, image-ID or `backend.id` change is part of the CLI.
 
-The host binary is `zks` (built from `backend/` with `cargo build --release -p zks`).
+The host binary is `zks` (built from `engine/` with `cargo build --release -p zks`).
 It provides the public **compile once, run with proof by default** flow and keeps the
 raw backend verbs as an escape hatch. The binary does not make network calls.
 
@@ -13,8 +13,8 @@ From the repository root:
 
 ```sh
 # 1. Build the host CLI (once)
-(cd backend && cargo build --release -p zks)
-export PATH="$PWD/backend/target/release:$PATH"
+(cd engine && cargo build --release -p zks)
+export PATH="$PWD/engine/target/release:$PATH"
 
 # 2. Compile a JavaScript script into a reusable bundle
 cat > hello.js <<'JS'

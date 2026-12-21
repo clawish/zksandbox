@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 IMG = Path(__file__).resolve().parent
-ZKS = Path(os.environ.get("ZKS", ROOT / "backend/target/release/zks"))
+ZKS = Path(os.environ.get("ZKS", ROOT / "engine/target/release/zks"))
 BASH = "bash"
 A, I, O = 20, 12, 8
 

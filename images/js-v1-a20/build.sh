@@ -69,7 +69,7 @@ PY
 )
 
 clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Os \
-  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
+  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \
   -Wl,-T,"$IMG/link-a20.ld" -Wl,-e,_start \
@@ -77,14 +77,14 @@ clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*IN_WORD)) \
   -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUT_WORD)) \
   -Wl,--defsym=__stack_size=65536 \
-  "$ROOT/backend/guest/rt/start.S" "$IMG/runtime_shim.c" \
+  "$ROOT/engine/guest/rt/start.S" "$IMG/runtime_shim.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softint.S" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S" \
   "$ASM" -o "$ELF"
 
-ZKS="${ZKS:-$ROOT/backend/target/release/zks}"
+ZKS="${ZKS:-$ROOT/engine/target/release/zks}"
 VK="$OUT/vk.bin"
 "$ZKS" keygen --elf "$ELF" --out "$VK" --hash sha384 \
   --ram-log-words "$A" --input-log-words "$I" --output-log-words "$O" \

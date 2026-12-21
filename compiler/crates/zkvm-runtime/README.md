@@ -143,7 +143,7 @@ deterministic random patterns against host `u128` arithmetic.
 
 - **RT-6a:** `hello/build_hello.sh <N> <prefix>` builds a minimal hello-world
   AOT artifact (stage-3 lowering -> `zkvm-bridge` RV64I asm -> clang/lld ELF with
-  `backend/guest/rt/start.S`, `runtime_shim.c`, and the pinned softfloat runtime).
+  `engine/guest/rt/start.S`, `runtime_shim.c`, and the pinned softfloat runtime).
   `hello/measure_cycles.py` bisects `zks run --max-cycles` to obtain exact cycle
   thresholds. Reproducible measurements in `spec/notes/runtime-costs.md`: startup
   (N=0) = 104 cycles, N=100 = 27663, N=1000 = 277008, steady-state ≈276.9

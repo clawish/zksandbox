@@ -44,6 +44,7 @@ spec wins.
 | [`f28-naming-cleanup.md`](./f28-naming-cleanup.md) | F-28 `om-*`→`zks-*` / `om`→`zks` backend rename, RV64IM/c6 surface docs/help truth, unchanged image/proof identities, refreshed deterministic verifier wasm, kept protocol/historical lineage, gates |
 | [`f31-public-cli.md`](./f31-public-cli.md) | F-31 public CLI `zks compile` deterministic `.zks` bundle + full-flow `zks run`, `--no-prove`, suffix/magic scheme, docs/help/CI/tests and demo/gate evidence |
 | [`f33-credit-transfer-demo.md`](./f33-credit-transfer-demo.md) | F-33 array-of JSON shape lowering, range-safe large-script `js-v1` branches/trampolines + fault bridge, new A24 pin/refreshed A20 evidence, full ledger credit-transfer example and demo/gates |
+| [`f35-engine-rename.md`](./f35-engine-rename.md) | F-35 top-level `backend/`→`engine/` workspace rename, active-path/CI/verifier/compiler/docs sweep, unchanged protocol identifiers/history and refreshed verifier wasm pin/gates |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

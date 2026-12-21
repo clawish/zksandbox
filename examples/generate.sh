@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-ZKS="$ROOT/backend/target/release/zks"
+ZKS="$ROOT/engine/target/release/zks"
 SEED="000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 export RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-1}"
 export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-1}"

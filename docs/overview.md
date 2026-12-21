@@ -105,7 +105,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 ## Limits and non-goals
 
 - **The backend is unaudited research-grade code** (lineage/attribution in
-  [`../backend/PROVENANCE.md`](../backend/PROVENANCE.md)). Do not rely on it for
+  [`../engine/PROVENANCE.md`](../engine/PROVENANCE.md)). Do not rely on it for
   production security until the audit gate in the spec is met.
 - **No host I/O.** Scripts cannot reach the network, filesystem, clock or OS. Entropy comes
   only from `__seed()`; data comes only from `readInput()`. Everything leaving the script

@@ -46,13 +46,13 @@ write its `.proof` / `.instance` / `.receipt.json`.
 
 ```bash
 # proof + public instance + verifying key (no re-execution)
-./backend/target/release/zks verify \
+./engine/target/release/zks verify \
   --vk examples/echo/echo.vk \
   --instance examples/echo/echo.instance \
   --proof examples/echo/echo.proof
 
 # reproduce the exact receipt (same seed, same input)
-./backend/target/release/zks run examples/echo/script.js \
+./engine/target/release/zks run examples/echo/script.js \
   --input-file examples/echo/input.txt \
   --seed-hex 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f \
   --out /tmp/echo-receipt.json
@@ -65,7 +65,7 @@ SHA-384 over the output bytes shown above.
 ## Run without proving
 
 ```bash
-./backend/target/release/zks run examples/echo/script.js \
+./engine/target/release/zks run examples/echo/script.js \
   --input-file examples/echo/input.txt --no-prove
 ```
 

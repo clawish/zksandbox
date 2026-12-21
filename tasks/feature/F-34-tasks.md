@@ -7,7 +7,7 @@ credit-transfer example); add a standalone diagnostic; runtime failure stays as-
 
 ## Implemented
 
-- `DEFAULT_PROVER_MAX_MEMORY_BYTES = 5 GiB` in `backend/crates/zks`.
+- `DEFAULT_PROVER_MAX_MEMORY_BYTES = 5 GiB` in `engine/crates/zks`.
 - `zks doctor [--max-memory-bytes <n>]`: read-only environment check — prints host total /
   available memory, cgroup memory headroom, required budget + default, memory fit, `js-v1`
   image, and compile tools (`node`, `clang-20`, `cargo`, `rustc`) with PASS/WARN/FAIL;

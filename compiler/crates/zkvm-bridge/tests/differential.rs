@@ -33,9 +33,9 @@ fn node_ref(wasm: &[u8], tag: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
-    let backend_dir = std::path::PathBuf::from(std::env::var("ZKS_BACKEND_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
+    let engine_dir = std::path::PathBuf::from(std::env::var("ZKS_ENGINE_DIR").unwrap_or_else(|_| format!("{}/../../../engine", env!("CARGO_MANIFEST_DIR"))));
     let ok_clang = std::process::Command::new("clang-20").arg("--version").output().is_ok();
-    if !ok_clang || !backend_dir.join("target/release/zks").exists() || !backend_dir.join("guest/link.ld").exists() {
+    if !ok_clang || !engine_dir.join("target/release/zks").exists() || !engine_dir.join("guest/link.ld").exists() {
         eprintln!("skipping ELF leg for {tag}: clang-20/zks backend not available");
         return;
     }
@@ -52,13 +52,13 @@ fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
     let need_softfloat = e.asm.contains("wasm_softfloat_") || e.asm.contains("wasm_fcmp_");
     let mut cmd = std::process::Command::new("clang-20");
     cmd.args(["--target=riscv64","-march=rv64im","-mabi=lp64","-mcmodel=medany","-mno-relax","-O2","-nostdlib","-ffreestanding","-fno-pic","-fno-builtin","-fuse-ld=lld","-static"])
-        .arg(format!("-Wl,-T,{}", backend_dir.join("guest/link.ld").display()))
+        .arg(format!("-Wl,-T,{}", engine_dir.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__input_base={}", ram + 8*inw))
         .arg(format!("-Wl,--defsym=__output_base={}", ram + 8*outw))
         .args(["-Wl,--defsym=__stack_size=65536"])
-        .arg(backend_dir.join("guest/rt/start.S"));
+        .arg(engine_dir.join("guest/rt/start.S"));
     if need_softfloat {
         cmd.arg(rt_dir.join("softint.S"))
            .arg(rt_dir.join("softfloat.c"))
@@ -69,7 +69,7 @@ fn maybe_elf_compare(wasm: &[u8], expected: &str, tag: &str, stub_trap: bool) {
     let st = cmd.status().unwrap();
     assert!(st.success(), "clang link failed for {tag}");
     // F-26.3: M macro rows now exist, so execute the real RV64IM ELF too.
-    let run = std::process::Command::new(backend_dir.join("target/release/zks"))
+    let run = std::process::Command::new(engine_dir.join("target/release/zks"))
         .args(["run","--elf"]).arg(&elf)
         .args(["--ram-log-words","16","--input-log-words","12","--output-log-words","8"])
         .output().unwrap();

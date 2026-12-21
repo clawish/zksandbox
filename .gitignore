@@ -4,4 +4,4 @@ node_modules/
 *.log
 .workbuddy/
 
-backend/target/
+engine/target/

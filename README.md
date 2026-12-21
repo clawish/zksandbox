@@ -25,7 +25,7 @@ Spec-first implementation is underway across the compiler/runtime, verifier and 
 
 - **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length `T`; measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
-- **Unaudited backend.** The proof backend is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`backend/PROVENANCE.md`](backend/PROVENANCE.md).
+- **Unaudited backend.** The proof backend is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
 
 ## Layout
@@ -34,7 +34,8 @@ Spec-first implementation is underway across the compiler/runtime, verifier and 
 |---|---|
 | `spec/` | normative specs (PRD-form for the builder; law for the verifier) |
 | `spec/language/` | language definitions — a language enters only via a spec here |
-| `backend/` | Rust engine workspace `zks-*` + host CLI `zks` (RV64IM/c6) |
+| `engine/` | Rust engine workspace `zks-*` + host CLI `zks` (RV64IM/c6) |
+| `drafts/` | dated design reviews and working notes (kept at repo root; non-normative) |
 | `compiler/` | Rust workspace: subset validator, wasm→RV64IM bridge, runtime and receipt assembly |
 | `images/` | pinned runtime images (image IDs, build recipes) — product |
 | `examples/` | runnable sample scripts + [`examples/README.md`](examples/README.md) |
@@ -46,12 +47,12 @@ Spec-first implementation is underway across the compiler/runtime, verifier and 
 
 ## Host CLI (`zks`) — quickstart
 
-Build the host CLI from `backend/` and use the public compile/run flow
+Build the host CLI from `engine/` and use the public compile/run flow
 (full reference: [`docs/cli.md`](docs/cli.md)):
 
 ```sh
-(cd backend && cargo build --release -p zks)
-export PATH="$PWD/backend/target/release:$PATH"
+(cd engine && cargo build --release -p zks)
+export PATH="$PWD/engine/target/release:$PATH"
 
 zks compile script.js -o hello.zks          # JS -> reusable .zks bundle (default js-v1)
 zks run hello.zks --no-prove                # local-only, clearly marked unproven; no receipt
@@ -72,4 +73,4 @@ The developer plan lives at [`tasks/PLAN.md`](tasks/PLAN.md) — major phases an
 
 ## License
 
-MIT. Backend provenance/licensing details are recorded in [`backend/PROVENANCE.md`](backend/PROVENANCE.md) and `backend/LICENSE-*`.
+MIT. Backend provenance/licensing details are recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md) and `engine/LICENSE-*`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproducible RT-6a hello artifact build:
 #   JS -> lower.mjs -> canonical WASM -> zkvm-bridge generic -> RV64IM asm
-#   -> clang-20/lld + backend/guest/rt/start.S + runtime_shim.c -> ELF
+#   -> clang-20/lld + engine/guest/rt/start.S + runtime_shim.c -> ELF
 set -euo pipefail
 N=${1:?usage: build_hello.sh <iterations> <out_prefix>}
 PREFIX=${2:?usage: build_hello.sh <iterations> <out_prefix>}
@@ -30,14 +30,14 @@ RAM_BASE=2147483648
 INW=57344
 OUTW=61440
 clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
-  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/backend/guest/rt" \
+  -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -fuse-ld=lld -static \
-  -Wl,-T,"$ROOT/backend/guest/link.ld" -Wl,-e,_start \
+  -Wl,-T,"$ROOT/engine/guest/link.ld" -Wl,-e,_start \
   -Wl,--defsym=__stack_top=$((RAM_BASE + 8*INW)) \
   -Wl,--defsym=__input_base=$((RAM_BASE + 8*INW)) \
   -Wl,--defsym=__output_base=$((RAM_BASE + 8*OUTW)) \
   -Wl,--defsym=__stack_size=65536 \
-  "$ROOT/backend/guest/rt/start.S" "$HERE/runtime_shim.c" \
+  "$ROOT/engine/guest/rt/start.S" "$HERE/runtime_shim.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softint.S" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \

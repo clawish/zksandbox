@@ -38,7 +38,7 @@ byte-for-byte.
 ## Local reproduction
 
 Requirements: the vendored backend release binary
-(`backend/target/release/zks`; built from `backend/`), `clang-20`/`lld` for
+(`engine/target/release/zks`; built from `engine/`), `clang-20`/`lld` for
 `riscv64`, Rust `1.100.1`, Node (see `compiler/tool-versions.json`), Python 3.
 
 ```bash
@@ -56,7 +56,7 @@ for f in hello.wasm hello.s runtime.elf vk.bin vk.hex image_id.txt \
 done
 
 # Execute the pinned A=28 image against its bound input region (no proof):
-backend/target/release/zks run \
+engine/target/release/zks run \
   --elf images/js-v1-a28/build/runtime.elf \
   --input images/js-v1-a28/build/region.bin \
   --ram-log-words 28 --input-log-words 12 --output-log-words 8 \
@@ -66,14 +66,14 @@ backend/target/release/zks run \
 # output: 68656c6c6f          ("hello")
 
 # Prove + verify (requires a machine with enough RAM; see the limitation below):
-ZKS_TRACE=1 backend/target/release/zks prove \
+ZKS_TRACE=1 engine/target/release/zks prove \
   --vk images/js-v1-a28/build/vk.bin \
   --elf images/js-v1-a28/build/runtime.elf \
   --input images/js-v1-a28/build/region.bin \
   --out images/js-v1-a28/build/proof.bin \
   --instance images/js-v1-a28/build/instance.bin \
   --max-cycles 262144
-backend/target/release/zks verify \
+engine/target/release/zks verify \
   --vk images/js-v1-a28/build/vk.bin \
   --instance images/js-v1-a28/build/instance.bin \
   --proof images/js-v1-a28/build/proof.bin

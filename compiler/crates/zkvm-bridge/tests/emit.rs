@@ -58,10 +58,10 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     assert_eq!(reference, 42);
 
     // Optional local end-to-end: requires clang-20 + the zks backend guest runtime and zks binary.
-    let backend_dir = std::path::PathBuf::from(std::env::var("ZKS_BACKEND_DIR").unwrap_or_else(|_| format!("{}/../../../backend", env!("CARGO_MANIFEST_DIR"))));
+    let engine_dir = std::path::PathBuf::from(std::env::var("ZKS_ENGINE_DIR").unwrap_or_else(|_| format!("{}/../../../engine", env!("CARGO_MANIFEST_DIR"))));
     let clang = std::process::Command::new("clang-20").arg("--version").output();
-    let zks = backend_dir.join("target/release/zks");
-    if clang.is_err() || !zks.exists() || !backend_dir.join("guest/link.ld").exists() {
+    let zks = engine_dir.join("target/release/zks");
+    if clang.is_err() || !zks.exists() || !engine_dir.join("guest/link.ld").exists() {
         eprintln!("skipping bridge ELF differential (clang-20/zks backend not available)");
         return;
     }
@@ -76,13 +76,13 @@ fn differential_i32_bridge_elf_matches_wasm_in_node() {
     let status = std::process::Command::new("clang-20")
         .args(["--target=riscv64", "-march=rv64im", "-mabi=lp64", "-mcmodel=medany", "-mno-relax", "-O2",
                "-nostdlib", "-ffreestanding", "-fno-pic", "-fno-builtin", "-fuse-ld=lld", "-nostdlib", "-static"])
-        .arg(format!("-Wl,-T,{}", backend_dir.join("guest/link.ld").display()))
+        .arg(format!("-Wl,-T,{}", engine_dir.join("guest/link.ld").display()))
         .args(["-Wl,-e,_start"])
         .arg(format!("-Wl,--defsym=__stack_top={}", ram + 8 * inw))
         .arg(format!("-Wl,--defsym=__input_base={}", ram + 8 * inw))
         .arg(format!("-Wl,--defsym=__output_base={}", ram + 8 * outw))
         .args(["-Wl,--defsym=__stack_size=65536"])
-        .arg(backend_dir.join("guest/rt/start.S"))
+        .arg(engine_dir.join("guest/rt/start.S"))
         .arg(&asm_path)
         .arg("-o").arg(&elf_path)
         .status().unwrap();

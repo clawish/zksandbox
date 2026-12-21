@@ -17,7 +17,7 @@ import { instantiateVerifier } from './verifier.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '..');
 const IMG = process.env.V01_IMAGE_DIR ? path.resolve(REPO, process.env.V01_IMAGE_DIR) : path.join(REPO, 'images/js-v1-a20');
-const ZKS = process.env.ZKS || path.join(REPO, 'backend/target/release/zks');
+const ZKS = process.env.ZKS || path.join(REPO, 'engine/target/release/zks');
 const SCRIPT = process.env.V01_SCRIPT || path.join(REPO, 'vectors/string/string-ascii-hello/script.js');
 const INPUT = Buffer.from(process.env.V01_INPUT || 'V-01 input');
 const SEED = process.env.V01_SEED ? Buffer.from(process.env.V01_SEED, 'hex') : Buffer.from(Array.from({ length: 32 }, (_, i) => i));

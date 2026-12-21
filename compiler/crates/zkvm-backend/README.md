@@ -1,6 +1,6 @@
 # zkvm-backend (F-05c) — narrow backend boundary
 
-Thin host-facing wrapper over the vendored zksandbox backend SDK (`backend/crates/zks-sdk`)
+Thin host-facing wrapper over the vendored zksandbox backend SDK (`engine/crates/zks-sdk`)
 for `spec/zksandbox.md` §3.1 / §3.3.
 
 ## Boundary surface (exactly four operations)

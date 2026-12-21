@@ -60,7 +60,7 @@ profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `internal_fault` T=1024 and 145,942 B proof (F-27 receipt-v2/metering-removal refresh;
 production c=6 layout). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
-and the backend release `zks` CLI; fixtures are checked in so tests need neither
+and the engine release `zks` CLI; fixtures are checked in so tests need neither
 prover nor `clang`).
 
 ## Reproducible build (checkout-path independent)
@@ -88,7 +88,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   e25b77445fe0da1fe862d8a702c6d4943cf89c12c3d0d713f24d77d074da4fc0
+#   3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3
 
 # dependency boundary: no zks-prover/zks-sdk in the verifier normal tree
 node verifier/dep-check.mjs
