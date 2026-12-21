@@ -29,7 +29,7 @@ fn text(rt: &Runtime, s: StringRef) -> String {
 #[test]
 fn vector_string_families_runtime_level_byte_exact() {
     let vectors = support::vectors_in_class("string");
-    assert_eq!(vectors.len(), 17);
+    assert_eq!(vectors.len(), 18);
     for v in vectors {
         let rt = support::execute_vector(v);
         support::assert_runtime(v, &rt);

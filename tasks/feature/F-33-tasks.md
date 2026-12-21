@@ -1,11 +1,13 @@
 # F-33 — full in-proof credit-transfer demo (array JSON shapes + large-script link range)
 
-**Status:** OPEN — owner request 2026-12-21 after examples pass.
+**Status:** DONE 2026-12-21 — evidence `spec/notes/f33-credit-transfer-demo.md`.
 **Type:** compiler/example feature fixes; no receipt/circuit protocol change.
 **Read first:** `spec/language/js.md` §2.4 shape grammar (lines ~275–310),
 `spec/zksandbox.md` §4.4/§5; `compiler/tools/lower/lower.mjs`
 (`compileJsonParse`), `images/js-v1/runtime-abi/softfloat_symbols.S`,
 `images/js-v1/build.sh`, `examples/credit-transfer.js`, `examples/README.md`.
+
+**Done summary:** F-33a implemented `array-of` JSON shapes in the lowerer (parse/stringify/field access, `SHAPE_MISMATCH` cases, vectors, tests; corpus 102/78 runtime); F-33b made production `js-v1` trampolines and generated branches range-safe (`tail`) plus `zkrt_fault` outcome bridge, rebuilt production A24 (`image_id=4004b3f9…`/artifact `dcd0d6c3…`/payload 13680) and refreshed A20 V-01/V-05 evidence/fixtures, README/registry pins and gate tokens; F-33c extended `examples/credit-transfer.js` to full ledger transfer (accounts array validation/update, updated JSON, outbound.request), input JSON and README/docs; demo `zks compile`, `--no-prove` and prove/verify smoke recorded in the note. No layout/circuit/wire/backend.id/receipt-v2 change.
 
 ## Context
 

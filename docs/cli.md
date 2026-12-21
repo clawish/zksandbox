@@ -153,6 +153,27 @@ artifact metadata, vk profile (`ligerito`/`provable-120`/`sha384`), and that `ru
 matches the artifact payload before execution. Compilation of the same script/profile is
 byte-deterministic.
 
+## Full in-proof example: credit-transfer
+
+[`examples/credit-transfer.js`](../examples/credit-transfer.js) parses a ledger
+with an `array-of<record{ id: string, balance: number }>` shape, validates and
+applies a transfer in-guest, writes the updated accounts JSON, and emits one
+one-way `outbound.request` declaration:
+
+```sh
+zks compile examples/credit-transfer.js -o /tmp/credit-transfer.zks
+zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer-input.json --no-prove
+zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer-input.json \
+  --out /tmp/credit-transfer-receipt.json
+```
+
+With the shipped `examples/credit-transfer-input.json` (alice=100, bob=40,
+amount=25), `--no-prove` prints
+`[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]`.
+The default `run` proves and verifies that execution; the receipt's
+`outbound_requests` is the SHA-384 digest of the canonical
+`[{"kind":"credit-transfer","from":"alice","to":"bob","amount":25}]`.
+
 ## Exit codes and errors
 
 - `0` — command succeeded (for `--no-prove`, execution completed and the run's runtime

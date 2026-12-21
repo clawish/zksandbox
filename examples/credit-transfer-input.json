@@ -1,1 +1,1 @@
-{"from":"alice","to":"bob","amount":25}
+{"accounts":[{"id":"alice","balance":100},{"id":"bob","balance":40},{"id":"carol","balance":7}],"from":"alice","to":"bob","amount":25}
