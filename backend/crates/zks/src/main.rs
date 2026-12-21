@@ -80,26 +80,6 @@ Options:
 Prints OK and exits 0 on accept; exits nonzero on reject.
 ";
 
-const RUN_USAGE: &str = "\
-zks run — execute a guest ELF without proving
-
-Usage: zks run --elf <path> [options]
-
-Options:
-  --elf <path>              guest ELF64 image (required)
-  --input <file.bin>        public input bytes (default: empty)
-  --hash <name>             hash profile: sha256 (default) | sha3-256 | sha384
-  --ram-log-words <n>       A: RAM has 2^A words (default 20)
-  --input-log-words <n>     I: input region has 2^I words (default 12)
-  --output-log-words <n>    O: output region has 2^O words (default 8)
-  --max-code-words <n>      maximum instruction words (default 1048576)
-  --help                    show this help
-
-The ABI options must match the layout the guest was built for, as in
-`zks keygen`; they select the memory map the ELF is loaded under.
-Prints the exit code and the output as hex.
-";
-
 const COMPILE_USAGE: &str = "\
 zks compile — compile a JavaScript script into a reusable .zks bundle
 
@@ -112,6 +92,38 @@ Options:
 
 The bundle contains deterministic entries: runtime.elf, manifest.json, vk.bin, artifact.bin.
 Use `zks run <bundle.zks>` for the full execute -> prove -> verify -> receipt flow.
+";
+
+const RUN_USAGE: &str = "\
+zks run — execute, prove, verify and emit a receipt for a bundle or script
+
+Usage:
+  zks run <bundle.zks | script.js> [options]
+  zks run --elf <guest.elf> [raw options]
+
+Public flow options:
+  <bundle.zks | script.js>  exactly one source (script compiles on demand)
+  --input <text>            UTF-8 text for readInput()
+  --input-file <path>       raw input bytes from a file (any suffix)
+  --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
+  --image <profile>         image profile when compiling a script (default: js-v1)
+  --no-prove, -n            local execution only; marked unproven/local-only, no proof/receipt
+  --out <receipt.json>      write canonical receipt JSON (default: print it)
+  --help                    show this help
+
+Raw backend escape hatch (--elf):
+  --elf <path>              guest ELF64 image (required)
+  --input <file.bin>        public input bytes (raw file; any suffix)
+  --hash <name>             hash profile: sha256 (default) | sha3-256 | sha384
+  --ram-log-words <n>       A: RAM has 2^A words (default 20)
+  --input-log-words <n>     I: input region has 2^I words (default 12)
+  --output-log-words <n>    O: output region has 2^O words (default 8)
+  --max-code-words <n>      maximum instruction words (default 1048576)
+
+Default public flow: execute -> prove -> verify -> derive/print the canonical
+v2 receipt. --no-prove prints exit code and output bytes with a clear
+unproven/local-only marker and produces no proof, seal or receipt.
+Raw --elf mode keeps the legacy local-execution output (exit_code/output hex).
 ";
 
 /// A failure with its process exit code.
@@ -283,15 +295,12 @@ fn find_repo_root() -> CliResult<PathBuf> {
 struct LoadedBundle {
     bundle: bundle::Bundle,
     image_id: String,
-    max_script_bytes: u64,
-    max_memory_bytes: u64,
     run_memory_limit: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct ProfileInfo {
     max_script_bytes: u64,
-    max_memory_bytes: u64,
 }
 
 fn validate_profile_name(profile: &str, root: &Path) -> CliResult<PathBuf> {
@@ -382,10 +391,7 @@ fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
         .get("max_image_memory_bytes")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| fail(format!("image profile {profile:?} manifest has no max_image_memory_bytes")))?;
-    Ok(ProfileInfo {
-        max_script_bytes,
-        max_memory_bytes,
-    })
+    Ok(ProfileInfo { max_script_bytes })
 }
 
 fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
@@ -474,16 +480,10 @@ fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
         .get("max_image_memory_bytes")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| fail("bundle manifest has no max_image_memory_bytes"))?;
-    let max_script_bytes = limits
-        .get("max_script_bytes")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
     let run_memory_limit = max_memory_bytes.min(DEFAULT_RUN_MEMORY_LIMIT);
     Ok(LoadedBundle {
         bundle: b,
         image_id,
-        max_script_bytes,
-        max_memory_bytes,
         run_memory_limit,
     })
 }
@@ -799,37 +799,278 @@ fn cmd_verify(args: &[String]) -> CliResult<()> {
     Ok(())
 }
 
+fn status_name_for_exit_code(code: u64) -> &'static str {
+    match code {
+        0 => "OK",
+        1 => "ARRAY_BOUNDS",
+        2 => "SHAPE_MISMATCH",
+        3 => "STRING_BOUNDARY",
+        4 => "UNCAUGHT",
+        6 => "MEMORY_LIMIT",
+        7 => "CALL_DEPTH_LIMIT",
+        8 => "OUTPUT_LIMIT",
+        9 => "INTERNAL_FAULT",
+        _ => "UNKNOWN",
+    }
+}
+
+fn parse_seed_hex(text: Option<&str>) -> CliResult<[u8; 32]> {
+    let mut seed = [0u8; 32];
+    let Some(text) = text else { return Ok(seed); };
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(usage_fail(format!(
+            "--seed-hex must be exactly 64 hex characters (32 bytes); got {text:?}"
+        )));
+    }
+    for i in 0..32 {
+        let hi = (text.as_bytes()[2 * i] as char).to_digit(16).unwrap() as u8;
+        let lo = (text.as_bytes()[2 * i + 1] as char).to_digit(16).unwrap() as u8;
+        seed[i] = (hi << 4) | lo;
+    }
+    Ok(seed)
+}
+
+fn public_input(values: &HashMap<String, String>) -> CliResult<Vec<u8>> {
+    match (values.get("input"), values.get("input-file")) {
+        (Some(_), Some(_)) => Err(usage_fail("--input and --input-file are mutually exclusive")),
+        (Some(text), None) => Ok(text.as_bytes().to_vec()),
+        (None, Some(path)) => read_file(path),
+        (None, None) => Ok(Vec::new()),
+    }
+}
+
+fn check_source_suffix(path: &str, bytes: &[u8]) -> Result<bundle::Kind, Failure> {
+    let actual = bundle::sniff(bytes);
+    if let Some(ext) = bundle::suffix_of(path) {
+        if let Some(kind) = bundle::kind_for_suffix(&ext) {
+            if kind != actual {
+                return Err(fail(format!(
+                    "suffix/magic mismatch for {path}: .{ext} implies {} but content is {}",
+                    kind.label(),
+                    actual.label()
+                )));
+            }
+        }
+    }
+    Ok(actual)
+}
+
+fn resolve_public_source(
+    root: &Path,
+    source: &str,
+    image_profile: Option<&str>,
+) -> CliResult<(LoadedBundle, &'static str)> {
+    let bytes = read_file(source)?;
+    let kind = check_source_suffix(source, &bytes)?;
+    match kind {
+        bundle::Kind::Bundle => {
+            bundle::require_kind(source, &bytes, bundle::Kind::Bundle).map_err(fail)?;
+            let b = bundle::decode_bundle(&bytes).map_err(fail)?;
+            let loaded = validate_bundle(b)?;
+            Ok((loaded, "bundle"))
+        }
+        bundle::Kind::Script => {
+            let profile = image_profile.unwrap_or(DEFAULT_PROFILE);
+            let b = compile_script(root, profile, Path::new(source))?;
+            let loaded = validate_bundle(b)?;
+            Ok((loaded, "script (compiled on demand)"))
+        }
+        bundle::Kind::Elf => Err(usage_fail(format!(
+            "{source} is an ELF guest executable (.elf); use `zks run --elf {source}` for raw local execution or compile a .js script with `zks compile`"
+        ))),
+        other => Err(usage_fail(format!(
+            "unsupported run source {source}: found {}; expected a .zks bundle or .js script",
+            other.label()
+        ))),
+    }
+}
+
+fn build_bound_region(loaded: &LoadedBundle, input: &[u8], seed: &[u8; 32]) -> CliResult<Vec<u8>> {
+    let region = zkvm_receipt::InputRegion {
+        artifact: loaded.bundle.artifact.clone(),
+        input: input.to_vec(),
+        seed: *seed,
+        run_memory_limit: loaded.run_memory_limit,
+    };
+    region.build().map_err(|e| fail(format!("cannot build bound input region: {e}")))
+}
+
 fn cmd_run(args: &[String]) -> CliResult<()> {
-    let flags = Flags::parse(
+    let (values, bools, positionals) = parse_plain_flags(
         args,
         &[
-            "elf",
-            "input",
-            "hash",
-            "ram-log-words",
-            "input-log-words",
-            "output-log-words",
-            "max-code-words",
+            ("--elf", "elf"),
+            ("--input", "input"),
+            ("--input-file", "input-file"),
+            ("--seed-hex", "seed-hex"),
+            ("--out", "out"),
+            ("--image", "image"),
+            ("--hash", "hash"),
+            ("--ram-log-words", "ram-log-words"),
+            ("--input-log-words", "input-log-words"),
+            ("--output-log-words", "output-log-words"),
+            ("--max-code-words", "max-code-words"),
         ],
+        &[("--no-prove", "no-prove"), ("-n", "no-prove")],
     )?;
-    if flags.help {
+    if bools.contains_key("help") {
         print!("{RUN_USAGE}");
         return Ok(());
     }
-    let elf = read_file(flags.required("elf")?)?;
-    let input = match flags.get("input") {
-        Some(p) => read_file(p)?,
-        None => Vec::new(),
+    let no_prove = bools.contains_key("no-prove");
+
+    // Raw backend escape hatch: `zks run --elf ...`.
+    if let Some(elf_path) = values.get("elf").cloned() {
+        if !positionals.is_empty() {
+            return Err(usage_fail(
+                "use either --elf <guest.elf> or a bundle/script source, not both",
+            ));
+        }
+        for disallowed in ["input-file", "seed-hex", "out", "image"] {
+            if values.contains_key(disallowed) {
+                return Err(usage_fail(format!(
+                    "--{disallowed} is only valid in public `zks run <bundle.zks|script.js>` mode"
+                )));
+            }
+        }
+        if no_prove {
+            return Err(usage_fail(
+                "--no-prove applies to public `zks run <bundle|script>`; raw --elf mode already executes locally without proving",
+            ));
+        }
+        let elf = read_file(&elf_path)?;
+        bundle::require_kind(&elf_path, &elf, bundle::Kind::Elf).map_err(fail)?;
+        let input = match values.get("input") {
+            Some(p) => read_file(p)?,
+            None => Vec::new(),
+        };
+        // Execution runs the program bound in a vk; keygen under the
+        // requested ABI parameters is how the ELF gets loaded (§14.2).
+        // The PCS fields are irrelevant without proving.
+        let raw_flags = Flags { values, help: false };
+        let params = SdkParams::default().with_abi(abi_params(&raw_flags)?);
+        let vk = zks_sdk::keygen_from_elf(&elf, &params)?;
+        let (output, exit_code) = zks_sdk::execute(&vk, &elf, &input)?;
+        println!("exit_code: {exit_code}");
+        println!("output_len: {}", output.len());
+        println!("output: {}", hex(&output));
+        return Ok(());
+    }
+
+    // Public flow: exactly one bundle/script source.
+    if positionals.is_empty() {
+        return Err(usage_fail(
+            "run requires exactly one source: <bundle.zks> or <script.js> (or use `--elf <guest.elf>` raw mode)",
+        ));
+    }
+    if positionals.len() > 1 {
+        return Err(usage_fail(format!(
+            "run accepts exactly one source (bundle or script; not both); got {} sources: {:?}",
+            positionals.len(),
+            positionals
+        )));
+    }
+    for disallowed in ["hash", "ram-log-words", "input-log-words", "output-log-words", "max-code-words"] {
+        if values.contains_key(disallowed) {
+            return Err(usage_fail(format!(
+                "--{disallowed} is only valid with raw `--elf` mode"
+            )));
+        }
+    }
+    let out_path = values.get("out").cloned();
+    if no_prove && out_path.is_some() {
+        return Err(usage_fail(
+            "--no-prove produces no receipt; remove --out (no file will be written)",
+        ));
+    }
+    if let Some(out) = out_path.as_deref() {
+        bundle::check_output_suffix(out, bundle::Kind::Json).map_err(usage_fail)?;
+    }
+    let input = public_input(&values)?;
+    let seed = parse_seed_hex(values.get("seed-hex").map(String::as_str))?;
+    let root = find_repo_root()?;
+    let source = &positionals[0];
+    let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+    let region_bytes = build_bound_region(&loaded, &input, &seed)?;
+    let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
+        .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+
+    if no_prove {
+        let (output, exit_code) = zks_sdk::execute(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+        let attested = zkvm_receipt::parse_attested_output(&output)
+            .map_err(|e| fail(format!("invalid attested output: {e}")))?;
+        let status = status_name_for_exit_code(exit_code);
+        println!("UNPROVEN / LOCAL-ONLY — no proof, seal, or receipt produced");
+        println!("source: {source} ({source_kind})");
+        println!("image_id: {}", loaded.image_id);
+        println!("status: {status}");
+        println!("exit_code: {exit_code}");
+        println!("output_len: {}", attested.result_bytes.len());
+        println!("output: {}", hex(&attested.result_bytes));
+        return Ok(());
+    }
+
+    let (instance, proof_blob) = zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+    zks_sdk::verify(&vk, &instance, &proof_blob)
+        .map_err(|e| fail(format!("proof verification failed: {e}")))?;
+    let seal_hex = hex(&proof_blob);
+    let receipt = zkvm_receipt::Receipt::from_attested(
+        &loaded.bundle.manifest_json,
+        &loaded.bundle.artifact,
+        &input,
+        &seed,
+        loaded.run_memory_limit,
+        instance.exit_code,
+        &instance.output,
+        &seal_hex,
+    )
+    .map_err(|e| fail(format!("receipt derivation failed: {e}")))?;
+    let receipt_bytes = receipt
+        .to_canonical_json()
+        .map_err(|e| fail(format!("receipt serialization failed: {e}")))?;
+    let statement = zkvm_receipt::SealStatement {
+        t: instance.t,
+        input: instance.input.clone(),
+        output: instance.output.clone(),
+        exit_code: instance.exit_code,
     };
-    // Execution runs the program bound in a vk; keygen under the
-    // requested ABI parameters is how the ELF gets loaded (§14.2).
-    // The PCS fields are irrelevant without proving.
-    let params = SdkParams::default().with_abi(abi_params(&flags)?);
-    let vk = zks_sdk::keygen_from_elf(&elf, &params)?;
-    let (output, exit_code) = zks_sdk::execute(&vk, &elf, &input)?;
-    println!("exit_code: {exit_code}");
-    println!("output_len: {}", output.len());
-    println!("output: {}", hex(&output));
+    zkvm_receipt::verify_receipt(
+        &receipt_bytes,
+        &loaded.bundle.manifest_json,
+        &loaded.bundle.artifact,
+        &instance.output,
+        &region_bytes,
+        &statement,
+        true,
+    )
+    .map_err(|e| fail(format!("receipt verification failed: {}", e.rule())))?;
+    let attested = zkvm_receipt::parse_attested_output(&instance.output)
+        .map_err(|e| fail(format!("invalid attested output: {e}")))?;
+
+    if let Some(out) = out_path.as_deref() {
+        if let Some(parent) = Path::new(out).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| fail(format!("cannot create output directory {}: {e}", parent.display())))?;
+            }
+        }
+        write_file(out, &receipt_bytes)?;
+    }
+    println!("source: {source} ({source_kind})");
+    println!("image_id: {}", loaded.image_id);
+    println!("status: {}", receipt.status.name());
+    println!("exit_code: {}", instance.exit_code);
+    println!("T: {}", instance.t);
+    println!("proof_bytes: {}", proof_blob.len());
+    println!("verify: OK");
+    println!("output_len: {}", attested.result_bytes.len());
+    println!("output: {}", hex(&attested.result_bytes));
+    println!("output_hash: {}", receipt.output_hash);
+    if let Some(out) = out_path.as_deref() {
+        println!("receipt_out: {out}");
+    } else {
+        println!("receipt: {}", String::from_utf8_lossy(&receipt_bytes));
+    }
     Ok(())
 }
 
