@@ -13,6 +13,7 @@ User-facing documentation only. Developer material lives elsewhere:
 
 - [Overview — what zksandbox is and how a run works](./overview.md)
 - [The provable JavaScript subset](./javascript-subset.md) — what you can write
+- [Using the `zks` CLI](./cli.md) — commands, script compile flow, file types, and examples
 - [Receipts and verification](./receipts-and-verification.md) — what a receipt means and
   how to check it
 - [Versioning policy](./versioning.md) — SemVer release tags, branches, and independent wire/image versions
