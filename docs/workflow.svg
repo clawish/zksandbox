@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" width="900" height="420" role="img" aria-label="zksandbox workflow: script compiles to artifact; artifact plus input runs and proves to a receipt; anyone verifies the receipt without re-execution">
+  <style>
+    .lane { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; fill: #57606a; }
+    .bg { fill: #ffffff; }
+    .box { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+    .box-accent { fill: #ddf4ff; stroke: #0969da; stroke-width: 1.5; }
+    .box-ok { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1.5; }
+    .t { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; font-weight: 600; fill: #1f2328; }
+    .s { font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 11px; fill: #57606a; }
+    .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .arrow { stroke: #57606a; stroke-width: 1.6; fill: none; }
+    .head { fill: #57606a; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .lane { fill: #8b949e; }
+      .box { fill: #161b22; stroke: #30363d; }
+      .box-accent { fill: #0c2d6b; stroke: #1f6feb; }
+      .box-ok { fill: #0f2d1f; stroke: #238636; }
+      .t { fill: #e6edf3; }
+      .s { fill: #8b949e; }
+      .arrow { stroke: #8b949e; }
+      .head { fill: #8b949e; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="head" d="M 0 0 L 10 5 L 0 10 z"/>
+    </marker>
+  </defs>
+
+  <!-- ================= COMPILE ================= -->
+  <rect class="bg" width="900" height="420"/>
+  <text class="lane" x="24" y="32">COMPILE — publisher-side, deterministic</text>
+
+  <rect class="box" x="24" y="46" width="170" height="68" rx="10"/>
+  <text class="t m" x="109" y="74" text-anchor="middle">script</text>
+  <text class="s" x="109" y="92" text-anchor="middle">JavaScript source</text>
+
+  <rect class="box" x="350" y="46" width="220" height="68" rx="10"/>
+  <text class="t" x="460" y="74" text-anchor="middle">compile</text>
+  <text class="s" x="460" y="92" text-anchor="middle">deterministic · publisher-side</text>
+
+  <rect class="box" x="676" y="46" width="200" height="68" rx="10"/>
+  <text class="t m" x="776" y="74" text-anchor="middle">artifact</text>
+  <text class="s" x="776" y="92" text-anchor="middle">.zks bundle · artifact_hash</text>
+
+  <line class="arrow" x1="194" y1="80" x2="344" y2="80" marker-end="url(#a)"/>
+  <line class="arrow" x1="570" y1="80" x2="670" y2="80" marker-end="url(#a)"/>
+
+  <!-- ================= RUN ================= -->
+  <text class="lane" x="24" y="168">RUN — host</text>
+
+  <rect class="box" x="24" y="182" width="220" height="72" rx="10"/>
+  <text class="t" x="134" y="212" text-anchor="middle">artifact + input</text>
+  <text class="s" x="134" y="230" text-anchor="middle">input bytes · seed · image</text>
+
+  <rect class="box" x="372" y="182" width="220" height="72" rx="10"/>
+  <text class="t" x="482" y="212" text-anchor="middle">run</text>
+  <text class="s" x="482" y="230" text-anchor="middle">execute → prove → verify</text>
+
+  <rect class="box-accent" x="700" y="182" width="176" height="72" rx="10"/>
+  <text class="t" x="788" y="212" text-anchor="middle">receipt</text>
+  <text class="s" x="788" y="230" text-anchor="middle">output + seal</text>
+
+  <line class="arrow" x1="244" y1="218" x2="366" y2="218" marker-end="url(#a)"/>
+  <line class="arrow" x1="592" y1="218" x2="694" y2="218" marker-end="url(#a)"/>
+
+  <!-- ================= VERIFY ================= -->
+  <text class="lane" x="24" y="302">VERIFY — anyone</text>
+
+  <rect class="box" x="24" y="316" width="176" height="72" rx="10"/>
+  <text class="t" x="112" y="346" text-anchor="middle">receipt</text>
+  <text class="s" x="112" y="364" text-anchor="middle">public result</text>
+
+  <rect class="box" x="350" y="316" width="220" height="72" rx="10"/>
+  <text class="t" x="460" y="346" text-anchor="middle">verify</text>
+  <text class="s" x="460" y="364" text-anchor="middle">no re-execution</text>
+
+  <rect class="box-ok" x="676" y="316" width="200" height="72" rx="10"/>
+  <text class="t" x="776" y="346" text-anchor="middle">accept / reject</text>
+  <text class="s" x="776" y="364" text-anchor="middle">anyone · anywhere</text>
+
+  <line class="arrow" x1="200" y1="352" x2="344" y2="352" marker-end="url(#a)"/>
+  <line class="arrow" x1="570" y1="352" x2="670" y2="352" marker-end="url(#a)"/>
+</svg>
