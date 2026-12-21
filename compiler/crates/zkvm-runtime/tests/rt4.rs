@@ -406,3 +406,37 @@ fn canonical_json_stringify_escaping_cycles_and_depth_limits() {
 
 
 }
+
+#[test]
+fn json_parse_array_of_record_shapes_and_mismatches() {
+    let shape = Shape::Record(RecordShape::new(vec![ShapeField::required(
+        "accounts",
+        Shape::ArrayOf(Box::new(Shape::Record(RecordShape::new(vec![
+            ShapeField::required("id", Shape::String),
+            ShapeField::required("balance", Shape::Number),
+        ])))),
+    )]));
+    let mut rt = fresh();
+    let input = alloc(
+        &mut rt,
+        r#"{"accounts":[{"id":"alice","balance":10},{"id":"bob","balance":5}]}"#,
+    );
+    let value = rt.json_parse(input, &shape).unwrap();
+    let out = rt.json_stringify(&value).unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        r#"{"accounts":[{"id":"alice","balance":10},{"id":"bob","balance":5}]}"#
+    );
+
+    for bad in [
+        r#"{"accounts":[{"id":"alice","balance":"oops"}]}"#,
+        r#"{"accounts":[{"id":"alice","balance":1,"extra":true}]}"#,
+        r#"{"accounts":[{"id":7,"balance":1}]}"#,
+        r#"{"accounts":[{"id":"alice"}]}"#,
+        r#"{"accounts":[1]}"#,
+    ] {
+        let mut rt = fresh();
+        let inp = alloc(&mut rt, bad);
+        assert_eq!(rt.json_parse(inp, &shape), Err(ValueError::ShapeMismatch), "{bad}");
+    }
+}

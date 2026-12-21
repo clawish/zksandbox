@@ -209,24 +209,34 @@ function typeKeyOfShape(t) {
 }
 function registerRecordShape(shape) {
   const key = typeKeyOfShape(shape);
-  if (recordIds.has(key)) return `rec:${recordIds.get(key)}`;
+  const prefix = shape.kind === 'array' ? 'arr' : 'rec';
+  if (recordIds.has(key)) return `${prefix}:${recordIds.get(key)}`;
   const id = recordById.length;
   recordIds.set(key, id);
   recordById.push(shape);
-  return `rec:${id}`;
+  return `${prefix}:${id}`;
 }
 function recordShapeOf(lty) {
   if (!lty || !String(lty).startsWith('rec:')) return null;
   const id = Number(String(lty).slice(4));
   return recordById[id] || null;
 }
+function shapeOfTypeTag(lty) {
+  if (!lty) return null;
+  const t = String(lty);
+  if (t.startsWith('rec:') || t.startsWith('arr:')) {
+    const id = Number(t.slice(4));
+    return recordById[id] || null;
+  }
+  return null;
+}
 function shapeForTypeTag(ty) {
   if (ty === 'f64') return { kind: 'number' };
   if (ty === 'i32') return { kind: 'boolean' };
   if (ty === 'str') return { kind: 'string' };
   if (ty === 'array' || ty === 'sarr') return { kind: 'array', elem: { kind: 'number' } };
-  if (String(ty).startsWith('rec:')) {
-    const sh = recordShapeOf(ty);
+  if (String(ty).startsWith('rec:') || String(ty).startsWith('arr:')) {
+    const sh = shapeOfTypeTag(ty);
     return sh || { kind: 'record', fields: [] };
   }
   if (ty === 'null') return { kind: 'null' };
@@ -238,7 +248,7 @@ function fieldLoadCode(base, field) {
   const k = field.type.kind;
   if (k === 'string') return { code: [...code, 0xbd], ty: 'str' };
   if (k === 'record') return { code: [...code, 0xbd], ty: registerRecordShape(field.type) };
-  if (k === 'array') return { code: [...code, 0x9a, 0x9a], ty: 'f64' }; // placeholder
+  if (k === 'array') return { code: [...code, 0xbd], ty: registerRecordShape(field.type) };
   if (k === 'boolean') return { code: [...code, 0xaa], ty: 'i32' };
   if (k === 'null') return { code, ty: 'f64' };
   return { code, ty: 'f64' };
@@ -260,7 +270,7 @@ function fieldValueToF64(v, fieldType) {
     return v.ty === 'i32' ? [...v.code, 0xb7] : v.code;
   }
   if (k === 'record' || k === 'array') {
-    if (!(String(v.ty).startsWith('rec:') || v.ty === 'array' || v.ty === 'sarr')) fail(`shape field expects ${k}, got ${v.ty}`);
+    if (!(String(v.ty).startsWith('rec:') || String(v.ty).startsWith('arr:') || v.ty === 'array' || v.ty === 'sarr')) fail(`shape field expects ${k}, got ${v.ty}`);
     return [...v.code, 0xbf];
   }
   fail(`unsupported shape field type ${k}`);
@@ -268,8 +278,7 @@ function fieldValueToF64(v, fieldType) {
 function fieldTypeResultTy(t) {
   if (t.kind === 'string') return 'str';
   if (t.kind === 'boolean') return 'i32';
-  if (t.kind === 'record') return registerRecordShape(t);
-  if (t.kind === 'array') return 'array';
+  if (t.kind === 'record' || t.kind === 'array') return registerRecordShape(t);
   return 'f64';
 }
 function nullSentinelCode() { return [0x44, ...f64bytes(NaN)]; }
@@ -2794,7 +2803,7 @@ function jsonSyntaxErrorOffset(src) {
 // F-03.2f3: JSON.parse specialised to a statically declared shape.
 function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: value does not conform to declared shape', faultStatus = 'SHAPE_MISMATCH') {
   if (inputExpr.ty !== 'str') fail('JSON.parse input must be a string');
-  if (!['record', 'string', 'number', 'boolean', 'null'].includes(shape.kind)) {
+  if (!['record', 'string', 'number', 'boolean', 'null', 'array'].includes(shape.kind)) {
     fail(`JSON.parse shape kind ${shape.kind} unsupported`);
   }
   const lg = (i) => [0x20, ...uleb(i)];
@@ -3014,7 +3023,9 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
       loadAtPos(tC);
       code.push(...lg(tC), 0x41, ...sleb(0x74), 0x46);
-      openIf(); emitLiteralMatch('true', 'true'); openElse(); emitLiteralMatch('false', 'false'); closeIf();
+      code.push(0x04, 0x7f); n++;
+      emitLiteralMatch('true', 'true');
+      openElse(); emitLiteralMatch('false', 'false'); closeIf();
     } else if (sh.kind === 'null') {
       emitLiteralMatch('null', 'null');
     } else if (sh.kind === 'record') {
@@ -3065,7 +3076,7 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
         emitParseValue(sh.fields[fi].type);
         // convert native value to f64 slot representation
         const k = sh.fields[fi].type.kind;
-        if (k === 'string' || k === 'record') code.push(0xbf);
+        if (k === 'string' || k === 'record' || k === 'array') code.push(0xbf);
         else if (k === 'boolean') code.push(0xb7);
         code.push(...ls(tFieldTemps[fi]));
         code.push(...lg(tSeen), 0x41, ...sleb(1 << fi), 0x72, ...ls(tSeen));
@@ -3093,6 +3104,8 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       closeIf();
       trap();
       closeCtrl(); closeCtrl();
+      openElse();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
       closeIf(); // end next != '}'
       closeIf(); // end pos < len
       // required fields check
@@ -3108,6 +3121,77 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       }
       code.push(...lg(tP), ...I64(sh.fields.length * 8), I64_ADD, 0x24, 0x00);
       code.push(...lg(tP));
+    } else if (sh.kind === 'array') {
+      const elem = sh.elem;
+      // Dynamic dense array: [i32 len][i32 cap][i64/f64 slots at +8].
+      const tArr = ctx.temp('i64'), tCap = ctx.temp('i32'), tCount = ctx.temp('i32'), tVal = ctx.temp('f64');
+      code.push(0x23, 0x00, ...ls(tArr));
+      code.push(...lg(tArr), 0x41, 0x00, 0x36, 0x02, 0x00);
+      code.push(...lg(tArr), ...I64(4), I64_ADD, 0x41, 0x04, 0x36, 0x02, 0x00);
+      code.push(...lg(tArr), ...I64(ARRAY_HEADER + 4 * 8), I64_ADD, 0x24, 0x00);
+      code.push(0x41, 0x00, ...ls(tCount));
+      code.push(0x41, 0x04, ...ls(tCap));
+      expectChar(0x5b);
+      skipWs();
+      const tC = ctx.temp('i32');
+      code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x5d), 0x47); // next != ']'
+      openIf();
+      const exit = openBlock(); const loop = openLoop();
+      emitParseValue(elem);
+      if (elem.kind === 'string' || elem.kind === 'record' || elem.kind === 'array') code.push(0xbf);
+      else if (elem.kind === 'boolean') code.push(0xb7);
+      code.push(...ls(tVal));
+      // grow when count == cap
+      code.push(...lg(tCount), ...lg(tCap), 0x46, 0x04, 0x40); n++;
+      const tNew = ctx.temp('i64'), tNewCap = ctx.temp('i32'), tK = ctx.temp('i32');
+      code.push(0x23, 0x00, ...ls(tNew));
+      code.push(...lg(tNew), ...lg(tCount), 0x36, 0x02, 0x00);
+      code.push(...lg(tCap), 0x41, 0x01, 0x74, ...ls(tNewCap));
+      code.push(...lg(tNew), ...I64(4), I64_ADD, ...lg(tNewCap), 0x36, 0x02, 0x00);
+      code.push(0x41, 0x00, ...ls(tK));
+      const copyExit = openBlock(); const copyLoop = openLoop();
+      code.push(...lg(tK), ...lg(tCount), 0x4e, 0x0d, ...uleb(n - 1 - copyExit));
+      code.push(...lg(tNew), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD);
+      code.push(...lg(tArr), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tK), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
+      code.push(0x39, 0x03, 0x00);
+      code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK));
+      brTo(copyLoop);
+      closeCtrl(); closeCtrl();
+      code.push(...lg(tNew), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+      code.push(...lg(tNew), ...ls(tArr));
+      code.push(...lg(tNewCap), ...ls(tCap));
+      closeIf();
+      // append tVal
+      code.push(...lg(tArr), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tCount), I64_EXT, ...I64(3), I64_SHL, I64_ADD, ...lg(tVal), 0x39, 0x03, 0x00);
+      code.push(...lg(tCount), 0x41, 0x01, 0x6a, ...ls(tCount));
+      skipWs();
+      code.push(...lg(tPos), ...lg(tLen), 0x4e, 0x04, 0x40); n++; trap(); closeIf();
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x2c), 0x46);
+      openIf();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      skipWs();
+      code.push(...lg(tPos), ...lg(tLen), 0x48, 0x04, 0x40); n++;
+      loadAtPos(tC);
+      code.push(...lg(tC), 0x41, ...sleb(0x5d), 0x46, 0x04, 0x40); n++; trap(); closeIf();
+      closeIf();
+      brTo(loop);
+      closeIf();
+      code.push(...lg(tC), 0x41, ...sleb(0x5d), 0x46);
+      openIf();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      brTo(exit);
+      closeIf();
+      trap();
+      closeCtrl(); closeCtrl();
+      openElse();
+      code.push(...lg(tPos), 0x41, 0x01, 0x6a, ...ls(tPos));
+      closeIf();
+      closeIf();
+      code.push(...lg(tArr), ...lg(tCount), 0x36, 0x02, 0x00);
+      code.push(...lg(tArr));
     } else {
       fail(`unsupported JSON shape kind ${sh.kind}`);
     }
@@ -3116,7 +3200,7 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
   emitParseValue(shape);
   skipWs();
   code.push(...lg(tPos), ...lg(tLen), 0x47, 0x04, 0x40); n++; trap(); closeIf();
-  const ty = shape.kind === 'record' ? registerRecordShape(shape)
+  const ty = (shape.kind === 'record' || shape.kind === 'array') ? registerRecordShape(shape)
     : shape.kind === 'string' ? 'str' : shape.kind === 'boolean' ? 'i32' : 'f64';
   return { code, ty };
 }
@@ -3376,18 +3460,84 @@ function compileJsonStringify(arg, ctx) {
         code.push(...lg(tVal), 0xbd, ...ls(tR));
         emitRecord(tR, f.type, depth + 1);
         code.push(0x0b);
+      } else if (f.type.kind === 'array') {
+        code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+        appendLiteral('null');
+        code.push(0x05);
+        const tA = ctx.temp('i64');
+        code.push(...lg(tVal), 0xbd, ...ls(tA));
+        emitArray(tA, f.type, depth + 1);
+        code.push(0x0b);
       } else {
-        // null / unsupported arrays -> null for now
         appendLiteral('null');
       }
     });
     appendLiteral('}');
+  };
+  const emitArray = (ptrLocal, shape, depth) => {
+    if (depth > 64) fail('JSON.stringify nesting exceeds static depth 64');
+    const elem = shape.elem;
+    appendLiteral('[');
+    const tLen = ctx.temp('i32'), tI = ctx.temp('i32');
+    code.push(...lg(ptrLocal), 0x28, 0x02, 0x00, ...ls(tLen));
+    code.push(0x41, 0x00, ...ls(tI));
+    code.push(0x02, 0x40, 0x03, 0x40);
+    code.push(...lg(tI), ...lg(tLen), 0x4e, 0x0d, 0x01);
+    code.push(...lg(tI), 0x41, 0x00, 0x4a, 0x04, 0x40);
+    appendLiteral(',');
+    code.push(0x0b);
+    const tVal = ctx.temp('f64');
+    code.push(...lg(ptrLocal), ...I64(ARRAY_HEADER), I64_ADD,
+               ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00, ...ls(tVal));
+    if (elem.kind === 'number') {
+      emitNumberLike(tVal);
+    } else if (elem.kind === 'boolean') {
+      code.push(...lg(tVal), 0x44, ...f64bytes(0), 0x62, 0x04, 0x40);
+      appendLiteral('true');
+      code.push(0x05); appendLiteral('false'); code.push(0x0b);
+    } else if (elem.kind === 'string') {
+      code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+      appendLiteral('null');
+      code.push(0x05);
+      const tS = ctx.temp('i64');
+      code.push(...lg(tVal), 0xbd, ...ls(tS));
+      appendLiteral('"'); appendString(tS, true); appendLiteral('"');
+      code.push(0x0b);
+    } else if (elem.kind === 'record') {
+      code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+      appendLiteral('null');
+      code.push(0x05);
+      const tR = ctx.temp('i64');
+      code.push(...lg(tVal), 0xbd, ...ls(tR));
+      emitRecord(tR, elem, depth + 1);
+      code.push(0x0b);
+    } else if (elem.kind === 'array') {
+      code.push(...lg(tVal), ...lg(tVal), 0x62, 0x04, 0x40);
+      appendLiteral('null');
+      code.push(0x05);
+      const tA = ctx.temp('i64');
+      code.push(...lg(tVal), 0xbd, ...ls(tA));
+      emitArray(tA, elem, depth + 1);
+      code.push(0x0b);
+    } else {
+      appendLiteral('null');
+    }
+    code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
+    code.push(0x0c, 0x00);
+    code.push(0x0b, 0x0b);
+    appendLiteral(']');
   };
   if (arg.ty.startsWith('rec:')) {
     const sh = recordShapeOf(arg.ty);
     const tR = ctx.temp('i64');
     code.push(...arg.code, ...ls(tR));
     emitRecord(tR, sh, 0);
+  } else if (arg.ty.startsWith('arr:')) {
+    const sh = shapeOfTypeTag(arg.ty);
+    if (!sh || sh.kind !== 'array') fail(`unknown array shape type ${arg.ty}`);
+    const tA = ctx.temp('i64');
+    code.push(...arg.code, ...ls(tA));
+    emitArray(tA, sh, 0);
   } else if (arg.ty === 'str') {
     const tS = ctx.temp('i64');
     code.push(...arg.code, ...ls(tS));
@@ -4903,7 +5053,7 @@ function compileExpr(e, ctx) {
         base = [0x20, ...uleb(lidx)];
       } else {
         const obj = compileExpr(e.object, ctx);
-        if (!(obj.ty === 'str' || obj.ty === 'array' || obj.ty === 'sarr' || obj.ty === 'map' || obj.ty === 'set' || obj.ty === 'dynarr' || obj.ty.startsWith('rec:'))) {
+        if (!(obj.ty === 'str' || obj.ty === 'array' || obj.ty === 'sarr' || obj.ty === 'map' || obj.ty === 'set' || obj.ty === 'dynarr' || obj.ty.startsWith('rec:') || obj.ty.startsWith('arr:'))) {
           fail('member access on unsupported expression type');
         }
         lidx = ctx.temp(obj.ty);
@@ -4915,7 +5065,7 @@ function compileExpr(e, ctx) {
       }
       if (!e.computed && e.property.type === 'Identifier') {
         const name = e.property.name;
-        if ((lty === 'array' || lty === 'str' || lty === 'sarr') && name === 'length') {
+        if ((lty === 'array' || lty === 'str' || lty === 'sarr' || String(lty).startsWith('arr:')) && name === 'length') {
           return { code: [...memberPrefix(), ...base, 0x28, 0x02, 0x00, 0xb7], ty: 'f64' }; // i32.load len; f64.convert_i32_s
         }
         if (lty === 'error') {
@@ -4939,7 +5089,7 @@ function compileExpr(e, ctx) {
           return { code: [...memberPrefix(), ...loaded.code], ty: loaded.ty };
         }
       }
-      if (lty !== 'array' && lty !== 'str' && lty !== 'sarr' && lty !== 'dynarr') fail(`member access needs array or string local: ${e.object.name}`);
+      if (lty !== 'array' && lty !== 'str' && lty !== 'sarr' && lty !== 'dynarr' && !String(lty).startsWith('arr:')) fail(`member access needs array or string local: ${e.object.name}`);
       if (!e.computed) fail('only indexing and .length supported');
       const idx = compileExpr(e.property, ctx);
       let idxCode = idx.code;
@@ -4947,6 +5097,23 @@ function compileExpr(e, ctx) {
       else if (idx.ty !== 'i32') fail('index must be numeric');
       const ti = ctx.temp('i32');
       const tiU = uleb(ti);
+      if (String(lty).startsWith('arr:')) {
+        const ash = shapeOfTypeTag(lty);
+        if (!ash || ash.kind !== 'array') fail(`unknown array shape type ${lty}`);
+        const elem = ash.elem;
+        const addr = [...base, ...I64(ARRAY_HEADER), I64_ADD,
+          0x20, ...tiU, I64_EXT, ...I64(3), I64_SHL, I64_ADD];
+        if (elem.kind === 'string') {
+          return { code: [...memberPrefix(), ...idxCode, 0x21, ...tiU, ...boundsCheck(base, ti, ctx), ...addr, 0x29, 0x03, 0x00], ty: 'str' };
+        }
+        if (elem.kind === 'record' || elem.kind === 'array') {
+          return { code: [...memberPrefix(), ...idxCode, 0x21, ...tiU, ...boundsCheck(base, ti, ctx), ...addr, 0x29, 0x03, 0x00], ty: registerRecordShape(elem) };
+        }
+        if (elem.kind === 'boolean') {
+          return { code: [...memberPrefix(), ...idxCode, 0x21, ...tiU, ...boundsCheck(base, ti, ctx), ...addr, 0x2b, 0x03, 0x00, 0xaa], ty: 'i32' };
+        }
+        return { code: [...memberPrefix(), ...idxCode, 0x21, ...tiU, ...boundsCheck(base, ti, ctx), ...addr, 0x2b, 0x03, 0x00], ty: 'f64' };
+      }
       if (lty === 'dynarr') {
         return {
           code: [
@@ -5001,7 +5168,7 @@ function compileExpr(e, ctx) {
         else if (t === 'undef') name = 'undefined';
         else if (t === 'null') name = 'object';
         else if (t === 'fn') name = 'function';
-        else if (t === 'error' || t === 'map' || t === 'set' || t === 'dynarr' || t === 'array' || t === 'sarr' || t.startsWith('rec:')) name = 'object';
+        else if (t === 'error' || t === 'map' || t === 'set' || t === 'dynarr' || t === 'array' || t === 'sarr' || t.startsWith('rec:') || t.startsWith('arr:')) name = 'object';
         else if (t === 'dyn') name = 'object';
         else fail(`typeof unsupported type ${t}`);
         const lit = compileStringLiteral(name, ctx);
@@ -5610,7 +5777,7 @@ function compileExpr(e, ctx) {
               const tv = uleb(ctx.temp('f64'));
               return { code: [...v.code, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv], ty: 'f64' };
             }
-            if (v.ty === 'str' || v.ty.startsWith('rec:') || v.ty === 'array' || v.ty === 'sarr') {
+            if (v.ty === 'str' || v.ty.startsWith('rec:') || v.ty.startsWith('arr:') || v.ty === 'array' || v.ty === 'sarr') {
               const tv = uleb(ctx.temp('f64'));
               return { code: [...v.code, 0xbf, 0x21, ...tv, 0x20, ...uleb(ridx), 0x20, ...tv, 0x39, 0x03, ...uleb(fi * 8), 0x20, ...tv, 0xbd], ty: v.ty };
             }

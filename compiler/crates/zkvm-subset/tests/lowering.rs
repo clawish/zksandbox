@@ -1049,3 +1049,63 @@ fn control_vector_scripts_lower_to_valid_wasm() {
     }
     assert!(checked >= 7, "expected at least 7 control vectors, checked {checked}");
 }
+
+#[test]
+fn lowers_array_of_json_shapes_and_reports_shape_mismatch() {
+    let src = r#"
+// shape: { accounts: array-of<record{ id: string, balance: number }> }
+function checkGood() {
+  let data = JSON.parse("{\"accounts\":[{\"id\":\"alice\",\"balance\":10},{\"id\":\"bob\",\"balance\":5},{\"id\":\"carol\",\"balance\":2},{\"id\":\"dave\",\"balance\":7},{\"id\":\"erin\",\"balance\":1}]}");
+  let total = 0;
+  for (let i = 0; i < data.accounts.length; i++) {
+    total = total + data.accounts[i].balance;
+  }
+  if (data.accounts[2].id === "carol") { total = total + 100; }
+  return total + data.accounts.length;
+}
+function checkWrongElementType() {
+  try {
+    let p = JSON.parse("{\"accounts\":[{\"id\":\"alice\",\"balance\":\"oops\"}]}");
+    return p.accounts.length;
+  } catch (e) {
+    if (e.message === "shape mismatch: value does not conform to declared shape") { return 1; }
+    return 0;
+  }
+}
+function checkWrongKey() {
+  try {
+    let p = JSON.parse("{\"accounts\":[{\"id\":\"alice\",\"balance\":1,\"extra\":true}]}");
+    return p.accounts.length;
+  } catch (e) {
+    if (e.message === "shape mismatch: value does not conform to declared shape") { return 1; }
+    return 0;
+  }
+}
+function checkWrongFieldType() {
+  try {
+    let p = JSON.parse("{\"accounts\":[{\"id\":7,\"balance\":1}]}");
+    return p.accounts.length;
+  } catch (e) {
+    if (e.message === "shape mismatch: value does not conform to declared shape") { return 1; }
+    return 0;
+  }
+}
+"#;
+    let bytes = lower(src, "array_shapes");
+    zkvm_wasm::validate(&bytes).expect("canonical wasm");
+    let p = std::env::temp_dir().join(format!("zkvm-lower-array-shapes-{}.wasm", std::process::id()));
+    std::fs::write(&p, &bytes).unwrap();
+    let js = format!(
+        "const fs=require('fs');WebAssembly.instantiate(fs.readFileSync('{}')).then(({{instance}})=>{{\
+         const e=instance.exports;\
+         if(e.checkGood()!==130)process.exit(3);\
+         if(e.checkWrongElementType()!==1)process.exit(4);\
+         if(e.checkWrongKey()!==1)process.exit(5);\
+         if(e.checkWrongFieldType()!==1)process.exit(6);\
+         }}).catch(e=>{{console.error(e);process.exit(2)}});",
+        p.display()
+    );
+    let out = std::process::Command::new("node").arg("-e").arg(js).output().unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(out.status.success(), "node reference failed: {}", String::from_utf8_lossy(&out.stderr));
+}

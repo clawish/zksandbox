@@ -66,6 +66,7 @@ function buildFaultScenarios() {
   uncaught('limits-json-depth', 'UNCAUGHT', 'R21');
   caught('limits-json-depth-caught', 'R21');
   uncaught('limits-shape-mismatch', 'SHAPE_MISMATCH', 'R01');
+  uncaught('limits-array-shape-mismatch', 'SHAPE_MISMATCH', 'R01');
   uncaught('limits-slot-arg-shape', 'UNCAUGHT', 'R17');
   uncaught('limits-string-boundary', 'STRING_BOUNDARY', 'R03');
   caught('string-boundary-caught', 'R03');
@@ -92,6 +93,7 @@ const STANDARD_STRING_NODE = new Set([
   'string-concat-concat',
   'string-index-includes',
   'string-json-int-keys',
+  'string-json-array-record',
   'string-repeat-ab',
   'string-replace-dollar',
   'string-split-basic',

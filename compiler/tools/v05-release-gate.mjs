@@ -100,21 +100,21 @@ async function main() {
     const loaderTest = run('V-02-loader-test', 'node', ['--test', 'compiler/tools/vector-loader.test.mjs']);
     if (!/pass 6/.test(loaderTest)) throw new Error('loader test pass count != 6');
     const runner = run('V-02-runner', 'node', ['compiler/tools/vector-runner.mjs']);
-    if (!runner.includes('RESULT: PASS (100/100)') || runner.includes('gap=1')) throw new Error('strict runner not 100/100 gap-free');
+    if (!runner.includes('RESULT: PASS (102/102)') || runner.includes('gap=1')) throw new Error('strict runner not 102/102 gap-free');
     requireTokens(path.join(REPO, 'spec/notes/v02-evidence.md'),
-      ['node compiler/tools/vector-runner.mjs', '76 runtime', '24 explicit gaps', '100/100'], 'V-02');
-    return 'loader 6/6; strict runner 100/100 gap-free';
+      ['node compiler/tools/vector-runner.mjs', '78 runtime', '24 explicit gaps', '102/102'], 'V-02');
+    return 'loader 6/6; strict runner 102/102 gap-free';
   });
 
   // V-03 strict oracle + differential gate.
   step('V-03-oracle-and-semantic-differential', () => {
     const out = run('V-03', 'node', ['compiler/tools/v03-gate.mjs'], { timeout: 180000 });
-    if (!out.includes('RESULT: PASS (oracle 39/39, differential 77/81 covered, 4 explicit skips)')) {
+    if (!out.includes('RESULT: PASS (oracle 39/39, differential 79/83 covered, 4 explicit skips)')) {
       throw new Error('V-03 gate summary mismatch');
     }
     requireTokens(path.join(REPO, 'spec/notes/v03-evidence.md'),
-      ['node compiler/tools/v03-gate.mjs', '39/39', '77/81', '4 explicit'], 'V-03');
-    return 'oracle 39/39; differential 77/81 + 4 explicit skips';
+      ['node compiler/tools/v03-gate.mjs', '39/39', '79/83', '4 explicit'], 'V-03');
+    return 'oracle 39/39; differential 79/83 + 4 explicit skips';
   });
 
   // V-04 strict fuzz gate.

@@ -453,6 +453,16 @@ fn shape_id_name_opt() -> Shape {
     ]))
 }
 
+fn shape_accounts() -> Shape {
+    Shape::Record(RecordShape::new(vec![ShapeField::required(
+        "accounts",
+        Shape::ArrayOf(Box::new(Shape::Record(RecordShape::new(vec![
+            ShapeField::required("id", Shape::String),
+            ShapeField::required("balance", Shape::Number),
+        ])))),
+    )]))
+}
+
 fn drive_string(v: &Vector, rt: &mut Runtime) {
     let lits = string_literals(&v.script_text);
     let nums = number_literals(&v.script_text);
@@ -560,6 +570,13 @@ fn drive_string(v: &Vector, rt: &mut Runtime) {
             let src = lits.iter().find(|x| x.starts_with('{')).unwrap().clone();
             let input = alloc(rt, src.as_bytes());
             let value = rt.json_parse(input, &shape_id_name_opt()).unwrap();
+            let out = rt.json_stringify(&value).unwrap();
+            write(rt, &out);
+        }
+        "string-json-array-record" => {
+            let src = lits.iter().find(|x| x.starts_with('{')).unwrap().clone();
+            let input = alloc(rt, src.as_bytes());
+            let value = rt.json_parse(input, &shape_accounts()).unwrap();
             let out = rt.json_stringify(&value).unwrap();
             write(rt, &out);
         }
@@ -678,6 +695,11 @@ fn drive_limits(v: &Vector, rt: &mut Runtime) {
             let src = lits.iter().find(|x| x.starts_with('{')).unwrap().clone();
             let input = alloc(rt, src.as_bytes());
             let _ = rt.json_parse(input, &shape_id());
+        }
+        "limits-array-shape-mismatch" => {
+            let src = lits.iter().find(|x| x.starts_with('{')).unwrap().clone();
+            let input = alloc(rt, src.as_bytes());
+            let _ = rt.json_parse(input, &shape_accounts());
         }
         "limits-slot-arg-shape" => {
             let _ = rt.call_slot_literal("crypto.sha256", &[SlotArg::Null]);

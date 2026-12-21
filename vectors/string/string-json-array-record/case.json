@@ -1,0 +1,11 @@
+{
+  "name": "string-json-array-record",
+  "class": "string",
+  "rule": null,
+  "script": "script.js",
+  "run_memory_limit": null,
+  "expected_status": "OK",
+  "expected_output_hash": "44997433a8a4b57fe8aa5ee9c91f83ba79c25cbeeda82b6a29a957eb9dcfb01f1d4fee521c37143262c71f7acead2d63",
+  "oracle": false,
+  "oracle_output": "{\"accounts\":[{\"id\":\"alice\",\"balance\":10},{\"id\":\"bob\",\"balance\":5},{\"id\":\"carol\",\"balance\":2},{\"id\":\"dave\",\"balance\":7},{\"id\":\"erin\",\"balance\":1}]}"
+}

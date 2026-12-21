@@ -28,8 +28,8 @@ fn runtime_vectors_match_shared_loader() {
             other => panic!("unexpected coverage mode {other} for {}", v.name),
         }
     }
-    assert_eq!(executed, 76, "runtime coverage must execute all mapped vectors");
-    assert_eq!(support::vectors().len(), 100);
+    assert_eq!(executed, 78, "runtime coverage must execute all mapped vectors");
+    assert_eq!(support::vectors().len(), 102);
 }
 
 #[test]
