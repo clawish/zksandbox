@@ -1,8 +1,9 @@
 # F-29 — npm packaging + first `@zksandbox` publish (later)
 
-**Status:** OPEN — later; owner created npm org `zksandbox` (scope
-`@zksandbox`, public packages). Publish is an external action: prepare and
-dry-run first, publish only on explicit owner GO.
+**Status:** OPEN — owner has created npm org `zksandbox` (scope `@zksandbox`,
+public packages) and has an npm token; CI auto-publish on `main` is now the
+owner-approved publish path (ruling 2026-12-21(m)). Prepare + dry-run first;
+a manual publish without the workflow is not the default path.
 **Type:** feature (packaging/distribution; no protocol, layout, wire,
 image-id, backend-id or receipt change).
 **Read first:** `README.md`; `tasks/feature/F-28-tasks.md` (binary/engine
@@ -45,11 +46,14 @@ branding into package names or metadata.
 - **F-29b — verifier package (optional same arc).** `@zksandbox/verifier`:
   bundle `verifier.wasm`, JS API to verify a receipt (F-08 fixture OK /
   tampered reject), browser+node test, `npm pack` clean install.
-- **F-29c — first publish (owner GO required).** `npm login` as org member,
-  `npm publish --access public`, verify registry entry, clean-dir
-  `npm i -g @zksandbox/cli` + `zks` smoke; record exact versions/tarball
-  hashes and registry evidence in `spec/notes/f29-npm-packages.md`; update
-  TASKS/PLAN.
+- **F-29c — first publish + CI (owner GO required).** Package lives at
+  `packages/cli` (`name: @zksandbox/cli`, `publishConfig.access: public`).
+  `.github/workflows/publish.yml` publishes on merge/push to `main` via the
+  `NPM_TOKEN` repository secret, skipping an already-published version and
+  using `--provenance`; keep the template's guard/steps in sync with the
+  package build. Verify registry entry, clean-dir `npm i -g @zksandbox/cli` +
+  `zks` smoke; record exact versions/tarball hashes and registry evidence in
+  `spec/notes/f29-npm-packages.md`; update TASKS/PLAN.
 
 ## Gates / constraints
 

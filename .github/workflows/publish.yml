@@ -1,0 +1,54 @@
+name: publish
+
+# Merge-to-main publishes @zksandbox/cli when its package.json version is new.
+# A merge with no version bump publishes nothing. Publishing requires the
+# repository secret NPM_TOKEN (npm granular/automation token with publish access
+# to the @zksandbox scope); if it is absent the job warns and skips.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # npm provenance
+
+jobs:
+  publish-npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify package presence (F-29 packaging prerequisite)
+        run: |
+          if [ ! -f packages/cli/package.json ]; then
+            echo "::error::packages/cli/package.json not found — land F-29 npm packaging first" >&2
+            exit 1
+          fi
+          node -e "const p=require('./packages/cli/package.json'); console.log(p.name+'@'+p.version)"
+
+      - name: Package dry-run (what will be published)
+        run: npm --prefix packages/cli pack --dry-run
+
+      - name: Publish @zksandbox/cli if version is new
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::warning::NPM_TOKEN secret is not set — skipping publish"
+            exit 0
+          fi
+          NAME="@zksandbox/cli"
+          VER=$(node -p "require('./packages/cli/package.json').version")
+          if npm view "$NAME@$VER" version >/dev/null 2>&1; then
+            echo "$NAME@$VER already on npm — skip"
+          else
+            echo "publishing $NAME@$VER"
+            npm publish ./packages/cli --provenance --access public
+          fi
