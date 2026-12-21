@@ -37,6 +37,7 @@ Spec-first implementation is underway across the compiler/runtime, verifier and 
 | `backend/` | Rust engine workspace `zks-*` + host CLI `zks` (RV64IM/c6) |
 | `compiler/` | Rust workspace: subset validator, wasm→RV64IM bridge, runtime and receipt assembly |
 | `images/` | pinned runtime images (image IDs, build recipes) — product |
+| `examples/` | runnable sample scripts + [`examples/README.md`](examples/README.md) |
 | `probes/` | non-product instruments: historical probes, differential-test guests, NOTES.md |
 | `vectors/` | conformance vectors — the determinism gate |
 | `verifier/` | seal-verification wasm for node/browser embedding |
