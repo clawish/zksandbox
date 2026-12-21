@@ -69,3 +69,33 @@ branding into package names or metadata.
   provenance/lineage only in NOTICE; no Clawish branding.
 - Verify tarball contents (`npm pack --dry-run` / unpack): only intended
   files, no target/, probes, credentials or test fixtures bloat.
+
+## Agent execution brief (2026-12-22)
+
+Work in `~/zksandbox` on `develop` (base `55a47f7`). Implement F-29 so `@zksandbox/cli`
+is real and `.github/workflows/publish.yml` can succeed. **Do not merge to `main` or
+publish; commit on `develop` only.**
+
+1. **Package skeleton** — `packages/cli/package.json` for `@zksandbox/cli`: `bin: { "zks": ... }`,
+   MIT, public publish config, first-release version, repo URL, `engines`, `files`,
+   `publishConfig.access = "public"`, no Clawish branding. Add `packages/cli/README.md`.
+2. **Delivery design** — decide and document how the package ships a working CLI:
+   bundled prebuilt binary + required assets in the package, or per-platform optional
+   packages. No silent network download at run time; don't require Rust/cargo for normal
+   CLI use. Today `zks compile`/`run` calls `find_repo_root()` and needs `images/`,
+   `compiler/tools/`, Node, clang-20 — determine what ships, how the package locates its
+   root (`ZKS_ROOT`/package-relative), and what external tools remain required (document
+   them plainly). After `npm pack` + clean-dir install, `zks --help`, `zks verify`, and
+   running a `.zks` bundle must work without a repo checkout; `zks compile` must work as
+   far as the packaged assets allow (state any remaining tool requirement).
+3. **Publish workflow** — update `.github/workflows/publish.yml` only as needed to
+   produce the package contents (e.g. build the `zks` binary before pack/publish). Keep
+   the owner path: push/merge to `main`, skip already-published version, `NPM_TOKEN`
+   secret + `--provenance --access public`. Don't touch the secret.
+4. **Gates** — `npm --prefix packages/cli pack --dry-run` (only intended files; no
+   `target/`, probes, credentials, fixture bloat); `npm pack` then install the tarball in
+   a clean temp dir and smoke `zks --help` + `verify`/bundle-run from outside the repo;
+   check `zks compile` path as far as possible.
+5. **Bookkeeping** — `spec/notes/f29-npm-packages.md`, `TASKS.md` F-29 row (prepared,
+   not published), commit on `develop`. No protocol/layout/wire/image-id/`backend.id`/
+   receipt changes; no `main` merge; no npm publish.
