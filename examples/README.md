@@ -6,12 +6,14 @@ Small runnable programs for the provable JavaScript subset. Each is a single
 
 | script | shows |
 |---|---|
-| `hello.js` | fixed `output.write` |
 | `echo.js` | `readInput()` round-trip |
 | `sha256.js` | in-runtime `crypto.sha256` |
 | `json-greeting.js` | `JSON.parse` with a `// shape:` record |
 | `seed.js` | `__seed()` (64 hex chars, idempotent) |
 | `credit-transfer.js` | validates a transfer instruction and emits a one-way `outbound.request` + output |
+
+Use `echo.js` as the smallest starting point: run it with no input for an empty
+output, or with `--input "hello zksandbox"`.
 
 ## Run an example
 
