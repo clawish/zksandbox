@@ -60,9 +60,9 @@ cd compiler && cargo test -p zkvm-registry
 - **Bridge**: `zkvm-bridge` materializes large stack frames/offsets with a
   temporary register when they exceed the 12-bit `sp` immediate (Map/Set
   lowering produces larger frames; small v1 frames emit byte-identical asm).
-- **Vectors**: `vectors-v2/map-set/` adds 8 conformance cases (including
+- **Vectors**: `vectors/extensions/map-set/` adds 8 conformance cases (including
   SameValueZero, insertion order, array-returning keys/values/entries,
-  forEach, caught R-04 and caught JSON shape fault); `vectors-v2/reject/` adds
+  forEach, caught R-04 and caught JSON shape fault); `vectors/extensions/reject/` adds
   5 reject/activation cases (JS-B9 v1 Map/Set, WeakMap with map-set, static
   literal key rejects). `vectors/` (v1 corpus) is byte-unchanged.
 - **Independent oracle**: `compiler/tools/f14-map-set-oracle.py` evaluates the

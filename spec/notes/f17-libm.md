@@ -73,11 +73,11 @@ cargo test -p zkvm-subset --test f17_activation --test checks
   root bin binary search with midpoint tie-to-even, special values and signs.
   `--calls-json` emits every `Math` call's argument/result bit patterns.
 - Vectors:
-  - `vectors-v2/libm/` — 7 conformance cases (cbrt basic/special/rounding,
+  - `vectors/extensions/libm/` — 7 conformance cases (cbrt basic/special/rounding,
     hypot basic/special/rounding, determinism) with 74 oracle calls covering
     ±0, NaN, ±Infinity, subnormals, max finite, large/small scales, multi-arg
     hypot, overflow-safe sums, exact results and hard-to-round random values.
-  - `vectors-v2/libm-reject/` — 11 validator rejects: v1 `cbrt`/`hypot`
+  - `vectors/extensions/libm-reject/` — 11 validator rejects: v1 `cbrt`/`hypot`
     JS-B17, residual `sin`/`cos`/`tan`/`exp`/`log`/`pow`/`**`/`**=` under
     `libm`, and JS-B9 `Map` under `libm`.
   - `vectors/` (v1 corpus) is byte-unchanged.

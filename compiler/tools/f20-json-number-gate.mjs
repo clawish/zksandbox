@@ -13,7 +13,7 @@ import { outputHash, REPO_ROOT } from './vector-loader.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LOWER = path.join(HERE, 'lower/lower.mjs');
 const ORACLE = path.join(HERE, 'f20-json-number-oracle.py');
-const VECTORS = path.join(REPO_ROOT, 'vectors-v2/f20-json-number');
+const VECTORS = path.join(REPO_ROOT, 'vectors/extensions/f20-json-number');
 function fail(msg) { console.error(`F-20 JSON-NUMBER FAIL: ${msg}`); process.exit(1); }
 function lowerToWasm(scriptPath, env) {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'f20-lower-'));

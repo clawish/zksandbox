@@ -71,10 +71,10 @@ byte-identical.
   library, or JS engine), including exact BigInt/number comparison via
   `Fraction`, faults, conversions and radix formatting. `--calls-json` emits
   every BigInt operation/conversion trace entry (119 calls).
-- Vectors: `vectors-v2/bigint/` — 8 conformance cases (literals/type,
+- Vectors: `vectors/extensions/bigint/` — 8 conformance cases (literals/type,
   arithmetic, exponent/bitwise/shifts, mixed comparisons, conversions,
   assignment/update, faults, determinism) checked against the oracle;
-  `vectors-v2/bigint-reject/` — 9 reject cases (v1 JS-B9 literal/`BigInt`,
+  `vectors/extensions/bigint-reject/` — 9 reject cases (v1 JS-B9 literal/`BigInt`,
   JS-B9 `Symbol` under bigint, compile rejects for `new BigInt`, unary `+`,
   `>>>`, literal negative exponent, `>>>=`, `**= -1n`). `vectors/` (v1 corpus)
   is byte-unchanged.

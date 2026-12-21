@@ -22,6 +22,7 @@ export const CLASS_DIRS = [
   { dir: 'limits', name: 'limits' },
 ];
 
+export const EXTENSIONS_DIR = 'extensions';
 const CLASS_BY_NAME = new Map(CLASS_DIRS.map((c) => [c.name, c]));
 const CLASS_BY_DIR = new Map(CLASS_DIRS.map((c) => [c.dir, c]));
 export function outputHash(bytes) {
@@ -271,6 +272,7 @@ function findCaseJsonFiles(root) {
     for (const e of entries) {
       const full = path.join(dir, e.name);
       if (e.isDirectory()) {
+        if (dir === root && e.name === EXTENSIONS_DIR) continue;
         walk(full);
       } else if (e.isFile() && e.name === 'case.json') {
         found.push(full);
@@ -380,6 +382,7 @@ export function loadCorpus(vectorsRoot, { filterClass = null, requireCoverage = 
   if (!filterClass) {
     for (const e of fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!e.isDirectory()) continue;
+      if (e.name === EXTENSIONS_DIR) continue; // Annex D extension vectors (v2 gates)
       if (!CLASS_BY_DIR.has(e.name)) {
         pushError(errors, e.name, '<class>', `unaccounted class directory '${e.name}'`, 'unaccounted');
       }

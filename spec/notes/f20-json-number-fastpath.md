@@ -30,7 +30,7 @@ no A=26/A=28 proofs.
 - Independent oracle: `compiler/tools/f20-json-number-oracle.py` evaluates the
   vector scripts with exact binary64 values and the existing exact-rational
   Annex A.3 formatter (`vector-oracle.py`), no lowering/runtime/JS engine.
-- Vectors `vectors-v2/f20-json-number/` (5 cases): literal integers/-0/2^53
+- Vectors `vectors/extensions/f20-json-number/` (5 cases): literal integers/-0/2^53
   boundaries, fractions/exponent/subnormal/max, large ints/1e21 exponent forms,
   NaN/±Infinity/strings/booleans/null, and dynamic safe-integer fields. The
   strict gate `compiler/tools/f20-json-number-gate.mjs` executes lowering in

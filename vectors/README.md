@@ -15,6 +15,8 @@ embedding host's CI** against its verifier — one contract, shared truth
 | determinism | `determinism/` | zksandbox.md §4 — cross-implementation byte-identity |
 | limits | `limits/` | language/js.md §4 + annex C.2 — defined outcomes and status values |
 
+Annex D **extension vectors** (2.0.0 manifests only — `map-set`, `bigint`, `libm`, `number-formats`, `f20-json-number`, with their `*-reject` sets) live under [`extensions/`](extensions/README.md). The v1 loader/gates above see only the seven v1 classes (102 cases); extension gates read `vectors/extensions/`.
+
 **Executable vectors land with P1 compiler code.** This folder ships first as
 structure + the harness contract below.
 

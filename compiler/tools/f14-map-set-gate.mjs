@@ -11,7 +11,7 @@ import { lowerScript, executeWasm } from './vector-adapter.mjs';
 import { outputHash, REPO_ROOT } from './vector-loader.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const V2 = path.join(REPO_ROOT, 'vectors-v2');
+const V2 = path.join(REPO_ROOT, 'vectors/extensions');
 const LOWER = path.join(HERE, 'lower/lower.mjs');
 const ORACLE = path.join(HERE, 'f14-map-set-oracle.py');
 

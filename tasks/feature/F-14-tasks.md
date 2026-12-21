@@ -77,7 +77,7 @@ and a clean deterministic build has no oracle/differential divergence.
 - **F-14b (`26c7940`):** Annex D.1 Map/Set lowering (primitive SameValueZero keys,
   insertion order, array-returning iteration, forEach, R-04, no JSON/slot
   surface), subset activation (`--extensions map-set`, only Map/Set leave
-  JS-B9), `vectors-v2` (8 conformance, 4 independent Python-oracle, 5
+  JS-B9), `vectors/extensions` (8 conformance, 4 independent Python-oracle, 5
   reject/activation) and `f14-map-set-gate.mjs`; v1 runner 102/102.
 - **F-14c:** new 2.0.0 `images/js-v1-map-set/` image (`image_id=828af588…d0db`),
   real-runtime Map/Set execution (`om run` exit 0, steps_used=1382, output_hash

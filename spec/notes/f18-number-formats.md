@@ -59,10 +59,10 @@ host FPU/`dtoa`/`printf`/`Number.toString`:
   integer arithmetic (no lowering, runtime library, or JS engine), and emits
   every conversion call's binary64 operand/argument bits plus expected result
   or pinned fault message.
-- Vectors: `vectors-v2/number-formats/` (18 cases covering rounding ties,
+- Vectors: `vectors/extensions/number-formats/` (18 cases covering rounding ties,
   ±0/NaN/±Infinity, large/small magnitudes, all radix boundaries 2..36,
   radix/extreme outputs, fault boundaries, undefined arguments, determinism)
-  and `vectors-v2/number-formats-reject/` (9 validator rejects for v1
+  and `vectors/extensions/number-formats-reject/` (9 validator rejects for v1
   JS-B17/B9 and still-banned constructs under `number-formats`). `vectors/`
   (v1 corpus) is byte-unchanged.
 - Differential gate: `compiler/tools/f18-number-formats-gate.mjs` checks the
