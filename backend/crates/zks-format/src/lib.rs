@@ -71,11 +71,11 @@ use zks_sumcheck::SumcheckProof;
 use zks_transcript::Hasher;
 
 /// Magic of a verifying-key blob (§12.2).
-pub const MAGIC_VK: [u8; 4] = *b"OMVK";
+pub const MAGIC_VK: [u8; 4] = *b"ZKSV";
 /// Magic of a public-instance blob (§12.3).
-pub const MAGIC_INSTANCE: [u8; 4] = *b"OMIN";
+pub const MAGIC_INSTANCE: [u8; 4] = *b"ZKSI";
 /// Magic of a proof blob (§12.4).
-pub const MAGIC_PROOF: [u8; 4] = *b"OMPF";
+pub const MAGIC_PROOF: [u8; 4] = *b"ZKSP";
 /// The only vk version defined here (§12.1, `keygen.VK_VERSION`).
 pub const VK_VERSION: u8 = 1;
 /// The only instance version defined here (§12.3).
@@ -423,7 +423,7 @@ impl VerifyingKey {
     }
 }
 
-/// The canonical `OMVK` encoding of §12.2. The code and data images
+/// The canonical `ZKSV` encoding of §12.2. The code and data images
 /// are emitted in strictly increasing key order with zero data words
 /// dropped, exactly as Python's `encode_vk`.
 pub fn encode_vk(vk: &VerifyingKey) -> Vec<u8> {
@@ -464,7 +464,7 @@ pub fn encode_vk(vk: &VerifyingKey) -> Vec<u8> {
     out
 }
 
-/// Parse an `OMVK` blob (§12.2). Counts are checked against `MAX_CODE`
+/// Parse an `ZKSV` blob (§12.2). Counts are checked against `MAX_CODE`
 /// and the remaining input before any allocation; the images must be
 /// strictly increasing (data values non-zero); `program_digest` is
 /// recomputed and `entry_pc` must be a key of the code image.
@@ -623,7 +623,7 @@ pub struct PublicInstance {
     pub exit_code: u64,
 }
 
-/// The canonical `OMIN` encoding of §12.3.
+/// The canonical `ZKSI` encoding of §12.3.
 pub fn encode_instance(inst: &PublicInstance) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&MAGIC_INSTANCE);
@@ -637,7 +637,7 @@ pub fn encode_instance(inst: &PublicInstance) -> Vec<u8> {
     out
 }
 
-/// Parse an `OMIN` blob (§12.3). Like Python's `decode_instance` this
+/// Parse an `ZKSI` blob (§12.3). Like Python's `decode_instance` this
 /// checks only the framing; the §12.3 verifier checks (`4 <= T = 2^n
 /// <= 2^40`, canonical output) belong to the verifier.
 pub fn decode_instance(data: &[u8]) -> Result<PublicInstance, FormatError> {
@@ -969,7 +969,7 @@ pub struct Proof {
     pub pcs_proof: PcsProof,
 }
 
-/// The canonical `OMPF` encoding of §12.4, fields in transcript
+/// The canonical `ZKSP` encoding of §12.4, fields in transcript
 /// order. No lengths are emitted beyond the Ligerito `u32` counts:
 /// every other size is a function of `(vk, T)` (§12.1).
 ///
@@ -1040,7 +1040,7 @@ pub fn encode_proof(vk: &VerifyingKey, pr: &Proof) -> Vec<u8> {
     out
 }
 
-/// Parse an `OMPF` blob for this vk and trace length (§12.4), with
+/// Parse an `ZKSP` blob for this vk and trace length (§12.4), with
 /// the derived [`ProofShape`]. Mirrors Python
 /// `decode_proof(vk, data, T)`, which derives the shape itself.
 pub fn decode_proof(

@@ -180,10 +180,10 @@ fn extract_vk(manifest: &[u8]) -> Result<VerifyingKey, VerifyFailure> {
 fn proof_t_from_seal(receipt: &Receipt) -> Result<(Vec<u8>, u64), VerifyFailure> {
     let proof = hex_decode(&receipt.seal)
         .ok_or_else(|| VerifyFailure::new(VerifyCode::VrB1, "seal is not lowercase hex"))?;
-    if proof.len() < 92 || &proof[..4] != b"OMPF" || proof[4] != 1 {
+    if proof.len() < 92 || &proof[..4] != b"ZKSP" || proof[4] != 1 {
         return Err(VerifyFailure::new(
             VerifyCode::VrB1,
-            "seal is not a canonical OMPF proof blob",
+            "seal is not a canonical ZKSP proof blob",
         ));
     }
     let log_t = proof[5];

@@ -162,7 +162,7 @@ fn malformed_inputs_are_errors_not_panics() {
     assert!(keygen_from_elf(b"not an elf", &test_params()).is_err());
     assert!(keygen_from_elf(&[], &test_params()).is_err());
     assert!(verify_bytes(b"", b"", b"").is_err());
-    assert!(verify_bytes(b"OMVK", b"OMIN", b"OMPF").is_err());
+    assert!(verify_bytes(b"ZKSV", b"ZKSI", b"ZKSP").is_err());
     // A test profile with pcs_t = 0 is a key error, not a panic.
     let mut bad = test_params();
     bad.pcs_t = 0;

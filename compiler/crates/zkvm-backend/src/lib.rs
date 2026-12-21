@@ -444,7 +444,7 @@ pub struct Executed {
     pub exit_code: u64,
 }
 
-/// Result of [`prove`]: encoded `OMIN` public instance + `OMPF` proof blob.
+/// Result of [`prove`]: encoded `ZKSI` public instance + `ZKSP` proof blob.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proved {
     pub instance_blob: Vec<u8>,
@@ -470,7 +470,7 @@ fn decode_pinned_vk(vk_blob: &[u8]) -> Result<zks_sdk::VerifyingKey, BoundaryErr
 
 /// Operation 1/4 — keygen: load `elf_bytes` under the non-security [`ImageAbi`]
 /// shape and derive a verifying key with the pinned profile. Returns the
-/// canonical `OMVK` blob. No caller-supplied PCS/profile/hash parameters exist.
+/// canonical `ZKSV` blob. No caller-supplied PCS/profile/hash parameters exist.
 pub fn keygen(elf_bytes: &[u8], abi: ImageAbi) -> Result<Vec<u8>, BoundaryError> {
     let params = pinned_sdk_params(abi);
     let vk = zks_sdk::keygen_from_elf(elf_bytes, &params).map_err(map_sdk_error)?;

@@ -113,7 +113,7 @@ def make_fixture(name, status_name, exit_code, outcome_mode, output_bytes):
     ], check=True)
     # Decode instance and confirm the guest produced our expected claim tuple.
     ib = inst.read_bytes()
-    assert ib[:5] == b"OMIN\x01"
+    assert ib[:5] == b"ZKSI\x01"
     p = 5
     t, = struct.unpack_from("<Q", ib, p); p += 8
     n_in, = struct.unpack_from("<Q", ib, p); p += 8

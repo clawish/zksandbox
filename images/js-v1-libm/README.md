@@ -7,7 +7,7 @@ the top-level `libm` pin (`spec/language/js.md` §11.3; `spec/zksandbox.md`
 
 - Manifest: [`manifest.json`](manifest.json)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `d99e6b5ddb5bdab2a4e5af376abfa0082798d5767e6a697a151f59992ebd76e6e213c49ebcf47d4b81b1a1e490c2d18b`
+  `32e7254929ef5e8e53029049c79fdbddeb651fabfc38552137df7535716b2e74cf1c48289442f2d4d8f83fa0d93f1505`
 - `language`: `id=js`, `spec_version=2.0.0`, `ecma_edition=ECMA-262-2024`,
   `unicode_version=15.0.0`, `floats=true`, `extensions=["libm"]`.
 - `libm`: `id = "zkvm-libm-exact-algebraic-v1"`, `hash =
@@ -17,11 +17,11 @@ the top-level `libm` pin (`spec/language/js.md` §11.3; `spec/zksandbox.md`
 - `compiler_image`:
   `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
 - `artifact_hash`:
-  `ce11bb782023afe1aa162392f993fdc85d36cdd0ff069f54094f79df40275abbd9f1eb20a9afcbf30eb38035cf4f050a`.
+  `fcb7e7bcf993d82c23a5b394e48bd4eabd6cea04b4920f8ec07bdf9842351fd92b34e55c7c674b67b6b02624e2960408`.
 - `payload_len = 107192`; `payload_sha384` (`sha384(runtime.elf)`) =
   `06ac7fafc5be2b5d9640d8cea91a2c5abcd81cef1c94857ecc671f65122efd78b1acda1ae2188a52a14480b872dbe6d8`;
   `vk.bin` sha384 =
-  `aad940c036f9bd184133f885d5ccc700f0241e7677d4c02f22ea96f3e42e56d9439d348068e7f5f839b4f4b04d81fc83`.
+  `8ad4b11622f5f1236865fadf2802caf00499e1695fce41fd6ca92b645294b3e4b9b130c1503b8aa4891fc4de731dedd7`.
 
 The recipe uses its own `runtime-abi/` crate linking `zkvm-libm` and the real
 `zkvm-runtime` (leaving `../js-v1/runtime-abi` and the v1 image untouched);

@@ -107,10 +107,10 @@ pub fn verify_entry_with_policy(
         .map_err(verify_error)?;
     let proof_blob = zkvm_receipt::hash::hex_decode(&receipt.seal)
         .ok_or_else(|| VerifyReject::new("VR-B1", "seal is not lowercase hex"))?;
-    if proof_blob.len() < 92 || &proof_blob[..4] != b"OMPF" || proof_blob[4] != 1 {
+    if proof_blob.len() < 92 || &proof_blob[..4] != b"ZKSP" || proof_blob[4] != 1 {
         return Err(VerifyReject::new(
             "VR-B1",
-            "seal is not a canonical OMPF proof blob",
+            "seal is not a canonical ZKSP proof blob",
         ));
     }
     let log_t = proof_blob[5];

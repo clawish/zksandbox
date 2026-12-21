@@ -66,7 +66,7 @@ use zks_transcript::Transcript;
 pub use zks_sumcheck::VerificationError;
 
 /// A proof in either accepted form (Python's type dispatch in
-/// `verify`): an in-memory [`Proof`] or its canonical `OMPF` blob.
+/// `verify`): an in-memory [`Proof`] or its canonical `ZKSP` blob.
 #[derive(Clone, Copy, Debug)]
 pub enum ProofRef<'a> {
     /// The in-memory proof.

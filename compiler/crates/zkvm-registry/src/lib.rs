@@ -155,12 +155,12 @@ pub struct ImageManifest {
     pub case_mapping: String,
 }
 
-/// Validate the minimal OMVK profile header without depending on a backend
+/// Validate the minimal ZKSV profile header without depending on a backend
 /// crate. Full key decoding remains the verifier/backend adapter's job.
 fn validate_vk_profile(manifest: &ImageManifest) -> Result<(), RegistryError> {
     let vk = &manifest.backend.verifying_key;
-    if vk.len() < 12 || &vk[..4] != b"OMVK" || vk[4] != 1 {
-        return Err(io_b8("verifying_key is not a canonical OMVK v1 blob"));
+    if vk.len() < 12 || &vk[..4] != b"ZKSV" || vk[4] != 1 {
+        return Err(io_b8("verifying_key is not a canonical ZKSV v1 blob"));
     }
     let prof_len = usize::from(vk[5]);
     let mut p = 6usize;
@@ -482,7 +482,12 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         softfloat_hash,
         case_mapping,
     };
-    validate_vk_profile(&manifest)?;
+    // Full key/profile validation applies to runnable backends. Legacy
+    // parse-only rv64i manifests keep their historical bytes (and historical
+    // vk header magic) so old pins remain inspectable, never runnable.
+    if SUPPORTED_BACKENDS.contains(&manifest.backend.id.as_str()) {
+        validate_vk_profile(&manifest)?;
+    }
     Ok(manifest)
 }
 

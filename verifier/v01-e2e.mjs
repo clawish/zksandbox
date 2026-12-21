@@ -38,7 +38,7 @@ function run(cmd, args, opts = {}) {
   return r;
 }
 function parseInstance(buf) {
-  if (buf.subarray(0, 5).toString('latin1') !== 'OMIN\x01') throw new Error('instance is not OMIN v1');
+  if (buf.subarray(0, 5).toString('latin1') !== 'ZKSI\x01') throw new Error('instance is not ZKSI v1');
   let p = 5;
   const t = Number(buf.readBigUInt64LE(p)); p += 8;
   const inLen = Number(buf.readBigUInt64LE(p)); p += 8;
@@ -120,7 +120,7 @@ async function main() {
 
     // 3. Real proof under the pinned profile using the manifest's vk.
     const vkBlob = Buffer.from(manifest.backend.verifying_key, 'hex');
-    if (vkBlob.toString('latin1', 0, 4) !== 'OMVK') throw new Error('manifest verifying_key is not OMVK');
+    if (vkBlob.toString('latin1', 0, 4) !== 'ZKSV') throw new Error('manifest verifying_key is not ZKSV');
     const vkPath = path.join(tmp, 'vk.bin');
     const proofPath = path.join(tmp, 'proof.bin');
     const instPath = path.join(tmp, 'instance.bin');

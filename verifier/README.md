@@ -12,7 +12,7 @@ The verifier wasm export `zks_verify` takes five byte buffers:
 | Buffer | Purpose |
 |---|---|
 | `manifest` | canonical runtime-image manifest; supplies the trusted `verifying_key` and pins `ligerito` / `provable-120` / `sha384` |
-| `receipt.json` | canonical §3.3 receipt bytes including hex-encoded `seal` (`OMPF` proof blob) |
+| `receipt.json` | canonical §3.3 receipt bytes including hex-encoded `seal` (`ZKSP` proof blob) |
 | `artifact.bin` | supplied artifact bytes |
 | `output.bin` | supplied §3.3.1 minimal attested output envelope (`u64be(outbound_len) || outbound_bytes || result_bytes`) |
 | `region.bin` | §3.5 bound input region (`artifact`, `input_bytes`, `seed`, limits) |
@@ -49,15 +49,15 @@ prover-only WASM imports/exports/symbols/strings.
 `INTERNAL_FAULT`, exit 9, outcome document
 `{"status":"INTERNAL_FAULT","error":{"name":"Error","message":"runtime internal fault"}}`)
 each contain `manifest.json`, `artifact.bin`, `receipt.json` (canonical receipt
-whose `seal` is the hex `OMPF` proof blob), `output.bin`, `region.bin`,
+whose `seal` is the hex `ZKSP` proof blob), `output.bin`, `region.bin`,
 `guest.elf`, and `meta.json`.
 
 The fixture guest is a minimal RV64IM-target program (RV64I subset) emitting only the §3.3.1 minimal
 binary attested output envelope (no guest hashing/claim work). The pinned
 profile is `ligerito` / `provable-120` / `sha384`, `A=11,I=8,O=8`,
 `run_memory_limit=8192`, `outbound_requests` = SHA-384("[]") digest; receipt format
-`v=2` (no `step_limit`/`max_cycles`/`steps_used`); `ok` has T=64 and 53,374 B proof,
-`internal_fault` T=1024 and 147,830 B proof (F-27 receipt-v2/metering-removal refresh;
+`v=2` (no `step_limit`/`max_cycles`/`steps_used`); `ok` has T=64 and 54,910 B proof,
+`internal_fault` T=1024 and 145,942 B proof (F-27 receipt-v2/metering-removal refresh;
 production c=6 layout). Fixture
 regeneration is documented in `fixtures/gen_fixtures.py` (requires `clang-20`
 and the backend release `zks` CLI; fixtures are checked in so tests need neither
@@ -88,7 +88,7 @@ rustup target add wasm32-unknown-unknown --toolchain 1.100.1-x86_64-unknown-linu
 # deterministic verifier wasm build (committed artifact)
 (cd verifier && ./build.sh)
 # expected: verifier/verifier.wasm sha256
-#   81cb389202bf82c94c9103a945fad357e9b7f52f41ce09f1f7e208dd4dd893b6
+#   e25b77445fe0da1fe862d8a702c6d4943cf89c12c3d0d713f24d77d074da4fc0
 
 # dependency boundary: no zks-prover/zks-sdk in the verifier normal tree
 node verifier/dep-check.mjs

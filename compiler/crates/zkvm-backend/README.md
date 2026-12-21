@@ -20,9 +20,9 @@ verify(vk_blob: &[u8], instance_blob: &[u8], proof_blob: &[u8])
 
 - `keygen` accepts only the non-security image ABI shape in `ImageAbi`
   (`ram_log_words`, `input_log_words`, `output_log_words`, `max_code_words`).
-  It returns a canonical `OMVK` verifying-key blob.
-- `execute` returns `(output, exit_code)`; `prove` returns encoded `OMIN` +
-  `OMPF` blobs plus `T`/exit/output; `verify` validates the proof under the
+  It returns a canonical `ZKSV` verifying-key blob.
+- `execute` returns `(output, exit_code)`; `prove` returns encoded `ZKSI` +
+  `ZKSP` blobs plus `T`/exit/output; `verify` validates the proof under the
   pinned key and returns the verified statement (`input`, `output`,
   `exit_code`) for receipt checks.
 - **No caller-supplied prover params pass through.** There is no `SdkParams`,

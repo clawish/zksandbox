@@ -17,15 +17,15 @@ Reference model: `reference/zksref/proof_format.py` (`encode_vk/decode_vk`, `enc
   sum-check rounds, message sizes and evaluations are all functions of `(vk, T)` (11.2, 12.3). The only length prefixes are the `u32` counts of columns and of authentication hashes inside Ligerito openings
   (12.3), plus the explicit `u64le` lengths of the variable data in the vk and the instance.
 * **No trailing bytes.** After the last field the input MUST be exhausted; a shorter or longer input is rejected. Parsers MUST reject truncated input.
-* **Versioning.** Each object starts with a 4-byte magic and a `u8` version: `OMVK`, `OMIN`, `OMPF`. This specification defines version 1 of each. A parser rejects any other
+* **Versioning.** Each object starts with a 4-byte magic and a `u8` version: `ZKSV`, `ZKSI`, `ZKSP`. This specification defines version 1 of each. A parser rejects any other
   version. Future incompatible changes bump the version; the vk digest (11.2) covers the vk version and mode, so proofs from different versions do not transfer.
 * The proof does not contain the public instance (output, exit code, `T`); the verifier takes them separately, and the proof header repeats `log2 T` as a consistency check.
 
-## 12.2 Verifying key (`OMVK`, version 1)
+## 12.2 Verifying key (`ZKSV`, version 1)
 
 | Field | Encoding |
 |---|---|
-| magic, version | `"OMVK"`, `u8 = 1` |
+| magic, version | `"ZKSV"`, `u8 = 1` |
 | hash profile | `u8` length, then ASCII (`sha256`, `sha3-256`, …, 02.1) |
 | `A`, `I`, `O` | three `u8` |
 | `MAX_CODE` | `u64le` |
@@ -39,18 +39,18 @@ Parameters derived from the vk are not stored: the ROM, `s_1`, `s_2`, `R_sh`, `R
 (derived by `make_params` for `provable-120`, so `gs` need not be stored; 04 integration notes). **[OM-choice]** The vk carries the code and data images (11.2).
 `vk_digest = H("zksref/vk/v1" ‖ encode_vk(vk))`.
 
-## 12.3 Public instance (`OMIN`, version 1)
+## 12.3 Public instance (`ZKSI`, version 1)
 
-`"OMIN"`, `u8 = 1`, `u64le T`, `u64le |input|`, `input`, `u64le |output|`, `output`, `u64le exit_code`. The verifier additionally checks `4 ≤ T = 2^n ≤ 2^40`, the canonical-output rule of 14.3 and `exit_code < 2^64`.
+`"ZKSI"`, `u8 = 1`, `u64le T`, `u64le |input|`, `input`, `u64le |output|`, `output`, `u64le exit_code`. The verifier additionally checks `4 ≤ T = 2^n ≤ 2^40`, the canonical-output rule of 14.3 and `exit_code < 2^64`.
 
-## 12.4 Proof (`OMPF`, version 1)
+## 12.4 Proof (`ZKSP`, version 1)
 
 Fields follow the transcript order of 11.5/11.8. `n = log2 T`, `s = n − 2`, `ρ = 10`, `ν = 14`, `λ = 8`, `a_R, d_R` and `a_B, d_B` from 11.2, `ℓ` from the layout. "Sum-check `(R, D)`" is `R` rounds of `D` `K` elements
 (C3: `g(t_0), g(t_2), …, g(t_D)`).
 
 | # | Field | Encoding (counts of `K` unless noted) |
 |---|---|---|
-| 0 | header | `"OMPF"`, `u8 = 1`, `u8 log2 T` (must equal `n`), `root` (digest) |
+| 0 | header | `"ZKSP"`, `u8 = 1`, `u8 log2 T` (must equal `n`), `root` (digest) |
 | 1 | Virtual Spartan (06.7) | outer messages of `bin`: `ρ + s` messages of 3, then of `fld` the same; terminal values: 3 (`bin`) then 3 (`fld`); inner sum-check `(ν, 2)`; `v_W`; `v_i` for each of the 37 non-pad segments in layout order; cross-step sum-check `(λ + s, 2)`; `v_in, v_out` |
 | 2 | `reg_bits` | 18 |
 | 3 | register Twist (07.5) | `rw` `(n + 6, 3)`; `rw_evals` 5; `val` `(n, 3)`; `val_evals` 2; virtualization (`d = 2`): sum-check `(n, 3)`, evals `3d = 6`; one-hot: sum-check `(n, 4)`, evals `2(p+1)d = 12` |

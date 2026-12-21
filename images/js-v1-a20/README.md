@@ -15,14 +15,14 @@ V-01 fixture/evidence hashes below are the refreshed post-F-26.6 values.
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `03b747124a0fcdc76b0892fdc42a0a040a38781fff0153f0f972948a58ab0f8afaf0479bdb16f64bee955ba4038f2b42`
+  `54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4`
   (never `vk.digest()`).
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
   `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
 - `artifact_hash`:
-  `ef35a445307ebc38425f83decbc0df1e46cf4772e57688f02a0fd9d6af0b401d7794318b63d75da0838f20fb32df0f7a`.
+  `6ce24fcc23e5a56b729c24b7359972da52b9425c1c971704a8d958a76aa03cc25af9adb3508d431cc3b6872b0971cce1`.
 - `payload_len = 8176`, `payload_sha384 =
   c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38`.
 - Package defaults (`package.py`): `run_memory_limit = 4_194_304` (receipt-v2

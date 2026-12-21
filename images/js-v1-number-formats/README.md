@@ -7,18 +7,18 @@ image; `images/js-v1/` and `images/js-v1-map-set/` are untouched.
 
 - Manifest: [`manifest.json`](manifest.json)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `ce1dbbfc534d88a4801053d40250be221521525b1914474d120b46e53ca55db75b06b412b72a890208b439627d6e768d`
+  `127ca6a151536d89ba0c932af200c71e7c2542917e67606a135c9b40147ff84d8785518970a455aa30efdfad41f0d2cb`
 - `language`: `id=js`, `spec_version=2.0.0`, `ecma_edition=ECMA-262-2024`,
   `unicode_version=15.0.0`, `floats=true`, `extensions=["number-formats"]`.
 - `backend`: `rv64im` v0.2.0, `ligerito` / `provable-120` / `sha384`, A=24.
 - `compiler_image`:
   `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
 - `artifact_hash`:
-  `dc7151ca3591b5de609dd65192ad2ba0713945de37944317a0260d436004a690cc4f8d6c7dc08083e25761a686d45dda`.
+  `256251204620f3e57c8cd02410d51efb24aaf4bc4c34763965d5c82cde2c760dbc97ce5ddac72c4d87cdb7f98cfd4f2a`.
 - `payload_len = 180776`; `payload_sha384` (`sha384(runtime.elf)`) =
   `eec10f0bd01d478eec6f2e504c3bb78c3f37cb8792ac5c1f1beba5a29bbf5f6f509d388ff6befb7679dfcf3d44792f74`;
   `vk.bin` sha384 =
-  `9dced7516cc371ac607c03e05d755c249a244164a76b331a49b053ca73a618eacd39b91bdf4308b37c32656c7230fd7f`.
+  `1a25ea5fef4daf17f2019a6af933f27af773dc1bfc4bdf82362b152bddc8a25877b721d2fa996319e391515f6f90073a`.
 
 The recipe reuses the production runtime assets in `../js-v1/`
 (`runtime_shim.c`, `link-a24.ld`, `package.py`) plus its own `runtime-abi/`

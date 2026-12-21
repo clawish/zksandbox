@@ -6,7 +6,7 @@
 //! [`zks_format::PublicInstance`] — `(T, input, output, exit_code)`,
 //! the instance `protocol.prove_instance` returns and
 //! `protocol.verify` checks in the reference model, and the one
-//! serialized as `OMIN` (§12.3). The other instance type,
+//! serialized as `ZKSI` (§12.3). The other instance type,
 //! `zks_elf::PublicInstance`, is the §14.3 *statement* form
 //! `(program_digest, input, output, exit_code)`: it carries the
 //! digest instead of `T`. The two are interconvertible given the vk
@@ -400,8 +400,8 @@ pub fn verify(
     })
 }
 
-/// Byte-oriented [`verify`]: decode the `OMVK` and `OMIN` blobs,
-/// then verify the `OMPF` proof blob.
+/// Byte-oriented [`verify`]: decode the `ZKSV` and `ZKSI` blobs,
+/// then verify the `ZKSP` proof blob.
 ///
 /// # Errors
 /// Returns [`SdkError`] if any blob is malformed or the proof

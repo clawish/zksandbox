@@ -416,6 +416,12 @@ image_id      = SHA-384( "zksandbox/image/v1\0"    || manifest_bytes )
 `input_hash` commits to **both** `input_bytes` and `seed`, because both are inputs to
 the output function (§4). The receipt therefore needs no separate seed hash.
 
+**Binary blob magics (fork identity).** The canonical binary encodings use
+`zksandbox` magics: verifying key `ZKSV`, public instance `ZKSI`, proof/seal
+`ZKSP` (all followed by format version byte 1); the packaged image artifact
+keeps `ZKSBART`. This is a header change only — fields and layout are
+unchanged (changelog 2026-12-21(k)).
+
 **Verification is one uniform check:** the seal validates against the image's verifying
 key, the seal's public claim equals the receipt fields, and the receipt's `image_id` is
 one the verifier trusts. Any verifier checks the same bytes.
@@ -815,6 +821,41 @@ How one run actually happens — the mechanics the rest of the spec assumes:
 Consequence: **`T` is the proof-visible cost/ceiling; the runtime does not meter.**
 Chunked proving, if ever adopted, must use a host-side/structural boundary, not the
 removed guest counters.
+### 4.4 Public CLI surface (ruling 2026-12-21(j))
+
+The user-facing CLI compiles a JavaScript script once and runs it end-to-end.
+The low-level backend verbs remain available as an escape hatch; the public
+commands are:
+
+```text
+zks compile <script.js> -o <bundle.zks> [--image <profile>]
+zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
+        [--seed-hex <64hex>] [--image <profile>] [--no-prove] [--out <receipt.json>]
+zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
+zks verify --vk <vk> --instance <inst> --proof <proof>
+```
+
+- **`compile`** — compile the script under the selected runtime image profile
+  (default `js-v1`, A=24, RV64IM/c6) and emit a `.zks` bundle containing
+  `runtime.elf`, `manifest.json`, the verifying key and the artifact. Compilation
+  is separate from execution so a bundle can be inspected and reused.
+- **`run`** — the default product path: accept exactly one source (a `.zks`
+  bundle or a `.js` script; script input compiles on demand), execute, prove,
+  verify, and print/emit the receipt. With `--no-prove` it performs only the
+  local execution and prints the exit code and output bytes, explicitly marked
+  as an unproven local run; it produces no proof, seal, or receipt.
+- **`--input`** takes UTF-8 text for `readInput()`; **`--input-file`** takes raw
+  bytes. Both feed the same bound input region (§3.5); `--seed-hex` is the
+  32-byte seed (default all-zero).
+- Supplying both a bundle and a script is an error. The raw backend mode
+  (`--elf`, `keygen`) remains available for development and must not be
+  confused with the user-facing `run` default.
+- **File suffixes** (cosmetic, contents are sniffed by magic):
+  `.elf` guest executable, `.zks` compiled bundle, `.vk` verifying key,
+  `.proof` proof/seal, `.instance` public instance, `.artifact` packaged
+  artifact, `.region` bound input region, `.json` manifest/receipt. Raw user
+  input may use any suffix.
+
 ---
 
 ## 5. AOT Toolchain
@@ -1430,3 +1471,5 @@ Rules:
 | 2026-12-21 (g) | **F-28 backend naming cleanup and RV64IM surface alignment.** Renamed all 17 engine crates `om-*`→`zks-*` and host binary `om`→`zks` (`zks keygen|prove|verify|run`, no compatibility alias); compiler/runtime `zkvm-*` unchanged. Updated Cargo deps/imports/locks, image/compiler/verifier scripts, CI, tests, environment variables (`ZKS`, `ZKS_TRACE`, `ZKS_BACKEND_DIR`), guest example identifiers (`zks.h`/`zks-guest`/`riscv64i-zks-none-elf.json`), Python reference package (`zksref`), active docs/READMEs and `zks --help` (RV64IM/c6 truth, no strict-RV64I/Open Magnetar host strings); removed upstream repository metadata and kept Clawish/claw branding out of active identifiers. Protocol domains (`openmagnetar/...`, `open-magnetar/program/v1`), test labels, `backend.id`, receipt/manifest/wire formats, image IDs/hashes, and LICENSE/PROVENANCE/historical notes/changelog/probe lineage are unchanged; old pinned RV64I manifests remain historical. Image rebuilds reproduce identical A24/A20 identities; deterministic verifier wasm is refreshed to 756,088 B sha256 `72ac32a9a05c7031874b16c26eaaa6d8162ded3ac08a727f3038bb098b942116` (crate-name path metadata only; semantics unchanged). No protocol/layout/circuit/witness/wire/receipt/backend-id change. |
 | 2026-12-21 (h) | **Owner ruling: adopt Semantic Versioning 2.0.0 for release/package versions; retire the 2026-12-19(j) patch-per-commit/99-patch rule.** Versions are release labels, not commit counts; `develop` integrates, `main` is the released line; one release cut = merge `develop`→`main`, one annotated tag `vX.Y.Z` on the resulting `main` commit, push, release notes. Pre-1.0 `0.MINOR.PATCH`: PATCH fixes/docs/internal with unchanged contract; MINOR backwards-compatible features or explicitly ruled scope/contract changes (0.x breaking changes bump MINOR and are called out); 1.0.0 first stable/audited contract, then MAJOR on incompatible changes. Pre-releases `-rc.N`/`-beta.N`; npm latest only on final, prereleases next/beta. First public release `v0.1.0`; development commits before it are not numbered. Wire/image/spec versions remain independent axes; never derive one from another. Written policy: `docs/versioning.md`. |
 | 2026-12-21 (i) | **Owner ruling: fork protocol domains and test labels are `zksandbox`/`zks`, not `openmagnetar`/`om`.** Renamed the five active hash domain separators (`openmagnetar/transcript/v1`→`zksandbox/transcript/v1`, `openmagnetar/zkvm/v1`→`zksandbox/zkvm/v1`, `openmagnetar/transparent-G/v1`→`zksandbox/transparent-G/v1`, `openmagnetar/vk/v1`→`zksandbox/vk/v1`, `open-magnetar/program/v1`→`zksandbox/program/v1`) and opaque transcript test labels (`om/test`→`zks/test`, `om/sc`→`zks/sc`, `om/x`→`zks/x`, `om/t`→`zks/t`, `om/sc/skip`→`zks/sc/skip`) in host code and the Python reference; regenerated all reference vectors, verifier fixtures/evidence, image manifests (`js-v1` `aaee2414…`, `js-v1-a20` `03b74712…`, extension images), deterministic `verifier.wasm` (756,036 B, sha256 `81cb3892…`) and V-01/V-05 evidence. No layout/circuit/field/receipt-format/`backend.id`/wire-structure change; historical notes, lineage and upstream protocol-spec mirror keep the old labels. Evidence: `spec/notes/f30-domain-label-rename.md`. |
+| 2026-12-21 (j) | **Public CLI contract ruling.** Add `zks compile <script.js> -o <bundle.zks>`; make `zks run` the full user flow (execute → prove → verify → receipt) with a single source (`.zks` bundle or `.js` script), `--input` text / `--input-file` raw bytes, `--seed-hex`, and `--no-prove` for a clearly marked local-only unproven execution. Define the `.zks` bundle and the cosmetic suffix scheme (`.elf`, `.zks`, `.vk`, `.proof`, `.instance`, `.artifact`, `.region`, `.json`). Raw backend verbs remain an escape hatch. Implementation task: F-31. |
+| 2026-12-21 (k) | **Binary magic tags renamed out of `om` (fork identity).** Canonical blob headers: `OMVK`→`ZKSV`, `OMIN`→`ZKSI`, `OMPF`→`ZKSP` (`ZKSBART` artifact magic unchanged). Header-only change; fields/layout/semantics unchanged. Because `encode_vk`/proof/instance bytes include the magic, all verifying keys, image IDs, proofs, fixtures, vectors and evidence are regenerated; pre-release wire change, no compatibility alias. |

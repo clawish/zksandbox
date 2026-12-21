@@ -42,7 +42,7 @@ fn map_set_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
         .iter().map(|v| v.as_str().unwrap().to_string()).collect();
     assert_eq!(exts, vec!["map-set".to_string()]);
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "4f294d7cbdba93e84ddda898db526f6bcf4a6a4ad6cec4f37bb270039d37e880d37e73544de8b388991c52f00d47de7b");
+    assert_eq!(v2_id, "7dcb868849d5152d389c618aa50110c6f5427bdcb9d973ae2fc23c066865ab26b11301cbe135593c937ce0b0badaa5fd");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

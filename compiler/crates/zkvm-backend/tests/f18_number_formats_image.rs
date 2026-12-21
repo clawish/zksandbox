@@ -42,7 +42,7 @@ fn number_formats_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
         .iter().map(|v| v.as_str().unwrap().to_string()).collect();
     assert_eq!(exts, vec!["number-formats".to_string()]);
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "ce1dbbfc534d88a4801053d40250be221521525b1914474d120b46e53ca55db75b06b412b72a890208b439627d6e768d");
+    assert_eq!(v2_id, "127ca6a151536d89ba0c932af200c71e7c2542917e67606a135c9b40147ff84d8785518970a455aa30efdfad41f0d2cb");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

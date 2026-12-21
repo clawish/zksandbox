@@ -45,7 +45,7 @@ fn libm_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
     assert_eq!(libm.get("id").unwrap().as_str(), Some("zkvm-libm-exact-algebraic-v1"));
     assert_eq!(libm.get("hash").unwrap().as_str(), Some("02d81d02e813cee3f9773481122900e716ff527a49f4543b804ad543ee259be524c7a871ebb9552c0529689418f0ac90"));
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "d99e6b5ddb5bdab2a4e5af376abfa0082798d5767e6a697a151f59992ebd76e6e213c49ebcf47d4b81b1a1e490c2d18b");
+    assert_eq!(v2_id, "32e7254929ef5e8e53029049c79fdbddeb651fabfc38552137df7535716b2e74cf1c48289442f2d4d8f83fa0d93f1505");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

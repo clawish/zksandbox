@@ -139,7 +139,7 @@ async function main() {
       if (!line.includes(token)) throw new Error(`V05A live output missing ${token}`);
     }
     requireTokens(path.join(REPO, 'spec/notes/v05-evidence.md'),
-      ['node compiler/tools/v05-verifier-matrix.mjs', line, '690acd3e65cbbfd7d4cc7f5944e874a0330073e873c4ee1f08b1224055e76c3c729d5097c7b1a6515a50eb96dc8d28ef'], 'V-05a');
+      ['node compiler/tools/v05-verifier-matrix.mjs', line, 'd706a7a903a75c11bdba8946bccae1f28fc014a78b47a16068d81261268feb37f2a503897c59b2b51916d071be245de4'], 'V-05a');
     return line;
   });
 

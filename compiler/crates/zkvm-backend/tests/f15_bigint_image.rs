@@ -42,7 +42,7 @@ fn bigint_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
         .iter().map(|v| v.as_str().unwrap().to_string()).collect();
     assert_eq!(exts, vec!["bigint".to_string()]);
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "1dc8adfd102e1a891f39b599563d6bfd158e6b0d1d928cfaa6a889cf63f275c51bb7529680c82814b6b6ff9fca0f0e54");
+    assert_eq!(v2_id, "4734eea9f314ef1870902de214e4e9daedef0ccba06197f2107d40b1b140cc3b187f3e41d688ec2282d968b449685d2c");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");

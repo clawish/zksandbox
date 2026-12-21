@@ -95,7 +95,7 @@ fn main() -> ExitCode {
         Some(p) => p,
         None => { println!("REJECT VR-B1"); return ExitCode::from(1); }
     };
-    if proof_blob.len() < 92 || &proof_blob[..4] != b"OMPF" || proof_blob[4] != 1 {
+    if proof_blob.len() < 92 || &proof_blob[..4] != b"ZKSP" || proof_blob[4] != 1 {
         println!("REJECT VR-B1");
         return ExitCode::from(1);
     }

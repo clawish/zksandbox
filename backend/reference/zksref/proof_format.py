@@ -17,7 +17,7 @@ from .onehot import OneHotProof, VirtProof
 from .shout import ShoutProof
 from .sumcheck import SumcheckProof
 
-MAGIC_VK, MAGIC_INSTANCE, MAGIC_PROOF = b"OMVK", b"OMIN", b"OMPF"
+MAGIC_VK, MAGIC_INSTANCE, MAGIC_PROOF = b"ZKSV", b"ZKSI", b"ZKSP"
 PROOF_VERSION = 1
 MAX_BYTES = 1 << 40
 

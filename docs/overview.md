@@ -112,7 +112,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 - Production layout is **c6**: 64 cycles/instance, `NW=131,072`, 2,048 bits/cycle
   committed, 120-bit/cycle precompile reserve, minimum padded `T=64`.
 - RV64IM + `mulpair`/`divrempair` precompiles are in the engine; the first production
-  RV64IM A=24 image is `images/js-v1` (`image_id=aaee2414…`). The host CLI and backend
+  RV64IM A=24 image is `images/js-v1` (`image_id=ca197a26…`). The host CLI and backend
   crates use `zks` / `zks-*`; npm packaging (`@zksandbox/cli`) follows.
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
 
