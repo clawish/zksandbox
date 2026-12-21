@@ -11,6 +11,7 @@ Small runnable programs for the provable JavaScript subset. Each is a single
 | `sha256.js` | in-runtime `crypto.sha256` |
 | `json-greeting.js` | `JSON.parse` with a `// shape:` record |
 | `seed.js` | `__seed()` (64 hex chars, idempotent) |
+| `credit-transfer.js` | validates a transfer instruction and emits a one-way `outbound.request` + output |
 
 ## Compile and run today
 
@@ -49,6 +50,16 @@ For `json-greeting.js`, feed input such as:
 ```json
 {"name":"Allan","visits":3}
 ```
+
+For `credit-transfer.js` (`credit-transfer-input.json`):
+
+```json
+{"from":"alice","to":"bob","amount":25}
+```
+
+It validates amount/from-to and appends a one-way `outbound.request` a host or
+chain can apply; actual custody/balance state lives outside the guest (the
+script could also recompute balances if the input carries them).
 
 Once F-31 lands, the same flow will be:
 
