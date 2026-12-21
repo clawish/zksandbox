@@ -1,6 +1,6 @@
 # F-29 — npm packaging + first `@zksandbox` publish (later)
 
-**Status:** OPEN — owner has created npm org `zksandbox` (scope `@zksandbox`,
+**Status:** PREPARED 2026-12-22 — F-29a package/workflow/tarball prepared, NOT PUBLISHED (F-29c waits for owner GO via merge/push to `main`; F-29b verifier package later). Owner has created npm org `zksandbox` (scope `@zksandbox`,
 public packages) and has an npm token; CI auto-publish on `main` is now the
 owner-approved publish path (ruling 2026-12-21(m)). Prepare + dry-run first;
 a manual publish without the workflow is not the default path.

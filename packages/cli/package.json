@@ -1,0 +1,45 @@
+{
+  "name": "@zksandbox/cli",
+  "version": "0.1.0",
+  "description": "Standalone zksandbox host CLI: compile, run, prove, and verify provable programs",
+  "license": "MIT",
+  "author": "zksandbox",
+  "homepage": "https://github.com/zksandbox/zksandbox#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zksandbox/zksandbox.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "url": "https://github.com/zksandbox/zksandbox/issues"
+  },
+  "bin": {
+    "zks": "bin/zks.js"
+  },
+  "files": [
+    "bin",
+    "vendor",
+    "assets",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "version:check": "node scripts/version.mjs --check",
+    "prepare-package": "bash scripts/prepare-package.sh",
+    "prepack": "bash scripts/prepare-package.sh",
+    "verify-package": "bash scripts/verify-package.sh"
+  }
+}

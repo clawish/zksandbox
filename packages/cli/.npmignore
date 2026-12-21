@@ -1,0 +1,3 @@
+# Whitelist is in package.json "files"; keep this file so npm does not treat
+# packages/cli/.gitignore as the package ignore list.
+scripts/

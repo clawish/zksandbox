@@ -45,6 +45,7 @@ spec wins.
 | [`f31-public-cli.md`](./f31-public-cli.md) | F-31 public CLI `zks compile` deterministic `.zks` bundle + full-flow `zks run`, `--no-prove`, suffix/magic scheme, docs/help/CI/tests and demo/gate evidence |
 | [`f33-credit-transfer-demo.md`](./f33-credit-transfer-demo.md) | F-33 array-of JSON shape lowering, range-safe large-script `js-v1` branches/trampolines + fault bridge, new A24 pin/refreshed A20 evidence, full ledger credit-transfer example and demo/gates |
 | [`f35-engine-rename.md`](./f35-engine-rename.md) | F-35 top-level `backend/`→`engine/` workspace rename, active-path/CI/verifier/compiler/docs sweep, unchanged protocol identifiers/history and refreshed verifier wasm pin/gates |
+| [`f29-npm-packages.md`](./f29-npm-packages.md) | F-29 `@zksandbox/cli` npm package skeleton, bundled binary/compile-asset delivery design, version linkage, publish workflow readiness and clean-install smoke evidence (prepared, not published) |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

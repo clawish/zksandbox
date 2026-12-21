@@ -19,10 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
           registry-url: 'https://registry.npmjs.org'
+      - name: Install pinned parser toolchain for packaged compile assets (npm ci only)
+        run: npm --prefix compiler/tools/parser ci
 
       - name: Verify package presence (F-29 packaging prerequisite)
         run: |
@@ -32,8 +37,11 @@ jobs:
           fi
           node -e "const p=require('./packages/cli/package.json'); console.log(p.name+'@'+p.version)"
 
+      - name: Prepare package (build bundled zks binary + stage compile assets)
+        run: npm --prefix packages/cli run prepare-package
+
       - name: Package dry-run (what will be published)
-        run: npm --prefix packages/cli pack --dry-run
+        run: (cd packages/cli && npm pack --dry-run)
 
       - name: Publish @zksandbox/cli if version is new
         env:
@@ -54,4 +62,4 @@ jobs:
             unset NODE_AUTH_TOKEN
             echo "publishing $NAME@$VER via npm Trusted Publishing (OIDC)"
           fi
-          npm publish ./packages/cli --provenance --access public
+          (cd packages/cli && npm publish --provenance --access public)

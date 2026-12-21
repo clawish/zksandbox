@@ -1,0 +1,74 @@
+# @zksandbox/cli
+
+Standalone host CLI for [zksandbox](https://github.com/zksandbox/zksandbox): compile, run,
+prove, and verify provable programs, and return canonical receipts.
+
+This package installs the `zks` command. It is an independent zksandbox package under the
+`@zksandbox` scope.
+
+## Install
+
+```sh
+npm install -g @zksandbox/cli
+zks --help
+```
+
+The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
+and the matching compile assets. It does not download a binary or touch the network at
+runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundles, raw
+`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 26** and the bundled binary.
+
+### Compile requirements
+
+`zks compile` and compile-on-demand script runs (`zks run <script.js>`, `zks prove
+<script.js>`) execute the packaged runtime-image build recipes from `assets/`. The package
+ships the scripts, Node lowerer/parser, compiler bridge sources, guest runtime headers, and
+image profiles, but the external build tools are not bundled:
+
+- **Node.js >= 26** (packaged `acorn` parser is included)
+- **Python 3**
+- **Rust 1.100.1** with the `rust-src` component and Cargo (the pinned
+  `rust-toolchain.toml` is included; an uncached Cargo environment may need access to
+  crates.io for the build dependencies)
+- **clang-20** and **lld-20** (`/usr/bin/ld.lld-20` linked as `ld.lld`) for the RV64IM
+  guest ELF
+- write access to the installed package assets for Cargo build caches during compilation
+
+Missing tools fail with the build script's error; there is no hidden download fallback.
+`zks doctor` reports host memory, the image profile, and the compile toolchain.
+
+## Usage
+
+```sh
+zks doctor
+zks compile script.js -o hello.zks
+zks run hello.zks --input "hello" --no-prove      # local-only, no proof/receipt
+zks run hello.zks --input "hello" --out hello.receipt.json
+zks prove hello.zks --out hello.proof --instance hello.instance
+zks verify --vk hello.vk --instance hello.instance --proof hello.proof
+```
+
+`zks run` executes, proves, verifies, and derives the canonical v2 receipt by default;
+`--no-prove`/`-n` marks the result `UNPROVEN / LOCAL-ONLY` and produces no proof or
+receipt. Raw escape-hatch verbs (`keygen`, `prove --vk --elf`, `verify`, `run --elf`) are
+kept. See the [CLI reference](https://github.com/zksandbox/zksandbox/blob/develop/docs/cli.md)
+for every option, bundle format, and suffix rule.
+
+## Package contents
+
+- `bin/zks.js` — Node launcher that locates the bundled binary and sets `ZKS_ROOT` to the
+  packaged assets (override with `ZKS_ROOT` if desired)
+- `vendor/linux-x64/zks` — prebuilt host CLI binary
+- `assets/` — runtime-image recipes and the encoder/compiler/guest assets used by compile
+- `LICENSE`, `NOTICE`, this README
+
+## Versioning and publishing
+
+The package version is linked to the engine workspace version by
+`scripts/version.mjs --check`; `npm pack`/`prepack` validates the linkage, stages assets,
+and builds the bundled binary from `engine/`. Publishing is automated only on pushes/merges
+to `main` by `.github/workflows/publish.yml` (skips an already-published version; uses the
+`NPM_TOKEN` secret or npm Trusted Publishing OIDC with `--provenance --access public`).
+Local `npm pack` is a dry-run/packaging check and does not publish.
+
+MIT licensed; provenance/lineage attribution is in `NOTICE`.

@@ -551,6 +551,7 @@ fn compile_script(root: &Path, profile: &str, script_path: &Path) -> CliResult<b
     let out = Command::new("bash")
         .arg(&build_sh)
         .arg(&tmp.path)
+        .current_dir(root)
         .env("ZKVM_SCRIPT", &script_abs)
         .env("ZKS", &exe)
         .output()
