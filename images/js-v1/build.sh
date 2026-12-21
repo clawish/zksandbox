@@ -35,7 +35,7 @@ WASM="$OUT/hello.wasm"
 ASM="$OUT/hello.s"
 ELF="$OUT/runtime.elf"
 ZKVM_RUNTIME_ABI=1 node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
-(cd "$ROOT/compiler" && cargo run -q -p zkvm-bridge --example emit_asm -- "$WASM" "$ASM")
+(cd "$ROOT/compiler" && ZKVM_BRIDGE_RANGE_SAFE=1 cargo run -q -p zkvm-bridge --example emit_asm -- "$WASM" "$ASM")
 
 # Resolve the lowered _start export's bridge symbol (zf_f<idx>).
 ENTRY_SYM=$(python3 - "$WASM" <<'PY'

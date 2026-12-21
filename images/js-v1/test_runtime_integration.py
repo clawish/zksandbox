@@ -189,6 +189,26 @@ def main():
             status="OUTPUT_LIMIT", message="output limit exceeded", code=8,
         )
 
+        # 3b. Script throw reaches the runtime as the pinned UNCAUGHT outcome.
+        throw_script = 'throw new Error("boom");\n'
+        throw_elf, throw_art, _ = build(tmp, "throw", throw_script)
+        assert_fault(
+            tmp, throw_elf, region_for(throw_art),
+            status="UNCAUGHT", message="boom", code=4,
+        )
+        bad_shape_script = (
+            '// shape: { accounts: array-of<record{ id: string, balance: number }> }\n'
+            'let p = JSON.parse("{\\"accounts\\":[{\\"id\\":\\"alice\\",\\"balance\\":\\"oops\\"}]}");\n'
+            '__call("output.write", [String(p.accounts.length)]);\n'
+        )
+        bs_elf, bs_art, _ = build(tmp, "badshape", bad_shape_script)
+        assert_fault(
+            tmp, bs_elf, region_for(bs_art),
+            status="SHAPE_MISMATCH",
+            message="shape mismatch: value does not conform to declared shape",
+            code=2,
+        )
+
         # 4. Closed slot table: an unlisted slot is a compile-stage reject.
         bad = tmp / "bad.js"
         bad.write_text('__call("host.evil", ["x"]);\n')

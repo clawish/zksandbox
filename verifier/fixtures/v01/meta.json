@@ -1,9 +1,9 @@
 {
-  "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 RV64IM proof/receipt; fork binary-magic refresh)",
+  "source": "verifier/v01-e2e.mjs (real A=20 js-v1-a20 RV64IM proof/receipt; F-33 refresh after array-shape + runtime-fault lower.mjs changes)",
   "image_id": "54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4",
-  "artifact_hash": "6ce24fcc23e5a56b729c24b7359972da52b9425c1c971704a8d958a76aa03cc25af9adb3508d431cc3b6872b0971cce1",
-  "proof_bytes": 195830,
-  "receipt_bytes": 392287,
+  "artifact_hash": "7a63632289b6de7231c49bd3e6952911316fe42c74df679944cbbd5187323f88adc38d7df75cbc3681fd4a5af89b03ac",
+  "proof_bytes": 192902,
+  "receipt_bytes": 386431,
   "status": "OK",
   "exit_code": 0,
   "attested_output_bytes": 15

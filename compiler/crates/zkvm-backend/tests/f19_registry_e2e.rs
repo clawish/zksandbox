@@ -163,7 +163,7 @@ fn two_images_dispatch_f08_verify_hot_remove_and_pairing_rejects() {
     let region = fs::read(fixture("v01/region.bin")).unwrap();
     let a24_id = image_id(&a24_manifest);
     let a20_id = image_id(&a20_manifest);
-    assert_eq!(a24_id, "ca197a2602d4bb92c07c92b638ae3d7fcc27cc92463e6602a2c16ee12b36d7cbe88a07a3ea8d7359a02d282e9b220001");
+    assert_eq!(a24_id, "4004b3f91976d2473becfd12f524abe1610e878697751755c46af37572e0c361a5869491fe6693c90c6551a4d6b9e28a");
     assert_eq!(a20_id, "54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4");
 
     let reg = Arc::new(ImageRegistry::new());

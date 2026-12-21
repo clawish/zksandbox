@@ -104,3 +104,5 @@ RESULT: PASS (100/100)
 
 
 **F-27 update (2026-12-20):** step-limit and cycle-budget vectors retired; corpus is now 100 vectors (76 runtime, 24 explicit gaps), strict runner 100/100.
+
+**F-33 update (2026-12-21):** added two array-shape JSON vectors (`string-json-array-record`, `limits-array-shape-mismatch`); corpus is now 102 vectors (78 runtime, 24 explicit gaps), strict runner 102/102. Loader class counts: float-edge 37, string 18, control 7, slot 3, reject 19, determinism 2, limits 16.

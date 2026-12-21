@@ -100,3 +100,5 @@ assertions, and the one-command gate (`--allow-gaps` refused).
 
 
 **F-27 update (2026-12-20):** two retired metering limit scenarios removed; differential is 77/81 covered with 4 explicit skips (oracle 39/39 unchanged).
+
+**F-33 update (2026-12-21):** added `string-json-array-record` (Node/V8 reference) and `limits-array-shape-mismatch` (spec fault R-01) vectors; differential covers 79/83 non-reject with 4 explicit skips (oracle 39/39 unchanged).

@@ -417,6 +417,24 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
         let mut dead = false;
         let mut lbl_id = 0usize;
         let mut next_label = || { lbl_id += 1; format!(".Lzf_{}_{}", fi, lbl_id) };
+        // Production A=24 images opt into range-safe control transfers so
+        // large lowered scripts (e.g. JSON.parse/stringify) do not overflow
+        // R_RISCV_JAL/B-type ranges; other recipes keep byte-identical output.
+        let range_safe = std::env::var("ZKVM_BRIDGE_RANGE_SAFE").map(|v| v == "1").unwrap_or(false);
+        let emit_jump = |out: &mut String, lbl: &str| {
+            if range_safe {
+                out.push_str(&format!("  tail {}\n", lbl));
+            } else {
+                out.push_str(&format!("  j {}\n", lbl));
+            }
+        };
+        let emit_beqz = |out: &mut String, reg: &str, lbl: &str| {
+            if range_safe {
+                out.push_str(&format!("  bnez {}, 1f\n  tail {}\n1:\n", reg, lbl));
+            } else {
+                out.push_str(&format!("  beqz {}, {}\n", reg, lbl));
+            }
+        };
         let load_slot = |out: &mut String, reg: &str, off: i64| { emit_ld_sp(out, reg, off); };
         let load_stack = |out: &mut String, reg: &str, depth_idx: usize| { emit_ld_sp(out, reg, st(depth_idx)); };
         let store_stack = |out: &mut String, reg: &str, depth_idx: usize| { emit_sd_sp(out, reg, st(depth_idx)); };
@@ -446,7 +464,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                     let le = next_label();
                     if !outer_dead {
                         if op == 0x04 {
-                            asm.push_str(&format!("  beqz t0, {}\n", ls));
+                            emit_beqz(&mut asm, "t0", &ls);
                         } else if op == 0x03 {
                             asm.push_str(&format!("{}:\n", ls));
                         }
@@ -457,7 +475,8 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                     let fr = frames.last_mut().ok_or("else without if")?;
                     if fr.kind != 0x04 { return Err("else outside if".into()); }
                     if !fr.outer_dead {
-                        asm.push_str(&format!("  j {}\n{}:\n", fr.label_end, fr.label_start));
+                        emit_jump(&mut asm, &fr.label_end);
+                        asm.push_str(&format!("{}:\n", fr.label_start));
                     }
                     fr.seen_else = true;
                     dead = fr.outer_dead;
@@ -512,11 +531,8 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                             load_stack(out, "t4", depth - arity);
                             emit_sd_sp(out, "t4", st(tf.height));
                         }
-                        if op == 0x0e {
-                            // compare chain handled outside; emit jmp to label
-                            out.push_str(&format!("  j {}\n", lbl));
-                        } else if op == 0x0d {
-                            out.push_str(&format!("  j {}\n", lbl));
+                        if range_safe {
+                            out.push_str(&format!("  tail {}\n", lbl));
                         } else {
                             out.push_str(&format!("  j {}\n", lbl));
                         }
@@ -542,7 +558,8 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                             load_stack(&mut asm, "t4", depth - arity);
                             emit_sd_sp(&mut asm, "t4", st(tf.height));
                         }
-                        asm.push_str(&format!("  j {}\n{}:\n", lbl, skip));
+                        emit_jump(&mut asm, &lbl);
+                        asm.push_str(&format!("{}:\n", skip));
                     } else {
                         emit_br_target_slot(&mut asm, &frames, targets[0])?;
                         dead = true;

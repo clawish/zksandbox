@@ -251,6 +251,31 @@ pub extern "C" fn zkrt_outbound_request(ptr: u64) -> i32 {
     }
 }
 
+/// Script-raised fault/throw outcome bridge: `code` is the pinned exit code
+/// and `ptr` is a guest string pointer to the outcome message.
+#[no_mangle]
+pub extern "C" fn zkrt_fault(code: u64, ptr: u64) -> i32 {
+    if let Some(r) = rt() {
+        let s = sref_from_guest(ptr);
+        let msg = match r.read_string(s) {
+            Ok(b) => alloc::string::String::from_utf8_lossy(&b).into_owned(),
+            Err(_) => alloc::string::String::from("runtime internal fault"),
+        };
+        let status = match code {
+            1 => Status::ArrayBounds,
+            2 => Status::ShapeMismatch,
+            3 => Status::StringBoundary,
+            4 => Status::Uncaught,
+            6 => Status::MemoryLimit,
+            7 => Status::CallDepthLimit,
+            8 => Status::OutputLimit,
+            _ => Status::InternalFault,
+        };
+        r.halt(status, &msg);
+    }
+    0
+}
+
 #[no_mangle]
 pub extern "C" fn zkrt_status_code() -> u64 {
     match rt() { Some(r) => r.status().exit_code(), None => 9 }

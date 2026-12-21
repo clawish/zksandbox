@@ -21,7 +21,7 @@ hosts. The low-A A=20 integration image remains in
 
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `ca197a2602d4bb92c07c92b638ae3d7fcc27cc92463e6602a2c16ee12b36d7cbe88a07a3ea8d7359a02d282e9b220001`
+  `4004b3f91976d2473becfd12f524abe1610e878697751755c46af37572e0c361a5869491fe6693c90c6551a4d6b9e28a`
 - `backend`: `rv64im` v0.2.0, `pcs = ligerito`, `pcs_profile = provable-120`,
   `hash_profile = sha384`, `ram_log_words = 24` (128 MiB backend RAM),
   `precompiles = ["mulpair", "divrempair"]` (fresh RV64IM menu only; retired
@@ -30,20 +30,20 @@ hosts. The low-A A=20 integration image remains in
   `run_memory_limit = 67108864` (64 MiB); no `step_limit`/`max_cycles`/`steps_used`
   (receipt v2 layout; cost is public padded `T`).
 - `compiler_image`:
-  `f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933`.
+  `573e6a9a455dd0d626fbf2be90e6a998e483d5b034a8611f46a71195aded92edf4893146c0faf647fd32113a023e40d1`.
 - `artifact_hash`:
-  `f9e10d40da83472bac9ed4e31861976097e3090609fd8eb03a717369da8b8abdb1e9afe8b305643d9268c1c2d6e9801b`.
-- `payload_len = 13608`, `payload_sha384 =
-  396831c8d4c2fd2fe2e73e51bbf1c9146f302f06a4d68080286e59139e2a701b28a4e83457f8ab5424eceb74d217e51f`.
+  `dcd0d6c322e3869be228214e6510ada0e0121964111e0ca252a8942bf81387166185ce1eb0ba9bf469e698850fe562fe`.
+- `payload_len = 13680`, `payload_sha384 =
+  522036cead5d84686b4ddad83544158473904835b69f11820070145c73bdc0b9cb9cc7402d3f28adcdedc0e832057317`.
 - `vk.bin` sha384 =
-  `491f82444ceb0d28f6a8a0d24a231e2035eb75c004aca8a524292aa3cf099d78c1045a7e6ac365482106c80c4362cc40`.
+  `f524985bcd249ed5306b71b7924cbc91bcdbc2c1bade6b867ab5e890de2547756edacb76f7d0162d7131d686bcf66776`.
 
 ## Checked-in recipe
 
 | File | Role |
 |---|---|
-| `build.sh` | Deterministic local build: hello script (or `ZKVM_SCRIPT=<path>`) → runtime-ABI `lower.mjs` (`ZKVM_RUNTIME_ABI=1`) → canonical WASM → RV64IM assembler → real `zkvm-runtime` ABI staticlib (RV64IM custom target `+m`) → RV64M-based softint/softfloat → ELF (A=24/I=18/O=8) → `zks keygen` (pinned profile) → canonical manifest/image_id (`precompiles: ["mulpair","divrempair"]`) → package artifact/region. Default build verifies the tracked manifest. |
-| `runtime-abi/` | `no_std` staticlib crate (`zkvm-runtime-abi`) linked into the image; exposes the C ABI (`zkrt_init`, call-depth, `readInput`/`__seed`/slots/getters) over the actual `compiler/crates/zkvm-runtime` library, plus RV64IM target spec (`+m`) and softfloat/symbol trampolines. No `zkrt_op`/metering entry. |
+| `build.sh` | Deterministic local build: hello script (or `ZKVM_SCRIPT=<path>`) → runtime-ABI `lower.mjs` (`ZKVM_RUNTIME_ABI=1`) → canonical WASM → RV64IM assembler → real `zkvm-runtime` ABI staticlib (RV64IM custom target `+m`) → RV64M-based softint/softfloat → range-safe branch/trampoline (`tail`) assembly → ELF (A=24/I=18/O=8) → `zks keygen` (pinned profile) → canonical manifest/image_id (`precompiles: ["mulpair","divrempair"]`) → package artifact/region. Default build verifies the tracked manifest. |
+| `runtime-abi/` | `no_std` staticlib crate (`zkvm-runtime-abi`) linked into the image; exposes the C ABI (`zkrt_init`, call-depth, `readInput`/`__seed`/slots/getters, `zkrt_fault` script fault/throw outcome bridge) over the actual `compiler/crates/zkvm-runtime` library, plus RV64IM target spec (`+m`) and range-safe (`tail`) softfloat/symbol trampolines for large scripts. No `zkrt_op`/metering entry. |
 | `package.py` | Pure-Python §3.2 artifact and §3.5 receipt-v2 bound input-region packager (`run_memory_limit=min(64MiB, image ceiling)`). |
 | `runtime_shim.c` | Production runtime entry: parses the bound region once via `zkrt_init` (artifact field ignored), runs the AOT-lowered script (real `readInput`, `__seed`, `output.write`, `crypto.sha256`, `outbound.request` imports), emits the §3.3.1 minimal binary attested output (`outbound_len || outbound_bytes || result_bytes`), and returns the status exit code. No SHA/claim work in the guest. |
 | `link-a24.ld` | A=24 link layout: code `0x10000000`, Rust heap `0x87000000..0x87800000`, runtime data `0x87900000`, stack `0x87B00000..0x87C00000`, input region at `0x87C00000`, output at `0x87E00000`. |

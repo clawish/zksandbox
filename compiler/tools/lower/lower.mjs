@@ -59,6 +59,7 @@ const BIGINT_IMPORTS = [
 const JSON_RUNTIME_NUMBER_IMPORTS = [
   { name: 'zkrt_number_to_string', params: ['i64'], results: ['i64'] },
 ];
+const FAULT_IMPORT = { name: 'zkrt_fault', params: ['i64', 'i64'], results: ['i32'] };
 const OUTPUT_REGION_OFFSET = 0x180000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
@@ -121,7 +122,8 @@ const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
   ? [...SLOT_IMPORTS, ...(ENABLE_NUMBER_FORMATS ? NUMBER_FORMAT_IMPORTS : []),
      ...(ENABLE_LIBM ? LIBM_IMPORTS : []),
      ...(ENABLE_BIGINT ? BIGINT_IMPORTS : []),
-     ...(needsJsonRuntimeNumber ? JSON_RUNTIME_NUMBER_IMPORTS : [])]
+     ...(needsJsonRuntimeNumber ? JSON_RUNTIME_NUMBER_IMPORTS : []),
+     FAULT_IMPORT]
   : [];
 const IMPORT_COUNT = RUNTIME_IMPORTS.length;
 const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
@@ -620,7 +622,26 @@ function emitOutcomeCapture(ctx, status, message) {
   return code;
 }
 
+function statusExitCode(status) {
+  return ({
+    OK: 0, ARRAY_BOUNDS: 1, SHAPE_MISMATCH: 2, STRING_BOUNDARY: 3, UNCAUGHT: 4,
+    MEMORY_LIMIT: 6, CALL_DEPTH_LIMIT: 7, OUTPUT_LIMIT: 8, INTERNAL_FAULT: 9,
+  })[status];
+}
+function emitRuntimeFaultReturn(ctx, status, message) {
+  const code = [];
+  const lit = compileStringLiteral(message, ctx);
+  const idx = importIndex.get('zkrt_fault');
+  if (idx === undefined) fail('runtime fault import missing');
+  const sc = statusExitCode(status);
+  if (sc === undefined) fail(`unknown runtime fault status ${status}`);
+  code.push(...I64(sc), ...lit.code, 0x10, ...uleb(idx), 0x1a);
+  if (ctx.isStart) code.push(0x0f);
+  else { code.push(0x44, ...f64bytes(0), 0x0f); }
+  return code;
+}
 function emitOutcomeAndReturn(ctx, status, message) {
+  if (ENABLE_RUNTIME_ABI) return emitRuntimeFaultReturn(ctx, status, message);
   if (!ctx.isStart) return [0x00];
   const code = emitOutcomeCapture(ctx, status, message);
   code.push(0x0f);
@@ -628,6 +649,7 @@ function emitOutcomeAndReturn(ctx, status, message) {
 }
 
 function emitTerminalOutcome(ctx, status, message) {
+  if (ENABLE_RUNTIME_ABI) return emitRuntimeFaultReturn(ctx, status, message);
   const code = emitOutcomeCapture(ctx, status, message);
   // Set halted=1 so later output.write calls (and function entries) stop.
   code.push(...I64(CFG_HALTED), ...I64(1), 0x37, 0x03, 0x00);
