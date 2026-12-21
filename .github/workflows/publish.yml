@@ -40,15 +40,18 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::warning::NPM_TOKEN secret is not set — skipping publish"
-            exit 0
-          fi
           NAME="@zksandbox/cli"
           VER=$(node -p "require('./packages/cli/package.json').version")
           if npm view "$NAME@$VER" version >/dev/null 2>&1; then
             echo "$NAME@$VER already on npm — skip"
-          else
-            echo "publishing $NAME@$VER"
-            npm publish ./packages/cli --provenance --access public
+            exit 0
           fi
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "publishing $NAME@$VER with NPM_TOKEN secret"
+          else
+            # First-publish token removed after configuring npm Trusted
+            # Publishing on the package: use GitHub OIDC (id-token: write).
+            unset NODE_AUTH_TOKEN
+            echo "publishing $NAME@$VER via npm Trusted Publishing (OIDC)"
+          fi
+          npm publish ./packages/cli --provenance --access public
