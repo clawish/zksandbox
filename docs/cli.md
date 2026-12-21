@@ -155,19 +155,19 @@ byte-deterministic.
 
 ## Full in-proof example: credit-transfer
 
-[`examples/credit-transfer.js`](../examples/credit-transfer.js) parses a ledger
+[`examples/credit-transfer/script.js`](../examples/credit-transfer/script.js) parses a ledger
 with an `array-of<record{ id: string, balance: number }>` shape, validates and
 applies a transfer in-guest, writes the updated accounts JSON, and emits one
 one-way `outbound.request` declaration:
 
 ```sh
-zks compile examples/credit-transfer.js -o /tmp/credit-transfer.zks
-zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer-input.json --no-prove
-zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer-input.json \
+zks compile examples/credit-transfer/script.js -o /tmp/credit-transfer.zks
+zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer/input.json --no-prove
+zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer/input.json \
   --out /tmp/credit-transfer-receipt.json
 ```
 
-With the shipped `examples/credit-transfer-input.json` (alice=100, bob=40,
+With the shipped `examples/credit-transfer/input.json` (alice=100, bob=40,
 amount=25), `--no-prove` prints
 `[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]`.
 The default `run` proves and verifies that execution; the receipt's

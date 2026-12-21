@@ -1,67 +1,79 @@
 # Examples
 
-Small runnable programs for the provable JavaScript subset. Each is a single
-`.js` script using only the closed built-in surface
-([`docs/javascript-subset.md`](../docs/javascript-subset.md)).
+Runnable programs for the provable JavaScript subset, one folder per example.
+Each folder holds the script, its input, the compiled verifying key, and the
+generated proof / instance / receipt where the example is small enough to prove
+on a 2 GiB host. All committed artifacts use the same fixed seed:
 
-| script | shows |
+```
+000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+```
+
+## Results (verified)
+
+| example | input | result (output) | T | proof | files |
+|---|---|---|---|---|---|
+| [`echo`](./echo) | `hello world` | `hello world` | 8,192 | 246,686 B | `script.js`, `input.txt`, `.vk`, `.proof`, `.instance`, `.receipt.json` |
+| [`sha256`](./sha256) | `hello world` | `b9cd27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9  hello world` | 65,536 | 383,694 B | same |
+| [`json-greeting`](./json-greeting) | `{"name":"John","visits":3}` | `hello John, visit #3` | 65,536 | 385,662 B | same |
+| [`seed`](./seed) | — | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | 16,384 | 285,886 B | `script.js`, `.vk`, `.proof`, `.instance`, `.receipt.json` |
+| [`credit-transfer`](./credit-transfer) | `alice=100, bob=40, carol=7`; transfer 25 alice→bob | `[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]` + one-way `outbound.request` | 262,144 | 470,422 B *(see note)* | `script.js`, `input.json`, `output.json`, `.vk` |
+
+All four small examples **verify** with `zks verify` (status `OK`, exit `0`,
+proof verified) and their receipts are canonical v2 receipts whose `seal` equals
+the checked-in `.proof` file.
+
+**credit-transfer note:** this script compiles and executes (`--no-prove`) with
+the result above, but its padded trace is `T=262,144`; generating its proof on
+this host exceeds the 2 GiB shared exec memory cap. Its recorded proof
+(`470,422 B`, verify OK) is in `spec/notes/f33-credit-transfer-demo.md`; run
+`examples/generate.sh credit-transfer` on a host with ≥4 GiB free memory to
+write its `.proof` / `.instance` / `.receipt.json`.
+
+## Contents per folder
+
+| file | meaning |
 |---|---|
-| `echo.js` | `readInput()` round-trip |
-| `sha256.js` | in-runtime `crypto.sha256` |
-| `json-greeting.js` | `JSON.parse` with a `// shape:` record |
-| `seed.js` | `__seed()` (64 hex chars, idempotent) |
-| `credit-transfer.js` | full in-proof ledger transfer over `array-of<record{...}>` accounts: validates, applies balances, emits updated JSON + one-way `outbound.request` |
+| `script.js` | the example program |
+| `input.txt` / `input.json` | input bytes for `readInput()` |
+| `<name>.vk` | verifying key (`ZKSV` v1) matching the compiled image |
+| `<name>.proof` | proof/seal (`ZKSP` v1) |
+| `<name>.instance` | public instance (`ZKSI` v1): `(T, input, output, exit_code)` |
+| `<name>.receipt.json` | canonical receipt v2 (seal + image/artifact/output/input commitments) |
+| `output.json` (credit-transfer) | expected result bytes for comparison |
 
-Use `echo.js` as the smallest starting point: run it with no input for an empty
-output, or with `--input "hello zksandbox"`.
-
-## Run an example
+## Verify a committed example
 
 ```bash
-# compile a script to a reusable bundle
-./backend/target/release/zks compile examples/echo.js -o /tmp/echo.zks
+# proof + public instance + verifying key (no re-execution)
+./backend/target/release/zks verify \
+  --vk examples/echo/echo.vk \
+  --instance examples/echo/echo.instance \
+  --proof examples/echo/echo.proof
 
-# quick local check (unproven, no receipt)
-./backend/target/release/zks run /tmp/echo.zks --input "hello world" --no-prove
-
-# full path: execute + prove + verify + receipt (script compiles on demand)
-./backend/target/release/zks run examples/echo.js --input "hello world"
-./backend/target/release/zks run examples/echo.js --input "hello world" --out /tmp/echo-receipt.json
-
-# compile and run the full credit-transfer demo bundle
-./backend/target/release/zks compile examples/credit-transfer.js -o /tmp/credit-transfer.zks
-./backend/target/release/zks run /tmp/credit-transfer.zks \
-  --input-file examples/credit-transfer-input.json --no-prove
-./backend/target/release/zks run /tmp/credit-transfer.zks \
-  --input-file examples/credit-transfer-input.json --out /tmp/credit-transfer-receipt.json
+# reproduce the exact receipt (same seed, same input)
+./backend/target/release/zks run examples/echo/script.js \
+  --input-file examples/echo/input.txt \
+  --seed-hex 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f \
+  --out /tmp/echo-receipt.json
+cmp /tmp/echo-receipt.json examples/echo/echo.receipt.json
 ```
 
-`zks compile` writes a deterministic `.zks` bundle containing `runtime.elf`,
-`manifest.json`, `vk.bin`, and `artifact.bin`; default profile is `js-v1`
-(A=24, RV64IM/c6). `zks run --no-prove` executes only and clearly marks the
-result as local-only. Without `--no-prove`, `run` executes → proves → verifies
-and prints/derives the receipt.
+The receipt `seal` is the hex encoding of the `.proof` file; `output_hash` is
+SHA-384 over the output bytes shown above.
 
-For `json-greeting.js`, feed input such as:
+## Run without proving
 
-```json
-{"name":"Allan","visits":3}
+```bash
+./backend/target/release/zks run examples/echo/script.js \
+  --input-file examples/echo/input.txt --no-prove
 ```
 
-For `credit-transfer.js`, `credit-transfer-input.json` carries the accounts and
-transfer instruction:
+If an example uses a runtime extension (`bigint`, `libm`, `map-set`,
+`number-formats`), pass `--image js-v1-<extension>` when compiling.
 
-```json
-{"accounts":[{"id":"alice","balance":100},{"id":"bob","balance":40},{"id":"carol","balance":7}],"from":"alice","to":"bob","amount":25}
-```
+## Regenerate all artifacts
 
-The script parses the `array-of<record{ id: string, balance: number }>` ledger
-with `JSON.parse`, validates that the amount is a positive integer minor-unit
-count, sender and receiver differ and both exist, every balance is an integer,
-and the sender has sufficient balance; it then applies the transfer in-guest,
-writes the updated accounts JSON
-(`[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]`),
-and emits one one-way `outbound.request` declaration (the canonical
-`{"kind":"credit-transfer","from":...,"to":...,"amount":...}` JSON is committed
-in the receipt's `outbound_requests` digest). Invalid transfers throw a script
-error (`status: UNCAUGHT` with the canonical outcome document on non-OK runs).
+`examples/generate.sh` rebuilds every folder's `.vk` / `.proof` / `.instance` /
+`.receipt.json` with the pinned seed and image; run it with `RAYON_NUM_THREADS=1
+MALLOC_ARENA_MAX=1` on a memory-constrained host. It prints each result summary.
