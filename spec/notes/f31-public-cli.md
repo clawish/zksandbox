@@ -112,8 +112,9 @@ Observed:
 ## Verification
 
 - `backend cargo test --workspace --release`: PASS (68 `test result: ok` groups,
-  0 failures); `zks` CLI suite 5/5 PASS (including public compile/run --no-prove,
-  deterministic bundle, error cases and raw verbs).
+  0 failures); `zks` CLI integration suite 4/4 PASS plus 2 bundle-format unit tests
+  (including public compile/run --no-prove, deterministic bundle, error cases and
+  raw verbs).
 - `compiler cargo test --workspace`: PASS (62 groups, 0 failures).
 - `node compiler/tools/vector-runner.mjs`: PASS **100/100** (76 runtime, 24 explicit
   gaps).
