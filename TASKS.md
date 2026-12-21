@@ -128,6 +128,8 @@
 
 - [x] **F-32** — binary magic tags out of `om` + residual prefix sweep — **DONE 2026-12-21** (`spec/notes/f32-binary-magics.md`; owner ruling 2026-12-21(k)). `OMVK`→`ZKSV`, `OMIN`→`ZKSI`, `OMPF`→`ZKSP` in host + reference + verifier + docs; active `om` prefixes swept (no active `OMVK/OMIN/OMPF`; historical lineage/retirement notes only). Regenerated `verifier.wasm` (756,036 B sha256 `e25b7744…`), fixtures/evidence, vectors (`fib_ligerito_test`), image manifests (`js-v1` `ca197a26…`/artifact `f9e10d40…`, `js-v1-a20` `54594194…`/`6ce24fcc…`, active extension images), V-01/V-05 evidence and pinned test IDs. Header-only wire change; layout/fields/semantics unchanged; historical `js-v1-a28` stays parse-only legacy pin. Backend 68 groups/376, compiler 62/187, image tests, release gate PASS 10/10.
 
+- [ ] **F-33** — full in-proof credit-transfer demo: array JSON shapes + large-script `js-v1` link range — **OPEN** (owner 2026-12-21; brief `tasks/feature/F-33-tasks.md`). F-33a `JSON.parse` array-of shapes in lowerer (`compileJsonParse` currently `unsupported shape kind array`); F-33b range-safe `js-v1` trampolines (JAL out of range for larger scripts; new image identity + evidence refresh); F-33c extend `examples/credit-transfer.js` to apply balances array + outbound declaration, update README/tests.
+
 - [ ] **F-29** — npm packaging + first `@zksandbox` publish (later; depends on F-26.6 + F-28) — **OPEN**, owner created org `zksandbox`; first package `@zksandbox/cli` (bin `zks`), later `@zksandbox/verifier`/SDK; prepare + `npm pack` dry-run, publish only on owner GO; brief in `tasks/feature/F-29-tasks.md`
 
 ## Phase 4 — 0.2.x backlog (parked)
