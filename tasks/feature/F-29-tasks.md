@@ -37,7 +37,7 @@ branding into package names or metadata.
 
 ## Slices
 
-- **F-29a — package skeleton + local pack.** `packages/npm/` (or equivalent)
+- **F-29a — package skeleton + local pack.** `packages/cli/`
   with `package.json` (`name: "@zksandbox/cli"`, `version`, `license`, repo,
   `engines`, `files`, `bin: {"zks": ...}`, `publishConfig.access = "public"`,
   `private` not set), wrapper entrypoint, version-source linkage, README.
@@ -59,8 +59,12 @@ branding into package names or metadata.
 
 - No protocol/layout/wire/image-id/backend-id change; package versioning does
   not alter image pins or receipt rules.
-- No publish without explicit owner GO; no npm token/secret in repo/chats;
-  no `latest` tag reuse across incompatible versions.
+- Publish only by the owner-approved path: merge/push to `main` triggers
+  `.github/workflows/publish.yml` (owner ruling 2026-12-21(m)); do not publish
+  from `develop` or manually. No npm token/secret in repo/chats; no `latest`
+  tag reuse across incompatible versions. First publish uses the short-lived
+  `NPM_TOKEN` secret; the owner then configures Trusted Publishing on the
+  package and removes the secret, and the workflow's OIDC branch takes over.
 - Package metadata: standalone zksandbox project, MIT license, repo URL,
   provenance/lineage only in NOTICE; no Clawish branding.
 - Verify tarball contents (`npm pack --dry-run` / unpack): only intended
