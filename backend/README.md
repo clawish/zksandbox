@@ -31,7 +31,12 @@ PYTHONPATH=reference python3 reference/run_conformance.py --prove
 # Build C guest examples (A = log2(RAM words), I = log2(input words), O = log2(output words))
 make -C guest clean && make -C guest A=16
 
-# Keygen, prove, and verify fib(19)
+# Public flow: compile a script once and run it with proof (default), or --no-prove locally
+zks compile script.js -o hello.zks
+zks run hello.zks --no-prove
+zks run hello.zks --out receipt.json
+
+# Raw backend escape hatch (development / fixtures): keygen, prove, verify fib(19)
 ABI="--ram-log-words 16 --input-log-words 14 --output-log-words 14"
 cargo run -p zks --release -- keygen --elf guest/examples/fib.elf --out /tmp/fib.vk $ABI
 printf '\x13\0\0\0\0\0\0\0' > /tmp/in.bin
@@ -39,6 +44,9 @@ cargo run -p zks --release -- prove --vk /tmp/fib.vk --elf guest/examples/fib.el
     --input /tmp/in.bin --out /tmp/fib.pf --instance /tmp/fib.inst
 cargo run -p zks --release -- verify --vk /tmp/fib.vk --instance /tmp/fib.inst --proof /tmp/fib.pf
 ```
+
+See [`../docs/cli.md`](../docs/cli.md) for the full CLI reference, `.zks` bundle layout and
+cosmetic suffix/magic rules.
 
 The binary is `zks` (`zks keygen|prove|verify|run`, `zks --help`; no `om`
 compatibility alias). Pass `--profile provable-120` to `keygen` for full

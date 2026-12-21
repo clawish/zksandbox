@@ -162,6 +162,7 @@ fn keygen_prove_verify_roundtrip_and_run() {
 fn help_and_usage_errors() {
     for args in [
         vec!["--help"],
+        vec!["compile", "--help"],
         vec!["keygen", "--help"],
         vec!["prove", "--help"],
         vec!["verify", "--help"],
@@ -171,6 +172,11 @@ fn help_and_usage_errors() {
         assert!(out.status.success(), "{args:?}");
         assert!(stdout(&out).contains("Usage"), "{args:?}");
     }
+    let help = stdout(&zks(&["--help"]));
+    assert!(help.contains("zks compile"), "{help}");
+    assert!(help.contains("zks run"), "{help}");
+    let run_help = stdout(&zks(&["run", "--help"]));
+    assert!(run_help.contains("--no-prove") && run_help.contains("--input-file"), "{run_help}");
     // Unknown command / missing required option: nonzero, on stderr.
     let out = zks(&["frobnicate"]);
     assert!(!out.status.success());
@@ -181,6 +187,81 @@ fn help_and_usage_errors() {
     assert!(!out.status.success());
 }
 
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap()
+}
+
+#[test]
+fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-public-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let script_src = repo_root().join("vectors/string/string-ascii-hello/script.js");
+    let script = script_src.to_str().unwrap();
+    let bundle = dir.join("hello.zks");
+    let bundle_s = bundle.to_str().unwrap();
+
+    // compile default profile js-v1 -> deterministic .zks bundle.
+    let out = zks(&["compile", script, "-o", bundle_s]);
+    assert!(out.status.success(), "compile: {}{}", stdout(&out), String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("compiled: "), "{so}");
+    assert!(so.contains("image_id: "), "{so}");
+    let bytes = std::fs::read(&bundle).expect("bundle");
+    assert!(bytes.starts_with(b"ZKSBNDL\x01"), "bundle magic");
+    // deterministic compile produces the same bundle bytes.
+    let bundle2 = dir.join("hello2.zks");
+    let out2 = zks(&["compile", script, "-o", bundle2.to_str().unwrap()]);
+    assert!(out2.status.success(), "compile2: {}", String::from_utf8_lossy(&out2.stderr));
+    assert_eq!(bytes, std::fs::read(&bundle2).expect("bundle2"), "bundle must be deterministic");
+
+    // run bundle --no-prove: marked local-only, prints exit code + output bytes, no receipt.
+    let out = zks(&["run", bundle_s, "--no-prove", "--input", "ignored-text"]);
+    assert!(out.status.success(), "run no-prove: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("UNPROVEN / LOCAL-ONLY"), "{so}");
+    assert!(so.contains("no proof, seal, or receipt"), "{so}");
+    assert!(so.contains("exit_code: 0"), "{so}");
+    assert!(so.contains("output: 68656c6c6f"), "{so}");
+
+    // compile-on-demand script source also works with --no-prove -n and --input.
+    let out = zks(&["run", script, "-n", "--input", "ignored-text"]);
+    assert!(out.status.success(), "run script no-prove: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("script (compiled on demand)"), "{so}");
+    assert!(so.contains("output: 68656c6c6f"), "{so}");
+
+    // --no-prove refuses --out and leaves no receipt file.
+    let receipt = dir.join("no-receipt.json");
+    let out = zks(&["run", bundle_s, "--no-prove", "--out", receipt.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(!receipt.exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no receipt"));
+
+    // exactly one source: both bundle and script is an error.
+    let out = zks(&["run", bundle_s, script]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("exactly one source"), "{err}");
+
+    // invalid seed hex is a clear usage error.
+    let out = zks(&["run", bundle_s, "-n", "--seed-hex", "abc"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("64 hex"));
+
+    // suffix/magic mismatches are rejected clearly (script named .zks; output named .json for bundle).
+    let fake_zks = dir.join("not-a-bundle.zks");
+    std::fs::write(&fake_zks, b"let x = 1;\n").unwrap();
+    let out = zks(&["compile", fake_zks.to_str().unwrap(), "-o", dir.join("x.zks").to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("suffix/magic mismatch"));
+    let out = zks(&["compile", script, "-o", dir.join("bad.json").to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("output suffix mismatch"));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
 
 #[test]
 fn prove_with_insufficient_host_memory_refuses_pre_proof_without_receipt() {

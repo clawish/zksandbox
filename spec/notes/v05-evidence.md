@@ -214,3 +214,15 @@ V-05b live line:
 ```
 V05B PASS builds=2 clean_checkout=true image_id=54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4 artifact_hash=6ce24fcc23e5a56b729c24b7359972da52b9425c1c971704a8d958a76aa03cc25af9adb3508d431cc3b6872b0971cce1 compiler_image=f74ccfa6eedc2a19e1e7b720c2697d3a24c4ee5557cca0f81378e4f39369ea500549f971186c61e6f9b686a730e4d933 payload_len=8176 payload_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 elf_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 vk_sha384=d25722a60b5d2ca945921f7a8b6dfb041cae3090bdb568b701c213263a770613459a512d53dab0597d8869f1c1877a79
 ```
+
+
+## F-31 update (public CLI `compile` + full-flow `run`)
+
+No protocol/receipt/manifest/image-pin/backend-id change; raw backend verbs preserved.
+`zks compile`/`zks run` (default prove+verify+canonical receipt; `--no-prove`
+local-only no receipt) added with deterministic `.zks` bundles and magic/suffix checks.
+Final F-31 release gate on the committed tree: **PASS mandatory 10/10** — V-01 live
+image `54594194…` (proof 195,830 B), V-02 strict 100/100, V-03 39/39 + 77/81 + 4
+skips, V-04a 2,416 / V-04b 14,968, V-05a PASS, V-05b clean rebuild PASS
+(`image_id=54594194…`/artifact `6ce24fcc…`), F-08 Node/browser 20/20, deterministic
+verifier wasm sha256 `e25b77445fe0da1fe862d8a702c6d4943cf89c12c3d0d713f24d77d074da4fc0`.

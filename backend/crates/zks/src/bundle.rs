@@ -249,6 +249,19 @@ pub fn require_kind(path: &str, bytes: &[u8], expected: Kind) -> Result<(), Stri
     Ok(())
 }
 
+
+/// For inputs whose content kind is not fixed by the command (for example a raw
+/// backend `--input` file), reject only when a known scheme suffix disagrees
+/// with the content magic. Unknown/absent suffixes are accepted.
+pub fn check_known_suffix_matches(path: &str, bytes: &[u8]) -> Result<(), String> {
+    if let Some(ext) = suffix_of(path) {
+        if let Some(kind) = kind_for_suffix(&ext) {
+            return require_kind(path, bytes, kind);
+        }
+    }
+    Ok(())
+}
+
 /// Check an output path's cosmetic suffix: known suffixes must agree with the
 /// kind being emitted; unknown/no suffixes are allowed.
 pub fn check_output_suffix(path: &str, expected: Kind) -> Result<(), String> {

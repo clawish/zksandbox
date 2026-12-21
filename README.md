@@ -44,18 +44,27 @@ Spec-first implementation is underway across the compiler/runtime, verifier and 
 | `docs/` | user-facing guides (start with [`docs/README.md`](docs/README.md) and the primer) — separate from specs |
 | `spec/notes/` | non-normative technical notes: ADRs, design notes, measurements |
 
-## Host CLI (`zks`)
+## Host CLI (`zks`) — quickstart
 
-Build and invoke the backend host CLI from `backend/`:
+Build the host CLI from `backend/` and use the public compile/run flow
+(full reference: [`docs/cli.md`](docs/cli.md)):
 
 ```sh
-cargo build --release -p zks
-./target/release/zks --help
-./target/release/zks keygen|prove|verify|run ...
+(cd backend && cargo build --release -p zks)
+export PATH="$PWD/backend/target/release:$PATH"
+
+zks compile script.js -o hello.zks          # JS -> reusable .zks bundle (default js-v1)
+zks run hello.zks --no-prove                # local-only, clearly marked unproven; no receipt
+zks run hello.zks --out hello.receipt.json  # execute -> prove -> verify -> receipt (default)
+zks run script.js --input "text"            # compile on demand + full proof flow
 ```
 
-The production runtime images in `images/` use this `zks` binary; legacy
-`om` names are retired.
+`zks run` accepts exactly one source (`.zks` bundle or `.js` script) and proves/verifies
+by default; `--no-prove`/`-n` never produces a proof or fake receipt. Inputs: `--input
+<text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The raw backend
+verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks verify`, `zks run --elf ...`)
+remain as an escape hatch. The production runtime images in `images/` use this `zks`
+binary; legacy `om` names are retired.
 
 ## Plan
 

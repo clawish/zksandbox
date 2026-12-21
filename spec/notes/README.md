@@ -42,6 +42,7 @@ spec wins.
 | [`f26.11-probe-extraction.md`](./f26.11-probe-extraction.md) | F-26.11 extraction of P-09/P-10 probe features/code/tests/examples from production into `probes/` archive with reproduction notes |
 | [`f26.6-rv64im-image.md`](./f26.6-rv64im-image.md) | F-26.6 RV64IM M softfloat/softint integration, rebuilt A=24/A=20 images, real A=24 hello and heavy JS proof evidence, gates |
 | [`f28-naming-cleanup.md`](./f28-naming-cleanup.md) | F-28 `om-*`→`zks-*` / `om`→`zks` backend rename, RV64IM/c6 surface docs/help truth, unchanged image/proof identities, refreshed deterministic verifier wasm, kept protocol/historical lineage, gates |
+| [`f31-public-cli.md`](./f31-public-cli.md) | F-31 public CLI `zks compile` deterministic `.zks` bundle + full-flow `zks run`, `--no-prove`, suffix/magic scheme, docs/help/CI/tests and demo/gate evidence |
 
 User-facing guides are in [`../../docs/`](../../docs/); task instructions are in
 [`../../tasks/`](../../tasks/).

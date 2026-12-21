@@ -856,6 +856,15 @@ zks verify --vk <vk> --instance <inst> --proof <proof>
   artifact, `.region` bound input region, `.json` manifest/receipt. Raw user
   input may use any suffix.
 
+**`.zks` bundle implementation (F-31).** A bundle is a deterministic
+big-endian archive: magic `"ZKSBNDL\x01"`, `u16be(4)` entries, then entries in
+the exact order `runtime.elf`, `manifest.json`, `vk.bin`, `artifact.bin`, each
+as `u16be(name_len) || name_utf8 || u64be(data_len) || data`. It contains no
+timestamps or host paths. `run`/`prove` validate the strict layout, member
+magics, manifest/artifact/vk consistency and pinned profile before execution;
+known file suffixes are checked against magic and mismatches are rejected
+clearly (outputs with a known mismatched suffix are also rejected).
+
 ---
 
 ## 5. AOT Toolchain
@@ -1473,3 +1482,4 @@ Rules:
 | 2026-12-21 (i) | **Owner ruling: fork protocol domains and test labels are `zksandbox`/`zks`, not `openmagnetar`/`om`.** Renamed the five active hash domain separators (`openmagnetar/transcript/v1`→`zksandbox/transcript/v1`, `openmagnetar/zkvm/v1`→`zksandbox/zkvm/v1`, `openmagnetar/transparent-G/v1`→`zksandbox/transparent-G/v1`, `openmagnetar/vk/v1`→`zksandbox/vk/v1`, `open-magnetar/program/v1`→`zksandbox/program/v1`) and opaque transcript test labels (`om/test`→`zks/test`, `om/sc`→`zks/sc`, `om/x`→`zks/x`, `om/t`→`zks/t`, `om/sc/skip`→`zks/sc/skip`) in host code and the Python reference; regenerated all reference vectors, verifier fixtures/evidence, image manifests (`js-v1` `aaee2414…`, `js-v1-a20` `03b74712…`, extension images), deterministic `verifier.wasm` (756,036 B, sha256 `81cb3892…`) and V-01/V-05 evidence. No layout/circuit/field/receipt-format/`backend.id`/wire-structure change; historical notes, lineage and upstream protocol-spec mirror keep the old labels. Evidence: `spec/notes/f30-domain-label-rename.md`. |
 | 2026-12-21 (j) | **Public CLI contract ruling.** Add `zks compile <script.js> -o <bundle.zks>`; make `zks run` the full user flow (execute → prove → verify → receipt) with a single source (`.zks` bundle or `.js` script), `--input` text / `--input-file` raw bytes, `--seed-hex`, and `--no-prove` for a clearly marked local-only unproven execution. Define the `.zks` bundle and the cosmetic suffix scheme (`.elf`, `.zks`, `.vk`, `.proof`, `.instance`, `.artifact`, `.region`, `.json`). Raw backend verbs remain an escape hatch. Implementation task: F-31. |
 | 2026-12-21 (k) | **Binary magic tags renamed out of `om` (fork identity).** Canonical blob headers: `OMVK`→`ZKSV`, `OMIN`→`ZKSI`, `OMPF`→`ZKSP` (`ZKSBART` artifact magic unchanged). Header-only change; fields/layout/semantics unchanged. Residual active `om` prefixes swept (active spec prose and the protocol-spec mirror annotation `[OM-choice]`→`[ZKS-choice]`). Because `encode_vk`/proof/instance bytes include the magic, all verifying keys, image IDs, proofs, fixtures, vectors and evidence are regenerated; pre-release wire change, no compatibility alias. |
+| 2026-12-21 (l) | **F-31 public CLI implemented.** `zks compile <script.js> -o <bundle.zks> [--image <profile>]` compiles via the existing AOT/runtime pipeline into a deterministic `.zks` bundle (`ZKSBNDL\x01`; entries `runtime.elf`, `manifest.json`, `vk.bin`, `artifact.bin`); `zks run <bundle.zks | script.js>` is now the full default execute→prove→verify→canonical-receipt flow with one-source rule, `--input` UTF-8 text / `--input-file` raw bytes / `--seed-hex`, `--image` for script compile, `--out receipt.json`, and `--no-prove`/`-n` clearly marked unproven/local-only with no proof or receipt. `zks prove <bundle|script>` is the proof-only public path; raw `keygen`/`prove --vk --elf`/`verify`/`run --elf` remain escape hatches. Suffixes are cosmetic and magic-checked with clear mismatch errors; no receipt-v2/manifest/image-ID/backend.id/circuit/wire change. Docs: `docs/cli.md`, README/help, F-31 note. |

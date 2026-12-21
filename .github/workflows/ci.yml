@@ -68,6 +68,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
+          components: rust-src
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
@@ -81,6 +82,9 @@ jobs:
       - name: Build backend release zks CLI
         working-directory: backend
         run: cargo build --locked --release -p zks
+      - name: Backend CLI tests (raw verbs + public compile/run --no-prove)
+        working-directory: backend
+        run: cargo test --locked -p zks --test cli
       - name: V-01a claim-runtime tests
         run: python3 images/js-v1-a20/test_claim_runtime.py
       - name: V-01 end-to-end artifact pipeline (A=20 low-A only)

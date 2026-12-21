@@ -1,8 +1,10 @@
 # F-31 — public CLI surface: `compile` + full-flow `run`
 
-**Status:** OPEN — owner ruling 2026-12-21(j), spec §4.4. (F-29 npm packaging is adjacent; F-31 is the CLI behaviour itself.)
+**Status:** DONE 2026-12-21 — owner ruling 2026-12-21(j) implemented; evidence `spec/notes/f31-public-cli.md`. (F-29 npm packaging is adjacent; F-31 is the CLI behaviour itself.)
 **Type:** feature / CLI UX; no proof-layout, circuit or receipt-format change.
 **Read first:** `spec/zksandbox.md` §4.4, §3.4, §3.5; `tasks/feature/F-29-tasks.md`; `images/js-v1/README.md`; `compiler/tools/lower/`.
+
+**Done summary:** implemented `zks compile` + deterministic `.zks` bundle (`ZKSBNDL\x01`), full-flow `zks run` default prove/verify/canonical receipt, `--no-prove` unproven/local-only mode, `--input`/`--input-file`/`--seed-hex`/`--image`/`--out`, magic+suffix validation, public `zks prove` proof-only path, preserved raw escape-hatch verbs, docs `docs/cli.md`/README/help/CI/tests; no protocol/receipt/image/backend-id change; demo and gates in `spec/notes/f31-public-cli.md`.
 
 ## Owner ruling (2026-12-21)
 

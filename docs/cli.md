@@ -1,221 +1,167 @@
-# `zks` CLI — how to use it
+# zks CLI — quickstart and command reference
 
-> Current host CLI: `zks` (binary crate `backend/crates/zks`).  
-> Normative contract: [`spec/zksandbox.md`](../spec/zksandbox.md) §4.3–§4.4.  
-> The friendlier `zks compile` + full-flow `zks run` surface is specced in §4.4
-> and pending F-31; this guide covers the commands available today (F-32,
-> commit `6ce1d1c`).
+> User guide. Normative CLI contract: [`../spec/zksandbox.md`](../spec/zksandbox.md) §4.4.
+> No receipt-format, circuit/layout, manifest-schema, image-ID or `backend.id` change is part of the CLI.
 
-## Build
+The host binary is `zks` (built from `backend/` with `cargo build --release -p zks`).
+It provides the public **compile once, run with proof by default** flow and keeps the
+raw backend verbs as an escape hatch. The binary does not make network calls.
 
-```bash
-cd backend
-cargo build --release -p zks
-./target/release/zks --help
+## Quickstart
+
+From the repository root:
+
+```sh
+# 1. Build the host CLI (once)
+(cd backend && cargo build --release -p zks)
+export PATH="$PWD/backend/target/release:$PATH"
+
+# 2. Compile a JavaScript script into a reusable bundle
+cat > hello.js <<'JS'
+__call("output.write", ["hello"]);
+JS
+zks compile hello.js -o hello.zks
+
+# 3. Fast local check (no proof, no receipt; clearly marked unproven/local-only)
+zks run hello.zks --no-prove
+
+# 4. Real default flow: execute -> prove -> verify -> canonical receipt
+zks run hello.zks --out hello.receipt.json
+
+# Or compile and run a script on demand (script input compiles first)
+zks run hello.js --input "some UTF-8 text" --seed-hex "$(printf '00%.0s' {1..32})" --no-prove
 ```
 
-The binary is `backend/target/release/zks`. It is a low-level host tool: it
-works on guest ELF files, verifying keys, public instances and proofs. The
-JavaScript script → guest ELF compilation step uses the image recipe below.
+`zks run` with a `.zks` bundle or `.js` script proves and verifies by default.
+Use `--no-prove` only for local debugging: it prints exit code and output bytes and never
+produces a proof, seal, or receipt.
 
-## Commands
+## Public commands
 
-```
-zks keygen — generate a verifying key from a guest ELF
-zks prove  — execute a guest ELF and prove the execution
-zks verify — verify a proof
-zks run    — execute a guest ELF without proving
-```
+### `zks compile <script.js> -o <bundle.zks> [--image <profile>]`
 
-### `zks keygen`
+Compiles a JavaScript script with the selected runtime image profile through the existing
+AOT pipeline (script -> canonical WASM -> RV64IM ELF + runtime staticlib -> keygen ->
+artifact). Default profile is `js-v1` (A=24, RV64IM/c6). Current RV64IM profiles under
+`images/` are selectable by directory name (`js-v1`, `js-v1-a20`, `js-v1-bigint`,
+`js-v1-libm`, `js-v1-map-set`, `js-v1-number-formats`); historical RV64I profiles such as
+`js-v1-a28` are rejected with a clear error. Extension rules are enforced by the profile's
+lowering/manifest recipe (for example, BigInt requires the `js-v1-bigint` profile).
 
-```bash
-zks keygen --elf <path> --out <vk.bin> [options]
-```
+`-o`/`--out` is required. The output suffix must be `.zks` (or an unknown/no suffix; a known
+scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). The compiler prints
+`profile`, `image_id`, `artifact_hash`, `bundle_bytes`, and the deterministic entry list.
+
+### `zks run <bundle.zks | script.js> [options]`
+
+Accepts **exactly one** source: a `.zks` bundle or a `.js` script (compiled on demand with
+`--image`, default `js-v1`). Supplying both (two positional paths) is a usage error.
+Supplying an `.elf` as a source is rejected with a hint to use raw `zks run --elf` for
+local execution or `zks compile` first.
+
+Default flow: load bundle -> execute -> prove -> verify the proof -> derive the canonical
+v2 receipt natively -> verify receipt fields/rules -> print summary and receipt (or write it
+with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fields are used.
 
 | option | meaning |
 |---|---|
-| `--elf <path>` | guest ELF64 image (required) |
-| `--out <vk.bin>` | verifying-key output (required) |
-| `--profile <name>` | PCS profile: `provable-120` (default) or `test` |
-| `--pcs <name>` | PCS mode: `ligerito` (default) or `mock` |
-| `--hash <name>` | hash profile: `sha256` (default), `sha3-256`, `sha384` |
-| `--pcs-r <n>` | Ligerito log inverse rate (default 2) |
-| `--pcs-t <n>` | queries per level, test profile (default 8) |
-| `--ram-log-words <n>` | A — RAM has `2^A` words (default 20) |
-| `--input-log-words <n>` | I — input region has `2^I` words (default 12) |
-| `--output-log-words <n>` | O — output region has `2^O` words (default 8) |
-| `--max-code-words <n>` | maximum instruction words (default 1048576) |
+| `--input <text>` | UTF-8 text bytes for `readInput()` (default: empty) |
+| `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
+| `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
+| `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
+| `--no-prove`, `-n` | local execute only; prints exit code + output bytes, marked `UNPROVEN / LOCAL-ONLY`; no proof, seal, or receipt |
+| `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
+| `--help` | command help |
 
-The output is a **`ZKSV` v1** verifying-key blob.
+`--input` and `--input-file` are mutually exclusive. With `--no-prove`, `--out` is rejected
+(before execution) so no file can be mistaken for a receipt.
 
-### `zks run`
+Default run summary includes: source kind, `image_id`, `status`, `exit_code`, public padded
+`T`, `proof_bytes`, `verify: OK`, output length/hex, `output_hash`, and either
+`receipt_out: <path>` (with `--out`) or `receipt: <canonical JSON>` (without `--out`).
+The receipt is the exact nine-field canonical v2 format (`v,image_id,artifact_hash,seal,
+input_hash,run_memory_limit,output_hash,status,outbound_requests`).
 
-```bash
-zks run --elf <path> [--input <file.bin>] [options]
-```
+`--no-prove` output includes the banner `UNPROVEN / LOCAL-ONLY — no proof, seal, or receipt
+produced`, plus source, image_id, status, exit code, output length, and output hex. It does
+not call the prover, does not write a proof, and never emits a receipt.
 
-Executes the guest locally. **This does not prove anything and produces no
-proof or receipt** — it is for development, debugging, and checking outputs.
-It prints the exit code and the raw output hex.
+### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
-| option | meaning |
-|---|---|
-| `--elf <path>` | guest ELF (required) |
-| `--input <file.bin>` | public input bytes (default: empty) |
-| `--hash <name>` | hash profile: `sha256` (default), `sha3-256`, `sha384` |
-| `--ram-log-words <n>` | A (default 20) |
-| `--input-log-words <n>` | I (default 12) |
-| `--output-log-words <n>` | O (default 8) |
-| `--max-code-words <n>` | maximum instruction words (default 1048576) |
+Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
+and `--image` rules as `zks run`; produces the raw `ZKSP` proof and optional `ZKSI` public
+instance without deriving a receipt. This is useful for inspection or external verification;
+`zks run` is the normal user path and verifies the proof for you.
 
-The ABI options must match the layout the guest was built for (`images/js-v1`
-is A=24, I=18, O=8; `images/js-v1-a20` is A=20, I=12, O=8).
+### Raw backend escape hatch (kept, not confused with public flow)
 
-### `zks prove`
-
-```bash
-zks prove --vk <vk> --elf <path> --out <proof.bin> [options]
-```
-
-| option | meaning |
-|---|---|
-| `--vk <vk.bin>` | verifying key from `zks keygen` (required) |
-| `--elf <path>` | guest ELF the vk was made from (required) |
-| `--out <proof.bin>` | proof output (required) |
-| `--input <file.bin>` | public input bytes (default: empty) |
-| `--instance <inst.bin>` | write the public instance file |
-| `--max-memory-bytes <n>` | host prover memory budget (refuses pre-proof) |
-
-The proof blob is a **`ZKSP` v1** encoding; the optional instance file is a
-**`ZKSI` v1** encoding.
-
-### `zks verify`
-
-```bash
-zks verify --vk <vk> --instance <inst.bin> --proof <proof.bin>
-```
-
-Prints `OK` and exits 0 on accept; exits nonzero on reject. It checks the
-proof against the exact public instance `(T, input, output, exit_code)`.
-
-## Compile a JavaScript script (today’s recipe)
-
-There is no `zks compile` command yet. Compile with the production image
-recipe:
-
-```bash
-printf '%s\n' '__call("output.write", ["hi " + readInput()]);' > /tmp/script.js
-printf 'Allan' > /tmp/input.txt
-
-ZKVM_SCRIPT=/tmp/script.js bash images/js-v1/build.sh /tmp/zksdemo/img
-```
-
-This produces in `/tmp/zksdemo/img/`:
-
-- `runtime.elf` — guest ELF (compiled script + JS runtime + softfloat/shim)
-- `manifest.json` — canonical image manifest (use its `verifying_key` / `image_id`)
-- `vk.bin`, `vk.hex` — verifying key (the same key is in the manifest)
-- `hello.wasm`, `hello.s` — intermediate lowering artifacts
-
-For the low-A integration image, use `images/js-v1-a20/build.sh` instead (its
-ABI is A=20, I=12, O=8).
-
-### Package the bound input region
-
-The guest expects a bound input region, not raw text:
-
-```bash
-python3 images/js-v1/package.py \
-  /tmp/zksdemo/img/runtime.elf \
-  /tmp/zksdemo/img/manifest.json \
-  /tmp/zksdemo/pkg /tmp/input.txt \
-  0000000000000000000000000000000000000000000000000000000000000000
-```
-
-This writes `artifact.bin`, `region.bin`, `hashes.json`, and `meta.json`.
-`region.bin` = `u64be(len(artifact)) || artifact || u64be(len(input)) || input
-|| seed32 || u64be(run_memory_limit)`. The seed is 32 bytes; use 64 hex chars.
-
-## End-to-end example
-
-```bash
-# 1. run locally (unproven)
-./backend/target/release/zks run \
-  --elf /tmp/zksdemo/img/runtime.elf \
-  --input /tmp/zksdemo/pkg/region.bin \
-  --hash sha384 --ram-log-words 24 --input-log-words 18 --output-log-words 8
-
-# 2. prove
-./backend/target/release/zks prove \
-  --vk /tmp/zksdemo/img/vk.bin \
-  --elf /tmp/zksdemo/img/runtime.elf \
-  --input /tmp/zksdemo/pkg/region.bin \
-  --out /tmp/zksdemo/proof.bin \
-  --instance /tmp/zksdemo/instance.bin
-
-# 3. verify
-./backend/target/release/zks verify \
-  --vk /tmp/zksdemo/img/vk.bin \
-  --instance /tmp/zksdemo/instance.bin \
-  --proof /tmp/zksdemo/proof.bin
-```
-
-For the demo script/input above, `zks run` prints:
-
-```
-exit_code: 0
-output_len: 18
-output: 00000000000000025b5d686920416c6c616e
-```
-
-The output is the §3.3.1 minimal attested envelope:
-`u64be(outbound_len) || outbound_bytes || result_bytes` — here
-`outbound_len = 2`, outbound `[]`, result `hi Allan`.
-
-## Files and magic tags
-
-File suffixes are for humans; the contents are identified by magic and
-rejected on mismatch.
-
-| file | suffix | magic / format |
-|---|---|---|
-| guest executable | `.elf` | ELF64 RISC-V |
-| verifying key | `.vk` | `ZKSV` + v1 |
-| public instance | `.instance` | `ZKSI` + v1 |
-| proof / seal | `.proof` | `ZKSP` + v1 |
-| packaged artifact | `.artifact` | `ZKSBART` |
-| bound input region | `.region` | length-prefixed region (no magic) |
-| manifest | `.json` | canonical JSON |
-| receipt | `.json` | canonical JSON (`v=2`) |
-| raw user input | any | raw bytes (UTF-8 for `readInput()`) |
-
-## What `run` vs `prove` gives you
-
-- **`zks run`** — fast local execution only. Nothing cryptographic. Anyone
-  asking “can I trust this result?” must not accept it on its own.
-- **`zks prove` + `zks verify`** — a proof and public instance. The verifier
-  accepts or rejects against the trusted verifying key/image.
-- **Receipt** — the portable document described in
-  [`receipts-and-verification.md`](./receipts-and-verification.md). It carries
-  `image_id`, `input_hash`, `output_hash`, `status`, `outbound_requests`, and
-  the hex-encoded seal; it does not carry the raw instance.
-
-## Status codes
-
-`exit_code` is `0` for `OK`, `1`–`4` and `6`–`9` map to the semantic failure
-statuses (`ARRAY_BOUNDS`, `SHAPE_MISMATCH`, `STRING_BOUNDARY`, `UNCAUGHT`,
-`MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`, `OUTPUT_LIMIT`, `INTERNAL_FAULT`). There is
-no cycle/step limit code; proof cost is the public padded `T`.
-
-## Coming next (F-31)
-
-Spec §4.4 (ruling 2026-12-21(j)) defines the next surface, not implemented yet:
+These low-level commands remain available for development, fixtures, and raw ELF work:
 
 ```text
-zks compile <script.js> -o <bundle.zks>
-zks run <bundle.zks|script.js> --input "text"         # execute + prove + verify + receipt
-zks run <bundle.zks|script.js> --no-prove             # local-only, marked unproven
+zks keygen --elf <guest.elf> --out <vk.vk> [keygen options]
+zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--max-memory-bytes <n>]
+zks verify --vk <vk.vk> --instance <inst.instance> --proof <proof.proof>
+zks run    --elf <guest.elf> [--input <file.bin>] [--hash ...] [--ram-log-words ...] [--input-log-words ...] [--output-log-words ...]
 ```
 
-Until F-31 lands, use the image recipe + the four low-level verbs above.
+Raw `--elf` mode executes without proving and prints the legacy `exit_code` / `output_len` /
+`output` hex summary. Raw `prove`/`verify`/`keygen` keep their original output and accept
+`--input <file.bin>` as raw bytes (any suffix for raw user input). `--help` is available at
+every level.
+
+## File suffixes and magic sniffing
+
+Suffixes are cosmetic and **content magic decides**:
+
+| suffix | kind | magic / rule |
+|---|---|---|
+| `.elf` | guest ELF | `\x7fELF` |
+| `.zks` | compiled bundle | `ZKSBNDL\x01` (see below) |
+| `.vk` | verifying key | `ZKSV\x01` |
+| `.proof` | proof / seal | `ZKSP\x01` |
+| `.instance` | public instance | `ZKSI\x01` |
+| `.artifact` | packaged artifact | `ZKSBART\x01` |
+| `.region` | bound input region | §3.5 layout whose embedded artifact has `ZKSBART\x01` |
+| `.json` | manifest / receipt | JSON object (`{...}`) |
+| `.js` | JavaScript script | UTF-8 text (no binary magic) |
+
+- Known suffixes must agree with the sniffed content; a mismatch is rejected with a clear
+  `suffix/magic mismatch for <path>: .<ext> names ... but content is ...` error.
+- Unknown or absent suffixes are allowed for inputs where the command expects that kind
+  (for example raw `--input` and `--input-file` user data may use any suffix), and for
+  outputs (e.g. `/tmp/proof.bin`); known mismatched output suffixes are rejected.
+- `zks run` decides bundle vs script by magic, then checks the suffix agreement.
+
+## `.zks` bundle format (deterministic)
+
+A `.zks` bundle is a simple big-endian archive with no timestamps or host paths:
+
+```text
+magic       = "ZKSBNDL\x01"                         (8 bytes)
+entry_count = u16be(4)
+entries     = repeated in this exact order:
+                u16be(len(name)) || name_utf8 || u64be(len(data)) || data
+names       = "runtime.elf", "manifest.json", "vk.bin", "artifact.bin"
+```
+
+The entries are deterministic names: `runtime.elf` (ELF guest executable including the
+compiled script and runtime ABI), `manifest.json` (canonical image manifest; its
+`backend.verifying_key` equals `vk.bin`), `vk.bin` (`ZKSV\x01` verifying key) and
+`artifact.bin` (`ZKSBART\x01` packaged §3.2 artifact whose payload is `runtime.elf`).
+`zks run`/`prove` validate the strict bundle layout, member magics, manifest image_id,
+artifact metadata, vk profile (`ligerito`/`provable-120`/`sha384`), and that `runtime.elf`
+matches the artifact payload before execution. Compilation of the same script/profile is
+byte-deterministic.
+
+## Exit codes and errors
+
+- `0` — command succeeded (for `--no-prove`, execution completed and the run's runtime
+  `exit_code`/`status` is printed; proof/verify failures return nonzero).
+- `1` — operational failure (compile pipeline error, bundle/source content/suffix mismatch,
+  prove/verify/receipt failure, I/O error).
+- `2` — usage error (missing/duplicate source, conflicting options, unknown profile/option,
+  invalid seed/input flag, mismatched output suffix).
+
+Errors go to stderr; successful summaries go to stdout. `--no-prove` never emits a receipt,
+and the default path never prints a receipt unless the proof verified and all receipt rules
+passed.

@@ -1,8 +1,8 @@
-//! `zks` — the zksandbox host CLI: `keygen`, `prove`, `verify`
-//! and `run` over `zks-sdk`. Argument parsing is hand-rolled (no CLI
-//! dependency): every flag is `--name value`; `--help` works at every
-//! level. Errors go to stderr with a nonzero exit code (1 for a
-//! failure/rejection, 2 for a usage error).
+//! `zks` — the zksandbox host CLI: public `compile`/`run` flow plus raw
+//! backend escape-hatch verbs (`keygen`, `prove`, `verify`, `run --elf`).
+//! Argument parsing is hand-rolled (no CLI dependency); `--help` works at every
+//! level. Errors go to stderr with a nonzero exit code (1 for failure/rejection,
+//! 2 for a usage error).
 
 mod bundle;
 
@@ -19,20 +19,26 @@ use zks_sdk::{
 };
 
 const USAGE: &str = "\
-zks — zksandbox backend host tool (RV64IM/c6)
+zks — zksandbox host CLI (RV64IM/c6)
 
 Usage:
-  zks keygen --elf <path> --out <vk.bin> [keygen options]
-  zks prove  --vk <vk.bin> --elf <path> --out <proof.bin> [--input <file.bin>] [--instance <inst.bin>]
-  zks verify --vk <vk.bin> --instance <inst.bin> --proof <proof.bin>
-  zks run    --elf <path> [--input <file.bin>] [abi options]
+  zks compile <script.js> -o <bundle.zks> [--image <profile>]
+  zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
+          [--seed-hex <64hex>] [--image <profile>] [--no-prove|-n] [--out <receipt.json>]
+  zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
+  zks verify --vk <vk> --instance <inst> --proof <proof>
   zks --help
+
+Raw backend escape hatch:
+  zks keygen --elf <path> --out <vk> [keygen options]
+  zks prove --vk <vk> --elf <path> --out <proof> [--input <file.bin>] [--instance <inst>]
+  zks verify --vk <vk> --instance <inst> --proof <proof>
+  zks run --elf <path> [--input <file.bin>] [abi options]
 
 Run `zks <command> --help` for a command's options.
 ";
-
 const KEYGEN_USAGE: &str = "\
-zks keygen — generate a verifying key from a guest ELF
+zks keygen — raw backend: generate a verifying key from a guest ELF
 
 Usage: zks keygen --elf <path> --out <vk.bin> [options]
 
@@ -52,20 +58,28 @@ Options:
 ";
 
 const PROVE_USAGE: &str = "\
-zks prove — execute a guest ELF and prove the execution
+zks prove — execute and prove a bundle/script (or raw ELF escape hatch)
 
-Usage: zks prove --vk <vk.bin> --elf <path> --out <proof.bin> [options]
+Usage:
+  zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
+  zks prove --vk <vk> --elf <guest.elf> --out <proof> [--input <file.bin>] [--instance <inst>] [--max-memory-bytes <n>]
 
-Options:
-  --vk <vk.bin>             verifying key from `zks keygen` (required)
-  --elf <path>              guest ELF64 image the vk was made from (required)
-  --out <proof.bin>         proof output file (required)
-  --input <file.bin>        public input bytes (default: empty)
-  --instance <inst.bin>     public-instance output file (default: print fields only)
-  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof)
+Public flow options:
+  <bundle.zks | script.js>  exactly one source (script compiles on demand)
+  --input <text>            UTF-8 text for readInput()
+  --input-file <path>       raw input bytes from a file (any suffix)
+  --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
+  --image <profile>         image profile when compiling a script (default: js-v1)
+  --out <proof>             proof output path (required)
+  --instance <inst>         public instance output path (optional)
   --help                    show this help
-";
 
+Raw escape hatch options:
+  --vk <vk.bin>             verifying key from `zks keygen` (required in raw mode)
+  --elf <path>              guest ELF64 image the vk was made from (required in raw mode)
+  --input <file.bin>        bound input region bytes (raw mode; any suffix)
+  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof)
+";
 const VERIFY_USAGE: &str = "\
 zks verify — verify a proof
 
@@ -77,7 +91,7 @@ Options:
   --proof <proof.bin>       proof blob (required)
   --help                    show this help
 
-Prints OK and exits 0 on accept; exits nonzero on reject.
+Prints OK and exits 0 on accept; exits nonzero on reject. File suffixes are cosmetic; content magic is checked.
 ";
 
 const COMPILE_USAGE: &str = "\
@@ -387,7 +401,7 @@ fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
         .get("max_script_bytes")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| fail(format!("image profile {profile:?} manifest has no max_script_bytes")))?;
-    let max_memory_bytes = limits
+    let _max_memory_bytes = limits
         .get("max_image_memory_bytes")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| fail(format!("image profile {profile:?} manifest has no max_image_memory_bytes")))?;
@@ -733,7 +747,9 @@ fn cmd_keygen(args: &[String]) -> CliResult<()> {
         pcs_r: flags.parse_or("pcs-r", 2)?,
         pcs_t: flags.parse_or("pcs-t", default_t)?,
     };
+    bundle::check_output_suffix(&out_path, bundle::Kind::Vk).map_err(usage_fail)?;
     let elf = read_file(&elf_path)?;
+    bundle::require_kind(&elf_path, &elf, bundle::Kind::Elf).map_err(fail)?;
     let vk = zks_sdk::keygen_from_elf(&elf, &params)?;
     let blob = encode_vk(&vk);
     let digest = vk.digest();
@@ -744,32 +760,137 @@ fn cmd_keygen(args: &[String]) -> CliResult<()> {
 }
 
 fn cmd_prove(args: &[String]) -> CliResult<()> {
-    let flags = Flags::parse(
+    let (values, bools, positionals) = parse_plain_flags(
         args,
-        &["vk", "elf", "out", "input", "instance", "max-memory-bytes"],
+        &[
+            ("--vk", "vk"),
+            ("--elf", "elf"),
+            ("--out", "out"),
+            ("--input", "input"),
+            ("--input-file", "input-file"),
+            ("--seed-hex", "seed-hex"),
+            ("--image", "image"),
+            ("--instance", "instance"),
+            ("--max-memory-bytes", "max-memory-bytes"),
+        ],
+        &[],
     )?;
-    if flags.help {
+    if bools.contains_key("help") {
         print!("{PROVE_USAGE}");
         return Ok(());
     }
-    let vk_path = flags.required("vk")?.to_string();
-    let elf_path = flags.required("elf")?.to_string();
-    let out_path = flags.required("out")?.to_string();
-    let vk = decode_vk(&read_file(&vk_path)?).map_err(zks_sdk::SdkError::from)?;
+    if positionals.len() > 1 {
+        return Err(usage_fail(format!(
+            "prove accepts at most one source (bundle or script); got {} sources",
+            positionals.len()
+        )));
+    }
+    if positionals.len() == 1 {
+        // Public flow: prove a bundle or compile-on-demand script.
+        if values.contains_key("vk") || values.contains_key("elf") {
+            return Err(usage_fail(
+                "use either <bundle.zks|script.js> source or raw --vk/--elf mode, not both",
+            ));
+        }
+        let out_path = values
+            .get("out")
+            .ok_or_else(|| usage_fail("prove requires --out <proof>"))?
+            .clone();
+        bundle::check_output_suffix(&out_path, bundle::Kind::Proof).map_err(usage_fail)?;
+        if let Some(inst) = values.get("instance") {
+            bundle::check_output_suffix(inst, bundle::Kind::Instance).map_err(usage_fail)?;
+        }
+        let input = public_input(&values)?;
+        let seed = parse_seed_hex(values.get("seed-hex").map(String::as_str))?;
+        let root = find_repo_root()?;
+        let source = &positionals[0];
+        let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+        let region_bytes = build_bound_region(&loaded, &input, &seed)?;
+        let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
+            .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+        let (instance, proof_blob) = match values.get("max-memory-bytes") {
+            Some(v) => {
+                let max_memory_bytes: u64 = v.parse().map_err(|_| usage_fail("invalid --max-memory-bytes"))?;
+                zks_sdk::prove_with_budget(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_memory_bytes)?
+            }
+            None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
+        };
+        if let Some(parent) = Path::new(&out_path).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| fail(format!("cannot create output directory {}: {e}", parent.display())))?;
+            }
+        }
+        write_file(&out_path, &proof_blob)?;
+        if let Some(inst_path) = values.get("instance") {
+            write_file(inst_path, &encode_instance(&instance))?;
+        }
+        println!("source: {source} ({source_kind})");
+        println!("image_id: {}", loaded.image_id);
+        println!("T: {}", instance.t);
+        println!("exit_code: {}", instance.exit_code);
+        println!("input_len: {}", instance.input.len());
+        println!("output_len: {}", instance.output.len());
+        println!("proof_bytes: {}", proof_blob.len());
+        if values.get("instance").is_none() {
+            println!("input: {}", hex(&instance.input));
+            println!("output: {}", hex(&instance.output));
+        }
+        println!("proof_out: {out_path}");
+        return Ok(());
+    }
+    // Raw backend escape hatch: --vk + --elf.
+    for disallowed in ["input-file", "seed-hex", "image"] {
+        if values.contains_key(disallowed) {
+            return Err(usage_fail(format!(
+                "--{disallowed} is only valid in public `zks prove <bundle|script>` mode"
+            )));
+        }
+    }
+    let vk_path = values
+        .get("vk")
+        .ok_or_else(|| usage_fail("missing required option --vk (raw mode)"))?
+        .clone();
+    let elf_path = values
+        .get("elf")
+        .ok_or_else(|| usage_fail("missing required option --elf (raw mode)"))?
+        .clone();
+    let out_path = values
+        .get("out")
+        .ok_or_else(|| usage_fail("missing required option --out"))?
+        .clone();
+    bundle::check_output_suffix(&out_path, bundle::Kind::Proof).map_err(usage_fail)?;
+    if let Some(inst) = values.get("instance") {
+        bundle::check_output_suffix(inst, bundle::Kind::Instance).map_err(usage_fail)?;
+    }
+    let vk_bytes = read_file(&vk_path)?;
+    bundle::require_kind(&vk_path, &vk_bytes, bundle::Kind::Vk).map_err(fail)?;
+    let vk = decode_vk(&vk_bytes).map_err(zks_sdk::SdkError::from)?;
     let elf = read_file(&elf_path)?;
-    let input = match flags.get("input") {
-        Some(p) => read_file(p)?,
+    bundle::require_kind(&elf_path, &elf, bundle::Kind::Elf).map_err(fail)?;
+    let input = match values.get("input") {
+        Some(p) => {
+            let bytes = read_file(p)?;
+            bundle::check_known_suffix_matches(p, &bytes).map_err(fail)?;
+            bytes
+        }
         None => Vec::new(),
     };
-    let (instance, proof_blob) = match flags.get("max-memory-bytes") {
+    let (instance, proof_blob) = match values.get("max-memory-bytes") {
         Some(v) => {
             let max_memory_bytes: u64 = v.parse().map_err(|_| usage_fail("invalid --max-memory-bytes"))?;
             zks_sdk::prove_with_budget(&vk, &elf, &input, max_memory_bytes)?
         }
         None => zks_sdk::prove(&vk, &elf, &input)?,
     };
+    if let Some(parent) = Path::new(&out_path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| fail(format!("cannot create output directory {}: {e}", parent.display())))?;
+        }
+    }
     write_file(&out_path, &proof_blob)?;
-    if let Some(inst_path) = flags.get("instance") {
+    if let Some(inst_path) = values.get("instance") {
         write_file(inst_path, &encode_instance(&instance))?;
     }
     println!("T: {}", instance.t);
@@ -777,23 +898,29 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
     println!("input_len: {}", instance.input.len());
     println!("output_len: {}", instance.output.len());
     println!("proof_bytes: {}", proof_blob.len());
-    if flags.get("instance").is_none() {
+    if values.get("instance").is_none() {
         println!("input: {}", hex(&instance.input));
         println!("output: {}", hex(&instance.output));
     }
     Ok(())
 }
-
 fn cmd_verify(args: &[String]) -> CliResult<()> {
     let flags = Flags::parse(args, &["vk", "instance", "proof"])?;
     if flags.help {
         print!("{VERIFY_USAGE}");
         return Ok(());
     }
-    let vk = decode_vk(&read_file(flags.required("vk")?)?).map_err(zks_sdk::SdkError::from)?;
-    let instance = decode_instance(&read_file(flags.required("instance")?)?)
-        .map_err(zks_sdk::SdkError::from)?;
-    let proof_blob = read_file(flags.required("proof")?)?;
+    let vk_path = flags.required("vk")?.to_string();
+    let inst_path = flags.required("instance")?.to_string();
+    let proof_path = flags.required("proof")?.to_string();
+    let vk_bytes = read_file(&vk_path)?;
+    bundle::require_kind(&vk_path, &vk_bytes, bundle::Kind::Vk).map_err(fail)?;
+    let vk = decode_vk(&vk_bytes).map_err(zks_sdk::SdkError::from)?;
+    let inst_bytes = read_file(&inst_path)?;
+    bundle::require_kind(&inst_path, &inst_bytes, bundle::Kind::Instance).map_err(fail)?;
+    let instance = decode_instance(&inst_bytes).map_err(zks_sdk::SdkError::from)?;
+    let proof_blob = read_file(&proof_path)?;
+    bundle::require_kind(&proof_path, &proof_blob, bundle::Kind::Proof).map_err(fail)?;
     zks_sdk::verify(&vk, &instance, &proof_blob)?;
     println!("OK");
     Ok(())

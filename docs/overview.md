@@ -31,6 +31,16 @@ The **runtime** is the executable code of the image (runtime library + compiled 
 The **host** is whatever embeds zksandbox: a CLI, a node, a wallet, a browser. The host
 supplies inputs and runs the prover; it supplies **no value the proof depends on**.
 
+## CLI quickstart
+
+```sh
+zks compile script.js -o app.zks          # compile once (default image js-v1, A=24 RV64IM/c6)
+zks run app.zks --out receipt.json        # execute -> prove -> verify -> canonical receipt (default)
+zks run app.zks --no-prove                # local-only, marked unproven; no proof or receipt
+```
+
+See [`cli.md`](./cli.md) for options, inputs, bundle format and the suffix/magic scheme.
+
 ## The lifecycle
 
 ### 1. Compile (publisher side, deterministic)
