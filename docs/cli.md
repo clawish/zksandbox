@@ -69,6 +69,7 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
 | `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
+| `--max-memory-bytes <n>` | host `prover.max_memory_bytes` budget: refuse pre-proof with clean out-of-model error instead of risking host OOM; omit to skip the explicit CLI check (OS limit is the backstop); rejected with `--no-prove` |
 | `--no-prove`, `-n` | local execute only; prints exit code + output bytes, marked `UNPROVEN / LOCAL-ONLY`; no proof, seal, or receipt |
 | `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
 | `--help` | command help |
@@ -89,7 +90,7 @@ not call the prover, does not write a proof, and never emits a receipt.
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
-and `--image` rules as `zks run`; produces the raw `ZKSP` proof and optional `ZKSI` public
+`--image`, and `--max-memory-bytes` rules as `zks run`; produces the raw `ZKSP` proof and optional `ZKSI` public
 instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
 

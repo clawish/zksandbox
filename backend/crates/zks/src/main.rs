@@ -72,6 +72,8 @@ Public flow options:
   --image <profile>         image profile when compiling a script (default: js-v1)
   --out <proof>             proof output path (required)
   --instance <inst>         public instance output path (optional)
+  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof;
+                            omit to skip the explicit CLI budget check)
   --help                    show this help
 
 Raw escape hatch options:
@@ -121,6 +123,8 @@ Public flow options:
   --input-file <path>       raw input bytes from a file (any suffix)
   --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
   --image <profile>         image profile when compiling a script (default: js-v1)
+  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof;
+                            omit to skip the explicit CLI budget check)
   --no-prove, -n            local execution only; marked unproven/local-only, no proof/receipt
   --out <receipt.json>      write canonical receipt JSON (default: print it)
   --help                    show this help
@@ -1037,6 +1041,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             ("--input-log-words", "input-log-words"),
             ("--output-log-words", "output-log-words"),
             ("--max-code-words", "max-code-words"),
+            ("--max-memory-bytes", "max-memory-bytes"),
         ],
         &[("--no-prove", "no-prove"), ("-n", "no-prove")],
     )?;
@@ -1053,7 +1058,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
                 "use either --elf <guest.elf> or a bundle/script source, not both",
             ));
         }
-        for disallowed in ["input-file", "seed-hex", "out", "image"] {
+        for disallowed in ["input-file", "seed-hex", "out", "image", "max-memory-bytes"] {
             if values.contains_key(disallowed) {
                 return Err(usage_fail(format!(
                     "--{disallowed} is only valid in public `zks run <bundle.zks|script.js>` mode"
@@ -1121,6 +1126,13 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
         .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+    let explicit_budget = match values.get("max-memory-bytes") {
+        Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
+        None => None,
+    };
+    if no_prove && explicit_budget.is_some() {
+        return Err(usage_fail("--max-memory-bytes applies only when proving; remove it with --no-prove"));
+    }
 
     if no_prove {
         let (output, exit_code) = zks_sdk::execute(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
@@ -1137,7 +1149,12 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
 
-    let (instance, proof_blob) = zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+    let (instance, proof_blob) = match explicit_budget {
+        Some(max_bytes) => {
+            zks_sdk::prove_with_budget(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_bytes)?
+        }
+        None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
+    };
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
     let seal_hex = hex(&proof_blob);

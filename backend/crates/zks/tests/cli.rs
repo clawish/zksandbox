@@ -250,6 +250,20 @@ fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("64 hex"));
 
+    // public run --max-memory-bytes refuses pre-proof with no receipt file.
+    let budget_receipt = dir.join("budget-refused.json");
+    let out = zks(&["run", bundle_s, "--max-memory-bytes", "1", "--out", budget_receipt.to_str().unwrap()]);
+    assert!(!out.status.success(), "tiny budget must refuse before proving");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("out-of-model host failure"), "{err}");
+    assert!(err.contains("no proof and no receipt produced"), "{err}");
+    assert!(!budget_receipt.exists(), "refused run must not write a receipt");
+
+    // --max-memory-bytes has no meaning with --no-prove.
+    let out = zks(&["run", bundle_s, "--no-prove", "--max-memory-bytes", "1"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("applies only when proving"));
+
     // suffix/magic mismatches are rejected clearly (script named .zks; output named .json for bundle).
     let fake_zks = dir.join("not-a-bundle.zks");
     std::fs::write(&fake_zks, b"let x = 1;\n").unwrap();

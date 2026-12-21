@@ -830,7 +830,8 @@ commands are:
 ```text
 zks compile <script.js> -o <bundle.zks> [--image <profile>]
 zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
-        [--seed-hex <64hex>] [--image <profile>] [--no-prove] [--out <receipt.json>]
+        [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
+        [--no-prove] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
 ```
@@ -844,6 +845,12 @@ zks verify --vk <vk> --instance <inst> --proof <proof>
   verify, and print/emit the receipt. With `--no-prove` it performs only the
   local execution and prints the exit code and output bytes, explicitly marked
   as an unproven local run; it produces no proof, seal, or receipt.
+- **`--max-memory-bytes <n>`** sets the host `prover.max_memory_bytes` budget
+  (§1.2): the run executes/traces, computes padded `T`, and refuses pre-proof
+  with an out-of-model failure and no receipt when the declared footprint
+  estimate exceeds `n` (same gate as `prove`). Omitted: no explicit CLI budget
+  check; the embedding host/OS memory limit is the backstop. The flag is
+  rejected with `--no-prove` (no prover runs).
 - **`--input`** takes UTF-8 text for `readInput()`; **`--input-file`** takes raw
   bytes. Both feed the same bound input region (§3.5); `--seed-hex` is the
   32-byte seed (default all-zero).
@@ -1485,3 +1492,4 @@ Rules:
 | 2026-12-21 (m) | **Owner ruling: npm auto-publish on `main`.** Publishing `@zksandbox/cli` is triggered by a push/merge to `main` (`.github/workflows/publish.yml`), using repository secret `NPM_TOKEN` with npm provenance (`--provenance --access public`), and skips versions already on npm. A merge with no version bump publishes nothing. Manual npm publishing is not the default path; local dry-run (`npm pack`) only before the first merge. Packages live at `packages/cli`; no protocol/circuit/receipt change. |
 | 2026-12-21 (l) | **F-31 public CLI implemented.** `zks compile <script.js> -o <bundle.zks> [--image <profile>]` compiles via the existing AOT/runtime pipeline into a deterministic `.zks` bundle (`ZKSBNDL\x01`; entries `runtime.elf`, `manifest.json`, `vk.bin`, `artifact.bin`); `zks run <bundle.zks | script.js>` is now the full default execute→prove→verify→canonical-receipt flow with one-source rule, `--input` UTF-8 text / `--input-file` raw bytes / `--seed-hex`, `--image` for script compile, `--out receipt.json`, and `--no-prove`/`-n` clearly marked unproven/local-only with no proof or receipt. `zks prove <bundle|script>` is the proof-only public path; raw `keygen`/`prove --vk --elf`/`verify`/`run --elf` remain escape hatches. Suffixes are cosmetic and magic-checked with clear mismatch errors; no receipt-v2/manifest/image-ID/backend.id/circuit/wire change. Docs: `docs/cli.md`, README/help, F-31 note. |
 | 2026-12-21 (n) | **F-33 full in-proof credit-transfer demo + array JSON shapes + range-safe large-script `js-v1`.** Lowerer implements spec §2.10 `array-of<type>` / `array-of<record{...}>` in `JSON.parse`/`JSON.stringify`/field access with `SHAPE_MISMATCH` conformance; production `js-v1` now emits range-safe `tail` branches and runtime-ABI trampolines and routes uncaught script `throw`/fault outcomes through `zkrt_fault` to the real `zkvm-runtime` status/outcome document. New production A=24 pin `image_id=4004b3f9…`, artifact `dcd0d6c3…`, payload_len 13680, `compiler_image=573e6a9a…`; A=20 V-01/V-05 fixtures/evidence refreshed for the `compiler_image` change (`image_id=54594194…` unchanged). `examples/credit-transfer.js` is now a full ledger transfer over `array-of<record{ id, balance }>` accounts (validation, in-guest balance update, updated accounts JSON, one-way `outbound.request`). Vector corpus 102 (78 runtime, 24 gaps); no layout/circuit/wire/`backend.id`/receipt-v2 change. Evidence: `spec/notes/f33-credit-transfer-demo.md`. |
+| 2026-12-21 (o) | **`zks run --max-memory-bytes <n>` host prover-budget option.** `run` now exposes the same pre-proof `(A,T)` admission gate as `prove`: after tracing it computes padded `T` and refuses with an out-of-model error and no proof/receipt if the declared footprint estimate exceeds the budget; omitted skips the explicit CLI check (host/OS memory limit is the backstop), and the flag is rejected under `--no-prove`. No wire/circuit/receipt change; docs (`docs/cli.md`), help and CLI tests updated. |
