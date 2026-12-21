@@ -167,6 +167,7 @@ fn help_and_usage_errors() {
         vec!["prove", "--help"],
         vec!["verify", "--help"],
         vec!["run", "--help"],
+        vec!["doctor", "--help"],
     ] {
         let out = zks(&args);
         assert!(out.status.success(), "{args:?}");
@@ -250,14 +251,15 @@ fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("64 hex"));
 
-    // public run --max-memory-bytes refuses pre-proof with no receipt file.
+    // public run preflight refuses before starting when the required host
+    // memory budget exceeds the host's available memory, with no receipt file.
     let budget_receipt = dir.join("budget-refused.json");
-    let out = zks(&["run", bundle_s, "--max-memory-bytes", "1", "--out", budget_receipt.to_str().unwrap()]);
-    assert!(!out.status.success(), "tiny budget must refuse before proving");
+    let out = zks(&["run", bundle_s, "--max-memory-bytes", "999999999999999", "--out", budget_receipt.to_str().unwrap()]);
+    assert!(!out.status.success(), "huge memory requirement must refuse before starting");
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("out-of-model host failure"), "{err}");
-    assert!(err.contains("no proof and no receipt produced"), "{err}");
+    assert!(err.contains("host memory insufficient"), "{err}");
     assert!(!budget_receipt.exists(), "refused run must not write a receipt");
+    assert!(!stdout(&out).contains("image_id:"), "refused run must not start executing");
 
     // --max-memory-bytes has no meaning with --no-prove.
     let out = zks(&["run", bundle_s, "--no-prove", "--max-memory-bytes", "1"]);

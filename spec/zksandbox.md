@@ -63,7 +63,11 @@ image profile (`backend.ram_log_words` A) and `T` whose measured prover footprin
 combination fits, the host MUST refuse before proving and report an out-of-model host
 failure (no receipt, no forged status). Another host with enough memory/scratch may
 accept the same run. Empirical warning: A=28 dense witness reached ~10.2 GiB on a hello
-run — A is a proving-memory parameter, not just guest address space. **No guest-side
+run — A is a proving-memory parameter, not just guest address space. The
+user-facing `zks run` disables the post-trace estimate gate and instead refuses
+at startup when host available memory is below the required budget (default
+5 GiB; see §4.4); `zks prove` retains the estimate gate when its
+`--max-memory-bytes` option is given. **No guest-side
 cycle/step meter exists**; `T` is public in the proof (`log_t`) and is the verifiable
 cost/proof-size parameter.
 
@@ -834,6 +838,7 @@ zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
         [--no-prove] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
+zks doctor [--max-memory-bytes <n>]
 ```
 
 - **`compile`** — compile the script under the selected runtime image profile
@@ -845,12 +850,21 @@ zks verify --vk <vk> --instance <inst> --proof <proof>
   verify, and print/emit the receipt. With `--no-prove` it performs only the
   local execution and prints the exit code and output bytes, explicitly marked
   as an unproven local run; it produces no proof, seal, or receipt.
-- **`--max-memory-bytes <n>`** sets the host `prover.max_memory_bytes` budget
-  (§1.2): the run executes/traces, computes padded `T`, and refuses pre-proof
-  with an out-of-model failure and no receipt when the declared footprint
-  estimate exceeds `n` (same gate as `prove`). Omitted: no explicit CLI budget
-  check; the embedding host/OS memory limit is the backstop. The flag is
-  rejected with `--no-prove` (no prover runs).
+- **`--max-memory-bytes <n>`** is the required host memory for proving,
+  checked at startup before compiling or tracing: `run` compares host
+  available memory (`MemAvailable`, constrained by cgroup headroom when
+  present) with the required budget and refuses to start if available <
+  required (`host memory insufficient: available … < required …; not
+  starting`). The default is **5 GiB** (covers the production A=24 footprint
+  estimate up to T=262,144, ~4.9 GB). The flag is rejected with `--no-prove`.
+  `run` has no post-trace estimate admission; an actual runtime memory failure
+  stays the host/OS failure it is. `prove` keeps its `--max-memory-bytes`
+  post-trace `(A,T)` admission gate when explicitly supplied.
+- **`zks doctor [--max-memory-bytes <n>]`** is the standalone read-only
+  diagnostic: reports host total/available memory, cgroup headroom, the
+  required budget/default, memory fit, image-profile presence and script
+  toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
+  PASS/WARN/FAIL lines and nonzero exit on a blocking failure.
 - **`--input`** takes UTF-8 text for `readInput()`; **`--input-file`** takes raw
   bytes. Both feed the same bound input region (§3.5); `--seed-hex` is the
   32-byte seed (default all-zero).
@@ -1493,3 +1507,4 @@ Rules:
 | 2026-12-21 (l) | **F-31 public CLI implemented.** `zks compile <script.js> -o <bundle.zks> [--image <profile>]` compiles via the existing AOT/runtime pipeline into a deterministic `.zks` bundle (`ZKSBNDL\x01`; entries `runtime.elf`, `manifest.json`, `vk.bin`, `artifact.bin`); `zks run <bundle.zks | script.js>` is now the full default execute→prove→verify→canonical-receipt flow with one-source rule, `--input` UTF-8 text / `--input-file` raw bytes / `--seed-hex`, `--image` for script compile, `--out receipt.json`, and `--no-prove`/`-n` clearly marked unproven/local-only with no proof or receipt. `zks prove <bundle|script>` is the proof-only public path; raw `keygen`/`prove --vk --elf`/`verify`/`run --elf` remain escape hatches. Suffixes are cosmetic and magic-checked with clear mismatch errors; no receipt-v2/manifest/image-ID/backend.id/circuit/wire change. Docs: `docs/cli.md`, README/help, F-31 note. |
 | 2026-12-21 (n) | **F-33 full in-proof credit-transfer demo + array JSON shapes + range-safe large-script `js-v1`.** Lowerer implements spec §2.10 `array-of<type>` / `array-of<record{...}>` in `JSON.parse`/`JSON.stringify`/field access with `SHAPE_MISMATCH` conformance; production `js-v1` now emits range-safe `tail` branches and runtime-ABI trampolines and routes uncaught script `throw`/fault outcomes through `zkrt_fault` to the real `zkvm-runtime` status/outcome document. New production A=24 pin `image_id=4004b3f9…`, artifact `dcd0d6c3…`, payload_len 13680, `compiler_image=573e6a9a…`; A=20 V-01/V-05 fixtures/evidence refreshed for the `compiler_image` change (`image_id=54594194…` unchanged). `examples/credit-transfer.js` is now a full ledger transfer over `array-of<record{ id, balance }>` accounts (validation, in-guest balance update, updated accounts JSON, one-way `outbound.request`). Vector corpus 102 (78 runtime, 24 gaps); no layout/circuit/wire/`backend.id`/receipt-v2 change. Evidence: `spec/notes/f33-credit-transfer-demo.md`. |
 | 2026-12-21 (o) | **`zks run --max-memory-bytes <n>` host prover-budget option.** `run` now exposes the same pre-proof `(A,T)` admission gate as `prove`: after tracing it computes padded `T` and refuses with an out-of-model error and no proof/receipt if the declared footprint estimate exceeds the budget; omitted skips the explicit CLI check (host/OS memory limit is the backstop), and the flag is rejected under `--no-prove`. No wire/circuit/receipt change; docs (`docs/cli.md`), help and CLI tests updated. |
+| 2026-12-21 (p) | **`zks doctor` + `zks run` startup memory preflight; default prover requirement 5 GiB.** `run` now checks host available memory (MemAvailable, constrained by cgroup headroom) against the required budget before compiling/tracing and refuses to start (`host memory insufficient … not starting`) when available < required; default requirement is 5 GiB (covers production A=24 estimate up to T=262144, ~4.9 GB), `--max-memory-bytes` overrides; post-trace estimate admission removed from `run` (runtime memory failure stays host/OS as-is; `prove` keeps its explicit estimate gate). `zks doctor [--max-memory-bytes <n>]` reports host memory/cgroup headroom, budget fit, image profiles and compile toolchain with PASS/WARN/FAIL and nonzero on blocking failure. No wire/circuit/receipt change. |

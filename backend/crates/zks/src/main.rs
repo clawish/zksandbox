@@ -18,15 +18,19 @@ use zks_sdk::{
     encode_vk,
 };
 
+const DEFAULT_PROVER_MAX_MEMORY_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+
 const USAGE: &str = "\
 zks — zksandbox host CLI (RV64IM/c6)
 
 Usage:
   zks compile <script.js> -o <bundle.zks> [--image <profile>]
   zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
-          [--seed-hex <64hex>] [--image <profile>] [--no-prove|-n] [--out <receipt.json>]
+          [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
+          [--no-prove|-n] [--out <receipt.json>]
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
+  zks doctor [--max-memory-bytes <n>]
   zks --help
 
 Raw backend escape hatch:
@@ -72,8 +76,8 @@ Public flow options:
   --image <profile>         image profile when compiling a script (default: js-v1)
   --out <proof>             proof output path (required)
   --instance <inst>         public instance output path (optional)
-  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof;
-                            omit to skip the explicit CLI budget check)
+  --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
+                            preflight refuses to start if host available memory is lower)
   --help                    show this help
 
 Raw escape hatch options:
@@ -82,6 +86,17 @@ Raw escape hatch options:
   --input <file.bin>        bound input region bytes (raw mode; any suffix)
   --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof)
 ";
+const DOCTOR_USAGE: &str = "\
+zks doctor — check whether this host can run zksandbox
+
+Usage: zks doctor [--max-memory-bytes <n>]
+
+Checks host memory (total/available, cgroup headroom), the required prover
+memory budget (default 5 GiB), the image profiles and the script-compile
+toolchain (node, clang-20, cargo, rustc). Prints PASS/WARN/FAIL lines and exits
+nonzero if a required check fails. Read-only: runs no proof and writes nothing.
+";
+
 const VERIFY_USAGE: &str = "\
 zks verify — verify a proof
 
@@ -123,8 +138,8 @@ Public flow options:
   --input-file <path>       raw input bytes from a file (any suffix)
   --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
   --image <profile>         image profile when compiling a script (default: js-v1)
-  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof;
-                            omit to skip the explicit CLI budget check)
+  --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
+                            preflight refuses to start if host available memory is lower)
   --no-prove, -n            local execution only; marked unproven/local-only, no proof/receipt
   --out <receipt.json>      write canonical receipt JSON (default: print it)
   --help                    show this help
@@ -1026,6 +1041,138 @@ fn build_bound_region(loaded: &LoadedBundle, input: &[u8], seed: &[u8; 32]) -> C
     region.build().map_err(|e| fail(format!("cannot build bound input region: {e}")))
 }
 
+fn meminfo_bytes(key: &str) -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix(key) {
+            let rest = rest.strip_prefix(':')?.trim();
+            let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+            return Some(kb.saturating_mul(1024));
+        }
+    }
+    None
+}
+
+fn cgroup_memory_limits() -> (Option<u64>, Option<u64>) {
+    let mut max = None;
+    let mut cur = None;
+    if let Ok(cg) = std::fs::read_to_string("/proc/self/cgroup") {
+        for line in cg.lines() {
+            if let Some(rel) = line.strip_prefix("0::") {
+                let base = std::path::Path::new("/sys/fs/cgroup")
+                    .join(rel.trim().trim_start_matches('/'));
+                let read_num = |name: &str| -> Option<u64> {
+                    std::fs::read_to_string(base.join(name)).ok()?.trim().parse::<u64>().ok()
+                };
+                if let Some(m) = read_num("memory.max") {
+                    max = Some(m);
+                    cur = read_num("memory.current");
+                }
+            }
+        }
+    }
+    (max, cur)
+}
+
+fn host_memory_facts() -> (Option<u64>, Option<u64>, Option<u64>, Option<u64>) {
+    let total = meminfo_bytes("MemTotal");
+    let available = meminfo_bytes("MemAvailable");
+    let (cmax, ccur) = cgroup_memory_limits();
+    (total, available, cmax, ccur)
+}
+
+fn host_available_memory() -> Option<u64> {
+    let (_, avail, cmax, ccur) = host_memory_facts();
+    let mut out = avail;
+    if let (Some(mx), Some(cu)) = (cmax, ccur) {
+        let head = mx.saturating_sub(cu);
+        out = Some(out.map_or(head, |a| a.min(head)));
+    }
+    out
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+}
+
+fn tool_in_path(name: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|p| p.join(name).is_file()))
+        .unwrap_or(false)
+}
+
+fn cmd_doctor(args: &[String]) -> CliResult<()> {
+    let (values, bools, positionals) = parse_plain_flags(
+        args,
+        &[("--max-memory-bytes", "max-memory-bytes")],
+        &[],
+    )?;
+    if bools.contains_key("help") {
+        print!("{DOCTOR_USAGE}");
+        return Ok(());
+    }
+    if !positionals.is_empty() {
+        return Err(usage_fail("doctor takes no positional arguments"));
+    }
+    let explicit = match values.get("max-memory-bytes") {
+        Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
+        None => None,
+    };
+    let required = explicit.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+    let (total, avail, cmax, ccur) = host_memory_facts();
+    let mut failures = 0usize;
+    let mut warnings = 0usize;
+    println!("zks doctor — host readiness");
+    println!("host memory: total {}, available {}", total.map(gib).unwrap_or_else(|| "unknown".into()), avail.map(gib).unwrap_or_else(|| "unknown".into()));
+    if let Some(mx) = cmax {
+        println!("cgroup memory: limit {} current {} headroom {}", gib(mx), ccur.map(gib).unwrap_or_else(|| "unknown".into()), gib(mx.saturating_sub(ccur.unwrap_or(0))));
+    }
+    println!("prover budget: {} ({})", gib(required), if explicit.is_some() { "--max-memory-bytes" } else { "default" });
+    let effective = host_available_memory();
+    if let Some(av) = effective {
+        if av >= required {
+            println!("memory fit: PASS (available >= required)");
+        } else {
+            println!("memory fit: FAIL (available {} < required {}); not enough host memory to start a proof", gib(av), gib(required));
+            failures += 1;
+        }
+    } else {
+        println!("memory fit: WARN (could not read host memory; --max-memory-bytes is unchecked)");
+        warnings += 1;
+    }
+    match find_repo_root() {
+        Ok(root) => {
+            let img = root.join("images/js-v1/manifest.json");
+            if img.is_file() {
+                println!("image js-v1: PASS ({})", img.display());
+            } else {
+                println!("image js-v1: FAIL (missing {})", img.display());
+                failures += 1;
+            }
+            println!("repo: {}", root.display());
+        }
+        Err(_) => {
+            println!("repo/images: WARN (not inside a zksandbox checkout; image check skipped)");
+            warnings += 1;
+        }
+    }
+    for tool in ["node", "clang-20", "cargo", "rustc"] {
+        if tool_in_path(tool) {
+            println!("tool {tool}: PASS");
+        } else {
+            println!("tool {tool}: WARN (missing; needed for script compile-on-demand, not for .zks bundles)");
+            warnings += 1;
+        }
+    }
+    if failures == 0 {
+        println!("result: PASS{}", if warnings > 0 { format!(" ({warnings} warning(s))") } else { String::new() });
+        Ok(())
+    } else {
+        println!("result: FAIL ({failures} failure(s), {warnings} warning(s))");
+        Err(fail(format!("doctor found {failures} blocking environment issue(s)")))
+    }
+}
+
 fn cmd_run(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
@@ -1133,6 +1280,17 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     if no_prove && explicit_budget.is_some() {
         return Err(usage_fail("--max-memory-bytes applies only when proving; remove it with --no-prove"));
     }
+    if !no_prove {
+        let required = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+        if let Some(avail) = host_available_memory() {
+            if avail < required {
+                return Err(fail(format!(
+                    "host memory insufficient: available {} < required {}; not starting (see `zks doctor`, free memory, or pass --max-memory-bytes <n>)",
+                    gib(avail), gib(required)
+                )));
+            }
+        }
+    }
 
     if no_prove {
         let (output, exit_code) = zks_sdk::execute(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
@@ -1149,12 +1307,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
 
-    let (instance, proof_blob) = match explicit_budget {
-        Some(max_bytes) => {
-            zks_sdk::prove_with_budget(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_bytes)?
-        }
-        None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
-    };
+    let (instance, proof_blob) = zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
     let seal_hex = hex(&proof_blob);
@@ -1232,6 +1385,7 @@ fn dispatch(args: &[String]) -> CliResult<()> {
         "prove" => cmd_prove(&args[1..]),
         "verify" => cmd_verify(&args[1..]),
         "run" => cmd_run(&args[1..]),
+        "doctor" => cmd_doctor(&args[1..]),
         other => Err(usage_fail(format!("unknown command {other:?}"))),
     }
 }

@@ -69,7 +69,7 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
 | `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
-| `--max-memory-bytes <n>` | host `prover.max_memory_bytes` budget: refuse pre-proof with clean out-of-model error instead of risking host OOM; omit to skip the explicit CLI check (OS limit is the backstop); rejected with `--no-prove` |
+| `--max-memory-bytes <n>` | required host memory for proving (default **5 GiB**): checked before compile/trace; if host available memory is lower, `run` refuses to start (`host memory insufficient`); rejected with `--no-prove` |
 | `--no-prove`, `-n` | local execute only; prints exit code + output bytes, marked `UNPROVEN / LOCAL-ONLY`; no proof, seal, or receipt |
 | `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
 | `--help` | command help |
@@ -90,9 +90,25 @@ not call the prover, does not write a proof, and never emits a receipt.
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
-`--image`, and `--max-memory-bytes` rules as `zks run`; produces the raw `ZKSP` proof and optional `ZKSI` public
+and `--image` rules as `zks run`; an explicit `--max-memory-bytes` keeps its post-trace
+`(A,T)` estimate admission gate. Produces the raw `ZKSP` proof and optional `ZKSI` public
 instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
+
+### `zks doctor [--max-memory-bytes <n>]`
+
+Read-only environment check — runs no proof and writes nothing. Reports:
+host memory total/available, cgroup memory headroom if present, the required
+prover budget (default **5 GiB**), memory fit, the `js-v1` image profile, and
+the script-compile toolchain (`node`, `clang-20`, `cargo`, `rustc`), with
+`PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails.
+
+`zks run` performs the same memory-fit preflight before compiling/tracing:
+when host available memory is below the required budget it refuses to start
+with `host memory insufficient: available … < required …; not starting` and
+writes no receipt. Pass `--max-memory-bytes <n>` to lower/raise the required
+budget. There is no post-trace estimate refusal in `run`; an actual runtime
+memory failure is left to the host/OS.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 
