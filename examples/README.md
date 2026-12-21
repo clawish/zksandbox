@@ -53,10 +53,3 @@ For `credit-transfer.js` (`credit-transfer-input.json`):
 It validates amount/from-to and appends a one-way `outbound.request` a host or
 chain can apply; actual custody/balance state lives outside the guest (the
 script could also recompute balances if the input carries them).
-
-Once F-31 lands, the same flow will be:
-
-```bash
-zks run examples/echo.js --input "hello world"            # compile + prove + verify + receipt
-zks run examples/echo.js --input "hello world" --no-prove # quick local check
-```
