@@ -271,7 +271,7 @@ pub fn array_set(arr: &ArrayRef, index: i64, value: Value) -> Result<(), ValueEr
 }
 
 pub fn array_set_f64(arr: &ArrayRef, index: f64, value: Value) -> Result<(), ValueError> {
-    if index.is_nan() || index == f64::INFINITY || index == f64::NEG_INFINITY {
+    if index != index || index == f64::INFINITY || index == f64::NEG_INFINITY {
         return Err(ValueError::ArrayBounds);
     }
     // Integer check without std float methods: truncation via i64 cast is
@@ -569,9 +569,9 @@ pub fn array_flat(arr: &ArrayRef, depth: i64) -> ArrayRef {
 
 pub fn array_flat_map<F: FnMut(Value, usize, ArrayRef) -> Value>(
     arr: &ArrayRef,
-    f: F,
+    mut f: F,
 ) -> ArrayRef {
-    let mapped = array_map(arr, f);
+    let mapped = array_map(arr, |el, i, a| f(el, i, a));
     let mut out = Vec::new();
     for value in mapped {
         match value {
@@ -611,7 +611,7 @@ fn merge_sort_rec<F: FnMut(&Value, &Value) -> f64>(
                 (false, true) => true,
                 (false, false) => {
                     let v = cmp(a, b);
-                    let v = if v.is_nan() { 0.0 } else { v };
+                    let v = if v != v { 0.0 } else { v };
                     v <= 0.0
                 }
             }
@@ -635,7 +635,9 @@ fn merge_sort_rec<F: FnMut(&Value, &Value) -> f64>(
         j += 1;
         k += 1;
     }
-    items[lo..hi].clone_from_slice(&buf[lo..hi]);
+    for idx in lo..hi {
+        items[idx] = buf[idx].clone();
+    }
 }
 
 /// Stable top-down merge sort with a JS comparator returning a number. The
@@ -1063,7 +1065,7 @@ fn stringify_value(
             Ok(())
         }
         Value::Number(n) => {
-            if n.is_nan() || *n == f64::INFINITY || *n == f64::NEG_INFINITY {
+            if *n != *n || *n == f64::INFINITY || *n == f64::NEG_INFINITY {
                 out.push_str("null");
             } else {
                 out.push_str(&number_to_string_basic(*n));

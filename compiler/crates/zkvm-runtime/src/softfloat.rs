@@ -214,14 +214,14 @@ pub fn f64_add_bits(a: u64, b: u64) -> u64 {
     y |= sticky;
 
     let sign = sa;
-    
-    let s = if sa == sb {
+    let s;
+    if sa == sb {
         let mut sum = x.wrapping_add(y);
         if sum >= (1u64 << 56) {
             sum = (sum >> 1) | (sum & 1);
             ea += 1;
         }
-        sum
+        s = sum;
     } else {
         let mut diff = x.wrapping_sub(y);
         if diff == 0 {
@@ -236,8 +236,8 @@ pub fn f64_add_bits(a: u64, b: u64) -> u64 {
             diff |= 1;
         }
         ea -= sh as i64;
-        diff
-    };
+        s = diff;
+    }
     pack(sign, s, ea)
 }
 
@@ -615,7 +615,7 @@ pub fn f64_sign_bits(a: u64) -> u64 {
 
 fn u64_to_f64_bits(mag: u64, sign: bool) -> u64 {
     if mag == 0 { return sign_bits(sign); }
-    let bits = 64 - mag.leading_zeros();
+    let bits = 64 - mag.leading_zeros() as u32;
     if bits <= 53 {
         let m = mag << (53 - bits);
         let e = (bits as i64) - 53;

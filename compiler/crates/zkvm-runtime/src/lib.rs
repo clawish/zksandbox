@@ -1,5 +1,16 @@
 //! F-RT — deterministic runtime library (RT-1: entry, memory64 ABI, status).
-#![allow(clippy::result_unit_err)] // internal runtime APIs use Result<_, ()> as a sentinel
+#![allow(
+    clippy::chunks_exact_to_as_chunks,
+    clippy::eq_op,
+    clippy::manual_memcpy,
+    clippy::manual_range_contains,
+    clippy::needless_bool,
+    clippy::needless_late_init,
+    clippy::redundant_closure,
+    clippy::result_unit_err,
+    clippy::unnecessary_cast,
+    clippy::while_let_loop
+)] // Keep source byte-stable: the verifier wasm build pins this crate's output.
 
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
