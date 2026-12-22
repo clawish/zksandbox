@@ -11,12 +11,13 @@ This package installs the `zks` command. It is an independent zksandbox package 
 ```sh
 npm install -g @zksandbox/cli
 zks --help
+zks --version
 ```
 
 The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
 and the matching compile assets. It does not download a binary or touch the network at
 runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundles, raw
-`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 26** and the bundled binary.
+`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 20** and the bundled binary.
 
 ### Compile requirements
 
@@ -25,7 +26,7 @@ runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundl
 ships the scripts, Node lowerer/parser, compiler bridge sources, guest runtime headers, and
 image profiles, but the external build tools are not bundled:
 
-- **Node.js >= 26** (packaged `acorn` parser is included)
+- **Node.js >= 20** (packaged `acorn` parser is included)
 - **Python 3**
 - **Rust 1.100.1** with the `rust-src` component and Cargo (the pinned
   `rust-toolchain.toml` is included; an uncached Cargo environment may need access to
@@ -36,6 +37,16 @@ image profiles, but the external build tools are not bundled:
 
 Missing tools fail with the build script's error; there is no hidden download fallback.
 `zks doctor` reports host memory, the image profile, and the compile toolchain.
+
+## Updating and uninstalling
+
+```sh
+npm install -g @zksandbox/cli@latest   # upgrade to the latest release
+zks --version
+npm uninstall -g @zksandbox/cli        # remove
+```
+
+There is no built-in self-update; each release is installed through npm.
 
 ## Usage
 

@@ -38,6 +38,16 @@ Use `zks prerun` when you want the real execution result and its exact padded tr
 `T` without a proof; use `zks run --max-t <n>` to refuse proving when that cost is above
 your limit. (`zks run` does not accept `--no-prove`; use `prerun`.)
 
+## Updating and uninstalling
+
+The CLI is distributed through npm; there are no `zks update` or `zks uninstall` subcommands.
+
+```sh
+npm install -g @zksandbox/cli@latest   # upgrade to the latest release
+zks --version
+npm uninstall -g @zksandbox/cli        # remove
+```
+
 ## Public commands
 
 ### `zks compile <script.js> -o <bundle.zks> [--image <profile>]`
@@ -106,6 +116,11 @@ Default run summary includes: source kind, `image_id`, `status`, `exit_code`, pu
 `receipt_out: <path>` (with `--out`) or `receipt: <canonical JSON>` (without `--out`).
 The receipt is the exact nine-field canonical v2 format (`v,image_id,artifact_hash,seal,
 input_hash,run_memory_limit,output_hash,status,outbound_requests`).
+
+### `zks --version` / `zks -V`
+
+Prints the CLI version (`zks 0.1.1`) and exits 0. The version matches the
+`@zksandbox/cli` package version.
 
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 

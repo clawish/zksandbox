@@ -33,6 +33,7 @@ Usage:
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
   zks doctor [--max-memory-bytes <n>]
+  zks --version | -V
   zks --help
 
 Raw backend escape hatch:
@@ -1467,6 +1468,10 @@ fn dispatch(args: &[String]) -> CliResult<()> {
     match cmd.as_str() {
         "--help" | "-h" | "help" => {
             print!("{USAGE}");
+            Ok(())
+        }
+        "--version" | "-V" => {
+            println!("zks {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "compile" => cmd_compile(&args[1..]),
