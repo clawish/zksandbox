@@ -158,4 +158,4 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## License
 
-MIT — see [`LICENSE`](LICENSE). The vendored open-magnetar fork retains its Apache-2.0 / MIT licenses (`engine/LICENSE-APACHE`, `engine/LICENSE-MIT`); attribution is recorded in `NOTICE` and [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
+MIT — see [`LICENSE`](LICENSE). The vendored open-magnetar fork retains its Apache-2.0 / MIT licenses (`engine/LICENSE-APACHE`, `engine/LICENSE-MIT`); attribution is recorded in [`packages/cli/NOTICE`](packages/cli/NOTICE) and [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
