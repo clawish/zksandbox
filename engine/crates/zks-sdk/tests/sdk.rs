@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use common::*;
 use zks_sdk::{
     AbiParams, Hasher, SdkError, SdkParams, encode_instance, encode_vk, execute, execute_input,
-    from_statement_instance, keygen_from_code, keygen_from_elf, prove, prove_input,
-    to_statement_instance, verify, verify_bytes,
+    execute_traced, from_statement_instance, keygen_from_code, keygen_from_elf, prove,
+    prove_input, to_statement_instance, verify, verify_bytes,
 };
 
 /// Tiny ABI of the reference protocol tests: 16 RAM words, 2-word
@@ -155,6 +155,19 @@ fn keygen_from_elf_flow_and_rejections() {
         execute(&vk, &other, b""),
         Err(SdkError::ProgramMismatch)
     ));
+}
+
+#[test]
+fn execute_traced_reports_padded_t() {
+    let elf = make_elf(&fib_program());
+    let vk = keygen_from_elf(&elf, &test_params()).expect("keygen");
+    let (output, exit_code, t) = execute_traced(&vk, &elf, b"").expect("execute_traced");
+    assert_eq!(exit_code, 0);
+    assert_eq!(u64::from_le_bytes(output[..8].try_into().unwrap()), 13);
+    assert_eq!(t, 64);
+    let (instance, _proof) = prove(&vk, &elf, b"").expect("prove");
+    assert_eq!(t, instance.t);
+    assert_eq!(output, instance.output);
 }
 
 #[test]

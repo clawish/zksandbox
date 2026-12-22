@@ -163,6 +163,7 @@ fn help_and_usage_errors() {
     for args in [
         vec!["--help"],
         vec!["compile", "--help"],
+        vec!["prerun", "--help"],
         vec!["keygen", "--help"],
         vec!["prove", "--help"],
         vec!["verify", "--help"],
@@ -175,9 +176,12 @@ fn help_and_usage_errors() {
     }
     let help = stdout(&zks(&["--help"]));
     assert!(help.contains("zks compile"), "{help}");
+    assert!(help.contains("zks prerun"), "{help}");
     assert!(help.contains("zks run"), "{help}");
+    let prerun_help = stdout(&zks(&["prerun", "--help"]));
+    assert!(prerun_help.contains("PRERUN / NO PROOF") && prerun_help.contains("does not estimate"), "{prerun_help}");
     let run_help = stdout(&zks(&["run", "--help"]));
-    assert!(run_help.contains("--no-prove") && run_help.contains("--input-file"), "{run_help}");
+    assert!(run_help.contains("--input-file"), "{run_help}");
     // Unknown command / missing required option: nonzero, on stderr.
     let out = zks(&["frobnicate"]);
     assert!(!out.status.success());
@@ -194,7 +198,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
+fn public_compile_prerun_and_suffix_errors() {
     let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-public-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -217,28 +221,54 @@ fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
     assert!(out2.status.success(), "compile2: {}", String::from_utf8_lossy(&out2.stderr));
     assert_eq!(bytes, std::fs::read(&bundle2).expect("bundle2"), "bundle must be deterministic");
 
-    // run bundle --no-prove: marked local-only, prints exit code + output bytes, no receipt.
-    let out = zks(&["run", bundle_s, "--no-prove", "--input", "ignored-text"]);
-    assert!(out.status.success(), "run no-prove: {}", String::from_utf8_lossy(&out.stderr));
+    // prerun bundle: real local execute/trace, prints banner, fields, exact padded T,
+    // output bytes; no proof, seal, or receipt.
+    let out = zks(&["prerun", bundle_s, "--input", "ignored-text"]);
+    assert!(out.status.success(), "prerun: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
-    assert!(so.contains("UNPROVEN / LOCAL-ONLY"), "{so}");
-    assert!(so.contains("no proof, seal, or receipt"), "{so}");
+    assert!(so.contains("PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced"), "{so}");
+    assert!(so.contains("source: ") && so.contains("(bundle)"), "{so}");
+    assert!(so.contains("image_id: "), "{so}");
+    assert!(so.contains("status: OK"), "{so}");
     assert!(so.contains("exit_code: 0"), "{so}");
+    let t_line = so.lines().find(|l| l.starts_with("T: ")).expect("prerun must print T");
+    let t: u64 = t_line[3..].parse().expect("T must be an integer");
+    assert!(t > 0 && t.is_power_of_two(), "padded T must be a power of two, got {t}");
+    assert!(so.contains("output_len: 5"), "{so}");
     assert!(so.contains("output: 68656c6c6f"), "{so}");
+    assert!(!so.contains("proof_bytes:"), "{so}");
+    assert!(!so.contains("receipt:") && !so.contains("receipt_out:"), "{so}");
 
-    // compile-on-demand script source also works with --no-prove -n and --input.
-    let out = zks(&["run", script, "-n", "--input", "ignored-text"]);
-    assert!(out.status.success(), "run script no-prove: {}", String::from_utf8_lossy(&out.stderr));
+    // compile-on-demand script source also works with prerun and --input.
+    let out = zks(&["prerun", script, "--input", "ignored-text"]);
+    assert!(out.status.success(), "prerun script: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
     assert!(so.contains("script (compiled on demand)"), "{so}");
     assert!(so.contains("output: 68656c6c6f"), "{so}");
 
-    // --no-prove refuses --out and leaves no receipt file.
-    let receipt = dir.join("no-receipt.json");
-    let out = zks(&["run", bundle_s, "--no-prove", "--out", receipt.to_str().unwrap()]);
-    assert!(!out.status.success());
-    assert!(!receipt.exists());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("no receipt"));
+    // run no longer accepts --no-prove/-n (usage error pointing at prerun).
+    for flag in ["--no-prove", "-n"] {
+        let receipt = dir.join("removed-flag-receipt.json");
+        let out = zks(&["run", bundle_s, flag, "--out", receipt.to_str().unwrap()]);
+        assert!(!out.status.success(), "run {flag} must be a usage error");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("prerun") && err.contains("removed"), "{err}");
+        assert!(!receipt.exists(), "rejected run must not write a receipt");
+    }
+
+    // prerun rejects run-only options and writes nothing.
+    let receipt = dir.join("prerun-receipt.json");
+    for (flag, val) in [
+        ("--out", receipt.to_str().unwrap()),
+        ("--max-t", "64"),
+        ("--max-memory-bytes", "1"),
+    ] {
+        let out = zks(&["prerun", bundle_s, flag, val]);
+        assert!(!out.status.success(), "prerun {flag} must be rejected");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("not accepted by prerun"), "{err}");
+        assert!(!receipt.exists(), "rejected prerun must not write a receipt");
+    }
 
     // exactly one source: both bundle and script is an error.
     let out = zks(&["run", bundle_s, script]);
@@ -247,7 +277,7 @@ fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
     assert!(err.contains("exactly one source"), "{err}");
 
     // invalid seed hex is a clear usage error.
-    let out = zks(&["run", bundle_s, "-n", "--seed-hex", "abc"]);
+    let out = zks(&["run", bundle_s, "--seed-hex", "abc"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("64 hex"));
 
@@ -260,11 +290,6 @@ fn public_compile_and_run_no_prove_roundtrip_and_suffix_errors() {
     assert!(err.contains("host memory insufficient"), "{err}");
     assert!(!budget_receipt.exists(), "refused run must not write a receipt");
     assert!(!stdout(&out).contains("image_id:"), "refused run must not start executing");
-
-    // --max-memory-bytes has no meaning with --no-prove.
-    let out = zks(&["run", bundle_s, "--no-prove", "--max-memory-bytes", "1"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("applies only when proving"));
 
     // suffix/magic mismatches are rejected clearly (script named .zks; output named .json for bundle).
     let fake_zks = dir.join("not-a-bundle.zks");

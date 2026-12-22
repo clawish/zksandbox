@@ -1,5 +1,5 @@
-//! `zks` — the zksandbox host CLI: public `compile`/`run` flow plus raw
-//! backend escape-hatch verbs (`keygen`, `prove`, `verify`, `run --elf`).
+//! `zks` — the zksandbox host CLI: public `compile`/`prerun`/`run` flow plus
+//! raw backend escape-hatch verbs (`keygen`, `prove`, `verify`, `run --elf`).
 //! Argument parsing is hand-rolled (no CLI dependency); `--help` works at every
 //! level. Errors go to stderr with a nonzero exit code (1 for failure/rejection,
 //! 2 for a usage error).
@@ -25,9 +25,11 @@ zks — zksandbox host CLI (RV64IM/c6)
 
 Usage:
   zks compile <script.js> -o <bundle.zks> [--image <profile>]
+  zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
+          [--seed-hex <64hex>] [--image <profile>]
   zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
           [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
-          [--no-prove|-n] [--out <receipt.json>]
+          [--out <receipt.json>]
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
   zks doctor [--max-memory-bytes <n>]
@@ -125,6 +127,27 @@ The bundle contains deterministic entries: runtime.elf, manifest.json, vk.bin, a
 Use `zks run <bundle.zks>` for the full execute -> prove -> verify -> receipt flow.
 ";
 
+const PRERUN_USAGE: &str = "\
+zks prerun — execute and trace a bundle or script locally; print result and T
+
+Usage:
+  zks prerun <bundle.zks | script.js> [options]
+
+Options:
+  <bundle.zks | script.js>  exactly one source (script compiles on demand)
+  --input <text>            UTF-8 text for readInput()
+  --input-file <path>       raw input bytes from a file (any suffix)
+  --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
+  --image <profile>         image profile when compiling a script (default: js-v1)
+  --help                    show this help
+
+PRERUN / NO PROOF — executes and traces locally; prints source, image_id,
+status, exit_code, the exact padded trace length T, output_len and output hex.
+Calls no prover, writes no proof and emits no receipt. It does not estimate:
+the script actually runs. --max-memory-bytes, --max-t and --out are rejected
+with prerun (they belong to `zks run`).
+";
+
 const RUN_USAGE: &str = "\
 zks run — execute, prove, verify and emit a receipt for a bundle or script
 
@@ -140,7 +163,6 @@ Public flow options:
   --image <profile>         image profile when compiling a script (default: js-v1)
   --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
                             preflight refuses to start if host available memory is lower)
-  --no-prove, -n            local execution only; marked unproven/local-only, no proof/receipt
   --out <receipt.json>      write canonical receipt JSON (default: print it)
   --help                    show this help
 
@@ -154,8 +176,8 @@ Raw backend escape hatch (--elf):
   --max-code-words <n>      maximum instruction words (default 1048576)
 
 Default public flow: execute -> prove -> verify -> derive/print the canonical
-v2 receipt. --no-prove prints exit code and output bytes with a clear
-unproven/local-only marker and produces no proof, seal or receipt.
+v2 receipt. Use `zks prerun` for local execution/tracing only (--no-prove was
+removed).
 Raw --elf mode keeps the legacy local-execution output (exit_code/output hex).
 ";
 
@@ -1174,6 +1196,68 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
     }
 }
 
+fn cmd_prerun(args: &[String]) -> CliResult<()> {
+    let (values, bools, positionals) = parse_plain_flags(
+        args,
+        &[
+            ("--input", "input"),
+            ("--input-file", "input-file"),
+            ("--seed-hex", "seed-hex"),
+            ("--image", "image"),
+            ("--out", "out"),
+            ("--max-t", "max-t"),
+            ("--max-memory-bytes", "max-memory-bytes"),
+        ],
+        &[],
+    )?;
+    if bools.contains_key("help") {
+        print!("{PRERUN_USAGE}");
+        return Ok(());
+    }
+    for disallowed in ["out", "max-t", "max-memory-bytes"] {
+        if values.contains_key(disallowed) {
+            return Err(usage_fail(format!(
+                "--{disallowed} is not accepted by prerun; it applies to `zks run`"
+            )));
+        }
+    }
+    if positionals.is_empty() {
+        return Err(usage_fail(
+            "prerun requires exactly one source: <bundle.zks> or <script.js>",
+        ));
+    }
+    if positionals.len() > 1 {
+        return Err(usage_fail(format!(
+            "prerun accepts exactly one source (bundle or script; not both); got {} sources: {:?}",
+            positionals.len(),
+            positionals
+        )));
+    }
+    let input = public_input(&values)?;
+    let seed = parse_seed_hex(values.get("seed-hex").map(String::as_str))?;
+    let root = find_repo_root()?;
+    let source = &positionals[0];
+    let (loaded, source_kind) =
+        resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+    let region_bytes = build_bound_region(&loaded, &input, &seed)?;
+    let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
+        .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+    let (output, exit_code, t) =
+        zks_sdk::execute_traced(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+    let attested = zkvm_receipt::parse_attested_output(&output)
+        .map_err(|e| fail(format!("invalid attested output: {e}")))?;
+    let status = status_name_for_exit_code(exit_code);
+    println!("PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced");
+    println!("source: {source} ({source_kind})");
+    println!("image_id: {}", loaded.image_id);
+    println!("status: {status}");
+    println!("exit_code: {exit_code}");
+    println!("T: {t}");
+    println!("output_len: {}", attested.result_bytes.len());
+    println!("output: {}", hex(&attested.result_bytes));
+    Ok(())
+}
+
 fn cmd_run(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
@@ -1197,7 +1281,11 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         print!("{RUN_USAGE}");
         return Ok(());
     }
-    let no_prove = bools.contains_key("no-prove");
+    if bools.contains_key("no-prove") {
+        return Err(usage_fail(
+            "--no-prove/-n was removed from `zks run`; use `zks prerun <bundle.zks|script.js>` for local execution/tracing without proof",
+        ));
+    }
 
     // Raw backend escape hatch: `zks run --elf ...`.
     if let Some(elf_path) = values.get("elf").cloned() {
@@ -1212,11 +1300,6 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
                     "--{disallowed} is only valid in public `zks run <bundle.zks|script.js>` mode"
                 )));
             }
-        }
-        if no_prove {
-            return Err(usage_fail(
-                "--no-prove applies to public `zks run <bundle|script>`; raw --elf mode already executes locally without proving",
-            ));
         }
         let elf = read_file(&elf_path)?;
         bundle::require_kind(&elf_path, &elf, bundle::Kind::Elf).map_err(fail)?;
@@ -1258,11 +1341,6 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         }
     }
     let out_path = values.get("out").cloned();
-    if no_prove && out_path.is_some() {
-        return Err(usage_fail(
-            "--no-prove produces no receipt; remove --out (no file will be written)",
-        ));
-    }
     if let Some(out) = out_path.as_deref() {
         bundle::check_output_suffix(out, bundle::Kind::Json).map_err(usage_fail)?;
     }
@@ -1278,34 +1356,14 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
         None => None,
     };
-    if no_prove && explicit_budget.is_some() {
-        return Err(usage_fail("--max-memory-bytes applies only when proving; remove it with --no-prove"));
-    }
-    if !no_prove {
-        let required = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
-        if let Some(avail) = host_available_memory() {
-            if avail < required {
-                return Err(fail(format!(
-                    "host memory insufficient: available {} < required {}; not starting (see `zks doctor`, free memory, or pass --max-memory-bytes <n>)",
-                    gib(avail), gib(required)
-                )));
-            }
+    let required = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+    if let Some(avail) = host_available_memory() {
+        if avail < required {
+            return Err(fail(format!(
+                "host memory insufficient: available {} < required {}; not starting (see `zks doctor`, free memory, or pass --max-memory-bytes <n>)",
+                gib(avail), gib(required)
+            )));
         }
-    }
-
-    if no_prove {
-        let (output, exit_code) = zks_sdk::execute(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
-        let attested = zkvm_receipt::parse_attested_output(&output)
-            .map_err(|e| fail(format!("invalid attested output: {e}")))?;
-        let status = status_name_for_exit_code(exit_code);
-        println!("UNPROVEN / LOCAL-ONLY — no proof, seal, or receipt produced");
-        println!("source: {source} ({source_kind})");
-        println!("image_id: {}", loaded.image_id);
-        println!("status: {status}");
-        println!("exit_code: {exit_code}");
-        println!("output_len: {}", attested.result_bytes.len());
-        println!("output: {}", hex(&attested.result_bytes));
-        return Ok(());
     }
 
     let (instance, proof_blob) = zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
@@ -1382,6 +1440,7 @@ fn dispatch(args: &[String]) -> CliResult<()> {
             Ok(())
         }
         "compile" => cmd_compile(&args[1..]),
+        "prerun" => cmd_prerun(&args[1..]),
         "keygen" => cmd_keygen(&args[1..]),
         "prove" => cmd_prove(&args[1..]),
         "verify" => cmd_verify(&args[1..]),

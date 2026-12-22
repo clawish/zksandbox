@@ -316,6 +316,29 @@ fn execute_input_inner(vk: &VerifyingKey, input: &[u8]) -> Result<(Vec<u8>, u64)
     Ok((ex.instance.output, ex.exit_code))
 }
 
+/// Execute/trace the vk's program on `input` without proving, returning
+/// `(output, exit_code, padded trace length T)`. This is the real local
+/// prerun path: the script actually runs and `T` is the exact padded trace
+/// length from the trace, not an estimate. `elf_bytes` must be the program
+/// the vk was generated for (checked by program digest).
+///
+/// # Errors
+/// Returns [`SdkError`] if the ELF does not match the vk, the input does
+/// not fit the input region, execution traps, or the output region is
+/// non-canonical.
+pub fn execute_traced(
+    vk: &VerifyingKey,
+    elf_bytes: &[u8],
+    input: &[u8],
+) -> Result<(Vec<u8>, u64, u64), SdkError> {
+    guard(|| {
+        check_vk(vk)?;
+        check_elf_matches(vk, elf_bytes)?;
+        let ex = zks_prover::execute(vk, input)?;
+        Ok((ex.instance.output, ex.exit_code, ex.instance.t))
+    })
+}
+
 /// Execute and prove, returning `(public instance, encoded proof
 /// blob)`. `elf_bytes` must be the program the vk was generated for
 /// (checked by program digest).
