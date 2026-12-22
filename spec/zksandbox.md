@@ -825,7 +825,7 @@ How one run actually happens — the mechanics the rest of the spec assumes:
 Consequence: **`T` is the proof-visible cost/ceiling; the runtime does not meter.**
 Chunked proving, if ever adopted, must use a host-side/structural boundary, not the
 removed guest counters.
-### 4.4 Public CLI surface (ruling 2026-12-21(j), split 2026-12-22(s))
+### 4.4 Public CLI surface (ruling 2026-12-21(j), split 2026-12-22(s); help clarity 2026-12-23(a))
 
 The user-facing CLI compiles a JavaScript script once, can prerun it for its
 exact cost, and runs it end-to-end with proof by default. The low-level
@@ -841,6 +841,7 @@ zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
 zks doctor [--max-memory-bytes <n>]
+zks --help    (also printed by a bare `zks`)
 zks --version | -V
 ```
 
@@ -885,6 +886,9 @@ zks --version | -V
   `zks uninstall` subcommands; users upgrade/remove the package with
   `npm install -g @zksandbox/cli@latest` and `npm uninstall -g @zksandbox/cli`
   (or their package manager's equivalent).
+- **No arguments** prints the same usage block as `zks --help` on stdout and
+  exits 0. An unknown command or option remains a usage error (message and
+  usage on stderr, exit 2).
 - **`--version` / `-V`** prints `zks <version>` (the CLI crate version, kept
   equal to the `@zksandbox/cli` package version) and exits 0. There is no
   `zks version` subcommand; this is a flag only.
@@ -892,8 +896,10 @@ zks --version | -V
   bytes. Both feed the same bound input region (§3.5); `--seed-hex` is the
   32-byte seed (default all-zero).
 - Supplying both a bundle and a script is an error. The raw backend mode
-  (`--elf`, `keygen`) remains available for development and must not be
-  confused with the user-facing `run` default.
+  (`keygen`, `prove --vk --elf`, `run --elf`) remains available for
+  development, takes a raw ELF instead of a bundle/script, and must not be
+  confused with the user-facing `run` default. `zks verify` is the single
+  verify form for both flows and is not listed twice in help.
 - **File suffixes** (cosmetic, contents are sniffed by magic):
   `.elf` guest executable, `.zks` compiled bundle, `.vk` verifying key,
   `.proof` proof/seal, `.instance` public instance, `.artifact` packaged
@@ -1525,3 +1531,4 @@ Rules:
 | 2026-12-22 (s) | **Owner ruling: split `zks prerun` from `zks run`; remove `run --no-prove`; add `run --max-t`.** Cost is known only after tracing, so `prerun` is a separate public command for real local execution/trace that prints the exact padded `T` and result with no proof/receipt (`--max-memory-bytes`/`--max-t`/`--out` rejected); `run` remains the full prove/verify/receipt path and gains `--max-t <n>`, a host-side cap checked after trace before proving (refuses with no proof/receipt when `T > n`; omitted = no explicit cap). No guest metering, receipt/wire/circuit/manifest/image change; implementation task F-37. |
 | 2026-12-22 (t) | **CLI `--version`/`-V`.** Prints `zks <version>` (from the `zks` CLI crate; kept equal to `@zksandbox/cli` package version) and exits 0. No subcommand alias; no wire/receipt change. |
 | 2026-12-22 (u) | **Package lifecycle documented as npm-managed.** No `zks update`/`zks uninstall` subcommands; upgrade via `npm install -g @zksandbox/cli@latest`, remove via `npm uninstall -g @zksandbox/cli` (docs/README/packages README + spec §4.4). |
+| 2026-12-23 (a) | **CLI help clarity: bare `zks` prints usage, raw escape hatch de-duplicated.** Running `zks` with no arguments now prints the same usage block as `zks --help` on stdout and exits 0 (was `error: missing command`, exit 2); unknown commands/options remain usage errors (stderr, exit 2). Help/docs relabel the raw backend block as development-only (raw ELF input, not a bundle) and drop the repeated `zks verify` line — `verify` is the single form for both flows. Patch bump `@zksandbox/cli` 0.1.2 (`zks` crate 0.1.2); docs (`docs/cli.md`), help and CLI tests updated; **no wire/circuit/receipt/image change**. |

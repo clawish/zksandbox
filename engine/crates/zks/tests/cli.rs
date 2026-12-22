@@ -161,6 +161,7 @@ fn keygen_prove_verify_roundtrip_and_run() {
 #[test]
 fn help_and_usage_errors() {
     for args in [
+        vec![],
         vec!["--help"],
         vec!["compile", "--help"],
         vec!["prerun", "--help"],
@@ -185,6 +186,12 @@ fn help_and_usage_errors() {
     assert!(help.contains("zks compile"), "{help}");
     assert!(help.contains("zks prerun"), "{help}");
     assert!(help.contains("zks run"), "{help}");
+    // `zks verify` is the single verify form; do not list it twice (public + raw).
+    assert_eq!(help.matches("\n  zks verify ").count(), 1, "{help}");
+    // Bare `zks` behaves like `zks --help`: usage on stdout, exit 0.
+    let bare = zks(&[]);
+    assert!(bare.status.success(), "{}", String::from_utf8_lossy(&bare.stderr));
+    assert_eq!(stdout(&bare), help);
     let prerun_help = stdout(&zks(&["prerun", "--help"]));
     assert!(prerun_help.contains("PRERUN / NO PROOF") && prerun_help.contains("does not estimate"), "{prerun_help}");
     let run_help = stdout(&zks(&["run", "--help"]));

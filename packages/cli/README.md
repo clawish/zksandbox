@@ -17,7 +17,7 @@ zks --version
 The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
 and the matching compile assets. It does not download a binary or touch the network at
 runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundles, raw
-`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 20** and the bundled binary.
+`keygen`/`prove --vk --elf`/`run --elf`) need only **Node.js >= 20** and the bundled binary.
 
 ### Compile requirements
 
@@ -62,7 +62,7 @@ zks verify --vk hello.vk --instance hello.instance --proof hello.proof
 `zks run` executes, proves, verifies, and derives the canonical v2 receipt by default;
 `zks prerun` executes and traces locally, prints the result and exact padded `T`, and
 produces no proof or receipt; `zks run --max-t <n>` refuses before proving when `T` exceeds
-the cap. Raw escape-hatch verbs (`keygen`, `prove --vk --elf`, `verify`, `run --elf`) are
+the cap. Raw escape-hatch verbs (`keygen`, `prove --vk --elf`, `run --elf`) are
 kept. See the [CLI reference](https://github.com/clawish/zksandbox/blob/develop/docs/cli.md)
 for every option, bundle format, and suffix rule.
 

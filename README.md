@@ -76,7 +76,7 @@ zks prerun echo.zks --input "hello world"
 
 `zks run --max-t <n>` caps the proof cost: after tracing, a run whose cost in cycles exceeds `n` is refused before proving (no proof or receipt).
 
-`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. `--max-memory-bytes <n>` sets the required host memory budget checked before work starts; `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks verify`, `zks run --elf ...`) remain as an escape hatch. Full reference: [`docs/cli.md`](docs/cli.md).
+`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. `--max-memory-bytes <n>` sets the required host memory budget checked before work starts; `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
 
 ### 4. Verify
 

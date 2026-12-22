@@ -1,8 +1,9 @@
 //! `zks` — the zksandbox host CLI: public `compile`/`prerun`/`run` flow plus
-//! raw backend escape-hatch verbs (`keygen`, `prove`, `verify`, `run --elf`).
+//! raw backend escape-hatch verbs (`keygen`, `prove --vk --elf`, `run --elf`).
 //! Argument parsing is hand-rolled (no CLI dependency); `--help` works at every
 //! level. Errors go to stderr with a nonzero exit code (1 for failure/rejection,
-//! 2 for a usage error).
+//! 2 for a usage error). Running `zks` with no arguments prints the usage on
+//! stdout and exits 0, like `zks --help`.
 
 mod bundle;
 
@@ -36,11 +37,13 @@ Usage:
   zks --version | -V
   zks --help
 
-Raw backend escape hatch:
+Raw backend escape hatch (development; source is a raw ELF, not a bundle):
   zks keygen --elf <path> --out <vk> [keygen options]
   zks prove --vk <vk> --elf <path> --out <proof> [--input <file.bin>] [--instance <inst>]
-  zks verify --vk <vk> --instance <inst> --proof <proof>
   zks run --elf <path> [--input <file.bin>] [abi options]
+
+`zks verify --vk <vk> --instance <inst> --proof <proof>` is the only verify form
+and applies to proofs from either flow. `keygen` and `--elf` mode are dev-only.
 
 Run `zks <command> --help` for a command's options.
 ";
@@ -1463,7 +1466,8 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
 
 fn dispatch(args: &[String]) -> CliResult<()> {
     let Some(cmd) = args.first() else {
-        return Err(usage_fail("missing command"));
+        print!("{USAGE}");
+        return Ok(());
     };
     match cmd.as_str() {
         "--help" | "-h" | "help" => {

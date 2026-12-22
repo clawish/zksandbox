@@ -6,6 +6,7 @@
 The host binary is `zks` (built from `engine/` with `cargo build --release -p zks`).
 It provides the public **compile once, run with proof by default** flow and keeps the
 raw backend verbs as an escape hatch. The binary does not make network calls.
+Running `zks` with no arguments prints the same usage as `zks --help` (stdout, exit 0).
 
 ## Quickstart
 
@@ -119,7 +120,7 @@ input_hash,run_memory_limit,output_hash,status,outbound_requests`).
 
 ### `zks --version` / `zks -V`
 
-Prints the CLI version (`zks 0.1.1`) and exits 0. The version matches the
+Prints the CLI version (`zks 0.1.2`) and exits 0. The version matches the
 `@zksandbox/cli` package version.
 
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
@@ -152,12 +153,17 @@ These low-level commands remain available for development, fixtures, and raw ELF
 ```text
 zks keygen --elf <guest.elf> --out <vk.vk> [keygen options]
 zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--max-memory-bytes <n>]
-zks verify --vk <vk.vk> --instance <inst.instance> --proof <proof.proof>
 zks run    --elf <guest.elf> [--input <file.bin>] [--hash ...] [--ram-log-words ...] [--input-log-words ...] [--output-log-words ...]
 ```
 
+These verbs take a raw ELF and a separately generated verifying key instead of a
+`.zks` bundle or `.js` script, so they bypass the public frontend and bundle format.
+`zks verify --vk <vk.vk> --instance <inst.instance> --proof <proof.proof>` (documented
+above) is the only verify form: it checks proofs from either flow and is not repeated
+in this list.
+
 Raw `--elf` mode executes without proving and prints the legacy `exit_code` / `output_len` /
-`output` hex summary. Raw `prove`/`verify`/`keygen` keep their original output and accept
+`output` hex summary. Raw `prove`/`keygen` keep their original output and accept
 `--input <file.bin>` as raw bytes (any suffix for raw user input). `--help` is available at
 every level.
 
