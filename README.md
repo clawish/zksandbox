@@ -152,9 +152,9 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## References
 
-- **Magnetar paper** — Srinath Setty, *Magnetar: High-speed post-quantum RV64 zkVM from standard hashes*, IACR ePrint 2026/2423: https://eprint.iacr.org/2026/2423
-- **open-magnetar** — independent open-source implementation of Magnetar: https://github.com/Lulzx/open-magnetar. zksandbox's engine is a vendored fork; see [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
-- **zkDTVM** — RISC-V zkVM for real-time proving on a single consumer GPU: https://github.com/AntChainOpenLabs/zkDTVM
+- **Magnetar paper** — Srinath Setty, *Magnetar: High-speed post-quantum RV64 zkVM from standard hashes*, [IACR ePrint 2026/2423](https://eprint.iacr.org/2026/2423).
+- **[open-magnetar](https://github.com/Lulzx/open-magnetar)** — independent open-source implementation of Magnetar; zksandbox's engine is a vendored fork (see [`engine/PROVENANCE.md`](engine/PROVENANCE.md)).
+- **[zkDTVM](https://github.com/AntChainOpenLabs/zkDTVM)** — RISC-V zkVM for real-time proving on a single consumer GPU.
 
 ## License
 
