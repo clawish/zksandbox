@@ -259,6 +259,7 @@ pub enum OutOfModelCategory {
     ProgramMismatch,
     InvalidInput,
     Resource,
+    CostCap,
     Internal,
 }
 
@@ -274,6 +275,7 @@ impl OutOfModelCategory {
             OutOfModelCategory::ProgramMismatch => "program-mismatch",
             OutOfModelCategory::InvalidInput => "invalid-input",
             OutOfModelCategory::Resource => "resource",
+            OutOfModelCategory::CostCap => "cost-cap",
             OutOfModelCategory::Internal => "internal",
         }
     }
@@ -390,6 +392,7 @@ fn map_sdk_error(e: SdkError) -> BoundaryError {
         SdkError::ProgramMismatch => OutOfModelCategory::ProgramMismatch,
         SdkError::InvalidInput(_) => OutOfModelCategory::InvalidInput,
         SdkError::Resource(_) => OutOfModelCategory::Resource,
+        SdkError::CostCap { .. } => OutOfModelCategory::CostCap,
         SdkError::Internal(_) => OutOfModelCategory::Internal,
     };
     BoundaryError::OutOfModel(OutOfModelError {
