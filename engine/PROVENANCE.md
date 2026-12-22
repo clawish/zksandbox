@@ -1,7 +1,7 @@
 # Provenance — open-magnetar fork
 
 This directory is the module's vendored fork of **open-magnetar**
-(`https://github.com/nebularen/open-magnetar`), originally cloned at commit
+(`https://github.com/Lulzx/open-magnetar`), originally cloned at commit
 `ed123f2` (upstream `harden` branch). It is the zkVM backend source used by
 zksandbox; upstream sync is not expected (the fork carries module-specific
 changes).

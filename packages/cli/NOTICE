@@ -6,6 +6,6 @@ zksandbox is an independent standalone project. This package ships a prebuilt
 image build assets from the same source tree.
 
 The engine workspace includes a vendored fork of open-magnetar
-(https://github.com/nebularen/open-magnetar), used under its Apache-2.0 / MIT
+(https://github.com/Lulzx/open-magnetar), used under its Apache-2.0 / MIT
 licenses. Upstream provenance and license attribution are recorded in the
 repository's engine/PROVENANCE.md and engine/LICENSE-* files.
