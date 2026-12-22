@@ -39,22 +39,12 @@ jobs:
         with:
           toolchain: '1.100.1'
           targets: wasm32-unknown-unknown
+          components: rust-src
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
       - name: Deterministic verifier build (repo + second checkout paths)
         run: ./verifier/check-deterministic.sh
-      - name: Diagnostic rustc version
-        run: rustc --version --verbose
-      - name: Rebuild wasm for artifact on failure
-        if: failure()
-        run: (cd verifier && ./build.sh)
-      - name: Upload rebuilt wasm on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: verifier-rebuilt
-          path: verifier/verifier.wasm
       - name: Dependency boundary check (no zks-prover/zks-sdk in verifier tree)
         run: node verifier/dep-check.mjs
       - name: Bundle scan (no prover-only imports/symbols)
