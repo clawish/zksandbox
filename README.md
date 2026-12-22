@@ -150,6 +150,12 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
 
+## References
+
+- **Magnetar paper** — Srinath Setty, *Magnetar: High-speed post-quantum RV64 zkVM from standard hashes*, IACR ePrint 2026/2423: https://eprint.iacr.org/2026/2423
+- **open-magnetar** — independent open-source implementation of Magnetar: https://github.com/nebularen/open-magnetar. zksandbox's engine is a vendored fork; see [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
+- **zkDTVM** — RISC-V zkVM for real-time proving on a single consumer GPU: https://github.com/AntChainOpenLabs/zkDTVM.
+
 ## License
 
-MIT.
+MIT — see [`LICENSE`](LICENSE). The vendored open-magnetar fork retains its Apache-2.0 / MIT licenses (`engine/LICENSE-APACHE`, `engine/LICENSE-MIT`); attribution is recorded in `NOTICE` and [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
