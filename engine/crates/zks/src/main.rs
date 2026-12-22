@@ -29,7 +29,7 @@ Usage:
           [--seed-hex <64hex>] [--image <profile>]
   zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
           [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
-          [--out <receipt.json>]
+          [--max-t <n>] [--out <receipt.json>]
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
   zks doctor [--max-memory-bytes <n>]
@@ -163,6 +163,8 @@ Public flow options:
   --image <profile>         image profile when compiling a script (default: js-v1)
   --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
                             preflight refuses to start if host available memory is lower)
+  --max-t <n>               maximum allowed padded trace length T (positive integer); after
+                            tracing, refuse before proving if T > n (no proof/receipt)
   --out <receipt.json>      write canonical receipt JSON (default: print it)
   --help                    show this help
 
@@ -176,8 +178,9 @@ Raw backend escape hatch (--elf):
   --max-code-words <n>      maximum instruction words (default 1048576)
 
 Default public flow: execute -> prove -> verify -> derive/print the canonical
-v2 receipt. Use `zks prerun` for local execution/tracing only (--no-prove was
-removed).
+v2 receipt. --max-t is a host-side cost cap checked after tracing and before
+proving; omitted means no explicit cap. Use `zks prerun` for local
+execution/tracing only (--no-prove was removed).
 Raw --elf mode keeps the legacy local-execution output (exit_code/output hex).
 ";
 
@@ -983,6 +986,23 @@ fn status_name_for_exit_code(code: u64) -> &'static str {
     }
 }
 
+fn parse_positive_u64(name: &str, value: &str) -> CliResult<u64> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(usage_fail(format!(
+            "invalid --{name} {value:?}: must be a positive integer"
+        )));
+    }
+    let n: u64 = value
+        .parse()
+        .map_err(|_| usage_fail(format!("invalid --{name} {value:?}: must be a positive integer")))?;
+    if n == 0 {
+        return Err(usage_fail(format!(
+            "invalid --{name} {value:?}: must be a positive integer"
+        )));
+    }
+    Ok(n)
+}
+
 fn parse_seed_hex(text: Option<&str>) -> CliResult<[u8; 32]> {
     let mut seed = [0u8; 32];
     let Some(text) = text else { return Ok(seed); };
@@ -1274,6 +1294,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             ("--output-log-words", "output-log-words"),
             ("--max-code-words", "max-code-words"),
             ("--max-memory-bytes", "max-memory-bytes"),
+            ("--max-t", "max-t"),
         ],
         &[("--no-prove", "no-prove"), ("-n", "no-prove")],
     )?;
@@ -1294,7 +1315,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
                 "use either --elf <guest.elf> or a bundle/script source, not both",
             ));
         }
-        for disallowed in ["input-file", "seed-hex", "out", "image", "max-memory-bytes"] {
+        for disallowed in ["input-file", "seed-hex", "out", "image", "max-memory-bytes", "max-t"] {
             if values.contains_key(disallowed) {
                 return Err(usage_fail(format!(
                     "--{disallowed} is only valid in public `zks run <bundle.zks|script.js>` mode"
@@ -1356,6 +1377,10 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
         None => None,
     };
+    let max_t = match values.get("max-t") {
+        Some(v) => Some(parse_positive_u64("max-t", v)?),
+        None => None,
+    };
     let required = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
     if let Some(avail) = host_available_memory() {
         if avail < required {
@@ -1366,7 +1391,12 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         }
     }
 
-    let (instance, proof_blob) = zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+    let (instance, proof_blob) = match max_t {
+        Some(cap) => {
+            zks_sdk::prove_with_max_t(&vk, &loaded.bundle.runtime_elf, &region_bytes, cap)?
+        }
+        None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
+    };
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
     let seal_hex = hex(&proof_blob);

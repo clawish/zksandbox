@@ -114,6 +114,9 @@ pub enum SdkError {
     /// Host-side pre-proof resource admission refused the measured `(A,T)`.
     /// Out-of-model host failure: no receipt and no runtime status.
     Resource(String),
+    /// Host-side cost cap refused the padded trace length `T` before proving.
+    /// No proof and no receipt were produced.
+    CostCap { t: u64, max_t: u64 },
     /// A sub-crate panicked on this input; caught at the boundary
     /// so the SDK itself never panics on user input.
     Internal(String),
@@ -133,6 +136,10 @@ impl fmt::Display for SdkError {
             }
             SdkError::InvalidInput(m) => f.write_str(m),
             SdkError::Resource(m) => f.write_str(m),
+            SdkError::CostCap { t, max_t } => write!(
+                f,
+                "padded trace length T={t} exceeds --max-t={max_t}; not proving"
+            ),
             SdkError::Internal(m) => write!(f, "internal error: {m}"),
         }
     }
@@ -401,6 +408,34 @@ pub fn prove_with_budget(
             .admit(vk.abi.ram_log_words, t)
             .map_err(|e| SdkError::Resource(e.failure_log()))?;
         let derived = zks_prover::Derived::new(vk);
+        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        Ok((instance, zks_format::encode_proof(vk, &proof)))
+    })
+}
+
+/// Execute/trace once, check the public padded trace length `T` against a
+/// host-side cost cap, and prove only when `T <= max_t`. A refusal happens
+/// after tracing and before proving, so no proof or receipt exists for a
+/// refused run. This changes no wire, receipt, or guest-metering behavior.
+///
+/// # Errors
+/// Returns [`SdkError::CostCap`] when the traced padded `T` exceeds `max_t`,
+/// or the same errors as [`prove`].
+pub fn prove_with_max_t(
+    vk: &VerifyingKey,
+    elf_bytes: &[u8],
+    input: &[u8],
+    max_t: u64,
+) -> Result<(PublicInstance, Vec<u8>), SdkError> {
+    guard(|| {
+        check_vk(vk)?;
+        check_elf_matches(vk, elf_bytes)?;
+        let derived = zks_prover::Derived::new(vk);
+        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let t = ex.instance.t;
+        if t > max_t {
+            return Err(SdkError::CostCap { t, max_t });
+        }
         let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })

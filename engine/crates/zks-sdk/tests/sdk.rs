@@ -11,7 +11,7 @@ use common::*;
 use zks_sdk::{
     AbiParams, Hasher, SdkError, SdkParams, encode_instance, encode_vk, execute, execute_input,
     execute_traced, from_statement_instance, keygen_from_code, keygen_from_elf, prove,
-    prove_input, to_statement_instance, verify, verify_bytes,
+    prove_input, prove_with_max_t, to_statement_instance, verify, verify_bytes,
 };
 
 /// Tiny ABI of the reference protocol tests: 16 RAM words, 2-word
@@ -168,6 +168,20 @@ fn execute_traced_reports_padded_t() {
     let (instance, _proof) = prove(&vk, &elf, b"").expect("prove");
     assert_eq!(t, instance.t);
     assert_eq!(output, instance.output);
+}
+
+#[test]
+fn prove_with_max_t_refuses_above_t_and_proves_at_cap() {
+    let elf = make_elf(&fib_program());
+    let vk = keygen_from_elf(&elf, &test_params()).expect("keygen");
+    assert!(matches!(
+        prove_with_max_t(&vk, &elf, b"", 63),
+        Err(SdkError::CostCap { t: 64, max_t: 63 })
+    ));
+    let (instance, proof_blob) =
+        prove_with_max_t(&vk, &elf, b"", 64).expect("cap at actual T proves");
+    assert_eq!(instance.t, 64);
+    verify(&vk, &instance, &proof_blob).expect("verify accepts");
 }
 
 #[test]

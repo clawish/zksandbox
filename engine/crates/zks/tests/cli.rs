@@ -181,7 +181,7 @@ fn help_and_usage_errors() {
     let prerun_help = stdout(&zks(&["prerun", "--help"]));
     assert!(prerun_help.contains("PRERUN / NO PROOF") && prerun_help.contains("does not estimate"), "{prerun_help}");
     let run_help = stdout(&zks(&["run", "--help"]));
-    assert!(run_help.contains("--input-file"), "{run_help}");
+    assert!(run_help.contains("--max-t") && run_help.contains("--input-file"), "{run_help}");
     // Unknown command / missing required option: nonzero, on stderr.
     let out = zks(&["frobnicate"]);
     assert!(!out.status.success());
@@ -269,6 +269,49 @@ fn public_compile_prerun_and_suffix_errors() {
         assert!(err.contains("not accepted by prerun"), "{err}");
         assert!(!receipt.exists(), "rejected prerun must not write a receipt");
     }
+
+    // run --max-t: invalid values are usage errors and write nothing.
+    for bad in ["0", "abc", "-1"] {
+        let receipt = dir.join("bad-max-t-receipt.json");
+        let out = zks(&["run", bundle_s, "--max-t", bad, "--out", receipt.to_str().unwrap()]);
+        assert!(!out.status.success(), "--max-t {bad} must be rejected");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("invalid --max-t") && err.contains("positive integer"), "{err}");
+        assert!(!receipt.exists(), "invalid --max-t must not write a receipt");
+    }
+
+    // run --max-t below actual padded T refuses after trace, before proving,
+    // with the exact clear error and no receipt/out file.
+    let cap_receipt = dir.join("max-t-refused.json");
+    let below = (t - 1).to_string();
+    let out = zks(&["run", bundle_s, "--max-t", &below, "--out", cap_receipt.to_str().unwrap()]);
+    assert!(!out.status.success(), "T > --max-t must refuse before proving");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&format!(
+            "error: padded trace length T={t} exceeds --max-t={below}; not proving"
+        )),
+        "{err}"
+    );
+    assert!(!cap_receipt.exists(), "refused run --max-t must not write a receipt");
+    assert!(!stdout(&out).contains("receipt"), "refused run must not print a receipt");
+
+    // run --max-t at actual T proves, verifies, and emits the canonical receipt.
+    let cap_ok_receipt = dir.join("max-t-ok.json");
+    let at = t.to_string();
+    let out = zks(&["run", bundle_s, "--max-t", &at, "--out", cap_ok_receipt.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "run --max-t at actual T must succeed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let so = stdout(&out);
+    assert!(so.contains(&format!("T: {t}")), "{so}");
+    assert!(so.contains("verify: OK"), "{so}");
+    assert!(so.contains("receipt_out: "), "{so}");
+    assert!(cap_ok_receipt.is_file(), "successful run must write --out receipt");
+    let receipt_json = std::fs::read_to_string(&cap_ok_receipt).expect("read receipt");
+    assert!(receipt_json.contains("\"v\":2") || receipt_json.contains("\"v\": 2"), "{receipt_json}");
 
     // exactly one source: both bundle and script is an error.
     let out = zks(&["run", bundle_s, script]);
