@@ -102,7 +102,7 @@ Each folder holds the script, input, verifying key, proof, instance, and receipt
 
 ## Performance
 
-Measured on an 8 GB, 4-vCPU Linux x64 machine on 2026-12-22 with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; execute time is `zks prerun` (execute + trace, before proof); proof sizes are from the timed run.
+Measured on an 8 GB, 4-vCPU Linux x64 machine with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; execute time is `zks prerun` (execute + trace, before proof); proof sizes are from the timed run.
 
 | Example | Result (abridged) | Cost (cycles) | Execute time | Prove time | Verify time | Proof | Receipt JSON | Ledger digest |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
