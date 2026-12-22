@@ -102,17 +102,17 @@ Each folder holds the script, input, verifying key, proof, instance, and receipt
 
 ## Performance
 
-Measured on an 8 GB, 4-vCPU Linux x64 machine on 2026-12-22 with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; proof sizes are from the timed run.
+Measured on an 8 GB, 4-vCPU Linux x64 machine on 2026-12-22 with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; execute time is `zks prerun` (execute + trace, before proof); proof sizes are from the timed run.
 
-| Example | Result (abridged) | Cost (cycles) | Prove time | Verify time | Peak RAM | Proof size |
-|---|---|---:|---:|---:|---:|---:|
-| [`echo`](examples/echo) | `hello world` | 8,192 | 15.0 s | 0.20 s | 2.0 GiB | 247,406 B |
-| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 18.8 s | 0.21 s | 2.0 GiB | 386,302 B |
-| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 20.4 s | 0.74 s | 2.0 GiB | 387,614 B |
-| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 13.9 s | 0.20 s | 2.0 GiB | 288,318 B |
-| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 40.5 s | 1.3 s | 2.3 GiB | 473,766 B |
+| Example | Result (abridged) | Cost (cycles) | Execute time | Prove time | Verify time | Proof size | Receipt size |
+|---|---|---:|---:|---:|---:|---:|---:|
+| [`echo`](examples/echo) | `hello world` | 8,192 | 0.2 s | 15.0 s | 0.20 s | 247,406 B | 495,440 B |
+| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 0.25 s | 18.8 s | 0.21 s | 386,302 B | 773,232 B |
+| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 0.25 s | 20.4 s | 0.74 s | 387,614 B | 775,856 B |
+| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 0.15 s | 13.9 s | 0.20 s | 288,318 B | 577,264 B |
+| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473,766 B | 948,160 B |
 
-Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
+Each receipt is the canonical v2 JSON run record used as the ledger log entry. Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
 ## Documentation
 
