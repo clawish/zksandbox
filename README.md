@@ -38,6 +38,8 @@ Or build from source (Rust toolchain pinned by `rust-toolchain.toml`):
 export PATH="$PWD/engine/target/release:$PATH"
 ```
 
+Upgrade with `npm install -g @zksandbox/cli@latest`; remove with `npm uninstall -g @zksandbox/cli`.
+
 The release ships a bundled Linux x64 binary; `zks verify`, `.zks` bundle runs, and the raw engine verbs need only Node.js >= 20. `zks compile` and compiling script runs additionally need Python 3, Rust 1.100.1 with `rust-src`, and clang-20/lld-20 — see [`packages/cli/README.md`](packages/cli/README.md) for the exact list.
 
 ### 2. Compile

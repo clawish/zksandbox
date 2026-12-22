@@ -38,6 +38,16 @@ image profiles, but the external build tools are not bundled:
 Missing tools fail with the build script's error; there is no hidden download fallback.
 `zks doctor` reports host memory, the image profile, and the compile toolchain.
 
+## Updating and uninstalling
+
+```sh
+npm install -g @zksandbox/cli@latest   # upgrade to the latest release
+zks --version
+npm uninstall -g @zksandbox/cli        # remove
+```
+
+There is no built-in self-update; each release is installed through npm.
+
 ## Usage
 
 ```sh
