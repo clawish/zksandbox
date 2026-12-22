@@ -104,13 +104,13 @@ Each folder holds the script, input, verifying key, proof, instance, and receipt
 
 Measured on the production `js-v1` image (A=24, RV64IM/c6). `T` is the public padded trace length (the proof cost); all committed examples use the same fixed seed.
 
-| Example | Run result | `T` | Proof size |
+| Example | Result (abridged) | `T` | Proof size |
 |---|---|---:|---:|
 | [`echo`](examples/echo) | `hello world` | 8,192 | 246,686 B |
-| [`sha256`](examples/sha256) | SHA-256 of `hello world` | 65,536 | 383,694 B |
+| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 383,694 B |
 | [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 385,662 B |
-| [`seed`](examples/seed) | fixed seed output | 16,384 | 285,886 B |
-| [`credit-transfer`](examples/credit-transfer) | updated ledger + one outbound request | 262,144 | 470,422 B |
+| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 285,886 B |
+| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 470,422 B |
 
 Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap `T` before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
