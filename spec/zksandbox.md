@@ -881,6 +881,9 @@ zks --version | -V
   required budget/default, memory fit, image-profile presence and script
   toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
   PASS/WARN/FAIL lines and nonzero exit on a blocking failure.
+- **`--version` / `-V`** prints `zks <version>` (the CLI crate version, kept
+  equal to the `@zksandbox/cli` package version) and exits 0. There is no
+  `zks version` subcommand; this is a flag only.
 - **`--input`** takes UTF-8 text for `readInput()`; **`--input-file`** takes raw
   bytes. Both feed the same bound input region (§3.5); `--seed-hex` is the
   32-byte seed (default all-zero).

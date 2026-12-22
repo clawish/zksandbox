@@ -28,6 +28,7 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 ```sh
 npm install -g @zksandbox/cli
 zks --help
+zks --version
 ```
 
 Or build from source (Rust toolchain pinned by `rust-toolchain.toml`):

@@ -11,6 +11,7 @@ This package installs the `zks` command. It is an independent zksandbox package 
 ```sh
 npm install -g @zksandbox/cli
 zks --help
+zks --version
 ```
 
 The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
