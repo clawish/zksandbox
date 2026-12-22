@@ -16,7 +16,7 @@ zks --help
 The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
 and the matching compile assets. It does not download a binary or touch the network at
 runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundles, raw
-`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 26** and the bundled binary.
+`keygen`/`prove`/`verify`/`run --elf`) need only **Node.js >= 20** and the bundled binary.
 
 ### Compile requirements
 
@@ -25,7 +25,7 @@ runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundl
 ships the scripts, Node lowerer/parser, compiler bridge sources, guest runtime headers, and
 image profiles, but the external build tools are not bundled:
 
-- **Node.js >= 26** (packaged `acorn` parser is included)
+- **Node.js >= 20** (packaged `acorn` parser is included)
 - **Python 3**
 - **Rust 1.100.1** with the `rust-src` component and Cargo (the pinned
   `rust-toolchain.toml` is included; an uncached Cargo environment may need access to
