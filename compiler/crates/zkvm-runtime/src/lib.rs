@@ -1,4 +1,6 @@
 //! F-RT — deterministic runtime library (RT-1: entry, memory64 ABI, status).
+#![allow(clippy::result_unit_err)] // internal runtime APIs use Result<_, ()> as a sentinel
+
 #![cfg_attr(not(test), no_std)]
 extern crate alloc;
 

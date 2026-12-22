@@ -306,7 +306,7 @@ fn is_zero_bits(bits: u64) -> bool {
 }
 
 fn special_string(bits: u64) -> Option<String> {
-    let ex = ((bits >> 52) & 0x7FF) as u64;
+    let ex = (bits >> 52) & 0x7FF;
     let frac = bits & 0x000F_FFFF_FFFF_FFFF;
     if ex != 0x7FF { return None; }
     Some(if frac != 0 {
@@ -698,7 +698,7 @@ fn format_radix_magnitude(mag_bits: u64, p: Parts, radix: u64) -> String {
             match twice.cmp_big(&y_den) {
                 Ordering::Less => Some(s),
                 Ordering::Greater => Some(s + 1),
-                Ordering::Equal => if s % 2 == 0 { Some(s) } else { Some(s + 1) },
+                Ordering::Equal => if s.is_multiple_of(2) { Some(s) } else { Some(s + 1) },
             }
         } else if valid_s {
             Some(s)
@@ -712,11 +712,11 @@ fn format_radix_magnitude(mag_bits: u64, p: Parts, radix: u64) -> String {
             let mut out = Vec::<u8>::new();
             if n <= 0 {
                 out.extend_from_slice(b"0.");
-                for _ in 0..(-n) { out.push(b'0'); }
+                out.resize(out.len() + (-n) as usize, b'0');
                 out.extend_from_slice(&digits);
             } else if n >= k as i64 {
                 out.extend_from_slice(&digits);
-                for _ in 0..(n - k as i64) { out.push(b'0'); }
+                out.resize(out.len() + (n - k as i64) as usize, b'0');
             } else {
                 let split = n as usize;
                 out.extend_from_slice(&digits[..split]);

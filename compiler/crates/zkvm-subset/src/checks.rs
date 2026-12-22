@@ -291,7 +291,7 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
             // contain them are caught at the Break/Continue node below.
         }
         "BreakStatement" | "ContinueStatement" => {
-            if v.get("label").map_or(false, |l| !l.is_null()) {
+            if v.get("label").is_some_and(|l| !l.is_null()) {
                 ctx.diag(RuleId::B11, v, "labeled break/continue is banned");
             }
         }
@@ -314,14 +314,13 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
                 if let Some(left) = v.get("left") {
                     if left.get("type").and_then(Value::as_str) == Some("MemberExpression") {
                         if let Some(obj) = left.get("object") {
-                            if obj.get("type").and_then(Value::as_str) == Some("MemberExpression") {
-                                if prop_name(obj).as_deref() == Some("prototype") {
+                            if obj.get("type").and_then(Value::as_str) == Some("MemberExpression")
+                                && prop_name(obj).as_deref() == Some("prototype") {
                                     let base = obj.get("object").and_then(ident_name).unwrap_or("");
                                     if matches!(base, "String" | "Array" | "Object" | "Number" | "Boolean" | "Function" | "Error" | "Math" | "JSON") {
                                         ctx.diag(RuleId::B7, v, format!("mutation of `{base}.prototype` is banned"));
                                     }
                                 }
-                            }
                         }
                     }
                 }
@@ -390,10 +389,10 @@ fn walk(v: &Value, parent: Option<&Value>, field: &str, ctx: &mut Ctx<'_>) {
             // Property nodes are visited via ObjectExpression children; handled above.
         }
         "Literal" => {
-            if v.get("regex").map_or(false, |r| !r.is_null()) {
+            if v.get("regex").is_some_and(|r| !r.is_null()) {
                 ctx.diag(RuleId::B5, v, "RegExp literals are banned");
             }
-            if !ctx.bigint && v.get("bigint").map_or(false, |b| !b.is_null()) {
+            if !ctx.bigint && v.get("bigint").is_some_and(|b| !b.is_null()) {
                 ctx.diag(RuleId::B9, v, "BigInt literals are banned");
             }
         }

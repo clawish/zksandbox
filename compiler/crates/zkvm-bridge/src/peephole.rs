@@ -70,22 +70,20 @@ fn rewrite_canonical_pairs(asm: &str, selector_for: impl Fn(&str, &str) -> Optio
             {
                 let is_low_move = (m3 == "mv" && o3.len() == 2)
                     || (m3 == "addi" && o3.len() == 3 && o3[2] == "0");
-                let selector = selector_for(m1, m2);
-                if selector.is_some()
-                    && o1.len() == 3
-                    && o1[1] == "a0"
-                    && o1[2] == "a1"
-                    && safe_temp(o1[0])
-                    && o2.len() == 3
-                    && o2[0] == "a1"
-                    && o2[1] == "a0"
-                    && o2[2] == "a1"
-                    && is_low_move
-                    && o3[0] == "a0"
-                    && o3[1] == o1[0]
-                {
+                if let Some(sel) = selector_for(m1, m2) {
+                    if o1.len() == 3
+                        && o1[1] == "a0"
+                        && o1[2] == "a1"
+                        && safe_temp(o1[0])
+                        && o2.len() == 3
+                        && o2[0] == "a1"
+                        && o2[1] == "a0"
+                        && o2[2] == "a1"
+                        && is_low_move
+                        && o3[0] == "a0"
+                        && o3[1] == o1[0]
+                    {
                     let t = o1[0];
-                    let sel = selector.unwrap();
                     if t == "a7" {
                         // Original pair clobbers a7 with the result; the
                         // selector value need not be preserved in that case.
@@ -100,6 +98,7 @@ fn rewrite_canonical_pairs(asm: &str, selector_for: impl Fn(&str, &str) -> Optio
                     }
                     i += 3;
                     continue;
+                    }
                 }
             }
         }

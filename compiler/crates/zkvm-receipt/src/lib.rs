@@ -290,7 +290,7 @@ const RECEIPT_KEYS: [&str; 9] = [
 
 fn is_lower_hex_even(s: &str) -> bool {
     !s.is_empty()
-        && s.len() % 2 == 0
+        && s.len().is_multiple_of(2)
         && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 

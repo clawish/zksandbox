@@ -322,7 +322,7 @@ mod tests {
 /// mapped wasm op names used. Rejects any opcode outside the numeric-core
 /// subset or missing from mapping.toml.
 pub fn check_numeric_core_wasm(bytes: &[u8]) -> Result<Vec<String>, String> {
-    if bytes.len() < 8 || &bytes[0..4] != b"\0asm" || &bytes[4..8] != &[1, 0, 0, 0] {
+    if bytes.len() < 8 || &bytes[0..4] != b"\0asm" || bytes[4..8] != [1, 0, 0, 0] {
         return Err("bad wasm header".to_string());
     }
     let mut pos = 8usize;

@@ -471,7 +471,7 @@ fn validate_code_body(body: &[u8]) -> Result<(), WasmError> {
         }
         // valtype must be one of the closed numeric/vector-free set.
         match body[pos] {
-            0x7f | 0x7e | 0x7d | 0x7c => pos += 1,
+            0x7c..=0x7f => pos += 1,
             _ => return Err(WasmError::BadCodeBody),
         }
     }
@@ -483,7 +483,7 @@ fn validate_code_body(body: &[u8]) -> Result<(), WasmError> {
         pos += 1;
         match op {
             0x00 | 0x01 | 0x05 | 0x0f | 0x1a | 0x1b => {}
-            0x02 | 0x03 | 0x04 => {
+            0x02..=0x04 => {
                 skip_blocktype(body, &mut pos)?;
                 depth += 1;
             }

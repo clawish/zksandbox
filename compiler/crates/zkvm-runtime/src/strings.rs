@@ -74,7 +74,7 @@ pub fn byte_at(bytes: &[u8], index: i64) -> Option<u8> {
 
 /// Encode one Unicode scalar value as UTF-8.
 pub fn encode_code_point(cp: i64) -> StrResult<Vec<u8>> {
-    if cp < 0 || cp > 0x10_FFFF || (0xD800..=0xDFFF).contains(&cp) {
+    if !(0..=0x10_FFFF).contains(&cp) || (0xD800..=0xDFFF).contains(&cp) {
         return Err(StringError::InvalidCodePoint);
     }
     let ch = char::from_u32(cp as u32).ok_or(StringError::InvalidCodePoint)?;
@@ -316,10 +316,7 @@ fn replace_impl(
     let mut out = Vec::new();
     let mut search = 0usize;
     let mut last = 0usize;
-    loop {
-        let Some(pos) = find_from(bytes, pattern, search) else {
-            break;
-        };
+    while let Some(pos) = find_from(bytes, pattern, search) {
         out.extend_from_slice(&bytes[last..pos]);
         expand_replacement(&mut out, replacement, bytes, pos, pos + pattern.len());
         last = pos + pattern.len();

@@ -117,7 +117,7 @@ impl RuleId {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<RuleId> {
+    pub fn parse(s: &str) -> Option<RuleId> {
         RuleId::ALL.into_iter().find(|r| r.as_str() == s)
     }
 }

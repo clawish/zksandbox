@@ -92,7 +92,7 @@ fn decode_blocktype(body: &[u8], p: &mut usize) -> Result<i64, String> {
     let b = body[*p];
     match b {
         0x40 => { *p += 1; Ok(-1) }
-        0x7f | 0x7e | 0x7d | 0x7c => { *p += 1; Ok(b as i64) }
+        0x7c..=0x7f => { *p += 1; Ok(b as i64) }
         _ => {
             let idx = sleb(body, p)?;
             if idx < 0 { return Err("bad blocktype".into()); }
@@ -117,7 +117,7 @@ fn decode_body(body: &[u8], nparams: usize) -> Result<(usize, Vec<Instr>), Strin
         let mut ins = Instr { op, s: 0, u: 0, u2: 0, vec: Vec::new(), bt: -1 };
         match op {
             0x00 | 0x01 | 0x05 | 0x0b | 0x0f | 0x1a | 0x1b | 0x45..=0xbf => {}
-            0x02 | 0x03 | 0x04 => { ins.bt = decode_blocktype(body, &mut p)?; }
+            0x02..=0x04 => { ins.bt = decode_blocktype(body, &mut p)?; }
             0x0c | 0x0d | 0x10 => { ins.u = u64::from(uleb(body, &mut p)?); }
             0x0e => {
                 let n = uleb(body, &mut p)? as usize;
@@ -246,10 +246,9 @@ fn parse(bytes: &[u8]) -> Result<Module, String> {
                 let n = uleb(sec, &mut q)?;
                 if type_idxs.len() != n as usize { return Err("function/code mismatch".into()); }
                 let mut decoded: Vec<(usize, Vec<Instr>)> = Vec::new();
-                for i in 0..n as usize {
+                for &tidx in type_idxs.iter().take(n as usize) {
                     let sz = uleb(sec, &mut q)? as usize;
                     let body = &sec[q..q + sz]; q += sz;
-                    let tidx = type_idxs[i];
                     let nparams = types.get(tidx).map(|t| t.params.len()).unwrap_or(0);
                     let (nl, instrs) = decode_body(body, nparams)?;
                     decoded.push((nl, instrs));
@@ -292,7 +291,7 @@ fn block_nres(bt: i64, m: &Module) -> Result<usize, String> {
     if bt >= 0x100 {
         let idx = (bt - 0x100) as usize;
         let t = m.types.get(idx).ok_or("bad block type index")?;
-        if t.params.len() != 0 || t.results.len() > 1 { return Err("multi-value blocks unsupported".into()); }
+        if !t.params.is_empty() || t.results.len() > 1 { return Err("multi-value blocks unsupported".into()); }
         return Ok(t.results.len());
     }
     Ok(1)
@@ -335,7 +334,7 @@ fn max_stack(m: &Module, f: &Func) -> i64 {
     for ins in &f.instrs {
         let op = ins.op;
         match op {
-            0x02 | 0x03 | 0x04 => {
+            0x02..=0x04 => {
                 if op == 0x04 { depth = (depth - 1).max(0); }
                 let nr = block_nres(ins.bt, m).unwrap_or(0) as i64;
                 frames.push((nr as usize, depth));
@@ -451,14 +450,13 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
             }
             // control instructions are processed even while dead
             match op {
-                0x02 | 0x03 | 0x04 => {
+                0x02..=0x04 => {
                     let outer_dead = dead;
-                    if op == 0x04 {
-                        if !dead {
+                    if op == 0x04
+                        && !dead {
                             depth = depth.saturating_sub(1);
                             load_stack(&mut asm, "t0", depth);
                         }
-                    }
                     let nr = block_nres(ins.bt, &m)?;
                     let ls = next_label();
                     let le = next_label();
@@ -509,7 +507,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                         asm.push_str("  ret\n");
                     }
                 }
-                0x0c | 0x0d | 0x0e => {
+                0x0c..=0x0e => {
                     if dead { continue; }
                     if op == 0x0d || op == 0x0e {
                         depth = depth.saturating_sub(1);
@@ -690,7 +688,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                                 0x29 | 0x2b | 0x35 | 0x37 | 0x39 => 8,
                                 0x2c | 0x2d | 0x3a | 0x3c => 1,
                                 0x2e | 0x2f | 0x3b | 0x3d => 2,
-                                0x30 | 0x31 | 0x32 | 0x33 => 1, // i64 load8/16/32 handled width below
+                                0x30..=0x33 => 1, // i64 load8/16/32 handled width below
                                 _ => 4,
                             };
                             let width = match op {
@@ -891,7 +889,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                                 0x6a => asm.push_str("  addw t0, t1, t2\n"),
                                 0x6b => asm.push_str("  subw t0, t1, t2\n"),
                                 0x6c => asm.push_str("  mulw t0, t1, t2\n  slli t0, t0, 32\n  srai t0, t0, 32\n"),
-                                0x6d | 0x6e | 0x6f | 0x70 => {
+                                0x6d..=0x70 => {
                                     // RV64M W-form div/rem with exact WebAssembly
                                     // trap checks (divide-by-zero always traps;
                                     // signed INT_MIN / -1 traps for div, rem_s=0).
@@ -949,7 +947,7 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                                 0x7c => asm.push_str("  add t0, t1, t2\n"),
                                 0x7d => asm.push_str("  sub t0, t1, t2\n"),
                                 0x7e => asm.push_str("  mul t0, t1, t2\n"),
-                                0x7f | 0x80 | 0x81 | 0x82 => {
+                                0x7f..=0x82 => {
                                     let signed = matches!(op, 0x7f | 0x81);
                                     let rem = matches!(op, 0x81 | 0x82);
                                     asm.push_str("  beqz t2, 3f\n");

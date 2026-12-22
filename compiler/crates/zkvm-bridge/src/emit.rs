@@ -147,7 +147,8 @@ fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
         if nparams > 8 { return Err("too many params".into()); }
         let nlocals = nparams + f.locals as usize;
         // max operand stack depth + op decoding
-        let mut ops: Vec<(u8, Option<i64>, Option<u32>, Option<u32>)> = Vec::new();
+        type OpDesc = (u8, Option<i64>, Option<u32>, Option<u32>);
+        let mut ops: Vec<OpDesc> = Vec::new();
         let mut p = 0usize;
         let body = &f.body;
         while p < body.len() {
@@ -284,7 +285,7 @@ fn emit_i32_module_fast(bytes: &[u8]) -> Result<Emitted, String> {
                     asm.push_str("  sw t1, 0(t0)\n");
                     ops_used.push("i32.store".into());
                 }
-                0x46 | 0x47 | 0x48 | 0x49 | 0x4a | 0x4b | 0x4c | 0x4d | 0x4e | 0x4f => {
+                0x46..=0x4f => {
                     depth -= 1;
                     load_slot(&mut asm, "t2", slot_off(depth, false));
                     depth -= 1;

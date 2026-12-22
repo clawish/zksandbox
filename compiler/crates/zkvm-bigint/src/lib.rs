@@ -62,14 +62,10 @@ impl BigInt {
     fn any_low_bits(&self, n: usize) -> bool {
         if n == 0 { return false; }
         let full = n / 64;
-        for i in 0..full.min(self.limbs.len()) {
-            if self.limbs[i] != 0 { return true; }
-        }
+        if self.limbs.iter().take(full.min(self.limbs.len())).any(|&x| x != 0) { return true; }
         let rem = n % 64;
-        if rem != 0 && full < self.limbs.len() {
-            if self.limbs[full] & ((1u64 << rem) - 1) != 0 { return true; }
-        }
-        false
+        rem != 0 && full < self.limbs.len()
+            && self.limbs[full] & ((1u64 << rem) - 1) != 0
     }
     #[inline(never)]
     fn cmp_abs(&self, o: &BigInt) -> Ordering {
@@ -217,7 +213,7 @@ impl BigInt {
     pub fn shr_arithmetic(&self, bits: usize) -> BigInt {
         if bits == 0 { return self.clone(); }
         if !self.neg {
-            let mut r = self.shr_abs_trunc(bits);
+            let r = self.shr_abs_trunc(bits);
             return r;
         }
         let mut q = self.shr_abs_trunc(bits);
@@ -252,7 +248,6 @@ impl BigInt {
         };
         if a_bits < b_len { return (Vec::new(), a.to_vec()); }
         let mut q = vec![0u64; a_bits];
-        let mut r: Vec<u64> = Vec::new();
         let mut r_big = BigInt { neg: false, limbs: Vec::new() };
         // Binary long division over the dividend bits.
         for i in (0..a_bits).rev() {
@@ -266,7 +261,7 @@ impl BigInt {
             }
         }
         while q.last() == Some(&0) { q.pop(); }
-        r = r_big.limbs;
+        let r = r_big.limbs;
         (q, r)
     }
     #[inline(never)]
@@ -297,7 +292,8 @@ impl BigInt {
     #[inline(never)]
     fn to_twos(&self, words: usize) -> Vec<u64> {
         let mut out = vec![0u64; words];
-        for i in 0..self.limbs.len().min(words) { out[i] = self.limbs[i]; }
+        let n = self.limbs.len().min(words);
+        out[..n].copy_from_slice(&self.limbs[..n]);
         if self.neg {
             let mut carry = 1u64;
             for w in out.iter_mut() {
@@ -310,7 +306,7 @@ impl BigInt {
     }
     #[inline(never)]
     fn from_twos(mut words: Vec<u64>) -> BigInt {
-        let neg = words.last().map_or(false, |&w| (w >> 63) != 0);
+        let neg = words.last().is_some_and(|&w| (w >> 63) != 0);
         if neg {
             let mut carry = 1u64;
             for w in words.iter_mut() {

@@ -8,13 +8,13 @@ fn all_19_rules_exist_and_round_trip() {
         let s = r.as_str();
         assert!(s.starts_with("JS-B"));
         assert!(seen.insert(s), "duplicate rule {s}");
-        assert_eq!(RuleId::from_str(s), Some(r));
+        assert_eq!(RuleId::parse(s), Some(r));
         assert!(!rule_summary(r).is_empty());
     }
     for n in 1..=19 {
-        assert_eq!(RuleId::from_str(&format!("JS-B{n}")).unwrap().as_str(), format!("JS-B{n}"));
+        assert_eq!(RuleId::parse(&format!("JS-B{n}")).unwrap().as_str(), format!("JS-B{n}"));
     }
-    assert_eq!(RuleId::from_str("JS-B20"), None);
+    assert_eq!(RuleId::parse("JS-B20"), None);
 }
 
 #[test]

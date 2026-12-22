@@ -145,7 +145,7 @@ fn decimal_midpoint_equal_below(mag_bits: u64, s: u64, n: i32, k: i32) -> bool {
 
 /// Annex A.3 `numberToString(x, 10)` over binary64 bit patterns.
 pub fn number_to_string_bits(bits: u64) -> String {
-    let ex = ((bits >> 52) & 0x7FF) as u64;
+    let ex = (bits >> 52) & 0x7FF;
     let frac = bits & 0x000F_FFFF_FFFF_FFFF;
     let sign = (bits >> 63) != 0;
     if ex == 0x7FF {
@@ -503,7 +503,7 @@ pub fn parse_int_bytes(bytes: &[u8], radix_arg: i32) -> f64 {
     let mut radix = radix_arg;
     let zero = radix == 0;
     if radix == 0 { radix = 10; }
-    if radix < 2 || radix > 36 { return f64::NAN; }
+    if !(2..=36).contains(&radix) { return f64::NAN; }
     if radix == 16 || zero {
         if let Some(rest) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
             s = rest;
@@ -547,7 +547,7 @@ pub fn boolean_to_string(b: bool) -> &'static str {
 }
 pub fn number_to_boolean(x: f64) -> bool {
     let b = x.to_bits();
-    if is_nan_bits(b) || is_zero_bits(b) { false } else { true }
+    !(is_nan_bits(b) || is_zero_bits(b))
 }
 pub fn string_to_boolean(bytes: &[u8]) -> bool {
     !bytes.is_empty()
