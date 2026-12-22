@@ -63,17 +63,17 @@ zks doctor
 zks run echo.zks --input "hello world" --out echo.receipt.json
 ```
 
-`zks run` executes the bundle, generates the proof, verifies it, and derives the canonical v2 receipt. The summary reports `image_id`, `status`, padded `T`, proof size, `verify: OK`, and the output. The receipt is written to `echo.receipt.json`; omit `--out` to print it instead. A `.js` script can also be passed directly (`zks run echo.js ...`) and compiled on demand.
+`zks run` executes the bundle, generates the proof, verifies it, and derives the canonical v2 receipt. The summary reports `image_id`, `status`, cost (cycles), proof size, `verify: OK`, and the output. The receipt is written to `echo.receipt.json`; omit `--out` to print it instead. A `.js` script can also be passed directly (`zks run echo.js ...`) and compiled on demand.
 
-To run it locally without waiting for a proof, use `zks prerun`: it executes and traces the script and prints the result plus the exact padded trace length `T`, with no proof, seal, or receipt:
+To run it locally without waiting for a proof, use `zks prerun`: it executes and traces the script and prints the result plus the exact cost in cycles, with no proof, seal, or receipt:
 
 ```sh
 zks prerun echo.zks --input "hello world"
 ```
 
-`zks run --max-t <n>` caps the proof cost: after tracing, a run whose `T` exceeds `n` is refused before proving (no proof or receipt).
+`zks run --max-t <n>` caps the proof cost: after tracing, a run whose cost in cycles exceeds `n` is refused before proving (no proof or receipt).
 
-`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. `--max-memory-bytes <n>` sets the required host memory budget checked before work starts; `--max-t <n>` caps the padded trace length `T` accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks verify`, `zks run --elf ...`) remain as an escape hatch. Full reference: [`docs/cli.md`](docs/cli.md).
+`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. `--max-memory-bytes <n>` sets the required host memory budget checked before work starts; `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks verify`, `zks run --elf ...`) remain as an escape hatch. Full reference: [`docs/cli.md`](docs/cli.md).
 
 ### 4. Verify
 
@@ -86,7 +86,7 @@ zks verify \
   --proof examples/echo/echo.proof
 ```
 
-A valid check reports status `OK` and exit code 0. The public instance binds `(T, input, output, exit_code)`, and the receipt's `seal` is the hex encoding of the `.proof` file.
+A valid check reports status `OK` and exit code 0. The public instance binds `(cost, input, output, exit_code)`, and the receipt's `seal` is the hex encoding of the `.proof` file.
 
 ### More examples
 
@@ -102,17 +102,17 @@ Each folder holds the script, input, verifying key, proof, instance, and receipt
 
 ## Performance
 
-Measured on the production `js-v1` image (A=24, RV64IM/c6). `T` is the public padded trace length (the proof cost); all committed examples use the same fixed seed.
+Measured on an 8 GB, 4-vCPU Linux x64 machine on 2026-12-22 with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; proof sizes are from the timed run.
 
-| Example | Result (abridged) | `T` | Proof size |
-|---|---|---:|---:|
-| [`echo`](examples/echo) | `hello world` | 8,192 | 246,686 B |
-| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 383,694 B |
-| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 385,662 B |
-| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 285,886 B |
-| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 470,422 B |
+| Example | Result (abridged) | Cost (cycles) | Prove time | Verify time | Peak RAM | Proof size |
+|---|---|---:|---:|---:|---:|---:|
+| [`echo`](examples/echo) | `hello world` | 8,192 | 15.0 s | 0.20 s | 2.0 GiB | 247,406 B |
+| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 18.8 s | 0.21 s | 2.0 GiB | 386,302 B |
+| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 20.4 s | 0.74 s | 2.0 GiB | 387,614 B |
+| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 13.9 s | 0.20 s | 2.0 GiB | 288,318 B |
+| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 40.5 s | 1.3 s | 2.3 GiB | 473,766 B |
 
-Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap `T` before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
+Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
 ## Documentation
 
@@ -145,7 +145,7 @@ Proving is the heavy step; anyone can verify a proof without re-executing the pr
 
 **0.1.0** — first release. The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`), deterministic verifier wasm, and 102-case conformance corpus are implemented; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
 
-- **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length `T`; measured A=24 production evidence is recorded in `spec/notes/`.
+- **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length (cost in cycles); measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
