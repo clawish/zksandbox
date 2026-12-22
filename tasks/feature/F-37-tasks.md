@@ -1,6 +1,6 @@
 # F-37 — split `zks prerun` from `zks run`; add `run --max-t`
 
-**Status:** OPEN 2026-12-22 — owner ruling 2026-12-22(s). **Type:** CLI feature; no protocol, receipt, image, circuit, or manifest change.
+**Status:** DONE 2026-12-22 — owner ruling 2026-12-22(s); evidence `spec/notes/f37-prerun-cost-cap.md`. **Type:** CLI feature; no protocol, receipt, image, circuit, or manifest change.
 **Read first:** `spec/zksandbox.md` §4.4, §4.3; `tasks/feature/F-31-tasks.md`; `tasks/feature/F-34-tasks.md`; `docs/cli.md`; `packages/cli/README.md`.
 
 ## Owner ruling (2026-12-22)

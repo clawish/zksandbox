@@ -31,10 +31,11 @@ PYTHONPATH=reference python3 reference/run_conformance.py --prove
 # Build C guest examples (A = log2(RAM words), I = log2(input words), O = log2(output words))
 make -C guest clean && make -C guest A=16
 
-# Public flow: compile a script once and run it with proof (default), or --no-prove locally
+# Public flow: compile a script once, prerun for local trace/T, or run with proof (default)
 zks compile script.js -o hello.zks
-zks run hello.zks --no-prove
+zks prerun hello.zks                    # local execute/trace only; prints exact padded T
 zks run hello.zks --out receipt.json
+zks run hello.zks --max-t 8192 --out receipt.json  # refuse before proving if T > cap
 
 # Raw backend escape hatch (development / fixtures): keygen, prove, verify fib(19)
 ABI="--ram-log-words 16 --input-log-words 14 --output-log-words 14"

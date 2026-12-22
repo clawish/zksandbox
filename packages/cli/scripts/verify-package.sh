@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Local packaging gate: npm pack, clean-directory install of the tarball, and
 # smoke `zks --help`, `verify`, bundle run, and (when external compile tools
-# are present) packaged `zks compile` + `run --no-prove`. Does not publish.
+# are present) packaged `zks compile` + `prerun`. Does not publish.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PKG="$(cd "$HERE/.." && pwd)"
@@ -44,8 +44,9 @@ echo "smoke: zks --help OK; verify OK"
 if [ "${SKIP_COMPILE:-0}" != "1" ]; then
   printf 'const input = readInput(); __call("output.write", [input]);\n' > "$CLEAN/echo.js"
   (cd "$CLEAN" && env -u ZKS_ROOT CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" "$ZKS" compile echo.js -o "$CLEAN/echo.zks" >/dev/null)
-  (cd "$CLEAN" && env -u ZKS_ROOT "$ZKS" run "$CLEAN/echo.zks" --input "hello packaged" --no-prove > "$CLEAN/run.txt")
-  grep -q '^UNPROVEN / LOCAL-ONLY' "$CLEAN/run.txt"
-  grep -q '68656c6c6f207061636b61676564' "$CLEAN/run.txt"
-  echo "smoke: packaged zks compile OK; bundle run --no-prove OK"
+  (cd "$CLEAN" && env -u ZKS_ROOT "$ZKS" prerun "$CLEAN/echo.zks" --input "hello packaged" > "$CLEAN/prerun.txt")
+  grep -q '^PRERUN / NO PROOF' "$CLEAN/prerun.txt"
+  grep -q '^T: ' "$CLEAN/prerun.txt"
+  grep -q '68656c6c6f207061636b61676564' "$CLEAN/prerun.txt"
+  echo "smoke: packaged zks compile OK; bundle prerun OK"
 fi

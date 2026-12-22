@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Stage the runtime-image compile assets needed by packaged `zks compile`/
-# `zks run <script.js>` into packages/cli/assets. The normal CLI verbs
-# (--help/verify/bundle run/prove/raw keygen) do not need these assets to run,
-# but shipping them lets compile work after install when external build tools
-# (Node, Python 3, Rust/cargo + rust-src, clang-20/lld-20) are present.
+# `zks prerun/run <script.js>` into packages/cli/assets. The normal CLI verbs
+# (--help/verify/bundle prerun/run/prove/raw keygen) do not need these assets to
+# run, but shipping them lets compile work after install when external build
+# tools (Node, Python 3, Rust/cargo + rust-src, clang-20/lld-20) are present.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PKG="$(cd "$HERE/.." && pwd)"

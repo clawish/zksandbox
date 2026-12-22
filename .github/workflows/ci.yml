@@ -82,7 +82,7 @@ jobs:
       - name: Build engine release zks CLI
         working-directory: engine
         run: cargo build --locked --release -p zks
-      - name: Backend CLI tests (raw verbs + public compile/run --no-prove)
+      - name: Backend CLI tests (raw verbs + public compile/prerun/run --max-t)
         working-directory: engine
         run: cargo test --locked -p zks --test cli
       - name: V-01a claim-runtime tests
