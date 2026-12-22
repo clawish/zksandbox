@@ -12,7 +12,7 @@ User-facing documentation only. Developer material lives elsewhere:
 ## Guides
 
 - [Overview — what zksandbox is and how a run works](./overview.md)
-- [CLI quickstart and command reference](./cli.md) — `zks compile`, full-flow `zks run`, `--no-prove`, suffixes, bundles, raw escape hatch
+- [CLI quickstart and command reference](./cli.md) — `zks compile`, `zks prerun`, full-flow `zks run` (`--max-t`), suffixes, bundles, raw escape hatch
 - [The provable JavaScript subset](./javascript-subset.md) — what you can write
 - [Receipts and verification](./receipts-and-verification.md) — what a receipt means and
   how to check it

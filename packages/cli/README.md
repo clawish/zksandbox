@@ -42,15 +42,16 @@ Missing tools fail with the build script's error; there is no hidden download fa
 ```sh
 zks doctor
 zks compile script.js -o hello.zks
-zks run hello.zks --input "hello" --no-prove      # local-only, no proof/receipt
+zks prerun hello.zks --input "hello"             # real execute/trace; prints T; no proof/receipt
 zks run hello.zks --input "hello" --out hello.receipt.json
 zks prove hello.zks --out hello.proof --instance hello.instance
 zks verify --vk hello.vk --instance hello.instance --proof hello.proof
 ```
 
 `zks run` executes, proves, verifies, and derives the canonical v2 receipt by default;
-`--no-prove`/`-n` marks the result `UNPROVEN / LOCAL-ONLY` and produces no proof or
-receipt. Raw escape-hatch verbs (`keygen`, `prove --vk --elf`, `verify`, `run --elf`) are
+`zks prerun` executes and traces locally, prints the result and exact padded `T`, and
+produces no proof or receipt; `zks run --max-t <n>` refuses before proving when `T` exceeds
+the cap. Raw escape-hatch verbs (`keygen`, `prove --vk --elf`, `verify`, `run --elf`) are
 kept. See the [CLI reference](https://github.com/zksandbox/zksandbox/blob/develop/docs/cli.md)
 for every option, bundle format, and suffix rule.
 

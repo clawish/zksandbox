@@ -825,17 +825,19 @@ How one run actually happens — the mechanics the rest of the spec assumes:
 Consequence: **`T` is the proof-visible cost/ceiling; the runtime does not meter.**
 Chunked proving, if ever adopted, must use a host-side/structural boundary, not the
 removed guest counters.
-### 4.4 Public CLI surface (ruling 2026-12-21(j))
+### 4.4 Public CLI surface (ruling 2026-12-21(j), split 2026-12-22(s))
 
-The user-facing CLI compiles a JavaScript script once and runs it end-to-end.
-The low-level backend verbs remain available as an escape hatch; the public
-commands are:
+The user-facing CLI compiles a JavaScript script once, can prerun it for its
+exact cost, and runs it end-to-end with proof by default. The low-level
+backend verbs remain available as an escape hatch; the public commands are:
 
 ```text
 zks compile <script.js> -o <bundle.zks> [--image <profile>]
+zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
+        [--seed-hex <64hex>] [--image <profile>]
 zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
         [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
-        [--no-prove] [--out <receipt.json>]
+        [--max-t <n>] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
 zks doctor [--max-memory-bytes <n>]
@@ -845,21 +847,34 @@ zks doctor [--max-memory-bytes <n>]
   (default `js-v1`, A=24, RV64IM/c6) and emit a `.zks` bundle containing
   `runtime.elf`, `manifest.json`, the verifying key and the artifact. Compilation
   is separate from execution so a bundle can be inspected and reused.
+- **`prerun`** — the real local execution/trace before proof (the split
+  `--no-prove` path; the flag is removed from `run`, 2026-12-22(s)). Accepts
+  exactly one source (`.zks` bundle or `.js` script; script input compiles on
+  demand), same input/seed/image rules as `run`. It executes and traces the
+  script, then prints source, `image_id`, `status`, `exit_code`, the exact
+  padded **`T`** from the trace, output length and output bytes, marked
+  `PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced`.
+  It calls no prover, writes no proof and emits no receipt; `--max-memory-bytes`,
+  `--max-t`, and `--out` are rejected with `prerun`. It does not estimate:
+  the script actually runs (cost is known only after tracing, §4.3).
 - **`run`** — the default product path: accept exactly one source (a `.zks`
   bundle or a `.js` script; script input compiles on demand), execute, prove,
-  verify, and print/emit the receipt. With `--no-prove` it performs only the
-  local execution and prints the exit code and output bytes, explicitly marked
-  as an unproven local run; it produces no proof, seal, or receipt.
+  verify, and print/emit the receipt. **`--max-t <n>`** is a positive-integer
+  cap on the proof cost: after tracing, if padded `T > n`, `run` refuses before
+  proving with a clear error and no proof/receipt (no `--out` file), like a host
+  policy cap; if `T <= n`, it proves and emits the receipt normally. Omitted
+  means no explicit cap. This is host-side policy only: no guest meter, no
+  receipt field, no wire change.
 - **`--max-memory-bytes <n>`** is the required host memory for proving,
   checked at startup before compiling or tracing: `run` compares host
   available memory (`MemAvailable`, constrained by cgroup headroom when
   present) with the required budget and refuses to start if available <
   required (`host memory insufficient: available … < required …; not
   starting`). The default is **5 GiB** (covers the production A=24 footprint
-  estimate up to T=262,144, ~4.9 GB). The flag is rejected with `--no-prove`.
-  `run` has no post-trace estimate admission; an actual runtime memory failure
-  stays the host/OS failure it is. `prove` keeps its `--max-memory-bytes`
-  post-trace `(A,T)` admission gate when explicitly supplied.
+  estimate up to T=262,144, ~4.9 GB). `run` has no post-trace estimate
+  admission; an actual runtime memory failure stays the host/OS failure it is.
+  `prove` keeps its `--max-memory-bytes` post-trace `(A,T)` admission gate when
+  explicitly supplied. `prerun` is not a proving path and rejects the flag.
 - **`zks doctor [--max-memory-bytes <n>]`** is the standalone read-only
   diagnostic: reports host total/available memory, cgroup headroom, the
   required budget/default, memory fit, image-profile presence and script
@@ -876,17 +891,6 @@ zks doctor [--max-memory-bytes <n>]
   `.proof` proof/seal, `.instance` public instance, `.artifact` packaged
   artifact, `.region` bound input region, `.json` manifest/receipt. Raw user
   input may use any suffix.
-
-**`.zks` bundle implementation (F-31).** A bundle is a deterministic
-big-endian archive: magic `"ZKSBNDL\x01"`, `u16be(4)` entries, then entries in
-the exact order `runtime.elf`, `manifest.json`, `vk.bin`, `artifact.bin`, each
-as `u16be(name_len) || name_utf8 || u64be(data_len) || data`. It contains no
-timestamps or host paths. `run`/`prove` validate the strict layout, member
-magics, manifest/artifact/vk consistency and pinned profile before execution;
-known file suffixes are checked against magic and mismatches are rejected
-clearly (outputs with a known mismatched suffix are also rejected).
-
----
 
 ## 5. AOT Toolchain
 
@@ -1510,3 +1514,4 @@ Rules:
 | 2026-12-21 (p) | **`zks doctor` + `zks run` startup memory preflight; default prover requirement 5 GiB.** `run` now checks host available memory (MemAvailable, constrained by cgroup headroom) against the required budget before compiling/tracing and refuses to start (`host memory insufficient … not starting`) when available < required; default requirement is 5 GiB (covers production A=24 estimate up to T=262144, ~4.9 GB), `--max-memory-bytes` overrides; post-trace estimate admission removed from `run` (runtime memory failure stays host/OS as-is; `prove` keeps its explicit estimate gate). `zks doctor [--max-memory-bytes <n>]` reports host memory/cgroup headroom, budget fit, image profiles and compile toolchain with PASS/WARN/FAIL and nonzero on blocking failure. No wire/circuit/receipt change. |
 | 2026-12-21 (q) | **F-35 top-level `backend/` workspace renamed to `engine/`.** Repository layout/active-path rename only: the vendored Rust engine workspace and host CLI now live under `engine/`; CI working directories/step names, verifier staging and Cargo paths, compiler/image/example/tool scripts, docs/help, compiler bridge test env (`ZKS_ENGINE_DIR`), and active tasks were updated. `drafts/` stays at the repository root; no root `src/` introduced. Protocol identifiers (`backend.id`, receipt/manifest `backend` fields), `zkvm-backend` crate/test names, historical `spec/notes/`, `probes/`, `engine/docs/spec/`, historical changelog rows, licence/provenance text, pinned image/proof hashes, and ordinary prose remain unchanged. Deterministic `verifier/verifier.wasm` rebuilt (756,004 B, sha256 `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`) and its README pin refreshed; evidence: `spec/notes/f35-engine-rename.md`. |
 | 2026-12-22 (r) | **F-29 npm CLI package prepared (`@zksandbox/cli`), not published.** Added `packages/cli/` (`@zksandbox/cli@0.1.0`, MIT, `bin.zks`, `publishConfig.access=public`, Linux x64/Node >=26) delivering a bundled prebuilt `zks` binary plus packaged compile assets (`compiler` lower/bridge sources+acorn, image recipes/runtime-ABI, engine manifests/sources and guest runtime headers) with no runtime download; wrapper locates its `ZKS_ROOT`/vendor binary and version checks link to `engine/crates/zks`. `zks compile` child build scripts now run with repo-root cwd so packaged `rust-toolchain.toml` resolves from outside a checkout. `.github/workflows/publish.yml` builds/stages before pack and keeps the main-only version-skip `NPM_TOKEN`/OIDC provenance publish path. Clean-dir tarball smoke: `zks --help`, verify, bundled `zks compile`/bundle `--no-prove`, on-demand script run, raw keygen/prove/verify PASS (tarball 212 files, 2.6 MB, sha256 `19489463…`). No npm publish, no `main` merge/tag, and no protocol/layout/wire/image-id/`backend.id`/receipt change; F-29b verifier package later. |
+| 2026-12-22 (s) | **Owner ruling: split `zks prerun` from `zks run`; remove `run --no-prove`; add `run --max-t`.** Cost is known only after tracing, so `prerun` is a separate public command for real local execution/trace that prints the exact padded `T` and result with no proof/receipt (`--max-memory-bytes`/`--max-t`/`--out` rejected); `run` remains the full prove/verify/receipt path and gains `--max-t <n>`, a host-side cap checked after trace before proving (refuses with no proof/receipt when `T > n`; omitted = no explicit cap). No guest metering, receipt/wire/circuit/manifest/image change; implementation task F-37. |

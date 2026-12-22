@@ -36,7 +36,8 @@ supplies inputs and runs the prover; it supplies **no value the proof depends on
 ```sh
 zks compile script.js -o app.zks          # compile once (default image js-v1, A=24 RV64IM/c6)
 zks run app.zks --out receipt.json        # execute -> prove -> verify -> canonical receipt (default)
-zks run app.zks --no-prove                # local-only, marked unproven; no proof or receipt
+zks prerun app.zks                        # real local execute/trace; prints result and exact padded T; no proof/receipt
+zks run app.zks --max-t 8192 --out receipt.json  # refuse before proving if T exceeds the cap
 ```
 
 See [`cli.md`](./cli.md) for options, inputs, bundle format and the suffix/magic scheme.

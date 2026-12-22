@@ -22,19 +22,21 @@ __call("output.write", ["hello"]);
 JS
 zks compile hello.js -o hello.zks
 
-# 3. Fast local check (no proof, no receipt; clearly marked unproven/local-only)
-zks run hello.zks --no-prove
+# 3. Real local execution/trace only: prints result and exact padded T, no proof or receipt
+zks prerun hello.zks
 
 # 4. Real default flow: execute -> prove -> verify -> canonical receipt
 zks run hello.zks --out hello.receipt.json
 
-# Or compile and run a script on demand (script input compiles first)
-zks run hello.js --input "some UTF-8 text" --seed-hex "$(printf '00%.0s' {1..32})" --no-prove
+# Or compile and run a script on demand, and cap the proof cost
+zks prerun hello.js --input "some UTF-8 text"
+zks run hello.js --input "some UTF-8 text" --seed-hex "$(printf '00%.0s' {1..32})" --max-t 8192
 ```
 
-`zks run` with a `.zks` bundle or `.js` script proves and verifies by default.
-Use `--no-prove` only for local debugging: it prints exit code and output bytes and never
-produces a proof, seal, or receipt.
+`zks run` with a `.zks` bundle or `.js` script executes, proves, and verifies by default.
+Use `zks prerun` when you want the real execution result and its exact padded trace length
+`T` without a proof; use `zks run --max-t <n>` to refuse proving when that cost is above
+your limit. (`zks run` does not accept `--no-prove`; use `prerun`.)
 
 ## Public commands
 
@@ -51,6 +53,27 @@ lowering/manifest recipe (for example, BigInt requires the `js-v1-bigint` profil
 `-o`/`--out` is required. The output suffix must be `.zks` (or an unknown/no suffix; a known
 scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). The compiler prints
 `profile`, `image_id`, `artifact_hash`, `bundle_bytes`, and the deterministic entry list.
+
+### `zks prerun <bundle.zks | script.js> [options]`
+
+Real local execution/trace before proving — the cost-preview path. Accepts exactly one
+source (a `.zks` bundle or `.js` script compiled on demand with `--image`, default
+`js-v1`) and the same input/seed options as `run`:
+
+| option | meaning |
+|---|---|
+| `--input <text>` | UTF-8 text bytes for `readInput()` (default: empty) |
+| `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
+| `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
+| `--image <profile>` | image profile used when compiling a script source (default `js-v1`) |
+| `--help` | command help |
+
+`prerun` executes and traces the script, then prints source, `image_id`, `status`,
+`exit_code`, the exact padded trace length **`T`**, output length and output hex, under the
+banner `PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced`. It is
+not an estimate — the script actually runs — and it calls no prover, writes no proof, and
+never emits a receipt. `--max-memory-bytes`, `--max-t`, and `--out` are rejected (those
+belong to `run`). Input `--input` and `--input-file` are mutually exclusive.
 
 ### `zks run <bundle.zks | script.js> [options]`
 
@@ -69,23 +92,20 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
 | `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
-| `--max-memory-bytes <n>` | required host memory for proving (default **5 GiB**): checked before compile/trace; if host available memory is lower, `run` refuses to start (`host memory insufficient`); rejected with `--no-prove` |
-| `--no-prove`, `-n` | local execute only; prints exit code + output bytes, marked `UNPROVEN / LOCAL-ONLY`; no proof, seal, or receipt |
+| `--max-memory-bytes <n>` | required host memory for proving (default **5 GiB**): checked before compile/trace; if host available memory is lower, `run` refuses to start (`host memory insufficient`); not accepted by `prerun` |
+| `--max-t <n>` | maximum allowed padded trace length `T` (positive integer): after tracing, if `T > n`, `run` refuses before proving with a clear error and writes no proof/receipt; omitted means no explicit cap |
 | `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
 | `--help` | command help |
 
-`--input` and `--input-file` are mutually exclusive. With `--no-prove`, `--out` is rejected
-(before execution) so no file can be mistaken for a receipt.
+`--input` and `--input-file` are mutually exclusive. `--out` is rejected with `prerun`;
+no file can be mistaken for a receipt. `run --max-t` refusal happens after trace and before
+prove, so it leaves no proof or receipt file behind.
 
 Default run summary includes: source kind, `image_id`, `status`, `exit_code`, public padded
 `T`, `proof_bytes`, `verify: OK`, output length/hex, `output_hash`, and either
 `receipt_out: <path>` (with `--out`) or `receipt: <canonical JSON>` (without `--out`).
 The receipt is the exact nine-field canonical v2 format (`v,image_id,artifact_hash,seal,
 input_hash,run_memory_limit,output_hash,status,outbound_requests`).
-
-`--no-prove` output includes the banner `UNPROVEN / LOCAL-ONLY — no proof, seal, or receipt
-produced`, plus source, image_id, status, exit code, output length, and output hex. It does
-not call the prover, does not write a proof, and never emits a receipt.
 
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
@@ -179,13 +199,13 @@ one-way `outbound.request` declaration:
 
 ```sh
 zks compile examples/credit-transfer/script.js -o /tmp/credit-transfer.zks
-zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer/input.json --no-prove
+zks prerun /tmp/credit-transfer.zks --input-file examples/credit-transfer/input.json
 zks run /tmp/credit-transfer.zks --input-file examples/credit-transfer/input.json \
   --out /tmp/credit-transfer-receipt.json
 ```
 
 With the shipped `examples/credit-transfer/input.json` (alice=100, bob=40,
-amount=25), `--no-prove` prints
+amount=25), `prerun` prints
 `[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]`.
 The default `run` proves and verifies that execution; the receipt's
 `outbound_requests` is the SHA-384 digest of the canonical
@@ -193,13 +213,12 @@ The default `run` proves and verifies that execution; the receipt's
 
 ## Exit codes and errors
 
-- `0` — command succeeded (for `--no-prove`, execution completed and the run's runtime
-  `exit_code`/`status` is printed; proof/verify failures return nonzero).
+- `0` — command succeeded (for `prerun`, execution completed and the run's runtime
+  `exit_code`/`status` and `T` are printed; proof/verify failures return nonzero).
 - `1` — operational failure (compile pipeline error, bundle/source content/suffix mismatch,
   prove/verify/receipt failure, I/O error).
 - `2` — usage error (missing/duplicate source, conflicting options, unknown profile/option,
   invalid seed/input flag, mismatched output suffix).
 
-Errors go to stderr; successful summaries go to stdout. `--no-prove` never emits a receipt,
-and the default path never prints a receipt unless the proof verified and all receipt rules
-passed.
+Errors go to stderr; successful summaries go to stdout. `prerun` never emits a receipt,
+and `run` never prints a receipt unless the proof verified and all receipt rules passed.

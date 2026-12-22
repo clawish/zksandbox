@@ -23,7 +23,7 @@ All four small examples **verify** with `zks verify` (status `OK`, exit `0`,
 proof verified) and their receipts are canonical v2 receipts whose `seal` equals
 the checked-in `.proof` file.
 
-**credit-transfer note:** this script compiles and executes (`--no-prove`) with
+**credit-transfer note:** this script compiles and executes (`zks prerun`) with
 the result above, but its padded trace is `T=262,144`; generating its proof on
 this host exceeds the 2 GiB shared exec memory cap. Its recorded proof
 (`470,422 B`, verify OK) is in `spec/notes/f33-credit-transfer-demo.md`; run
@@ -65,8 +65,8 @@ SHA-384 over the output bytes shown above.
 ## Run without proving
 
 ```bash
-./engine/target/release/zks run examples/echo/script.js \
-  --input-file examples/echo/input.txt --no-prove
+./engine/target/release/zks prerun examples/echo/script.js \
+  --input-file examples/echo/input.txt
 ```
 
 If an example uses a runtime extension (`bigint`, `libm`, `map-set`,
