@@ -174,6 +174,13 @@ fn help_and_usage_errors() {
         assert!(out.status.success(), "{args:?}");
         assert!(stdout(&out).contains("Usage"), "{args:?}");
     }
+    for flag in ["--version", "-V"] {
+        let out = zks(&[flag]);
+        assert!(out.status.success(), "{flag}: {}", String::from_utf8_lossy(&out.stderr));
+        let so = stdout(&out);
+        assert!(so.trim().starts_with("zks "), "{so}");
+        assert!(so.contains(env!("CARGO_PKG_VERSION")), "{so}");
+    }
     let help = stdout(&zks(&["--help"]));
     assert!(help.contains("zks compile"), "{help}");
     assert!(help.contains("zks prerun"), "{help}");

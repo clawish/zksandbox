@@ -107,6 +107,11 @@ Default run summary includes: source kind, `image_id`, `status`, `exit_code`, pu
 The receipt is the exact nine-field canonical v2 format (`v,image_id,artifact_hash,seal,
 input_hash,run_memory_limit,output_hash,status,outbound_requests`).
 
+### `zks --version` / `zks -V`
+
+Prints the CLI version (`zks 0.1.1`) and exits 0. The version matches the
+`@zksandbox/cli` package version.
+
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,

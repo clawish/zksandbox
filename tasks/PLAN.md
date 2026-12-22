@@ -96,6 +96,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-35 | Rename top-level `backend/` workspace to `engine/` | `tasks/feature/F-35-tasks.md`; `spec/notes/f35-engine-rename.md` | **DONE 2026-12-21** — directory/active path/CI/verifier/compiler/image/docs sweep; verifier wasm rebuild `3e1f19c3…`; gates recorded in note |
 | F-34 | `zks doctor` + `zks run` startup memory preflight | `tasks/feature/F-34-tasks.md`; `spec/notes/f34-cli-preflight.md` | **DONE 2026-12-21** — default 5 GiB required; startup available-memory preflight; doctor diagnostic; `prove` estimate gate retained; docs/spec/tests updated |
 | F-37 | Split `zks prerun` from `zks run`; add `run --max-t` | `spec/zksandbox.md` §4.4; `tasks/feature/F-37-tasks.md`; `spec/notes/f37-prerun-cost-cap.md` | **DONE 2026-12-22** — F-37a `69315bb` `prerun` exact trace/`T` no proof/receipt + remove `--no-prove`; F-37b `944fb32` `run --max-t` pre-proof cost cap; F-37c help/docs/package smoke/evidence; SDK release 7/7, CLI release 4/4 + bin 2/2, package smoke PASS; no wire/receipt/image change |
+| F-38 | CLI `--version` / `-V` | `spec/zksandbox.md` §4.4; `tasks/feature/F-38-tasks.md` | **DONE 2026-12-22** — `zks --version`/`-V` prints `zks 0.1.1`; no version subcommand |
 
 ### Phase 4 — 0.2.x backlog (parked)
 
