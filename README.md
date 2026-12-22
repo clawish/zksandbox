@@ -104,13 +104,13 @@ Each folder holds the script, input, verifying key, proof, instance, and receipt
 
 Measured on an 8 GB, 4-vCPU Linux x64 machine on 2026-12-22 with the production `js-v1` image (A=24, RV64IM/c6), single-threaded proving. Cost is the public padded trace length in cycles; execute time is `zks prerun` (execute + trace, before proof); proof sizes are from the timed run.
 
-| Example | Result (abridged) | Cost (cycles) | Execute time | Prove time | Verify time | Proof size | Receipt JSON |
-|---|---|---:|---:|---:|---:|---:|---:|
-| [`echo`](examples/echo) | `hello world` | 8,192 | 0.2 s | 15.0 s | 0.20 s | 247,406 B | 495,440 B |
-| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 0.25 s | 18.8 s | 0.21 s | 386,302 B | 773,232 B |
-| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 0.25 s | 20.4 s | 0.74 s | 387,614 B | 775,856 B |
-| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 0.15 s | 13.9 s | 0.20 s | 288,318 B | 577,264 B |
-| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473,766 B | 948,160 B |
+| Example | Result (abridged) | Cost (cycles) | Execute time | Prove time | Verify time | Proof | Receipt JSON | Ledger digest |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| [`echo`](examples/echo) | `hello world` | 8,192 | 0.2 s | 15.0 s | 0.20 s | 247.4 KB | 495.4 KB | 48 B |
+| [`sha256`](examples/sha256) | `b9cd27b9… hello world` | 65,536 | 0.25 s | 18.8 s | 0.21 s | 386.3 KB | 773.2 KB | 48 B |
+| [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 0.25 s | 20.4 s | 0.74 s | 387.6 KB | 775.9 KB | 48 B |
+| [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 0.15 s | 13.9 s | 0.20 s | 288.3 KB | 577.3 KB | 48 B |
+| [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473.8 KB | 948.2 KB | 48 B |
 
 The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, so its file size is about 2× the proof plus ~0.6 KB of fields. For a ledger, store the small part — a receipt digest (48 B SHA-384) or the receipt fields without the seal — and keep the seal in evidence storage (see [`docs/zk-primer.md`](docs/zk-primer.md) §6). Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
