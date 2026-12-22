@@ -161,6 +161,7 @@ jobs:
         with:
           toolchain: '1.100.1'
           targets: wasm32-unknown-unknown
+          components: rust-src
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
