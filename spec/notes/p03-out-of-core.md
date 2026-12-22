@@ -190,3 +190,35 @@ experiment: implement a prototype disk-backed store for the dense RAM-witness
 tables (throwaway probe code), run an A=24 proof under a constrained memory
 limit (cgroup/box), and report peak RSS, wall time, and scratch size versus
 the in-memory A=24 baseline. OQ 12 remains open until that experiment runs.
+
+---
+
+## 2026-12-23 — small host-memory-manager ("landlord") probe
+
+Throwaway probe `probes/p03-mem-manager/` (`probe.rs`, `run.sh`, results in README)
+tests the two-layer model: host manager provides a RAM+disk pool as virtual
+memory; client code is plain `Vec` and sees only the lease (`alloc`/`free`), never
+placement. The probe's `GlobalAlloc` sends allocations >=1 MiB to a file-backed
+`mmap(MAP_SHARED)` in `/tmp` and small ones to the system allocator; client logic
+fills and checksums a 1024 MiB `Vec`, drops it, then a 512 MiB `Vec`.
+
+Run under cgroup v2 `MemoryMax=256M` (VPS: 7.6 GiB RAM, no swap, `/tmp` ext4):
+
+| | phase 1 | phase 2 |
+|---|---:|---:|
+| client Vec | 1024 MiB | 512 MiB |
+| checksum (`i % 251`) | 134217724496 ✅ | 67108862120 ✅ |
+| process `VmHWM` | 253.0 MiB | 255.2 MiB |
+| cgroup `memory.peak` | — | **256.0 MiB** (= cap) |
+| live manager bytes after phase | 0.0 MiB | 0.0 MiB |
+| wall | | **11.71 s** total |
+
+- Control: 600 MiB anonymous `mmap` under the same cap is OOM-killed (exit 137).
+- Uncapped all-resident baseline: 7.06 s, `VmHWM` 1025.9 MiB.
+- Files unlinked on `dealloc`; `/tmp/zksandbox-memprobe/` empty after the run.
+
+**Result:** the landlord model works — a client holding buffers ~4× the memory
+cap completes write + read-back with correct data, peak RSS capped at the limit,
+and release returns the space. This validates the *manager* (placement/lease)
+layer only; `shout`/`pcs open` timings and the dense twist working-set
+optimization are separate prover-side tasks (not part of this probe).
