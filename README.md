@@ -19,7 +19,7 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 - 🔄 **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 - 🌐 **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 - 🔌 **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
-- 📏 **Public cost bound.** A run's cost is its public padded trace length `T`, derived from the proof itself — there is no guest meter. Because the host traces first and learns `T` before proving, it can check the cost against its prover memory/scratch budget and decline runs it cannot afford to prove; another host with enough resources can still prove the same run, and a verifier can cap `T`.
+- 📏 **Public cost bound.** Each run's cost is its padded trace length `T`; the trace bound in proof gives one attested measure for resource cost — no guest meter needed.
 
 ## Quick start
 
