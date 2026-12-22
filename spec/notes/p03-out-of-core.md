@@ -88,7 +88,7 @@ probe and remains the open item / follow-up task.
 
 ---
 
-## 2026-12-22 — current-code phase profile and verdict
+## 2026-12-22 — current-code phase profile (superseded verdict; see below)
 
 The profile above was captured before F-23/F-24/F-26.6 and on the old A=20
 fixture. Re-measured on the current production `js-v1` image (A=24, RV64IM/c6,
@@ -170,3 +170,23 @@ this probe and should stay parked/superseded unless re-scoped specifically to
 the dense RAM witness (A-dependent sparse/streamed RAM table, a larger
 Twist/memcheck design change). F-06b chunked proving is likewise not required
 for this reason. **OQ 12 is closed with this no-go.**
+
+
+---
+
+## 2026-12-22 (scope correction — owner)
+
+The verdict above answered the wrong question. P-03 is **not** asking whether
+the current in-memory prover fits on today's hosts; it is asking whether an
+explicit **disk-backed prover scratch** can let a **limited-memory machine**
+(e.g. one that can only hold an A=20 working set) prove an **A=24 job** by
+placing the dense witness/working tables on disk. Current peak numbers merely
+identify what must be spilled: the A=24 `ram twist` dense tables
+(`m0_list`, `WriteLog` `off`/`len`/`m0val`/`v_avg`/`v_after`, etc.) plus
+trace/component tables.
+
+**Status: IN PROGRESS again.** The no-go verdict is withdrawn pending the real
+experiment: implement a prototype disk-backed store for the dense RAM-witness
+tables (throwaway probe code), run an A=24 proof under a constrained memory
+limit (cgroup/box), and report peak RSS, wall time, and scratch size versus
+the in-memory A=24 baseline. OQ 12 remains open until that experiment runs.
