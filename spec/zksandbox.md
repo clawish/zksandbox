@@ -881,6 +881,10 @@ zks --version | -V
   required budget/default, memory fit, image-profile presence and script
   toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
   PASS/WARN/FAIL lines and nonzero exit on a blocking failure.
+- **Package lifecycle is npm-managed.** There are no `zks update` or
+  `zks uninstall` subcommands; users upgrade/remove the package with
+  `npm install -g @zksandbox/cli@latest` and `npm uninstall -g @zksandbox/cli`
+  (or their package manager's equivalent).
 - **`--version` / `-V`** prints `zks <version>` (the CLI crate version, kept
   equal to the `@zksandbox/cli` package version) and exits 0. There is no
   `zks version` subcommand; this is a flag only.
@@ -1520,3 +1524,4 @@ Rules:
 | 2026-12-22 (r) | **F-29 npm CLI package prepared (`@zksandbox/cli`), not published.** Added `packages/cli/` (`@zksandbox/cli@0.1.0`, MIT, `bin.zks`, `publishConfig.access=public`, Linux x64/Node >=26) delivering a bundled prebuilt `zks` binary plus packaged compile assets (`compiler` lower/bridge sources+acorn, image recipes/runtime-ABI, engine manifests/sources and guest runtime headers) with no runtime download; wrapper locates its `ZKS_ROOT`/vendor binary and version checks link to `engine/crates/zks`. `zks compile` child build scripts now run with repo-root cwd so packaged `rust-toolchain.toml` resolves from outside a checkout. `.github/workflows/publish.yml` builds/stages before pack and keeps the main-only version-skip `NPM_TOKEN`/OIDC provenance publish path. Clean-dir tarball smoke: `zks --help`, verify, bundled `zks compile`/bundle `--no-prove`, on-demand script run, raw keygen/prove/verify PASS (tarball 212 files, 2.6 MB, sha256 `19489463…`). No npm publish, no `main` merge/tag, and no protocol/layout/wire/image-id/`backend.id`/receipt change; F-29b verifier package later. |
 | 2026-12-22 (s) | **Owner ruling: split `zks prerun` from `zks run`; remove `run --no-prove`; add `run --max-t`.** Cost is known only after tracing, so `prerun` is a separate public command for real local execution/trace that prints the exact padded `T` and result with no proof/receipt (`--max-memory-bytes`/`--max-t`/`--out` rejected); `run` remains the full prove/verify/receipt path and gains `--max-t <n>`, a host-side cap checked after trace before proving (refuses with no proof/receipt when `T > n`; omitted = no explicit cap). No guest metering, receipt/wire/circuit/manifest/image change; implementation task F-37. |
 | 2026-12-22 (t) | **CLI `--version`/`-V`.** Prints `zks <version>` (from the `zks` CLI crate; kept equal to `@zksandbox/cli` package version) and exits 0. No subcommand alias; no wire/receipt change. |
+| 2026-12-22 (u) | **Package lifecycle documented as npm-managed.** No `zks update`/`zks uninstall` subcommands; upgrade via `npm install -g @zksandbox/cli@latest`, remove via `npm uninstall -g @zksandbox/cli` (docs/README/packages README + spec §4.4). |

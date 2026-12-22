@@ -38,6 +38,16 @@ Use `zks prerun` when you want the real execution result and its exact padded tr
 `T` without a proof; use `zks run --max-t <n>` to refuse proving when that cost is above
 your limit. (`zks run` does not accept `--no-prove`; use `prerun`.)
 
+## Updating and uninstalling
+
+The CLI is distributed through npm; there are no `zks update` or `zks uninstall` subcommands.
+
+```sh
+npm install -g @zksandbox/cli@latest   # upgrade to the latest release
+zks --version
+npm uninstall -g @zksandbox/cli        # remove
+```
+
 ## Public commands
 
 ### `zks compile <script.js> -o <bundle.zks> [--image <profile>]`
