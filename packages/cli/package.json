@@ -4,14 +4,14 @@
   "description": "Standalone zksandbox host CLI: compile, run, prove, and verify provable programs",
   "license": "MIT",
   "author": "zksandbox",
-  "homepage": "https://github.com/zksandbox/zksandbox#readme",
+  "homepage": "https://github.com/clawish/zksandbox#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zksandbox/zksandbox.git",
+    "url": "https://github.com/clawish/zksandbox.git",
     "directory": "packages/cli"
   },
   "bugs": {
-    "url": "https://github.com/zksandbox/zksandbox/issues"
+    "url": "https://github.com/clawish/zksandbox/issues"
   },
   "bin": {
     "zks": "bin/zks.js"
