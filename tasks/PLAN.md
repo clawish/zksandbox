@@ -114,8 +114,8 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-22 | Re-prove refreshed production A=24 image (new image_id after F-20) | `spec/notes/f12-runtime-integration.md`; `tasks/feature/F-22-tasks.md` | DONE (`spec/notes/f22-a24-reproof.md`; 1,835,420 cycles, T=2^21 seal 3.60 GiB / 105.9 s) |
 | F-23 | Minimal attested output: commitments out of the guest (§3.3.1) | `spec/zksandbox.md` §3.3.1; `tasks/feature/F-23-tasks.md` | DONE (`spec/notes/f23-minimal-attested-output.md`; hello 39,171 cycles, T=2^16/2^17, A=24 seal 2.11 GiB / 12.7 s, VR-B9 + native derivation, fixtures/gates green) |
 | F-24 | Bounded execution memory: compact trace records / trace storage (optimization) | `spec/notes/p05-dense-vs-trace.md`; `tasks/feature/F-24-tasks.md` | DONE (`spec/notes/f24-trace-storage.md`; 392→64 B/cycle =6.125×, loop RSS 446.6→119.0 MiB, proofs byte-identical, gates green) |
-| F-25 | Prover scratch: out-of-core commit / PCS-open / witness | `spec/notes/p03-out-of-core.md`; `tasks/feature/F-25-tasks.md` | PARKED (depends P-03) |
-| P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md` | **IN PROGRESS (Arche)** |
+| F-25 | Prover scratch: out-of-core commit / PCS-open / witness | `spec/notes/p03-out-of-core.md`; `tasks/feature/F-25-tasks.md` | PARKED / superseded by P-03 no-go (re-scope to dense RAM witness only) |
+| P-03 | Q10 out-of-core proving feasibility — measurement/report only | `spec/zksandbox.md` §9; `tasks/probe/P-03-tasks.md`; `spec/notes/p03-out-of-core.md` | **DONE 2026-12-22** — current A=24 peak = ram twist dense RAM witness (2.0–2.37 GiB); no-go for ≥5× as scoped; OQ 12 closed |
 | P-05 | Dense 2^A vs trace witness isolation (report only) | `spec/notes/p05-dense-vs-trace.md`; `tasks/probe/P-05-tasks.md` | DONE (`spec/notes/p05-dense-vs-trace.md`) |
 | P-04 | hello-world memory cost breakdown + optimization levers (report only) | `spec/notes/p04-hello-memory.md`; `tasks/probe/P-04-tasks.md` | DONE (`spec/notes/p04-hello-memory.md`; follow-ups F-20/F-21) |
 

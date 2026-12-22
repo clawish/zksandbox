@@ -85,3 +85,88 @@ witness rows need either scratch read-back or deterministic re-execution.
 Probe report: phase profile + feasibility assessment done; the actual spill
 experiment (file-backed commit/pcs-open) is **not implemented** in this report-only
 probe and remains the open item / follow-up task.
+
+---
+
+## 2026-12-22 — current-code phase profile and verdict
+
+The profile above was captured before F-23/F-24/F-26.6 and on the old A=20
+fixture. Re-measured on the current production `js-v1` image (A=24, RV64IM/c6,
+receipt v2) at commit `0a635a6` (`zks 0.1.1`), on the 8 GB / 4-vCPU box:
+
+```sh
+RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1 ZKS_TRACE=1 \
+  zks prove <bundle.zks> --input-file <input> \
+  --seed-hex 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f \
+  --out /tmp/p.proof --instance /tmp/p.instance
+```
+
+**echo** (`A=24`, `T=8,192`, 15.6 s total, proof 247,406 B):
+
+| phase | elapsed | RSS peak (MiB) | phase heap peak (MiB) |
+|---|---:|---:|---:|
+| execute | 0.21 s | 63.3 | 58.2 |
+| witness | 0.37 s | 63.3 | 18.9 |
+| component witnesses | 0.99 s | 311.5 | 275.2 |
+| build G | 1.00 s | 311.5 | 148.8 |
+| commit | 1.10 s | 311.5 | 154.2 |
+| spartan | 2.42 s | 311.5 | 201.8 |
+| register twist | 2.45 s | 311.5 | 151.5 |
+| **ram twist** | **15.47 s** | **1,999.8** | **1,941.9** |
+| routers | 15.49 s | 1,999.8 | 24.4 |
+| shout | 15.52 s | 1,999.8 | 34.2 |
+| mosaic batch | 15.54 s | 1,999.8 | 33.2 |
+| pcs open | 15.61 s | 1,999.8 | 40.9 |
+
+**credit-transfer** (`A=24`, `T=262,144`, 44.1 s total, proof 473,766 B):
+
+| phase | elapsed | RSS peak (MiB) | phase heap peak (MiB) |
+|---|---:|---:|---:|
+| execute | 0.60 s | 263.9 | 258.7 |
+| witness | 6.71 s | 263.9 | 259.0 |
+| component witnesses | 7.10 s | 529.1 | 526.0 |
+| build G | 7.15 s | 529.1 | 451.4 |
+| commit | 9.87 s | 621.3 | 623.5 |
+| spartan | 23.41 s | 621.3 | 593.7 |
+| register twist | 24.27 s | 621.3 | 534.7 |
+| **ram twist** | **38.64 s** | **2,374.1** | **2,275.4** |
+| routers | 38.92 s | 2,374.1 | 347.4 |
+| shout | 40.84 s | 2,374.1 | 1,023.4 |
+| mosaic batch | 41.03 s | 2,374.1 | 847.1 |
+| pcs open | 44.06 s | 2,374.1 | 1,138.6 |
+
+### Measured answers
+
+1. **Which phase blocks disk-backed operation / where is the peak?**
+   The current peak is **ram twist** — the dense A=24 RAM witness/table phase
+   (`+~1.7–1.9 GiB` over the prior plateau): 1,999.8 MiB at T=8,192 and
+   2,374.1 MiB at T=262,144. Commit state is now the stripped level-0 Merkle
+   tree (623.5 MiB phase heap at T=262,144); `open_packed` re-packs and
+   re-encodes only queried columns, so pcs open is a 1,138.6 MiB transient but
+   is already **below** the ram-twist peak (2,374.1 MiB). Commit (`+~92 MiB`
+   over 529 plateau) and pcs open (`+~640 MiB` over 621 plateau) are no longer
+   the global peak.
+2. **Peak RSS vs T.** A=24: **1,999.8 MiB at T=8,192** and **2,374.1 MiB at
+   T=262,144** (32× T → 1.19× peak); the A-dependent dense term dominates the
+   fixed floor and the T-dependent trace/witness term adds less.
+3. **Wall clock.** 15.61 s (echo) and 44.06 s (credit-transfer) on the 8 GB
+   box, single-threaded; proof sizes 247,406 B / 473,766 B.
+4. **Peak prover-scratch size / ordinary-machine feasibility.** A spill of
+   commit + PCS-open alone cannot lower the global peak: it would only remove
+   transients that are already below `ram twist` (peak stays ≥2.0–2.37 GiB).
+   Even removing every non-ram-twist phase's heap except component witnesses
+   (529 MiB) leaves ~4.5× at best; the ≥5× target (≤475 MiB from 2,374 MiB)
+   lies below the component-witness plateau and would require streaming the
+   dense RAM witness itself inside the Twist prover — a different design.
+
+### Verdict
+
+**No-go for the P-03 rule “≥5× RAM reduction for <2× wall-clock” as scoped
+to commit/PCS-open prover scratch.** The old A=20 phase profile was superseded
+by F-23/F-24/F-26.6: commit is already stripped and commit/PCS-open are no
+longer the peak — **ram twist / the dense A=24 RAM witness is**. F-25 as
+written (out-of-core commit / PCS-open / witness storage) is not justified by
+this probe and should stay parked/superseded unless re-scoped specifically to
+the dense RAM witness (A-dependent sparse/streamed RAM table, a larger
+Twist/memcheck design change). F-06b chunked proving is likewise not required
+for this reason. **OQ 12 is closed with this no-go.**
