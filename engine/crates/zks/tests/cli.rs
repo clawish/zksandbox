@@ -284,7 +284,7 @@ fn public_compile_prerun_and_suffix_errors() {
     // with the exact clear error and no receipt/out file.
     let cap_receipt = dir.join("max-t-refused.json");
     let below = (t - 1).to_string();
-    let out = zks(&["run", bundle_s, "--max-t", &below, "--out", cap_receipt.to_str().unwrap()]);
+    let out = zks(&["run", bundle_s, "--max-t", &below, "--max-memory-bytes", "2147483648", "--out", cap_receipt.to_str().unwrap()]);
     assert!(!out.status.success(), "T > --max-t must refuse before proving");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -299,7 +299,7 @@ fn public_compile_prerun_and_suffix_errors() {
     // run --max-t at actual T proves, verifies, and emits the canonical receipt.
     let cap_ok_receipt = dir.join("max-t-ok.json");
     let at = t.to_string();
-    let out = zks(&["run", bundle_s, "--max-t", &at, "--out", cap_ok_receipt.to_str().unwrap()]);
+    let out = zks(&["run", bundle_s, "--max-t", &at, "--max-memory-bytes", "2147483648", "--out", cap_ok_receipt.to_str().unwrap()]);
     assert!(
         out.status.success(),
         "run --max-t at actual T must succeed: {}",
