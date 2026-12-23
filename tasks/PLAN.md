@@ -15,8 +15,9 @@ restatements.
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`); F-12 real runtime integration + §4.3 metering/limits DONE (`spec/notes/f12-runtime-integration.md`, real A=24 seal verified); F-19 image registry + per-run hot switch DONE (`spec/notes/f19-image-registry.md`; spec §8.1); F-14 Map/Set (`map-set`) 2.0.0 extension DONE (`spec/notes/f14-map-set.md`); F-20 refreshed production image DONE and F-22 re-proved it at T=2^21 (`spec/notes/f22-a24-reproof.md`); A=28 separated in `images/js-v1-a28/`; P-02 host-limited sweep done; F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
 | **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled; specs pre-written in `spec/zksandbox.md` §9.2 + `spec/language/js.md` §11 for F-13…F-18) | F-06b, F-13…F-18, A=26/28 adequate-host confirmation |
+| **Phase 5 — 0.3.x backlog** | Later language/runtime expansion and roadmap items | F-16 guest GC (moved 0.3), F-41 multi-language images |
 
-**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog. Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
+**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
 
 ## Task references
 
@@ -97,6 +98,9 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-34 | `zks doctor` + `zks run` startup memory preflight | `tasks/feature/F-34-tasks.md`; `spec/notes/f34-cli-preflight.md` | **DONE 2026-12-21** — default 5 GiB required; startup available-memory preflight; doctor diagnostic; `prove` estimate gate retained; docs/spec/tests updated |
 | F-37 | Split `zks prerun` from `zks run`; add `run --max-t` | `spec/zksandbox.md` §4.4; `tasks/feature/F-37-tasks.md`; `spec/notes/f37-prerun-cost-cap.md` | **DONE 2026-12-22** — F-37a `69315bb` `prerun` exact trace/`T` no proof/receipt + remove `--no-prove`; F-37b `944fb32` `run --max-t` pre-proof cost cap; F-37c help/docs/package smoke/evidence; SDK release 7/7, CLI release 4/4 + bin 2/2, package smoke PASS; no wire/receipt/image change |
 | F-38 | CLI `--version` / `-V` | `spec/zksandbox.md` §4.4; `tasks/feature/F-38-tasks.md` | **DONE 2026-12-22** — `zks --version`/`-V` prints `zks 0.1.1`; no version subcommand |
+| F-39 | Terminology/doc sweep: host memory manager | `spec/TERMS.md`; `spec/notes/p03-out-of-core.md` | 0.2 candidate, open |
+| F-40 | Prover tenant housekeeping (lifetimes, arena reuse, realloc churn) | `spec/notes/p03-out-of-core.md` | 0.2 candidate, open |
+| F-41 | Multi-language images (roadmap) | — | 0.3.x roadmap, not scheduled |
 
 ### Phase 4 — 0.2.x backlog (parked)
 
@@ -106,7 +110,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-13 | Tier-2 precompiles (`sha256_compress`, `sha256_extend`, `keccak_permute` on demand) | `spec/zksandbox.md` §3.6, §9.1; `tasks/feature/F-13-tasks.md` | 0.2.x, parked |
 | F-14 | `Map`/`Set` language extension (0.2.x `map-set`) | `spec/language/js.md` §11.0–§11.1; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-14-tasks.md` | DONE (`spec/notes/f14-map-set.md`; 2.0.0 image + vectors/oracle + registry dispatch) |
 | F-15 | `BigInt` language extension | `spec/language/js.md` §2.1/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-15-tasks.md` | DONE (`spec/notes/f15-bigint.md`; 2.0.0 image + oracle vectors + registry dispatch) |
-| F-16 | Deterministic GC | `spec/zksandbox.md` §4.1/§9.1; `tasks/feature/F-16-tasks.md` | 0.2.x, parked |
+| F-16 | Deterministic GC | `spec/zksandbox.md` §4.1/§9.1; `tasks/feature/F-16-tasks.md` | **0.3.x**, parked (moved 2026-12-23) |
 | F-17 | Correctly-rounded transcendental libm | `spec/language/js.md` annex A/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-17-tasks.md` | DONE (`spec/notes/f17-libm.md`; established `cbrt`/`hypot` subset released, other D.3 functions stay JS-B17) |
 | F-18 | Extended Number conversions (`toFixed`/`toPrecision`/`toExponential`/radix `toString`) | `spec/language/js.md` §11.0/§11.4; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-18-tasks.md` | DONE (`spec/notes/f18-number-formats.md`; 2.0.0 image + oracle vectors + registry dispatch) |
 | F-20 | Canonical JSON number fast path / outbound arg serialization (optimization) | `spec/notes/p04-hello-memory.md`; `tasks/feature/F-20-tasks.md` | DONE (`spec/notes/f20-json-number-fastpath.md`; 4.00M threshold / ~1.59 GiB outbound, production ELF 28.6 KiB) |
