@@ -161,29 +161,36 @@ writes no receipt. Pass `--max-memory-bytes <n>` to lower/raise the required
 budget. There is no post-trace estimate refusal in `run`; an actual runtime
 memory failure is left to the host/OS.
 
-**Host memory manager (0.2, F-25 — off by default).** A host may enable the
-prover memory manager to serve large allocations from a RAM+disk pool (prover scratch
-storage) while small allocations stay on the system heap. Clients continue to allocate
-ordinary `Vec` memory and never observe placement; proofs, receipts and `T` are
-byte-identical. Configuration environment variables:
+**Host memory manager (0.2, F-48 — configured by `[memory]`).** The host memory
+manager is always part of the host: it owns one RAM + disk scratch block for any
+client (runtime, prover, ...), so clients allocate ordinary memory and never see
+placement. Configure two host budgets in a `.zksandbox/config.toml` file (project)
+or `~/.zksandbox/config.toml` (user), or with `--config <path>`:
 
-| variable | meaning |
-|---|---|
-| `ZKS_HOST_MEMORY_MANAGER=1` | enable the manager (default off; existing behavior byte-identical) |
-| `ZKS_HOST_MEMORY_DIR=<path>` | scratch directory (default `<temp>/zksandbox-host-memory`); files are unlinked at `mmap`/free |
-| `ZKS_HOST_MEMORY_THRESHOLD_BYTES=<n>` | file-backed allocation threshold (default **1 MiB**) |
-| `ZKS_HOST_MEMORY_CAP_BYTES=<n>` | optional pool cap: admission capacity and live managed-byte limit |
-| `ZKS_HOST_MEMORY_STATS=1` | print one `[host-memory]` accounting line at CLI exit |
+```toml
+[memory]
+ram = "1g"          # RAM budget (default 1g)
+scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
+# scratch_dir = "~/.zksandbox/tmp"   # default; must be on a real disk (not tmpfs)
+```
 
-When enabled, `zks prove`/`zks run` admission uses the effective pool capacity
-`min(scratch free space + prover budget, cap)` in place of the RAM-only estimate
-budget; an exhausted pool, bad scratch directory, or invalid config is refused
-cleanly as an out-of-model host failure (`host memory pool … no proof and no receipt
-produced`) with no proof/instance/receipt file and no guest status. `zks doctor`
-prints the effective manager configuration, scratch free space, pool capacity and
-live/peak scratch bytes, plus `memory manager: PASS|WARN|FAIL`. Default off keeps
-the existing `HostProverConfig` admission and preflight behavior unchanged; the
-doctor `memory fit` line is pool-aware when the manager is on and RAM-only when off.
+- **Precedence:** `--config <path>` > nearest project `.zksandbox/config.toml` >
+  `~/.zksandbox/config.toml` > defaults. `--ram <size>` and `--scratch <size>`
+  override per run (sizes accept `k`/`m`/`g` or bytes).
+- **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`.
+  **Low-memory example:** `ram=512m`, `scratch=2g` (still enough for the current
+  examples; documented as a profile, not a fixed mode).
+- **`zks init`** (optional) writes a commented `.zksandbox/config.toml`
+  template; `zks init --global` writes `~/.zksandbox/config.toml`. It is never
+  required and never auto-runs.
+- **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
+  source (flag/file/default), scratch free space, pool capacity and live/peak
+  scratch bytes.
+- **No manager env flags:** the old `ZKS_HOST_MEMORY_*` variables are removed;
+  `scratch=0` is pure RAM (byte-identical to the old manager-off path).
+- **Admission:** a run is admitted when it fits `ram + scratch`; a genuinely
+  too-small pool refuses cleanly as an out-of-model host failure (no proof,
+  instance or receipt).
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

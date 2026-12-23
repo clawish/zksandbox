@@ -1470,15 +1470,35 @@ circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
   cleanly as an out-of-model host failure. Scratch files are unlinked/released on
   free or process exit. `zks doctor` SHOULD report the effective configuration.
 
-  **Implemented (0.2.0, F-25; default off):** `ZKS_HOST_MEMORY_MANAGER=1` enables
-  file-backed large allocations (>= `ZKS_HOST_MEMORY_THRESHOLD_BYTES`, default
-  1 MiB) in `ZKS_HOST_MEMORY_DIR` (default `<temp>/zksandbox-host-memory`), with
-  optional `ZKS_HOST_MEMORY_CAP_BYTES`; `ZKS_HOST_MEMORY_STATS=1` prints exit
-  accounting. Admission uses pool capacity `min(scratch free + prover budget, cap)`.
-  Measured A=24 production: echo T=8,192 1,995.5→470.8 MiB under a 475 MiB cgroup
-  cap (4.24×), credit-transfer T=262,144 2,374.2→449.1 MiB under a 450 MiB cap
-  (5.29×) at 1.81× wall; proofs byte-identical, `zks verify` OK. Evidence:
-  `spec/notes/f25-host-memory-manager.md`; probe `spec/notes/p03-out-of-core.md`.
+  **Interface (0.2.0, F-48 final; supersedes the F-25 env flags):** the host
+  memory manager is always part of the host and owns one memory block for any
+  client (runtime, prover, ...). Host settings are two budgets in a
+  host-scoped config, not a manager on/off flag:
+
+  ```toml
+  [memory]
+  ram = "1g"          # default 1g (RAM budget)
+  scratch = "2g"      # default 2g (explicit disk scratch; 0 = pure RAM)
+  # scratch_dir = "~/.zksandbox/tmp"   # default user-level, must be a real disk (not tmpfs)
+  ```
+
+  Total working capacity = `ram + scratch` (host-only; never in a receipt).
+  Config resolution: `--config <path>` > project `.zksandbox/config.toml`
+  (nearest ancestor of cwd) > user `~/.zksandbox/config.toml` > defaults;
+  `--ram`/`--scratch` override per run; `zks init` optionally writes a template
+  `.zksandbox/config.toml` (zero-config works without it). `ZKS_HOST_MEMORY_*`
+  env vars are removed (no compatibility window pre-release). Admission MUST
+  accept workloads that fit the configured `ram + scratch` pool (the old
+  conservative footprint estimate must not refuse a fitting T=2^20 run) and
+  still refuse cleanly as an out-of-model host failure when the pool is too
+  small. `scratch=0` disables spilling and is byte-identical to pure RAM.
+  `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
+  free space and live/peak accounting. Measured A=24 production: echo T=8,192
+  1,995.5→470.8 MiB under a 475 MiB cgroup cap; credit-transfer T=262,144
+  2,374.2→449.1 MiB under a 450 MiB cap; batch T=1,048,576 2,002.1→511.6 MiB
+  under a 512 MiB cap; proofs byte-identical, `zks verify` OK. Evidence:
+  `spec/notes/f25-host-memory-manager.md`, `f40-tenant-housekeeping.md`,
+  `f44-large-example.md`, `f48-memory-config.md`; probe `p03-out-of-core.md`.
 - **Tenant housekeeping (F-40).** Prover-side step-scoped release/arena reuse and
   reduced allocator churn; must not change proof bytes. Measured by spill bytes,
   wall clock and peak RSS. P-03 baseline reference: A=24/T=262,144 at 450 MiB cap
@@ -1506,6 +1526,7 @@ circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
 |---|---|
 | 2026-12-23 (b) | **0.2.x layout + terminology after P-03.** Host memory manager term in `spec/TERMS.md`; P-03 GO (OQ 12 closed); 0.2 = F-25 host memory manager, F-40 tenant housekeeping, F-39 docs, F-05b CI gate (still gated); F-16 guest GC moved to 0.3.x; 0.3 roadmap adds F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration; §9.3 records the memory/release requirements. No wire/format change. |
 | 2026-12-23 (c) | **F-25 host memory manager productionized (0.2.0, default off).** `CountingAlloc` routes allocations >=1 MiB through file-backed `MAP_SHARED` scratch (`ZKS_HOST_MEMORY_MANAGER=1`, `ZKS_HOST_MEMORY_DIR`, `ZKS_HOST_MEMORY_THRESHOLD_BYTES`, `ZKS_HOST_MEMORY_CAP_BYTES`, `ZKS_HOST_MEMORY_STATS=1`) with aligned base-pointer headers, unlink-at-mmap/free, and small allocations unchanged; manager-off path stays System/byte-identical. Admission (`prove_with_budget`/new `prove_with_limits`) uses pool capacity `min(scratch free + prover budget, cap)` and clean out-of-model host refusal (no proof/receipt/status) on pool exhaustion; `zks doctor` reports manager config/free/pool/live/peak with PASS/WARN/FAIL and checks memory fit against the pool capacity when the manager is enabled (RAM-only when off). A=24 measurements: echo T=8,192 1,995.5→470.8 MiB at 475 MiB cap, credit-transfer T=262,144 2,374.2→449.1 MiB at 450 MiB cap (5.29× RAM, 1.81× wall); proofs byte-identical, `zks verify` OK, scratch unlinked/empty. No protocol/receipt/proof/verifier/image change; evidence `spec/notes/f25-host-memory-manager.md`. |
+| 2026-12-23 (e) | **Host memory interface finalized (0.2.0, F-48):** manager always part of the host; host-scoped `[memory] ram`/`scratch` budgets (defaults 1g/2g; scratch=0 pure RAM), `scratch_dir` default `~/.zksandbox/tmp`, config precedence `--config` > project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults, `--ram`/`--scratch` overrides + optional `zks init`; all `ZKS_HOST_MEMORY_*` env flags removed pre-release; admission must accept a fitting `ram+scratch` pool. No wire/image/receipt change. |
 | 2026-12-23 (d) | **F-40 prover tenant housekeeping (0.2.0).** Prover-only feature-gated `twist` implementation compacts `WriteLog` (`u32` active-cell CSR, no dense `len`/`pos`/`m0val`/`cur`), evaluates constant/affine address-round tables directly and binds only `vtab`+hist, and uses split `eq` tables for val/final lookups; prover-side Shout plan reserves exact column capacity and drops the plan after shout. Verifier wasm path untouched (`3e1f19c3…`). A=24 manager runs proofs byte-identical to F-25 and `zks verify` OK: credit-transfer 407 allocs / 3,988,862,752 cumulative spill bytes / 1,324,816,964 peak live (F-25 446 / 6,540,013,716 / 2,331,449,928), 80.85 s @450 MiB cap = 1.57× in-memory; echo 73 / 1,426,532,836 / 1,024,700,548, 24.66 s @475 MiB cap. No wire/receipt/circuit/layout/manifest/image change. Evidence `spec/notes/f40-tenant-housekeeping.md`. |
 | 2026-12-11 | Initial draft: module boundary, architecture, guest images, receipts, determinism law, toolchain, language framework, conformance, versioning. |
 | 2026-12-12 (a) | Added INPUT/OUTPUT fields and boundary rejects `IO-B1…B7`; guest manifest schema; artifact byte format and `artifact_hash`; canonical encodings and hash domain separation; verify rejects `VR-B1…B5`; closed hostcall ABI; determinism law extended to include limits; stage-1/3/4 pinning; 9-item language qualification bar; `limits` vector class; `architecture.svg`. |
