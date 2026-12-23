@@ -421,6 +421,53 @@ fn prove_with_invalid_tmpfs_scratch_dir_refuses_without_proof() {
 }
 
 #[test]
+fn prove_with_too_small_pool_refuses_cleanly_before_proof() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-pool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let elf = dir.join("fib.elf");
+    let vk = dir.join("vk.bin");
+    let proof = dir.join("proof.bin");
+    let receipt = dir.join("receipt.json");
+    std::fs::write(&elf, make_elf(&fib_program())).expect("write elf");
+    let (elf, vk, proof) = (elf.to_str().unwrap(), vk.to_str().unwrap(), proof.to_str().unwrap());
+    let mut args = vec!["keygen", "--elf", elf, "--out", vk, "--profile", "test"];
+    args.extend(ABI);
+    assert!(zks(&args).status.success(), "keygen");
+
+    // Raw prove with a pool far below the A=4/T=64 estimate (~256 MiB) refuses
+    // after tracing and before proving, with no proof file.
+    let out = zks(&[
+        "prove", "--vk", vk, "--elf", elf, "--out", proof,
+        "--ram", "32m", "--scratch", "0",
+    ]);
+    assert!(!out.status.success(), "tiny pool must refuse before proof");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("out-of-model host failure"), "{err}");
+    assert!(err.contains("host memory pool too small"), "{err}");
+    assert!(err.contains("no proof and no receipt produced"), "{err}");
+    assert!(!std::path::Path::new(proof).exists(), "refused prove must not write proof");
+
+    // The same pool admits a smaller A=4/T=64 only if capacity >= estimate;
+    // public `run` with a tiny pool refuses before proving and writes no receipt.
+    let bundle = repo_root().join("examples/echo");
+    let out = zks(&[
+        "run",
+        bundle.join("script.js").to_str().unwrap(),
+        "--input-file",
+        bundle.join("input.txt").to_str().unwrap(),
+        "--ram", "32m", "--scratch", "0",
+        "--out", receipt.to_str().unwrap(),
+    ]);
+    assert!(!out.status.success(), "tiny pool run must refuse");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("host memory pool too small") || err.contains("out-of-model host failure"), "{err}");
+    assert!(!receipt.exists(), "refused run must not write a receipt");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn host_memory_config_proof_identity_stats_and_doctor() {
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "zks-cli-hostmem-{}",

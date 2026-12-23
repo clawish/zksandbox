@@ -220,3 +220,29 @@ fn hash_profiles_sha384_and_sha3_256_prove_verify() {
             .expect("verify_bytes accepts");
     }
 }
+
+
+#[test]
+fn host_memory_pool_admission_uses_configured_ram_plus_scratch() {
+    let dir = std::env::temp_dir().join(format!("zks-sdk-hostmem-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    zks_sdk::hostmem::init(zks_sdk::hostmem::MemoryConfig {
+        ram_bytes: 1 << 30,
+        scratch_bytes: 2 << 30,
+        scratch_dir: dir.clone(),
+    });
+    // Defaults 1g + 2g admit the production A=24 T=2^20 batch estimate (2 GiB).
+    zks_sdk::preflight_memory_pool(24, 1 << 20).expect("1g+2g admits T=2^20");
+    // A 4 GiB estimate (T=2^22) exceeds the 3 GiB default pool: clean refusal.
+    let err = zks_sdk::preflight_memory_pool(24, 1 << 22).unwrap_err();
+    match err {
+        SdkError::Resource(msg) => {
+            assert!(msg.contains("out-of-model host failure"), "{msg}");
+            assert!(msg.contains("host memory pool too small"), "{msg}");
+            assert!(msg.contains("no proof and no receipt produced"), "{msg}");
+        }
+        other => panic!("expected Resource refusal, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

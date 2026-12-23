@@ -1,23 +1,28 @@
-//! Host-side prover memory budget gate (spec/zksandbox §1.1, outside the receipt).
+//! Host-side prover memory budget gate (spec/zksandbox §1.2, outside the receipt).
 //!
-//! `prover.max_memory_bytes` is an operational capacity limit of the embedding
-//! host. It is never committed in a receipt/claim tuple and produces no receipt
-//! or status on refusal: refusal is an out-of-model host failure reported before
+//! The host memory pool (`ram + scratch` from the host `[memory]` config, or an
+//! explicit SDK budget) is an operational capacity limit of the embedding host.
+//! It is never committed in a receipt/claim tuple and produces no receipt or
+//! status on refusal: refusal is an out-of-model host failure reported before
 //! proving.
 //!
-//! Declared footprint model (conservative; calibrated against the measured
-//! A=20/T=1024 hello proof at ~239.5 MiB RSS and the spec's ≈1.6–1.85 KiB/padded
-//! cycle trace figure):
-//!   base host/prover overhead        = 64 MiB
-//!   dense 2^A RAM/ROM witness domain = 256 bytes per RAM word
-//!   T-linear trace footprint         = 2 KiB per padded cycle (rounds up 1.85)
-//! `gate_prover` refuses `(A, T)` whose estimate exceeds the host budget.
+//! Declared footprint model (recalibrated for F-48 after F-40 tenant
+//! housekeeping; conservative against the post-F-40 A=24 measurements):
+//!   base host/prover overhead        = 256 MiB
+//!   dense 2^A RAM/ROM witness domain = 64 bytes per RAM word
+//!   T-linear trace footprint         = 768 bytes per padded cycle
+//! At A=24 the dense term is 1 GiB; T=2^20 adds 768 MiB, giving a ~2 GiB
+//! estimate versus measured post-F-40 A=24 peaks of ~1.66 GiB manager live /
+//! ~2.0 GiB in-memory RSS (credit-transfer: ~1.30 GiB live / ~1.41 GiB RSS).
+//! This fits the default `ram=1g + scratch=2g` pool (3 GiB) for the T=2^20
+//! credit-transfer-batch example while still refusing genuinely too-small
+//! pools. `gate_prover` refuses `(A, T)` whose estimate exceeds the host pool.
 
 use std::fmt;
 
-pub const DEFAULT_BASE_BYTES: u64 = 64 * 1024 * 1024;
-pub const DEFAULT_BYTES_PER_RAM_WORD: u64 = 256;
-pub const DEFAULT_BYTES_PER_TRACE_CYCLE: u64 = 2048;
+pub const DEFAULT_BASE_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_BYTES_PER_RAM_WORD: u64 = 64;
+pub const DEFAULT_BYTES_PER_TRACE_CYCLE: u64 = 768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FootprintModel {
@@ -84,7 +89,7 @@ impl HostProverConfig {
         let estimated = self.estimate_footprint_bytes(a, t)?;
         if estimated > self.max_memory_bytes {
             let message = format!(
-                "out-of-model host failure: prover.max_memory_bytes exceeded before proving: image A={a}, padded T={t}, estimated footprint {estimated} bytes > prover.max_memory_bytes {}; no proof and no receipt produced",
+                "out-of-model host failure: host prover memory budget exceeded before proving: image A={a}, padded T={t}, estimated footprint {estimated} bytes > budget {} bytes; no proof and no receipt produced",
                 self.max_memory_bytes
             );
             return Err(ProverGateError::OutOfModelHostFailure {

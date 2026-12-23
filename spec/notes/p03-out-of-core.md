@@ -270,13 +270,12 @@ location) is a separate follow-up task; this note is the probe report.
 
 ## 2026-12-23 — F-25 production manager follow-up (DONE)
 
-P-03's transparent host memory manager is now productionized as F-25 (default off;
-`engine/crates/zks-prover/src/hostmem.rs` + CLI/SDK admission/doctor). Same design
-as the probe: allocations >= 1 MiB are file-backed `MAP_SHARED` mappings in a
-host-configured scratch directory, unlinked at `mmap`/free; the prover and `Vec`
-clients are unchanged. Production configuration names:
-`ZKS_HOST_MEMORY_MANAGER=1`, `ZKS_HOST_MEMORY_DIR`, `ZKS_HOST_MEMORY_THRESHOLD_BYTES`
-(default 1 MiB), `ZKS_HOST_MEMORY_CAP_BYTES`, `ZKS_HOST_MEMORY_STATS=1`.
+P-03's transparent host memory manager was productionized as F-25 (historical
+pre-F-48 opt-in interface; environment flags since removed pre-release and
+replaced by the always-on `[memory] ram/scratch/scratch_dir` config; see
+`spec/notes/f48-memory-config.md`). Same design as the probe: allocations
+>= 1 MiB are file-backed `MAP_SHARED` mappings in a host-configured scratch
+directory, unlinked at `mmap`/free; the prover and `Vec` clients are unchanged.
 
 Measured on this host with current `images/js-v1` bundles (fixed seed,
 `RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`; cgroup v2 `MemoryMax` enforced):

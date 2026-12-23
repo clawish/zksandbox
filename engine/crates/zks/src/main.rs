@@ -945,7 +945,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
             .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
         let (instance, proof_blob) =
-            zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+            zks_sdk::prove_with_pool(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
         if let Some(parent) = Path::new(&out_path).parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)
@@ -1007,7 +1007,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         }
         None => Vec::new(),
     };
-    let (instance, proof_blob) = zks_sdk::prove(&vk, &elf, &input)?;
+    let (instance, proof_blob) = zks_sdk::prove_with_pool(&vk, &elf, &input)?;
     if let Some(parent) = Path::new(&out_path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -1603,12 +1603,8 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         Some(v) => Some(parse_positive_u64("max-t", v)?),
         None => None,
     };
-    let (instance, proof_blob) = match max_t {
-        Some(cap) => {
-            zks_sdk::prove_with_max_t(&vk, &loaded.bundle.runtime_elf, &region_bytes, cap)?
-        }
-        None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
-    };
+    let (instance, proof_blob) =
+        zks_sdk::prove_with_pool_limits(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_t)?;
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
     let seal_hex = hex(&proof_blob);

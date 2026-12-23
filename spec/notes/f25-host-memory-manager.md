@@ -4,84 +4,93 @@
 protocol, receipt, proof-format, verifier, circuit, image, manifest, or wire change.
 Clients allocate and free ordinary `Vec` memory and never observe placement.
 
+> **F-48 update (2026-12-23):** the F-25 opt-in environment-variable interface
+> described below was superseded by the finalized always-on host memory config
+> (`[memory] ram` / `scratch` / `scratch_dir`, config precedence, `--config`/
+> `--ram`/`--scratch`, `zks init`, recalibrated admission). All old manager
+> environment variables were removed pre-release. The F-25 measurement tables
+> below remain the historical evidence for the first productionized manager;
+> see `spec/notes/f48-memory-config.md` for the current interface and evidence.
+
 ## Implementation
 
 ### F-25a — manager allocator/pool (`engine/crates/zks-prover/src/hostmem.rs`)
 
 - `CountingAlloc` (the global allocator installed by the `zks` CLI, live/peak heap
-  accounting unchanged) now delegates through `hostmem`:
-  - **Default off:** when `ZKS_HOST_MEMORY_MANAGER` is unset/0, every operation
-    forwards to `System` exactly as before; no scratch files, no extra output.
-  - **On:** allocations `>= ZKS_HOST_MEMORY_THRESHOLD_BYTES` (default **1 MiB**) are
-    backed by a fresh file in `ZKS_HOST_MEMORY_DIR` (default
-    `<temp>/zksandbox-host-memory`) via `open(O_CREAT|O_TRUNC|O_CLOEXEC)` →
-    `ftruncate` → `mmap(PROT_READ|PROT_WRITE, MAP_SHARED)`; the file is `close`d and
-    `unlink`ed immediately after `mmap`. Smaller allocations stay on the system heap.
+  accounting unchanged) delegates through `hostmem`:
+  - **Always on (F-48 interface):** allocations `>=` the internal **1 MiB**
+    threshold are served from the host memory pool: first from the `ram` budget
+    (anonymous mapping) and then spilled to a fresh file in `scratch_dir`
+    (`MAP_SHARED`) while the `scratch` budget and disk free space allow. The
+    scratch file is `close`d and `unlink`ed immediately after `mmap`. Smaller
+    allocations stay on the system heap. `scratch = 0` is pure RAM (no scratch
+    dir/files).
   - `dealloc` unmaps the recorded mapping (page-rounded `map_len`) and releases its
     live accounting; files never remain on disk after free or process exit.
   - `realloc` handles small↔small (`System::realloc`), small↔big (alloc/copy/free),
-    big↔big in-place growth/shrink when it fits the existing mapping, and growing
-    big↔big by a new mapping + copy + unmap. Big allocations carry a `BigHeader`
-    (magic, requested size, mapping length, **mapping base pointer**) immediately
-    before the returned pointer (64-byte reserve, any alignment supported by
-    overmapping); the aligned base-pointer fix means an aligned allocation's
-    deallocation always unmaps the true mapping base, never the aligned user pointer.
-  - `alloc_zeroed` big mappings are fresh zero-filled files; small uses
-    `System::alloc_zeroed`.
-- Environment configuration (documented in `docs/cli.md`):
+    big↔big in-place growth/shrink when it fits the existing mapping and budget,
+    and growing big↔big by a new mapping + copy + unmap. Allocations carry a
+    `BigHeader` (magic, requested size, mapping length, **mapping base pointer**)
+    immediately before the returned pointer (64-byte reserve, any alignment
+    supported by overmapping); the aligned base-pointer fix means an aligned
+    allocation's deallocation always unmaps the true mapping base, never the
+    aligned user pointer.
+  - `alloc_zeroed` mappings are fresh zero-filled memory (`MAP_ANONYMOUS` or a
+    fresh file); small uses `System::alloc_zeroed`.
+- Current host configuration (F-48; documented in `docs/cli.md`): host-scoped
+  `[memory]` in `.zksandbox/config.toml` or `~/.zksandbox/config.toml`, or
+  `--config`, with per-run `--ram`/`--scratch` overrides:
 
-  | variable | meaning |
+  | setting | meaning |
   |---|---|
-  | `ZKS_HOST_MEMORY_MANAGER=1` | enable manager (default off) |
-  | `ZKS_HOST_MEMORY_DIR=<path>` | scratch directory (default `<temp>/zksandbox-host-memory`) |
-  | `ZKS_HOST_MEMORY_THRESHOLD_BYTES=<n>` | file-backed threshold (default 1 MiB) |
-  | `ZKS_HOST_MEMORY_CAP_BYTES=<n>` | optional pool cap (admission capacity and live managed-byte limit) |
-  | `ZKS_HOST_MEMORY_STATS=1` | print one `[host-memory]` accounting line at CLI exit |
+  | `ram = "1g"` | RAM budget (default 1g) |
+  | `scratch = "2g"` | explicit disk scratch budget (default 2g; `0` = pure RAM) |
+  | `scratch_dir = "~/.zksandbox/tmp"` | real disk scratch dir (default; not tmpfs) |
+  | `--memory-stats` | print one `[host-memory]` accounting line at CLI exit |
 
-  The exit stats line records `enabled`, `dir`, `threshold_bytes`, `cap`,
-  `free_bytes`, `file_allocs`, `file_bytes` (cumulative requested managed bytes),
-  `live_bytes`, `peak_live_bytes`, `failures`, `cap_refusals`, and
-  `system_fallbacks`. Live/peak heap accounting (`ZKS_TRACE`) still counts all
-  allocations as before.
+  The exit stats line records `ram_bytes`, `scratch_bytes`, `scratch_dir`,
+  `scratch_free_bytes`, `pool_capacity_bytes`, `ram_allocs`, `ram_bytes_total`,
+  `ram_live_bytes`, `ram_peak_live_bytes`, `file_allocs`, `file_bytes`,
+  `scratch_live_bytes`, `scratch_peak_live_bytes`, `live_bytes`,
+  `peak_live_bytes`, `failures`, `cap_refusals`, and `system_fallbacks`.
+  Live/peak heap accounting (`ZKS_TRACE`) still counts all allocations as before.
 
 ### F-25b — admission, pool capacity, failure semantics, doctor
 
-- `hostmem::pool_info(ram_budget)` reports manager configuration, scratch directory
-  free space (`statvfs`), optional cap, effective pool capacity
-  `min(scratch_free + ram_budget, cap)`, and live/peak accounting.
-- Admission (`zks_sdk::preflight_memory_budget`, used by
-  `prove_with_budget`/`prove_with_limits` and CLI preflight) keeps the existing
-  out-of-model pattern:
-  - manager **off**: unchanged `HostProverConfig::new(max_memory_bytes).admit(A,T)`
-    estimate gate;
-  - manager **on**: estimated footprint is admitted against the effective pool
-    capacity (`scratch_free + prover.max_memory_bytes`, bounded by the optional
-    `ZKS_HOST_MEMORY_CAP_BYTES`). A missing/unwritable scratch directory, invalid
-    manager config, or exhausted pool refuses before proving with a clear
-    `out-of-model host failure: host memory pool … no proof and no receipt produced`
-    error; no proof/instance/receipt file is written and no guest status is forged.
-  - `zks prove` (public and raw) uses the default 5 GiB budget when the manager is
-    active and no `--max-memory-bytes` is given; `zks run` uses the same
-    manager-aware preflight and executes/traces once via `prove_with_limits` before
-    admission/proving. With the manager off these paths keep the pre-F-25 behavior.
-  - If an allocation still cannot be satisfied during proving, the CLI global
-    allocator exits cleanly with a fixed `out-of-model host failure: host memory
-    manager … no proof and no receipt produced` message (exit 1) instead of an
-    OOM-abort signal; admission normally catches cap exhaustion first.
-- `zks doctor` (existing PASS/FAIL semantics kept) now prints:
-  - `host memory manager: OFF (...)` when disabled, or
-    `host memory manager: ON dir=… threshold_bytes=… cap_bytes=… scratch_free_bytes=… pool_capacity_bytes=… file_allocs=… live_bytes=… peak_live_bytes=… failures=…`
-  - `memory fit`: with the manager **off**, the original RAM/cgroup-availability
-    check is unchanged; with the manager **on**, fit is checked against effective
-    pool capacity (`min(scratch_free + prover budget, cap)`) instead of RAM-only
-    availability, so a constrained host with sufficient scratch pool PASSes.
-  - `memory manager: PASS (...)` with the pool capacity breakdown (or `FAIL` on a
-    directory/config error, `WARN` if free space cannot be read).
-  - Unit tests cover off/default forwarding, big alloc/free/realloc round-trips,
-    alignment base-pointer deallocation, file unlink, zeroing, cap refusal/recovery,
-    and small-allocation system-heap placement. A CLI integration test checks
-    manager-off/on proof byte identity, `zks verify` OK, stats line, doctor output,
-    empty scratch directory, and cap refusal with no proof file.
+- `hostmem::pool_info()` reports the configured budgets, scratch directory free
+  space (`statvfs`), effective pool capacity
+  `ram + min(scratch, scratch_free)` (or `ram` for pure RAM), and live/peak
+  accounting. A scratch directory that is missing/uncreatable, on tmpfs/ramfs,
+  or unreadable is rejected clearly.
+- Admission (`zks_sdk::preflight_memory_pool`, used by
+  `prove_with_pool[_limits]` and the CLI `prove`/`run`) keeps the out-of-model
+  pattern: estimated footprint (recalibrated post-F-40 model in F-48c) is
+  admitted against effective pool capacity. A missing/invalid scratch directory
+  or too-small pool refuses before proving with a clear
+  `out-of-model host failure: host memory pool … no proof and no receipt produced`
+  error; no proof/instance/receipt file is written and no guest status is forged.
+  - `zks prove` (public and raw) and `zks run` use the configured pool and
+    execute/trace once before admission/proving. The old `--max-memory-bytes`
+    budget option was removed with the F-25 environment interface.
+  - If an allocation still cannot be satisfied during execution/proving, the CLI
+    global allocator exits cleanly with a fixed `out-of-model host failure: host
+    memory manager … no proof and no receipt produced` message (exit 1) instead of
+    an OOM-abort signal; admission normally catches pool exhaustion first.
+- `zks doctor` prints:
+  - effective `ram`, `scratch`, `scratch_dir` (with source: default / flag /
+    file), scratch free space, effective pool capacity, and live/peak RAM and
+    scratch accounting;
+  - `memory fit` PASS against the configured pool, or FAIL on an invalid scratch
+    directory (including tmpfs); WARN if scratch free space cannot be read or is
+    below the configured scratch budget;
+  - image-profile presence and compile toolchain checks with PASS/WARN/FAIL and
+    nonzero exit on a blocking failure.
+  - Unit tests cover pure-RAM (`scratch=0`), spill-to-scratch/unlink, big
+    alloc/free/realloc round-trips, alignment base-pointer deallocation, zeroing,
+    pool refusal/recovery, small-allocation system-heap placement, and tmpfs
+    rejection. CLI integration tests cover config precedence/init/malformed,
+    proof byte identity, `zks verify` OK, stats line, doctor output, empty scratch
+    directory, tmpfs refusal, and too-small-pool refusal with no proof file.
 
 ### F-25c — A=24 measurements (this host, 12 GiB RAM, glibc Linux, `/tmp` ext4)
 

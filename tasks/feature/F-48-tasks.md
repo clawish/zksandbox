@@ -64,20 +64,20 @@ scratch = "2g"      # default 2g; 0 = pure RAM
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-48a — config parsing + CLI surface.** TOML (or simple key=value if
+- [x] **F-48a — config parsing + CLI surface.** TOML (or simple key=value if
       dependency-avoiding; record choice in ADR if TOML adds a dep) parser for
       `[memory]`; resolution precedence; size parser; validation; `--config`,
       `--ram`, `--scratch`; `zks init` (+ `--global`) template; zero-config
       defaults; `zks doctor` effective values/source. Tests for precedence,
       malformed files, sizes, init, zero-config.
-- [ ] **F-48b — manager always-on + budget accounting.** Initialize the manager
+- [x] **F-48b — manager always-on + budget accounting.** Initialize the manager
       unconditionally with the resolved budgets; spill file-backed allocations
       when over the RAM budget / use scratch up to `scratch`; scratch=0 disables;
       remove env-var reading entirely; keep proof bytes identical; ensure
       scratch_dir default/override + non-tmpfs check; update unit/CLI tests and
       remove env-var test usage. Update `docs/cli.md` / README / spec from env
       table to config/flags.
-- [ ] **F-48c — admission gate reconciliation + evidence.** The current
+- [x] **F-48c — admission gate reconciliation + evidence.** The current
       conservative estimate gate refuses T=2^20 (estimated ~6.5 GB) under
       `ram=1g+scratch=2g`, although actual peak live ~2.2 GB fits. Reconcile:
       admission must accept workloads that fit the configured `ram+scratch`

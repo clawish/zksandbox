@@ -4,6 +4,12 @@
 receipt, proof-format, circuit, layout, verifier, manifest, or image change.
 Proofs remain byte-identical for the tested workloads.
 
+> **F-48 interface update:** host memory is now always on and configured by
+> `[memory] ram/scratch/scratch_dir` (see `spec/notes/f48-memory-config.md`);
+> the old manager env flags used in the audit notes below were removed
+> pre-release. "manager off/on" below refers to the historical measurement
+> modes; current default-config runs use the `ram` budget and scratch spill.
+
 ## F-40a — audit
 
 Baseline F-25 production manager at A=24 (`RAYON_NUM_THREADS=1
@@ -14,7 +20,7 @@ MALLOC_ARENA_MAX=1`, fixed seed, `/tmp` scratch):
 | echo T=8,192 | 81 | 3,775,343,080 (3.52 GiB) | 2,031,333,512 (1.89 GiB) |
 | credit-transfer T=262,144 | 446 | 6,540,013,716 (6.09 GiB) | 2,331,449,928 (2.17 GiB) |
 
-`ZKS_HOST_MEMORY_STATS=1` + `ZKS_TRACE=1` phase marks and a temporary
+`--memory-stats` + `ZKS_TRACE=1` phase marks (the pre-F-48 env stats switch in the audit) and a temporary
 per-allocation audit of the two runs identified these top sites (all host-only
 prover temporaries; none changes the committed table or transcript):
 

@@ -3,6 +3,12 @@
 **Status:** DONE 2026-12-23. **Type:** example + benchmark/evidence only; no
 engine, compiler, runtime, image, manifest, proof or receipt change.
 
+> **F-48 interface update:** the opt-in manager env flags used in the historical
+> command shape below were removed pre-release and replaced by `[memory] ram`/
+> `scratch`/`scratch_dir` config or `--ram`/`--scratch` overrides; the F-44
+> measurements remain historical evidence. Current default-config (`ram=1g`,
+> `scratch=2g`) verification is in `spec/notes/f48-memory-config.md`.
+
 ## F-44a — example: `examples/credit-transfer-batch/`
 
 A larger ledger example modelled on `examples/credit-transfer`: one batch applies
@@ -68,9 +74,9 @@ optimizations are present.
 Command shape:
 
 ```bash
+# Historical pre-F-48 interface shape (env flags since removed; see F-48 note):
 systemd-run --user --scope -q -p MemoryMax=512M -- bash -c \
-  'ZKS_TRACE=1 ZKS_HOST_MEMORY_MANAGER=1 ZKS_HOST_MEMORY_DIR=/tmp/f44/spill-on-512 \
-   ZKS_HOST_MEMORY_STATS=1 RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1 \
+  'ZKS_TRACE=1 <pre-F-48 manager env flags> RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1 \
    /usr/bin/time -v ./engine/target/release/zks prove \
    /tmp/zks-examples-gen/credit-transfer-batch.zks \
    --input-file examples/credit-transfer-batch/input.json \

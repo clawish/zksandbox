@@ -398,9 +398,88 @@ pub fn preflight_memory_budget(a: u32, t: u64, max_memory_bytes: u64) -> Result<
         .map_err(|e| SdkError::Resource(e.failure_log()))
 }
 
+/// Check `(A, T)` against the configured host memory pool (`ram + scratch`,
+/// where effective scratch is limited by scratch free space) using the
+/// calibrated footprint model. The pool is read from the process-wide host
+/// memory manager initialized from the resolved `[memory]` config. Refusal is
+/// an out-of-model host failure with no proof/receipt and no guest status.
+pub fn preflight_memory_pool(a: u32, t: u64) -> Result<(), SdkError> {
+    let model = zkvm_receipt::prover_budget::HostProverConfig::new(0);
+    let estimated = model
+        .estimate_footprint_bytes(a, t)
+        .map_err(|e| SdkError::Resource(e.failure_log()))?;
+    let info = zks_prover::hostmem::pool_info();
+    if let Some(err) = &info.init_error {
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: host memory manager unavailable before proving: {err}; no proof and no receipt produced"
+        )));
+    }
+    let Some(capacity) = info.pool_capacity_bytes else {
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: cannot determine host memory pool capacity (scratch dir {} free space unavailable); no proof and no receipt produced",
+            info.scratch_dir.display()
+        )));
+    };
+    if estimated > capacity {
+        let free = info
+            .dir_free_bytes
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string());
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: host memory pool too small before proving: image A={a}, padded T={t}, estimated footprint {estimated} bytes > pool capacity {capacity} bytes (ram {} + scratch {} bytes, scratch free {free}); no proof and no receipt produced",
+            info.ram_bytes, info.scratch_bytes
+        )));
+    }
+    Ok(())
+}
+
 /// Execute/trace first to learn the public padded trace length `T`, then
-/// admit `(A,T)` against the host's `prover.max_memory_bytes` (or the active
-/// host memory manager pool) before proving.
+/// admit `(A,T)` against the host memory pool before proving. A refusal is an
+/// out-of-model host failure with no proof/receipt; another host with a larger
+/// pool can prove the same run.
+///
+/// # Errors
+/// Returns [`SdkError::Resource`] on pre-proof pool refusal, or the same
+/// errors as [`prove`].
+pub fn prove_with_pool(
+    vk: &VerifyingKey,
+    elf_bytes: &[u8],
+    input: &[u8],
+) -> Result<(PublicInstance, Vec<u8>), SdkError> {
+    prove_with_pool_limits(vk, elf_bytes, input, None)
+}
+
+/// Execute/trace once, enforce an optional host cost cap `max_t`, admit
+/// `(A,T)` against the configured host memory pool **before** proving, then
+/// prove and encode. Used by `zks run` and `zks prove`.
+///
+/// # Errors
+/// Returns [`SdkError::CostCap`] when `T > max_t`, [`SdkError::Resource`] on
+/// host memory pool refusal, or the same errors as [`prove`].
+pub fn prove_with_pool_limits(
+    vk: &VerifyingKey,
+    elf_bytes: &[u8],
+    input: &[u8],
+    max_t: Option<u64>,
+) -> Result<(PublicInstance, Vec<u8>), SdkError> {
+    guard(|| {
+        check_vk(vk)?;
+        check_elf_matches(vk, elf_bytes)?;
+        let derived = zks_prover::Derived::new(vk);
+        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let t = ex.instance.t;
+        if let Some(cap) = max_t {
+            if t > cap {
+                return Err(SdkError::CostCap { t, max_t: cap });
+            }
+        }
+        preflight_memory_pool(vk.abi.ram_log_words, t)?;
+        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        Ok((instance, zks_format::encode_proof(vk, &proof)))
+    })
+}
+
+/// Execute/trace first to learn the public padded trace length `T`, then
+/// admit `(A,T)` against an explicit host prover memory budget before proving.
 /// A refusal is an out-of-model host failure with no proof/receipt; another
 /// host with a larger budget can prove the same run.
 ///
