@@ -78,7 +78,7 @@ found two defects to fix:
 - [ ] **Correct the evidence hashes.** `spec/notes/f25-host-memory-manager.md` and
       the `spec/notes/p03-out-of-core.md` addendum list echo `ebf66424…` and ct
       `9d0871ad…`. Those are not what this build produces: echo is
-      `4fb1f9c9c9…` (`4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f`,
+      `4fb1f9c9…` (`4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f`,
       247,406 B — the old `ebf66424…` is the stale committed example proof) and ct
       is `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3`
       (473,766 B). Re-derive every hash in the tables from the actual run outputs
