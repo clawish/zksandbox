@@ -141,7 +141,7 @@
 
 ## Phase 4 — 0.2.x (memory + release hardening)
 
-Active: none in 0.2 bucket — F-25/F-40/F-44/F-45/F-46/F-48/F-39 done; F-05b closed (covered by F-45/F-46 CI image build); F-06b closed (superseded by host memory manager); F-13 parked. Next: 0.3.0 = F-47 + F-16; 0.4.0 = WASM image; Rust image + private mode on hold.
+Active: none in 0.2 bucket — F-25/F-40/F-44/F-45/F-46/F-48/F-39 done; F-05b done (F-45/F-46); F-06b closed (memory manager supersedes); F-13 parked. **Next 0.3.0: F-47 + F-16; then F-49 internal backend hardening; 0.4.0: WASM image (F-41); F-50 independent audit ON HOLD; Rust image + private mode on hold.**
 
 - [ ] **F-36** — private mode: zero-knowledge masking + hiding input/output statement — **PARKED / future roadmap** (owner 2026-12-22; name stays `zksandbox`). Same interpreter/framework; private input (witness) hidden from verifier, result bool or chosen public/committed output. Work: mask Spartan + Ligerito PCS openings (new proof format/vk/verifier, randomized proofs, prover cost re-measure), hiding commitments in statement/receipt, private-input CLI mode, spec §13.8 + audit, feasibility spike first. Brief in `tasks/feature/F-36-tasks.md`. Not scheduled.
 
@@ -166,9 +166,11 @@ Active: none in 0.2 bucket — F-25/F-40/F-44/F-45/F-46/F-48/F-39 done; F-05b cl
 - [x] **P-05** — dense 2^A vs trace witness isolation (report only) — **DONE** (`spec/notes/p05-dense-vs-trace.md`: om run memory = Vec<TraceRecord> ~420 B/cycle, not dense; dense appears in prove witness; A=24 dense ≈1.7 GiB from P-02; address-array chunkable); brief `tasks/probe/P-05-tasks.md`
 ## Phase 5 — 0.3.x backlog (parked)
 
-- [ ] **F-16** — deterministic GC — **moved to 0.3.x** (owner 2026-12-23); spec pre-written in `spec/zksandbox.md` §9.2.2 + `spec/language/js.md` §11.5; brief in `tasks/feature/F-16-tasks.md`
-- [ ] **F-47** — `zks image` manager + official image index (0.3.0) — **PROPOSED**; list/add/use/remove/info over official image index, bundled js default; brief `tasks/feature/F-47-tasks.md`.
-- [ ] **F-41** — multi-language images (roadmap): additional language frontends/runtime images on the same RV64IM backend, each with its own pinned image profile/manifest; future roadmap, not scheduled.
+- [ ] **F-16** — deterministic GC (0.3.0) — **OPEN** (owner 2026-12-23); spec pre-written in `spec/zksandbox.md` §9.2.2 + `spec/language/js.md` §11.5; brief in `tasks/feature/F-16-tasks.md`
+- [ ] **F-47** — `zks image` manager + official image index (0.3.0) — **OPEN next**; list/add/use/remove/info over official image index, bundled js default; brief `tasks/feature/F-47-tasks.md`.
+- [ ] **F-49** — backend fork internal hardening (after 0.3.0, before WASM; audit excluded) — **OPEN queued**; fuzz/adversarial, unsafe/deps/panic audit, spec-to-code evidence; brief `tasks/feature/F-49-tasks.md`.
+- [ ] **F-41** — WASM source image (0.4.0): accept `.wasm` as a source language, validate/translate to RV64IM via the bridge, new image profile/vectors/limits; 0.4.0 roadmap (after F-49).
+- [ ] **F-50** — independent backend audit (external) — **ON HOLD**; separate future audit/assurance milestone; brief `tasks/feature/F-50-tasks.md`.
 - [ ] **F-42** — Windows native (roadmap): ship a `zks.exe` build, per-platform npm packaging (`os` field, vendor/win32-x64), and a Windows-compatible compile path (currently Linux x64 only / WSL); future roadmap, not scheduled.
 - [ ] **F-43** — GPU prover acceleration (roadmap): optional CUDA/Metal/ROCm backend for the heavy prover phases (dense ram twist / PCS), same proof format and verifier; future roadmap, not scheduled.
 
