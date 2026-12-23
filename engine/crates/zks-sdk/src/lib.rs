@@ -30,6 +30,7 @@ pub use zks_format::{
     PcsMode, PcsProfile, PublicInstance, VerifyingKey, decode_instance, decode_vk, encode_instance,
     encode_vk, vk_digest,
 };
+pub use zks_prover::hostmem;
 pub use zks_prover::memtrace;
 pub use zks_transcript::Hasher;
 
@@ -385,8 +386,51 @@ fn prove_input_inner(
     Ok((instance, zks_format::encode_proof(vk, &proof)))
 }
 
+/// Check the host memory admission for `(A, T)` against the effective host
+/// pool: with the host memory manager off this is the ordinary
+/// `prover.max_memory_bytes` estimate gate; with it on, estimated footprint is
+/// admitted against `min(scratch_free + max_memory_bytes, ZKS_HOST_MEMORY_CAP_BYTES)`
+/// (disk-backed pool) and a refusal is still an out-of-model host failure with
+/// no proof/receipt and no guest status.
+pub fn preflight_memory_budget(a: u32, t: u64, max_memory_bytes: u64) -> Result<(), SdkError> {
+    let cfg = zkvm_receipt::prover_budget::HostProverConfig::new(max_memory_bytes);
+    let info = zks_prover::hostmem::pool_info(max_memory_bytes);
+    if !info.enabled {
+        return cfg
+            .admit(a, t)
+            .map(|_| ())
+            .map_err(|e| SdkError::Resource(e.failure_log()));
+    }
+    if let Some(err) = &info.init_error {
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: host memory manager unavailable before proving: {err}; no proof and no receipt produced"
+        )));
+    }
+    let estimated = cfg
+        .estimate_footprint_bytes(a, t)
+        .map_err(|e| SdkError::Resource(e.failure_log()))?;
+    let Some(capacity) = info.pool_capacity_bytes else {
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: cannot determine host memory pool capacity (scratch dir {} free space unavailable); no proof and no receipt produced",
+            info.dir.display()
+        )));
+    };
+    if estimated > capacity {
+        let free = info.dir_free_bytes.unwrap_or(0);
+        let cap_note = info
+            .cap_bytes
+            .map(|c| format!(", cap {c} bytes"))
+            .unwrap_or_default();
+        return Err(SdkError::Resource(format!(
+            "out-of-model host failure: host memory pool exhausted before proving: image A={a}, padded T={t}, estimated footprint {estimated} bytes > pool capacity {capacity} bytes (scratch free {free} + prover budget {max_memory_bytes}{cap_note}); no proof and no receipt produced"
+        )));
+    }
+    Ok(())
+}
+
 /// Execute/trace first to learn the public padded trace length `T`, then
-/// admit `(A,T)` against the host's `prover.max_memory_bytes` before proving.
+/// admit `(A,T)` against the host's `prover.max_memory_bytes` (or the active
+/// host memory manager pool) before proving.
 /// A refusal is an out-of-model host failure with no proof/receipt; another
 /// host with a larger budget can prove the same run.
 ///
@@ -404,9 +448,7 @@ pub fn prove_with_budget(
         check_elf_matches(vk, elf_bytes)?;
         let ex = zks_prover::execute(vk, input)?;
         let t = ex.instance.t;
-        zkvm_receipt::prover_budget::HostProverConfig::new(max_memory_bytes)
-            .admit(vk.abi.ram_log_words, t)
-            .map_err(|e| SdkError::Resource(e.failure_log()))?;
+        preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
         let derived = zks_prover::Derived::new(vk);
         let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
@@ -436,6 +478,38 @@ pub fn prove_with_max_t(
         if t > max_t {
             return Err(SdkError::CostCap { t, max_t });
         }
+        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        Ok((instance, zks_format::encode_proof(vk, &proof)))
+    })
+}
+
+/// Execute/trace once, enforce an optional host cost cap `max_t` and the host
+/// memory budget/pool admission **before** proving, then prove and verify-path
+/// encode. Used by `zks run` when the host memory manager is active; the
+/// manager-off path keeps its existing no-post-trace-estimate `run` behavior.
+///
+/// # Errors
+/// Returns [`SdkError::CostCap`] when `T > max_t`, [`SdkError::Resource`] on
+/// host memory admission refusal, or the same errors as [`prove`].
+pub fn prove_with_limits(
+    vk: &VerifyingKey,
+    elf_bytes: &[u8],
+    input: &[u8],
+    max_t: Option<u64>,
+    max_memory_bytes: u64,
+) -> Result<(PublicInstance, Vec<u8>), SdkError> {
+    guard(|| {
+        check_vk(vk)?;
+        check_elf_matches(vk, elf_bytes)?;
+        let derived = zks_prover::Derived::new(vk);
+        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let t = ex.instance.t;
+        if let Some(cap) = max_t {
+            if t > cap {
+                return Err(SdkError::CostCap { t, max_t: cap });
+            }
+        }
+        preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
         let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })

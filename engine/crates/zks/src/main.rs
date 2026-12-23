@@ -857,12 +857,25 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         let region_bytes = build_bound_region(&loaded, &input, &seed)?;
         let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
             .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
-        let (instance, proof_blob) = match values.get("max-memory-bytes") {
-            Some(v) => {
-                let max_memory_bytes: u64 = v.parse().map_err(|_| usage_fail("invalid --max-memory-bytes"))?;
-                zks_sdk::prove_with_budget(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_memory_bytes)?
+        let explicit_budget = match values.get("max-memory-bytes") {
+            Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
+            None => None,
+        };
+        let manager_on = zks_sdk::hostmem::is_enabled();
+        let (instance, proof_blob) = if manager_on {
+            let budget = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+            preflight_host_memory(vk.abi.ram_log_words, budget)?;
+            zks_sdk::prove_with_budget(&vk, &loaded.bundle.runtime_elf, &region_bytes, budget)?
+        } else {
+            match explicit_budget {
+                Some(max_memory_bytes) => zks_sdk::prove_with_budget(
+                    &vk,
+                    &loaded.bundle.runtime_elf,
+                    &region_bytes,
+                    max_memory_bytes,
+                )?,
+                None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
             }
-            None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
         };
         if let Some(parent) = Path::new(&out_path).parent() {
             if !parent.as_os_str().is_empty() {
@@ -925,12 +938,20 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         }
         None => Vec::new(),
     };
-    let (instance, proof_blob) = match values.get("max-memory-bytes") {
-        Some(v) => {
-            let max_memory_bytes: u64 = v.parse().map_err(|_| usage_fail("invalid --max-memory-bytes"))?;
-            zks_sdk::prove_with_budget(&vk, &elf, &input, max_memory_bytes)?
+    let explicit_budget = match values.get("max-memory-bytes") {
+        Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
+        None => None,
+    };
+    let manager_on = zks_sdk::hostmem::is_enabled();
+    let (instance, proof_blob) = if manager_on {
+        let budget = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+        preflight_host_memory(vk.abi.ram_log_words, budget)?;
+        zks_sdk::prove_with_budget(&vk, &elf, &input, budget)?
+    } else {
+        match explicit_budget {
+            Some(max_memory_bytes) => zks_sdk::prove_with_budget(&vk, &elf, &input, max_memory_bytes)?,
+            None => zks_sdk::prove(&vk, &elf, &input)?,
         }
-        None => zks_sdk::prove(&vk, &elf, &input)?,
     };
     if let Some(parent) = Path::new(&out_path).parent() {
         if !parent.as_os_str().is_empty() {
@@ -1138,6 +1159,43 @@ fn host_available_memory() -> Option<u64> {
     out
 }
 
+/// Pre-trace manager-aware admission check for CLI paths: refuses cleanly
+/// before execution/proving if even the minimum padded trace cannot fit the
+/// configured host memory pool. With the manager off this is a no-op.
+fn preflight_host_memory(a: u32, max_memory_bytes: u64) -> CliResult<()> {
+    if !zks_sdk::hostmem::is_enabled() {
+        return Ok(());
+    }
+    let info = zks_sdk::hostmem::pool_info(max_memory_bytes);
+    if let Some(err) = &info.init_error {
+        return Err(fail(format!(
+            "out-of-model host failure: host memory manager unavailable before proving: {err}; no proof and no receipt produced"
+        )));
+    }
+    if info.dir_free_bytes == Some(0) {
+        return Err(fail(format!(
+            "out-of-model host failure: host memory manager scratch dir {} has no free space; no proof and no receipt produced",
+            info.dir.display()
+        )));
+    }
+    zks_sdk::preflight_memory_budget(a, 64, max_memory_bytes)
+        .map_err(|e| fail(e.to_string()))?;
+    let available = info.dir_free_bytes.unwrap_or(0).saturating_add(max_memory_bytes);
+    let capacity = info
+        .cap_bytes
+        .map_or(available, |c| c.min(available));
+    if capacity < max_memory_bytes {
+        return Err(fail(format!(
+            "host memory insufficient: manager pool capacity {} < required {}; not starting (scratch dir {} free, cap {:?})",
+            gib(capacity),
+            gib(max_memory_bytes),
+            info.dir.display(),
+            info.cap_bytes
+        )));
+    }
+    Ok(())
+}
+
 fn gib(bytes: u64) -> String {
     format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
@@ -1186,6 +1244,43 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
     } else {
         println!("memory fit: WARN (could not read host memory; --max-memory-bytes is unchecked)");
         warnings += 1;
+    }
+    let minfo = zks_sdk::hostmem::pool_info(required);
+    if minfo.enabled {
+        println!(
+            "host memory manager: ON dir={} threshold_bytes={} cap_bytes={} scratch_free_bytes={} pool_capacity_bytes={} file_allocs={} live_bytes={} peak_live_bytes={} failures={}",
+            minfo.dir.display(),
+            minfo.threshold_bytes,
+            minfo.cap_bytes.map_or_else(|| "none".into(), |v| v.to_string()),
+            minfo.dir_free_bytes.map_or_else(|| "unknown".into(), |v| v.to_string()),
+            minfo.pool_capacity_bytes.map_or_else(|| "unknown".into(), |v| v.to_string()),
+            minfo.stats.file_allocs,
+            minfo.stats.live_bytes,
+            minfo.stats.peak_live_bytes,
+            minfo.stats.failures,
+        );
+        if let Some(err) = &minfo.init_error {
+            println!("memory manager: FAIL ({err})");
+            failures += 1;
+        } else if let Some(free) = minfo.dir_free_bytes {
+            let capacity = minfo.pool_capacity_bytes.unwrap_or(0);
+            if let Some(cap) = minfo.cap_bytes {
+                println!(
+                    "memory manager: PASS (pool capacity {} = min(cap {}, scratch free {} + prover budget {}); scratch dir {} is headroom-bounded)",
+                    gib(capacity), gib(cap), gib(free), gib(required), minfo.dir.display()
+                );
+            } else {
+                println!(
+                    "memory manager: PASS (pool capacity {} = scratch free {} + prover budget {}; scratch dir {})",
+                    gib(capacity), gib(free), gib(required), minfo.dir.display()
+                );
+            }
+        } else {
+            println!("memory manager: WARN (cannot read scratch directory free space; pool capacity unknown)");
+            warnings += 1;
+        }
+    } else {
+        println!("host memory manager: OFF (set ZKS_HOST_MEMORY_MANAGER=1; scratch dir/free/cap/pool capacity reported when on)");
     }
     match find_repo_root() {
         Ok(root) => {
@@ -1386,7 +1481,10 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         None => None,
     };
     let required = explicit_budget.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
-    if let Some(avail) = host_available_memory() {
+    let manager_on = zks_sdk::hostmem::is_enabled();
+    if manager_on {
+        preflight_host_memory(vk.abi.ram_log_words, required)?;
+    } else if let Some(avail) = host_available_memory() {
         if avail < required {
             return Err(fail(format!(
                 "host memory insufficient: available {} < required {}; not starting (see `zks doctor`, free memory, or pass --max-memory-bytes <n>)",
@@ -1395,11 +1493,21 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         }
     }
 
-    let (instance, proof_blob) = match max_t {
-        Some(cap) => {
-            zks_sdk::prove_with_max_t(&vk, &loaded.bundle.runtime_elf, &region_bytes, cap)?
+    let (instance, proof_blob) = if manager_on {
+        zks_sdk::prove_with_limits(
+            &vk,
+            &loaded.bundle.runtime_elf,
+            &region_bytes,
+            max_t,
+            required,
+        )?
+    } else {
+        match max_t {
+            Some(cap) => {
+                zks_sdk::prove_with_max_t(&vk, &loaded.bundle.runtime_elf, &region_bytes, cap)?
+            }
+            None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
         }
-        None => zks_sdk::prove(&vk, &loaded.bundle.runtime_elf, &region_bytes)?,
     };
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
@@ -1495,7 +1603,9 @@ static ALLOC: zks_sdk::memtrace::CountingAlloc = zks_sdk::memtrace::CountingAllo
 fn main() -> ExitCode {
     zks_sdk::memtrace::CountingAlloc::enable_from_env();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match dispatch(&args) {
+    let outcome = dispatch(&args);
+    drop(args);
+    let code = match outcome {
         Ok(()) => ExitCode::SUCCESS,
         Err(f) => {
             eprintln!("error: {}", f.message);
@@ -1504,5 +1614,9 @@ fn main() -> ExitCode {
             }
             ExitCode::from(f.code)
         }
+    };
+    if zks_sdk::hostmem::stats_requested() {
+        eprintln!("{}", zks_sdk::hostmem::format_stats_line());
     }
+    code
 }
