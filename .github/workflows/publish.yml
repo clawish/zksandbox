@@ -4,6 +4,9 @@ name: publish
 # A merge with no version bump publishes nothing. Publishing requires the
 # repository secret NPM_TOKEN (npm granular/automation token with publish access
 # to the @zksandbox scope); if it is absent the job warns and skips.
+# The same push also publishes the official runtime-image record/tag
+# (images/official-images.json -> e.g. image-js-v1-0.1.0) when the record
+# changes; build that image with the pinned official toolchain only (F-46).
 
 on:
   push:
@@ -63,3 +66,69 @@ jobs:
             echo "publishing $NAME@$VER via npm Trusted Publishing (OIDC)"
           fi
           (cd packages/cli && npm publish --provenance --access public)
+
+  publish-official-image:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      ZKVM_OFFICIAL_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+          components: rust-src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.12.1'
+      - name: Install pinned clang-20/lld-20 (official image toolchain)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-20 lld-20
+          sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
+      - name: Verify pinned image-build toolchain (F-45/F-46)
+        run: bash images/check-toolchain.sh
+      - name: Install pinned parser toolchain (npm ci only)
+        run: npm --prefix compiler/tools/parser ci
+      - name: Build engine release zks CLI
+        working-directory: engine
+        run: cargo build --locked --release -p zks
+      - name: Build official js-v1 image (pinned toolchain)
+        run: bash images/js-v1/build.sh
+      - name: Verify official image record cannot drift
+        run: python3 images/official_images.py --check
+      - name: Publish official image record/tag if new (or verify existing assets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(node -p "require('./images/official-images.json').images[0].tag")
+          VERSION=$(node -p "require('./images/official-images.json').images[0].version")
+          SOURCE_COMMIT=$(node -p "require('./images/official-images.json').images[0].source_commit")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            tmp="$(mktemp -d)"
+            gh release download "$TAG" --dir "$tmp" \
+              --pattern official-images.json --pattern OFFICIAL_IMAGES.md \
+              --pattern manifest.json --pattern vk.bin --pattern runtime.elf --pattern artifact.bin
+            cmp "$tmp/official-images.json" images/official-images.json
+            cmp "$tmp/OFFICIAL_IMAGES.md" images/OFFICIAL_IMAGES.md
+            cmp "$tmp/manifest.json" images/js-v1/manifest.json
+            cmp "$tmp/vk.bin" images/js-v1/build/vk.bin
+            cmp "$tmp/runtime.elf" images/js-v1/build/runtime.elf
+            cmp "$tmp/artifact.bin" images/js-v1/build/artifact.bin
+            echo "$TAG already published with matching assets — skip"
+            exit 0
+          fi
+          gh release create "$TAG" \
+            --target "$SOURCE_COMMIT" \
+            --title "Official image $VERSION" \
+            --notes-file images/OFFICIAL_IMAGES.md \
+            images/official-images.json \
+            images/OFFICIAL_IMAGES.md \
+            images/js-v1/manifest.json \
+            images/js-v1/build/vk.bin \
+            images/js-v1/build/runtime.elf \
+            images/js-v1/build/artifact.bin

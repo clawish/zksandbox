@@ -91,6 +91,7 @@ if [ "$PROVE" = 1 ]; then
   test "$(cat "$A/verify.log")" = "OK"
   test "$(cat "$B/verify.log")" = "OK"
 fi
+python3 "$ROOT/images/official_images.py" --check --build-dir "$A/pinned"
 echo "F45 REPRO PASS: example=$EXAMPLE proof=$PROVE"
 echo "  bundle sha256=$(sha256sum "$A/bundle.zks" | cut -d' ' -f1) bytes=$(stat -c%s "$A/bundle.zks")"
 echo "  vk     sha256=$(sha256sum "$A/vk.bin" | cut -d' ' -f1) bytes=$(stat -c%s "$A/vk.bin")"

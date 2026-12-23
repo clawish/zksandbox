@@ -36,7 +36,7 @@ Two owner decisions from 2026-12-23:
       (`images/*/README.md`, `docs/cli.md`, README) to say: custom build = any
       toolchain, different image_id/vk/proof; official reference requires the
       pinned toolchain (and reproduce script).
-- [ ] **F-46b — official image version + GitHub release record.** Add a versioned
+- [x] **F-46b — official image version + GitHub release record.** Add a versioned
       official-image record (e.g. `images/official-images.json` plus generated
       `images/OFFICIAL_IMAGES.md`) with per entry: image **version** (human
       semver/tag, e.g. `js-v1@0.1.0`; bump on image change), `image_id`,
