@@ -68,7 +68,7 @@ manager-off vs manager-on proofs are byte-identical and verify OK; the manager-o
 run at the chosen cap stays at/below cap with cgroup peak evidence and empty
 scratch; numbers + commands are reproducible from the note/README.
 
-- [ ] **F-44c — README feature highlight (owner 2026-12-23 16:02).** Add a
+- [x] **F-44c — README feature highlight (owner 2026-12-23 16:02).** Add a
       **Dynamic memory management** bullet to README **Feature highlights** (and
       the same in `docs/overview.md` guarantees if it fits): the prover can serve
       large working tables from a host-managed RAM + disk scratch pool

@@ -15,7 +15,8 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 - 🧩 **Provable-language sandbox.** Runs JavaScript and other language subsets, returning output with a cryptographic proof.
 - 🔐 **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
 - 🎯 **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
-- 🪶 **Low resource requirements.** Runs on ordinary computer CPU with modest memory, no GPU required.
+- 🪶 **Low resource requirements.** Runs on ordinary computer CPU with modest memory (and in 0.2 can use disk-backed scratch for even lower RAM), no GPU required.
+- 💾 **Dynamic memory management (0.2).** The host can serve large prover working tables from a RAM + disk scratch pool (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run in a few hundred MiB instead of gigabytes. Clients use ordinary memory, proofs stay byte-identical, and the verifier is unchanged.
 - 🔄 **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 - 🌐 **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 - 🔌 **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.

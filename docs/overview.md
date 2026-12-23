@@ -102,6 +102,11 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 - **Precompiles are in-circuit.** `mulpair` (fused lo/hi 64×64 multiply, 192 trace slots)
   and `divrempair` (fused quotient/remainder, 840 slots) are gadgets proven inside the
   backend circuit, not host calls.
+- **Dynamic memory management (0.2, host-side).** A host may serve large prover working
+  tables from a RAM + disk scratch pool (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run
+  in a few hundred MiB instead of gigabytes. Clients allocate ordinary memory, proofs
+  stay byte-identical, and the verifier is unchanged. This is a 0.2 feature, not part of
+  0.1.x default behavior.
 
 ## Limits and non-goals
 
