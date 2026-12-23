@@ -163,6 +163,7 @@
 - [ ] **F-16** — deterministic GC — **moved to 0.3.x** (owner 2026-12-23); spec pre-written in `spec/zksandbox.md` §9.2.2 + `spec/language/js.md` §11.5; brief in `tasks/feature/F-16-tasks.md`
 - [ ] **F-41** — multi-language images (roadmap): additional language frontends/runtime images on the same RV64IM backend, each with its own pinned image profile/manifest; future roadmap, not scheduled.
 - [ ] **F-42** — Windows native (roadmap): ship a `zks.exe` build, per-platform npm packaging (`os` field, vendor/win32-x64), and a Windows-compatible compile path (currently Linux x64 only / WSL); future roadmap, not scheduled.
+- [ ] **F-43** — GPU prover acceleration (roadmap): optional CUDA/Metal/ROCm backend for the heavy prover phases (dense ram twist / PCS), same proof format and verifier; future roadmap, not scheduled.
 
 - Open questions in `spec/zksandbox.md` §9: closed except **OQ 5** (F-05b gated) and **OQ 13 Tier-2** (F-13). OQ 8 and OQ 11 closed 2026-12-19; **OQ 12 closed 2026-12-23 (P-03: GO, >=5× RAM for <2× wall at A=24)**.
 - [x] **P-04** — hello-world memory cost breakdown + optimization levers (report only) — **DONE** (`spec/notes/p04-hello-memory.md`; attribution: outbound exact numberToString, startup SHA-384 478 blocks; follow-ups F-20, F-21); brief in `tasks/probe/P-04-tasks.md`

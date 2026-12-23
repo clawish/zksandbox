@@ -15,9 +15,9 @@ restatements.
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`); F-12 real runtime integration + §4.3 metering/limits DONE (`spec/notes/f12-runtime-integration.md`, real A=24 seal verified); F-19 image registry + per-run hot switch DONE (`spec/notes/f19-image-registry.md`; spec §8.1); F-14 Map/Set (`map-set`) 2.0.0 extension DONE (`spec/notes/f14-map-set.md`); F-20 refreshed production image DONE and F-22 re-proved it at T=2^21 (`spec/notes/f22-a24-reproof.md`); A=28 separated in `images/js-v1-a28/`; P-02 host-limited sweep done; F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
 | **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled; specs pre-written in `spec/zksandbox.md` §9.2 + `spec/language/js.md` §11 for F-13…F-18) | F-06b, F-13…F-18, A=26/28 adequate-host confirmation |
-| **Phase 5 — 0.3.x backlog** | Later language/runtime expansion and roadmap items | F-16 guest GC (moved 0.3), F-41 multi-language images, F-42 Windows native |
+| **Phase 5 — 0.3.x backlog** | Later language/runtime expansion and roadmap items | F-16 guest GC (moved 0.3), F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration |
 
-**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images, F-42 Windows native). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
+**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
 
 ## Task references
 
@@ -102,6 +102,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-40 | Prover tenant housekeeping (lifetimes, arena reuse, realloc churn) | `spec/notes/p03-out-of-core.md` | 0.2 candidate, open |
 | F-41 | Multi-language images (roadmap) | — | 0.3.x roadmap, not scheduled |
 | F-42 | Windows native (roadmap): `zks.exe`, per-platform npm packaging, compile path | — | 0.3.x roadmap, not scheduled |
+| F-43 | GPU prover acceleration (roadmap): optional GPU backend for heavy prover phases | — | 0.3.x roadmap, not scheduled |
 
 ### Phase 4 — 0.2.x backlog (parked)
 
