@@ -1,48 +1,47 @@
-# F-25 — prover scratch: out-of-core commit / PCS-open / witness storage
+# F-25 — host memory manager (0.2.0; production hardening of P-03)
 
-**Status:** parked (system-level optimization; depends on P-03 findings). **Type:** feature.
+**Status:** open — 0.2.0. **Type:** feature. Owner direction 2026-12-23: add the
+memory manager; internal prover improvements are a separate task (F-40).
 
 ## Job
 
-Implement the out-of-core direction from P-03: move the prover's large
-intermediate tables (commit, PCS opening, then witness) into an explicit
-disk-backed **prover scratch** store (`spec/TERMS.md`), so peak host memory is
-a bounded working set rather than trace+dense+commit+opening all stacked
-(measured A=20/T=2^20: execute 444 → witness 701 → commit 1,172 → pcs open
-1,818 MiB; production A=24 proves at 3.6–7 GiB). Do not change proof bytes or
-the verifier.
+Replace the P-03 LD_PRELOAD prototype with a production **host memory manager**:
+the host supplies prover working memory as one pool over RAM + disk; the prover
+allocates/frees ordinary memory (`Vec`) and never observes placement
+(`spec/TERMS.md`). No proof, receipt, circuit, manifest or wire change — proofs
+MUST remain byte-identical to the in-memory baseline.
 
 ## Read first
 
-- `spec/notes/p03-out-of-core.md` (phase profile + feasibility assessment)
-- `spec/notes/p05-dense-vs-trace.md` (what is in trace vs witness)
-- `backend/crates/om-prover/src/prove.rs` (phases, witness/commit/PCS-open code),
-  `spec/TERMS.md` (**prover scratch**; not OS swap)
-- `spec/notes/f12-runtime-integration.md` (proof RSS baselines)
+- `spec/TERMS.md` (**host memory manager**, **prover scratch**)
+- `spec/zksandbox.md` §1.2, §4.3, §9.3
+- `spec/notes/p03-out-of-core.md`; `probes/p03-mem-manager/`
+- `engine/crates/zks-prover/src/memtrace.rs`; `engine/crates/zks/src/main.rs`
+  (`--max-memory-bytes`, `zks doctor`)
 
-## Deliverables (slices F-25a/b/c, one commit each)
+## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-25a — prover scratch store.** File-backed store with deterministic
-      layout/naming, explicit write/read (or mmap), bounded working set, peak
-      scratch size reported; no OS swap dependence.
-- [ ] **F-25b — spill commit + PCS-open tables.** Make the two largest
-      transients read/write through scratch; re-run A=20/T=2^20 and A=24
-      proofs: record peak RSS vs baseline and wall-clock delta. If proof bytes
-      differ, stop and report (must be identical).
-- [ ] **F-25c — witness spill + verdict.** Optionally spill witness rows too
-      (FS opening read-back or recompute); final peak RSS/wall table, scratch
-      size, and verdict against the 5× RSS / 2× wall rule; evidence
-      `spec/notes/f25-prover-scratch.md`; TASKS/PLAN updates.
+- [ ] **F-25a — manager allocator/pool.** Host/global allocator: allocations above
+      a size threshold become file-backed RAM+disk scratch; small ones stay on the
+      heap; configurable scratch directory and capacity; unlink/munmap on release;
+      enabled by host config (default off/unchanged).
+- [ ] **F-25b — budget + failure semantics.** Connect to `prover.max_memory_bytes`
+      admission and `zks doctor`: report pool/scratch headroom; if the pool is
+      full, refuse cleanly (out-of-model host failure, empty proof/instance, no
+      receipt) instead of OOM-killing. No guest status/receipt field.
+- [ ] **F-25c — measurement + docs.** Re-run A=24 echo and credit-transfer under
+      cgroup caps (450–475 MiB), verify proofs byte-identical + `zks verify` OK,
+      record peak RSS/wall/scratch size; update P-03 note, docs and TASKS/PLAN.
 
 ## Constraints
 
-- Proof bytes/verification unchanged; no spec/wire changes; prover scratch is
-  explicit storage, never relied-on OS paging.
-- No A=26/A=28 proofs on the constrained host; use the 8 GB box for A=24.
-- Report before/after numbers per phase (OM_TRACE).
+- Host-side only; no client placement API (`SpillVec`-style types are out); no
+  receipt/claim change; **prover scratch** is the store, the manager is the layer.
+- P-03 probe stays under `probes/` as the report; production manager has tests.
+- No A=28 proof on a constrained host.
 
 ## Acceptance
 
-A=20 and A=24 proofs produce identical proofs with materially lower peak RSS
-(target ≥3× on the prove path) and documented wall/scratch cost; all strict
-gates green.
+Default (manager off) behavior byte-identical; manager on at A=24/T=262,144 under a
+≤475 MiB cgroup cap proves a byte-identical proof, `zks verify` OK, cap respected,
+scratch released, and configuration is documented.

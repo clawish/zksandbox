@@ -115,6 +115,8 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   confidentiality belongs to a separate application layer.
 - **One VM, one thread.** The guest is a single-threaded RV64IM machine with no OS, no
   atomics, no hardware floating point (floats are exact software IEEE-754).
+- **Prover memory is host-side; placement is not protocol.** A host may use a host memory
+  manager (RAM + disk pool); proofs are byte-identical regardless of where pages live.
 
 ## Current status
 
@@ -126,6 +128,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   RV64IM A=24 image is `images/js-v1` (`image_id=4004b3f9…`). The host CLI and backend
   crates use `zks` / `zks-*`; `@zksandbox/cli` npm packaging is prepared at `packages/cli` (published by `.github/workflows/publish.yml` on `main`).
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
+- **Roadmap.** 0.2 (in progress): host memory manager (RAM+disk pool for prover memory; client plain memory, no proof change), prover tenant housekeeping, CI-reproducible image build (gated on backend hardening). 0.3: guest GC, multi-language images, Windows native, GPU prover acceleration. See `TASKS.md` / `tasks/PLAN.md`.
 
 ## Read next
 

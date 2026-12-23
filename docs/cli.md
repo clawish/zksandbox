@@ -146,6 +146,10 @@ writes no receipt. Pass `--max-memory-bytes <n>` to lower/raise the required
 budget. There is no post-trace estimate refusal in `run`; an actual runtime
 memory failure is left to the host/OS.
 
+**Planned (0.2, F-25):** a host memory manager may serve prover memory from a
+RAM+disk pool under the same budget; `doctor` will report the pool/scratch headroom
+and a full pool becomes a clean host refusal. Placement never changes the proof.
+
 ### Raw backend escape hatch (kept, not confused with public flow)
 
 These low-level commands remain available for development, fixtures, and raw ELF work:

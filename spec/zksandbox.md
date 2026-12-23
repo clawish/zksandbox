@@ -67,7 +67,15 @@ run — A is a proving-memory parameter, not just guest address space. The
 user-facing `zks run` disables the post-trace estimate gate and instead refuses
 at startup when host available memory is below the required budget (default
 5 GiB; see §4.4); `zks prove` retains the estimate gate when its
-`--max-memory-bytes` option is given. **No guest-side
+`--max-memory-bytes` option is given. **Host memory manager (0.2, host-only):**
+a host MAY provide the prover's working memory through a *host memory manager*
+(`spec/TERMS.md`) — one pool over RAM and disk with placement/eviction internal.
+The prover allocates and frees ordinary memory and MUST NOT branch on placement;
+proof bytes, receipts and `T` MUST NOT depend on where pages were placed. Pool
+capacity is host configuration alongside `prover.max_memory_bytes`; an exhausted
+pool is an out-of-model host failure (no receipt, no forged status), never a
+guest status. Disk-backed **prover scratch** is the store the manager provides;
+client-side lifetime/access discipline stays in the prover (§9.3, F-40). **No guest-side
 cycle/step meter exists**; `T` is public in the proof (`log_t`) and is the verifiable
 cost/proof-size parameter.
 
@@ -809,8 +817,10 @@ How one run actually happens — the mechanics the rest of the spec assumes:
    real trace length and padded `T`. It then checks `(A, T)` against its prover
    memory/scratch budget. If no admissible combination fits, the host refuses before
    proving and reports an out-of-model host failure (no receipt, no forged status) —
-   another host with enough memory/scratch can prove the same run. `T` is the
-   verifiable proof-cost unit; an optional verifier policy cap is `T ≤ policy_max_T`.
+   another host with enough memory/scratch can prove the same run. A host memory
+   manager (§1.2) may serve this budget from a RAM+disk pool; admission and refusal
+   semantics are unchanged. `T` is the verifiable proof-cost unit; an optional
+   verifier policy cap is `T ≤ policy_max_T`.
 4. **Limits kept in the runtime.** Only semantic, cheap limits remain guest-enforced:
    `run_memory_limit` (manifest-ceiling input), `max_call_depth` (manifest),
    `max_output_bytes` (manifest). Their faults (`MEMORY_LIMIT`, `CALL_DEPTH_LIMIT`,
@@ -1295,7 +1305,7 @@ on the registry without changing this contract.
 | 3 | BigInt / `Map` / `Set` | deferred to 0.2.x (JS-B9) |
 | 4 | Async / slot-call cancellation semantics | **closed for 0.1.x**: no async, no responses, no cancellation |
 | 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
-| 6 | Deterministic GC | 0.1.x has none (§4.1); a pinned collector is a 0.2.x item |
+| 6 | Deterministic GC | 0.1.x has none (§4.1); a pinned collector is a **0.3.x** item (moved 2026-12-23) |
 | 7 | Correctly-rounded transcendental libm | 0.2.x path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | **closed 2026-12-19:** both built images record `ECMA-262-2024` / `15.0.0` in `language` (`images/js-v1/`, `images/js-v1-a20/`); recorded per image constitutively (§3.1) |
 | 9 | Whether the backend's seal can attest to the full claim tuple | **closed by F-VS + the 12-13 review**: it attests `(vk digest, T, input, output, exit_code)`; the receipt fields are mapped onto that statement, with `image_id` kept as the manifest hash (§3.1) — **not** `vk.digest()`, which binds neither language profile nor limits nor tables |
@@ -1307,10 +1317,13 @@ on the registry without changing this contract.
 | 15 | Module-level commitment hashes: SHA-256 → SHA-384? | **closed: SHA-384 everywhere** (ruling 2026-12-13, "all use sha384"). §3.1 `image_id`, §3.2 artifact meta + `artifact_hash`, §3.3 claim tuple's `outbound_requests` digest, §3.4 all four commitments, `vectors/README.md` `expected_output_hash`. Digests are 48 bytes / 96 hex; labels keep `v1` (they name the scheme, not the hash — and nothing has been produced under them). The seed stays 32 bytes: it is entropy, not a commitment. `crypto.sha256` keeps its name and algorithm — it is a script-visible builtin, not a module commitment |
 
 
-### 9.1 Planned 0.2.x feature acceptance (parked)
+### 9.1 Planned language-extension acceptance (F-14…F-18)
 
-The following are not part of 0.1.x; each requires a spec/language amendment and
-its own vectors before implementation. Task briefs live in `tasks/feature/`.
+Status 2026-12-23: F-14, F-15, F-17, F-18 are DONE (2.0.0 extensions); F-13 stays
+0.2.x parked (OQ 13); **F-16 deterministic GC moved to 0.3.x**.
+
+Each extension requires a spec/language amendment and its own vectors before
+implementation. Task briefs live in `tasks/feature/`.
 
 - **F-13 Tier-2 precompiles:** `sha256_compress`, `sha256_extend` and (on
   demand) `keccak_permute` under §3.6 — closed image-pinned menu, KATs, measured
@@ -1332,7 +1345,8 @@ its own vectors before implementation. Task briefs live in `tasks/feature/`.
 
 ### 9.2 0.2.x technical requirements (pre-written; active only under a 2.0.0 manifest)
 
-Status: written 2026-12-19 for the parked `0.2.x` backlog. Like `spec/language/js.md`
+Status: written 2026-12-19 for the 2.0.0 extension family (F-14/15/17/18 DONE;
+F-16 moved to 0.3.x 2026-12-23). Like `spec/language/js.md`
 annex D, these requirements are **inactive for v1 images** (`language.spec_version`
 `1.0.0`). They bind an image whose manifest declares `language.spec_version` `2.0.0` and
 the matching `language.extensions` entries; v1 manifests, v1 vectors and all v1 gates are
@@ -1430,10 +1444,34 @@ Rules:
 
 ---
 
+### 9.3 0.2.x memory and release requirements (F-25, F-40, F-05b)
+
+Added 2026-12-23 after P-03. Host-side/operational only; **no receipt, proof,
+circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
+
+- **Host memory manager (F-25).** The host MAY serve prover memory through a
+  host memory manager (`spec/TERMS.md`): one RAM+disk pool, placement and
+  eviction internal. The prover uses ordinary alloc/free and MUST NOT observe
+  placement; proofs/receipts/`T` MUST be identical regardless of placement (P-03
+  measured byte-identical proofs under a 450 MiB cap). Pool capacity is host
+  configuration beside `prover.max_memory_bytes`; an exhausted pool refuses
+  cleanly as an out-of-model host failure. Scratch files are unlinked/released on
+  free or process exit. `zks doctor` SHOULD report the effective configuration.
+- **Tenant housekeeping (F-40).** Prover-side step-scoped release/arena reuse and
+  reduced allocator churn; must not change proof bytes. Measured by spill bytes,
+  wall clock and peak RSS. P-03 baseline reference: A=24/T=262,144 at 450 MiB cap
+  = 448 MiB RSS, 64.41 s (1.56× in-memory 41.17 s); no regression allowed.
+- **CI-reproducible image build (F-05b).** Remains gated on the backend fork
+  hardening milestone (OQ 5); when open, a clean CI job rebuilds the pinned image
+  and byte-compares ELF/vk/manifest/`image_id`.
+
+---
+
 ## 10. Revision Log
 
 | Date | Change |
 |---|---|
+| 2026-12-23 (b) | **0.2.x layout + terminology after P-03.** Host memory manager term in `spec/TERMS.md`; P-03 GO (OQ 12 closed); 0.2 = F-25 host memory manager, F-40 tenant housekeeping, F-39 docs, F-05b CI gate (still gated); F-16 guest GC moved to 0.3.x; 0.3 roadmap adds F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration; §9.3 records the memory/release requirements. No wire/format change. |
 | 2026-12-11 | Initial draft: module boundary, architecture, guest images, receipts, determinism law, toolchain, language framework, conformance, versioning. |
 | 2026-12-12 (a) | Added INPUT/OUTPUT fields and boundary rejects `IO-B1…B7`; guest manifest schema; artifact byte format and `artifact_hash`; canonical encodings and hash domain separation; verify rejects `VR-B1…B5`; closed hostcall ABI; determinism law extended to include limits; stage-1/3/4 pinning; 9-item language qualification bar; `limits` vector class; `architecture.svg`. |
 | 2026-12-12 (b) | Review directives 1–10 + rulings applied. Receipt finalized as `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}` with the **seven-field seal claim** and `v` as a non-claimed format discriminator. Recorded the **`gas_used`/`status` in, `memory_used` out** coupling verbatim, including the "do not re-add `memory_used`" warning. Added §4.1 memory model (allocation unobservable / no GC / deterministic `MEMORY_LIMIT`). Added `language.floats` as the per-image profile switch so P-01 outcome (b) is a manifest change, not a spec fork. Added `host_float_impl` with the rule that host floats are admitted only after passing `float-edge`, and that float printing never moves host-side unpinned. Added **absent ≠ null** for module-level canonical structures, distinct from language-level optional fields. Renamed the run input to `seed`; compile path declared seed-free. Removed `rng.*` from the v1 slot table (seed is read via `__seed()`, raw and idempotent). Added the full status enum with catchability split. Added `VR-B6` for `host_float_impl` consistency. Stage 1 now pins Node + bundler in `compiler/tool-versions.json`, runs twice on two runners, and names the Rust in-crate fallback as a decision to take. Vector oracle re-scoped to an independent generator with a per-vector `oracle` flag. Open questions 9–11 added (seal claim tuple, seal size, bundler stability). |
