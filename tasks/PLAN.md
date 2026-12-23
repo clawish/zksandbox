@@ -58,7 +58,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 |---|---|---|---|
 | F-RT | Runtime library: UTF-8/JSON/arrays/slots/softfloat/counters/faults | `spec/language/js.md` §2, §4, annexes B/C; `spec/zksandbox.md` §4.3; `tasks/feature/F-RT-tasks.md` | DONE |
 | P-02 | Probe: prover memory budget + low-A seal test; host budget gate | `spec/zksandbox.md` §1.1, §3.3; `tasks/probe/P-02-tasks.md` | DONE host-limited (`spec/notes/p02-sweep.md`; A=16/20/24 measured, A=26 guard-aborted, A=28 unmeasurable on 12 GiB host; A=24 recommended; adequate-host A=26/28 pending) |
-| F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | GATED |
+| F-05b | CI-reproducible runtime image build | `spec/zksandbox.md` §3.1, §3.2, §8; `tasks/feature/F-05b-tasks.md` | **DONE 2026-12-24** (covered by F-45/F-46) |
 | F-11 | Production A=24 runtime image (0.1.x default) | `spec/zksandbox.md` §3.1, §3.2, §3.5, §8; `tasks/feature/F-11-tasks.md` | DONE (`spec/notes/f11-a24-image.md`; `images/js-v1/` A=24; A=28 retained `images/js-v1-a28/`) |
 | F-12 | Real runtime-library image integration + §4.3 metering/limits | `spec/zksandbox.md` §3.3–§3.5, §3.8, §4.3; `tasks/feature/F-12-tasks.md` | DONE (`spec/notes/f12-runtime-integration.md`; real runtime-ABI A=24 image + proof/gates) |
 | F-19 | Image registry + per-run dispatch (hot switch across images/backends) | `spec/zksandbox.md` §8.1, §8, §1.2; `tasks/feature/F-19-tasks.md` | DONE (`spec/notes/f19-image-registry.md`; immutable registry + per-run dispatch/hot switch) |
