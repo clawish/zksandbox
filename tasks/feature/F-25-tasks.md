@@ -1,6 +1,6 @@
 # F-25 — host memory manager (0.2.0; production hardening of P-03)
 
-**Status:** open — 0.2.0. **Type:** feature. Owner direction 2026-12-23: add the
+**Status:** DONE 2026-12-23 (evidence `spec/notes/f25-host-memory-manager.md`). **Type:** feature. Owner direction 2026-12-23: add the
 memory manager; internal prover improvements are a separate task (F-40).
 
 ## Job
@@ -27,7 +27,7 @@ MUST remain byte-identical to the in-memory baseline.
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-25a — manager allocator/pool.** Extend/replace the `CountingAlloc`
+- [x] **F-25a — manager allocator/pool.** Extend/replace the `CountingAlloc`
       global allocator used by `zks` (keep live/peak counting intact): allocations
       >= a threshold (P-03 used 1 MiB) become file-backed anonymous RAM+disk
       scratch via `ftruncate`+`mmap(MAP_SHARED)` in a host-configured directory;
@@ -38,14 +38,14 @@ MUST remain byte-identical to the in-memory baseline.
       record the exact names in the brief's evidence/ADR). No change to public
       `Vec` code, proof bytes, or receipt. Add unit tests for alloc/free/realloc
       round-trips and that the default path is unchanged.
-- [ ] **F-25b — budget + failure semantics.** Connect to `prover.max_memory_bytes`
+- [x] **F-25b — budget + failure semantics.** Connect to `prover.max_memory_bytes`
       admission and `zks doctor`: when the manager is active, pool capacity
       (scratch dir free space + `prover.max_memory_bytes`) is reported; if the
       pool is full, refuse cleanly (out-of-model host failure like
       `ProverGateError::OutOfModelHostFailure`: no proof/instance/receipt) instead
       of OOM-killing; `zks doctor` prints effective manager config/headroom and
       keeps the existing PASS/FAIL semantics. No guest status/receipt field.
-- [ ] **F-25c — measurement + docs.** On the 8 GB box: compile echo +
+- [x] **F-25c — measurement + docs.** On the 8 GB box: compile echo +
       credit-transfer bundles, prove with manager **on** under cgroup caps (echo
       ≤475 MiB, ct ≤450 MiB) and with manager **off** baseline; verify proofs
       byte-identical (sha256) + `zks verify` OK; record peak RSS (VmHWM/cgroup

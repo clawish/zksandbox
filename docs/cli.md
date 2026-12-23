@@ -135,9 +135,10 @@ instance without deriving a receipt. This is useful for inspection or external v
 
 Read-only environment check — runs no proof and writes nothing. Reports:
 host memory total/available, cgroup memory headroom if present, the required
-prover budget (default **5 GiB**), memory fit, the `js-v1` image profile, and
-the script-compile toolchain (`node`, `clang-20`, `cargo`, `rustc`), with
-`PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails.
+prover budget (default **5 GiB**), memory fit, host memory manager configuration
+when enabled (scratch dir/free, cap, pool capacity, live/peak bytes), the `js-v1`
+image profile, and the script-compile toolchain (`node`, `clang-20`, `cargo`,
+`rustc`), with `PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails.
 
 `zks run` performs the same memory-fit preflight before compiling/tracing:
 when host available memory is below the required budget it refuses to start
@@ -146,9 +147,28 @@ writes no receipt. Pass `--max-memory-bytes <n>` to lower/raise the required
 budget. There is no post-trace estimate refusal in `run`; an actual runtime
 memory failure is left to the host/OS.
 
-**Planned (0.2, F-25):** a host memory manager may serve prover memory from a
-RAM+disk pool under the same budget; `doctor` will report the pool/scratch headroom
-and a full pool becomes a clean host refusal. Placement never changes the proof.
+**Host memory manager (0.2, F-25 — off by default).** A host may enable the
+prover memory manager to serve large allocations from a RAM+disk pool (prover scratch
+storage) while small allocations stay on the system heap. Clients continue to allocate
+ordinary `Vec` memory and never observe placement; proofs, receipts and `T` are
+byte-identical. Configuration environment variables:
+
+| variable | meaning |
+|---|---|
+| `ZKS_HOST_MEMORY_MANAGER=1` | enable the manager (default off; existing behavior byte-identical) |
+| `ZKS_HOST_MEMORY_DIR=<path>` | scratch directory (default `<temp>/zksandbox-host-memory`); files are unlinked at `mmap`/free |
+| `ZKS_HOST_MEMORY_THRESHOLD_BYTES=<n>` | file-backed allocation threshold (default **1 MiB**) |
+| `ZKS_HOST_MEMORY_CAP_BYTES=<n>` | optional pool cap: admission capacity and live managed-byte limit |
+| `ZKS_HOST_MEMORY_STATS=1` | print one `[host-memory]` accounting line at CLI exit |
+
+When enabled, `zks prove`/`zks run` admission uses the effective pool capacity
+`min(scratch free space + prover budget, cap)` in place of the RAM-only estimate
+budget; an exhausted pool, bad scratch directory, or invalid config is refused
+cleanly as an out-of-model host failure (`host memory pool … no proof and no receipt
+produced`) with no proof/instance/receipt file and no guest status. `zks doctor`
+prints the effective manager configuration, scratch free space, pool capacity and
+live/peak scratch bytes, plus `memory manager: PASS|WARN|FAIL`. Default off keeps
+the existing `HostProverConfig` admission and preflight behavior unchanged.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

@@ -36,7 +36,9 @@ image profiles, but the external build tools are not bundled:
 - write access to the installed package assets for Cargo build caches during compilation
 
 Missing tools fail with the build script's error; there is no hidden download fallback.
-`zks doctor` reports host memory, the image profile, and the compile toolchain.
+`zks doctor` reports host memory, the image profile, and the compile toolchain
+(and, when the opt-in host memory manager is enabled via `ZKS_HOST_MEMORY_MANAGER=1`,
+its scratch directory, free space, cap and pool capacity).
 
 ## Updating and uninstalling
 

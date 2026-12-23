@@ -152,7 +152,7 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** 0.2: host memory manager (F-25), prover tenant housekeeping (F-40), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
+- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
 
 ## References
 

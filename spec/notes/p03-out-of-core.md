@@ -260,3 +260,34 @@ live set but are spilled/reclaimed by the manager. **OQ 12 closed: GO for
 disk-backed prover scratch; F-06b chunked proving is not required for 0.1.x.**
 Productionizing the manager (real allocator/pool, budget accounting, scratch
 location) is a separate follow-up task; this note is the probe report.
+
+
+---
+
+## 2026-12-23 — F-25 production manager follow-up (DONE)
+
+P-03's transparent host memory manager is now productionized as F-25 (default off;
+`engine/crates/zks-prover/src/hostmem.rs` + CLI/SDK admission/doctor). Same design
+as the probe: allocations >= 1 MiB are file-backed `MAP_SHARED` mappings in a
+host-configured scratch directory, unlinked at `mmap`/free; the prover and `Vec`
+clients are unchanged. Production configuration names:
+`ZKS_HOST_MEMORY_MANAGER=1`, `ZKS_HOST_MEMORY_DIR`, `ZKS_HOST_MEMORY_THRESHOLD_BYTES`
+(default 1 MiB), `ZKS_HOST_MEMORY_CAP_BYTES`, `ZKS_HOST_MEMORY_STATS=1`.
+
+Measured on this host with current `images/js-v1` bundles (fixed seed,
+`RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`; cgroup v2 `MemoryMax` enforced):
+
+| workload (A=24) | baseline | manager on | RAM × | wall × |
+|---|---:|---:|---:|---:|
+| echo T=8,192 | 14.96 s, 1,995.5 MiB | 475 MiB cap: 44.02 s, 470.8 MiB peak RSS | 4.24× | 2.94× |
+| credit-transfer T=262,144 | 52.53 s, 2,374.2 MiB | 450 MiB cap: 94.85 s, 449.1 MiB peak RSS | **5.29×** | **1.81×** |
+
+- cgroup `memory.peak`: echo 498,073,600 B == 475 MiB max; ct 471,863,296 B
+  (nominal max 471,859,200 B; +4 KiB accounting). `VmHWM` stayed within caps.
+- Proofs byte-identical to manager-off baseline: echo sha256
+  `ebf66424…8549`, ct sha256 `9d0871ad…ba1c`; `zks verify` OK both.
+- Manager stats: echo 81 file allocs / 3.78 GB cumulative / 2.03 GB peak live;
+  ct 446 / 6.54 GB / 2.33 GB; `live_bytes=0` at exit, scratch dir empty.
+- Full production details/tests: `spec/notes/f25-host-memory-manager.md`; TASKS/PLAN
+  updated. F-40 tenant housekeeping remains the separate prover allocation-lifetime
+  follow-up.

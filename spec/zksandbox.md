@@ -1457,6 +1457,16 @@ circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
   configuration beside `prover.max_memory_bytes`; an exhausted pool refuses
   cleanly as an out-of-model host failure. Scratch files are unlinked/released on
   free or process exit. `zks doctor` SHOULD report the effective configuration.
+
+  **Implemented (0.2.0, F-25; default off):** `ZKS_HOST_MEMORY_MANAGER=1` enables
+  file-backed large allocations (>= `ZKS_HOST_MEMORY_THRESHOLD_BYTES`, default
+  1 MiB) in `ZKS_HOST_MEMORY_DIR` (default `<temp>/zksandbox-host-memory`), with
+  optional `ZKS_HOST_MEMORY_CAP_BYTES`; `ZKS_HOST_MEMORY_STATS=1` prints exit
+  accounting. Admission uses pool capacity `min(scratch free + prover budget, cap)`.
+  Measured A=24 production: echo T=8,192 1,995.5→470.8 MiB under a 475 MiB cgroup
+  cap (4.24×), credit-transfer T=262,144 2,374.2→449.1 MiB under a 450 MiB cap
+  (5.29×) at 1.81× wall; proofs byte-identical, `zks verify` OK. Evidence:
+  `spec/notes/f25-host-memory-manager.md`; probe `spec/notes/p03-out-of-core.md`.
 - **Tenant housekeeping (F-40).** Prover-side step-scoped release/arena reuse and
   reduced allocator churn; must not change proof bytes. Measured by spill bytes,
   wall clock and peak RSS. P-03 baseline reference: A=24/T=262,144 at 450 MiB cap
@@ -1472,6 +1482,7 @@ circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
 | Date | Change |
 |---|---|
 | 2026-12-23 (b) | **0.2.x layout + terminology after P-03.** Host memory manager term in `spec/TERMS.md`; P-03 GO (OQ 12 closed); 0.2 = F-25 host memory manager, F-40 tenant housekeeping, F-39 docs, F-05b CI gate (still gated); F-16 guest GC moved to 0.3.x; 0.3 roadmap adds F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration; §9.3 records the memory/release requirements. No wire/format change. |
+| 2026-12-23 (c) | **F-25 host memory manager productionized (0.2.0, default off).** `CountingAlloc` routes allocations >=1 MiB through file-backed `MAP_SHARED` scratch (`ZKS_HOST_MEMORY_MANAGER=1`, `ZKS_HOST_MEMORY_DIR`, `ZKS_HOST_MEMORY_THRESHOLD_BYTES`, `ZKS_HOST_MEMORY_CAP_BYTES`, `ZKS_HOST_MEMORY_STATS=1`) with aligned base-pointer headers, unlink-at-mmap/free, and small allocations unchanged; manager-off path stays System/byte-identical. Admission (`prove_with_budget`/new `prove_with_limits`) uses pool capacity `min(scratch free + prover budget, cap)` and clean out-of-model host refusal (no proof/receipt/status) on pool exhaustion; `zks doctor` reports manager config/free/pool/live/peak with PASS/WARN/FAIL. A=24 measurements: echo T=8,192 1,995.5→470.8 MiB at 475 MiB cap, credit-transfer T=262,144 2,374.2→449.1 MiB at 450 MiB cap (5.29× RAM, 1.81× wall); proofs byte-identical, `zks verify` OK, scratch unlinked/empty. No protocol/receipt/proof/verifier/image change; evidence `spec/notes/f25-host-memory-manager.md`. |
 | 2026-12-11 | Initial draft: module boundary, architecture, guest images, receipts, determinism law, toolchain, language framework, conformance, versioning. |
 | 2026-12-12 (a) | Added INPUT/OUTPUT fields and boundary rejects `IO-B1…B7`; guest manifest schema; artifact byte format and `artifact_hash`; canonical encodings and hash domain separation; verify rejects `VR-B1…B5`; closed hostcall ABI; determinism law extended to include limits; stage-1/3/4 pinning; 9-item language qualification bar; `limits` vector class; `architecture.svg`. |
 | 2026-12-12 (b) | Review directives 1–10 + rulings applied. Receipt finalized as `{v, image_id, artifact_hash, seal, input_hash, output_hash, gas_used, status, outbound_requests, host_float_impl?}` with the **seven-field seal claim** and `v` as a non-claimed format discriminator. Recorded the **`gas_used`/`status` in, `memory_used` out** coupling verbatim, including the "do not re-add `memory_used`" warning. Added §4.1 memory model (allocation unobservable / no GC / deterministic `MEMORY_LIMIT`). Added `language.floats` as the per-image profile switch so P-01 outcome (b) is a manifest change, not a spec fork. Added `host_float_impl` with the rule that host floats are admitted only after passing `float-edge`, and that float printing never moves host-side unpinned. Added **absent ≠ null** for module-level canonical structures, distinct from language-level optional fields. Renamed the run input to `seed`; compile path declared seed-free. Removed `rng.*` from the v1 slot table (seed is read via `__seed()`, raw and idempotent). Added the full status enum with catchability split. Added `VR-B6` for `host_float_impl` consistency. Stage 1 now pins Node + bundler in `compiler/tool-versions.json`, runs twice on two runners, and names the Rust in-crate fallback as a decision to take. Vector oracle re-scoped to an independent generator with a per-vector `oracle` flag. Open questions 9–11 added (seal claim tuple, seal size, bundler stability). |
