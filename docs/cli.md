@@ -139,6 +139,10 @@ prover budget (default **5 GiB**), memory fit, host memory manager configuration
 when enabled (scratch dir/free, cap, pool capacity, live/peak bytes), the `js-v1`
 image profile, and the script-compile toolchain (`node`, `clang-20`, `cargo`,
 `rustc`), with `PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails.
+With the manager off, memory fit checks host RAM/cgroup availability against the
+budget; with the manager on, it checks the effective pool capacity
+`min(scratch free space + prover budget, cap)` instead, so a constrained host with
+enough scratch space is not failed on RAM availability alone.
 
 `zks run` performs the same memory-fit preflight before compiling/tracing:
 when host available memory is below the required budget it refuses to start
@@ -168,7 +172,8 @@ cleanly as an out-of-model host failure (`host memory pool … no proof and no r
 produced`) with no proof/instance/receipt file and no guest status. `zks doctor`
 prints the effective manager configuration, scratch free space, pool capacity and
 live/peak scratch bytes, plus `memory manager: PASS|WARN|FAIL`. Default off keeps
-the existing `HostProverConfig` admission and preflight behavior unchanged.
+the existing `HostProverConfig` admission and preflight behavior unchanged; the
+doctor `memory fit` line is pool-aware when the manager is on and RAM-only when off.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

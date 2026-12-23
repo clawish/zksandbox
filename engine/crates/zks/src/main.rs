@@ -1233,19 +1233,42 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         println!("cgroup memory: limit {} current {} headroom {}", gib(mx), ccur.map(gib).unwrap_or_else(|| "unknown".into()), gib(mx.saturating_sub(ccur.unwrap_or(0))));
     }
     println!("prover budget: {} ({})", gib(required), if explicit.is_some() { "--max-memory-bytes" } else { "default" });
-    let effective = host_available_memory();
-    if let Some(av) = effective {
-        if av >= required {
-            println!("memory fit: PASS (available >= required)");
+    let minfo = zks_sdk::hostmem::pool_info(required);
+    if minfo.enabled {
+        if let Some(err) = &minfo.init_error {
+            // The memory-manager check below records the blocking failure.
+            println!("memory fit: FAIL (host memory manager unavailable: {err})");
+        } else if let Some(capacity) = minfo.pool_capacity_bytes {
+            if capacity >= required {
+                println!(
+                    "memory fit: PASS (host memory pool capacity {} >= required {}; RAM availability is not the limit)",
+                    gib(capacity), gib(required)
+                );
+            } else {
+                println!(
+                    "memory fit: FAIL (host memory pool capacity {} < required {}); not enough managed pool to start a proof",
+                    gib(capacity), gib(required)
+                );
+                failures += 1;
+            }
         } else {
-            println!("memory fit: FAIL (available {} < required {}); not enough host memory to start a proof", gib(av), gib(required));
-            failures += 1;
+            // The memory-manager check below records the warning.
+            println!("memory fit: WARN (host memory manager pool capacity unknown; --max-memory-bytes is unchecked)");
         }
     } else {
-        println!("memory fit: WARN (could not read host memory; --max-memory-bytes is unchecked)");
-        warnings += 1;
+        let effective = host_available_memory();
+        if let Some(av) = effective {
+            if av >= required {
+                println!("memory fit: PASS (available >= required)");
+            } else {
+                println!("memory fit: FAIL (available {} < required {}); not enough host memory to start a proof", gib(av), gib(required));
+                failures += 1;
+            }
+        } else {
+            println!("memory fit: WARN (could not read host memory; --max-memory-bytes is unchecked)");
+            warnings += 1;
+        }
     }
-    let minfo = zks_sdk::hostmem::pool_info(required);
     if minfo.enabled {
         println!(
             "host memory manager: ON dir={} threshold_bytes={} cap_bytes={} scratch_free_bytes={} pool_capacity_bytes={} file_allocs={} live_bytes={} peak_live_bytes={} failures={}",

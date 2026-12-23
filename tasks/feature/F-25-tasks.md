@@ -75,7 +75,7 @@ Independent check on the 8 GB box confirmed the manager works (echo on @475 MiB:
 448.3 MiB, proof `c5bcc3db…`, verify OK; cgroup peak == cap; scratch empty) but
 found two defects to fix:
 
-- [ ] **Correct the evidence hashes.** `spec/notes/f25-host-memory-manager.md` and
+- [x] **Correct the evidence hashes.** `spec/notes/f25-host-memory-manager.md` and
       the `spec/notes/p03-out-of-core.md` addendum list echo `ebf66424…` and ct
       `9d0871ad…`. Those are not what this build produces: echo is
       `4fb1f9c9…` (`4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f`,
@@ -83,19 +83,19 @@ found two defects to fix:
       is `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3`
       (473,766 B). Re-derive every hash in the tables from the actual run outputs
       (off and on must match), fix the notes, and don't copy stale example files.
-- [ ] **Make `zks doctor` memory-fit manager-aware.** With the manager ON it still
+- [x] **Make `zks doctor` memory-fit manager-aware.** With the manager ON it still
       fails on RAM-only `available < required`; on a constrained host (the point
       of F-25) doctor reports FAIL even when the pool has space. When manager ON,
       the memory-fit check should use the pool (scratch free + budget, bounded by
       cap) or otherwise not fail on RAM availability; keep the manager-OFF
       behavior unchanged.
-- [ ] **Deflake the CLI test.** `cargo test --release -p zks --test cli` failed in
+- [x] **Deflake the CLI test.** `cargo test --release -p zks --test cli` failed in
       parallel on the 8 GB box (`doctor on: doctor found 1 blocking environment
       issue`) and passed alone, because doctor's RAM-only fit check saw other
       tests' memory. After the doctor fix, make the test pass `--max-memory-bytes`
       or rely on the pool so it does not depend on host free RAM; run the full cli
       test binary (parallel) on an 8 GB box and report the result.
-- [ ] Update `spec/notes/f25-host-memory-manager.md` verification section and
+- [x] Update `spec/notes/f25-host-memory-manager.md` verification section and
       TASKS/PLAN with the corrected hashes and doctor behavior; no wire/proof/
       receipt change.
 

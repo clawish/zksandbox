@@ -71,6 +71,10 @@ Clients allocate and free ordinary `Vec` memory and never observe placement.
 - `zks doctor` (existing PASS/FAIL semantics kept) now prints:
   - `host memory manager: OFF (...)` when disabled, or
     `host memory manager: ON dir=… threshold_bytes=… cap_bytes=… scratch_free_bytes=… pool_capacity_bytes=… file_allocs=… live_bytes=… peak_live_bytes=… failures=…`
+  - `memory fit`: with the manager **off**, the original RAM/cgroup-availability
+    check is unchanged; with the manager **on**, fit is checked against effective
+    pool capacity (`min(scratch_free + prover budget, cap)`) instead of RAM-only
+    availability, so a constrained host with sufficient scratch pool PASSes.
   - `memory manager: PASS (...)` with the pool capacity breakdown (or `FAIL` on a
     directory/config error, `WARN` if free space cannot be read).
   - Unit tests cover off/default forwarding, big alloc/free/realloc round-trips,
@@ -94,10 +98,10 @@ All runs used the fixed seed
 
 | workload (A=24) | manager | cap / enforcement | wall | peak RSS (VmHWM) | cgroup memory.peak | proof sha256 | verify |
 |---|---|---:|---:|---:|---:|---|---|
-| echo T=8,192 | off (baseline) | none | 14.96 s | 1,995.5 MiB | n/a | `ebf66424f0e81b00043205f40ae4592c10c9b1bf7b434d807c020b44e1538549` | OK |
-| echo T=8,192 | on | 475 MiB cgroup | 44.02 s | **470.8 MiB** | 498,073,600 B (= 475 MiB max) | same `ebf66424…` | OK |
-| credit-transfer T=262,144 | off (baseline) | none | 52.53 s | 2,374.2 MiB | n/a | `9d0871ad5263aef7c1ce6d5b709a48e55521419d78cd84c8685b7ea90a41ba1c` | OK |
-| credit-transfer T=262,144 | on | 450 MiB cgroup | 94.85 s | **449.1 MiB** | 471,863,296 B (nominal max 471,859,200 B + 4 KiB page accounting) | same `9d0871ad…` | OK |
+| echo T=8,192 | off (baseline) | none | 14.96 s | 1,995.5 MiB | n/a | 247,406 B `4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f` | OK |
+| echo T=8,192 | on | 475 MiB cgroup | 44.02 s | **470.8 MiB** | 498,073,600 B (= 475 MiB max) | same 247,406 B `4fb1f9c9…13732f` | OK |
+| credit-transfer T=262,144 | off (baseline) | none | 52.53 s | 2,374.2 MiB | n/a | 473,766 B `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3` | OK |
+| credit-transfer T=262,144 | on | 450 MiB cgroup | 94.85 s | **449.1 MiB** | 471,863,296 B (nominal max 471,859,200 B + 4 KiB page accounting) | same 473,766 B `c5bcc3db…72a73f3` | OK |
 
 - Scratch accounting: echo `file_allocs=81 file_bytes=3,775,343,080 live_bytes=0
   peak_live_bytes=2,031,333,512 failures=0`; credit-transfer `file_allocs=446
@@ -128,10 +132,18 @@ All runs used the fixed seed
 - `cargo test --release --offline -p zks-prover`: 4 hostmem unit tests + 18
   protocol + 1 vector = 23 passed.
 - `cargo test --release --offline -p zks-sdk --test sdk`: 7 passed.
-- `cargo test --release --offline -p zks --test cli`: 5 passed (including
+- `cargo test --release --offline -p zks --test cli` (full binary, tests in
+  parallel): 5 passed repeatedly (including
   `host_memory_manager_proof_identity_stats_doctor_and_pool_refusal`, checking
-  manager-off/on proof byte identity, `zks verify` OK, stats line, doctor output,
-  empty scratch dir, and cap refusal with no proof file).
+  manager-off/on proof byte identity, `zks verify` OK, stats line, doctor
+  pool-aware memory fit + output, empty scratch dir, and cap refusal with no
+  proof file). The doctor case passes an explicit budget larger than host RAM
+  (`1 TiB`) with the manager enabled, so it depends on pool capacity rather than
+  concurrent tests' RAM use; with the manager off the RAM-only fit contract is
+  unchanged.
+- Review fix-up verification: evidence proof hashes/sizes corrected to the
+  current-build outputs (echo `4fb1f9c9…13732f`, 247,406 B; credit-transfer
+  `c5bcc3db…72a73f3`, 473,766 B; off and on identical, `zks verify` OK).
 - `cargo check --offline -p zkvm-backend` (compiler workspace + lockfile
   dependency wiring) passed.
 - `verifier/build.sh` canonical rebuild reproduces pinned `verifier.wasm`

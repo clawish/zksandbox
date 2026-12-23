@@ -460,13 +460,33 @@ fn host_memory_manager_proof_identity_stats_doctor_and_pool_refusal() {
     assert!(err.contains("peak_live_bytes="), "{err}");
     assert_eq!(std::fs::read_dir(&spill).unwrap().count(), 0, "scratch files unlinked");
 
-    // Doctor reports effective config/pool capacity and keeps PASS.
-    let out = zks_env(&["doctor"], &envs);
+    // Doctor reports effective config/pool capacity and keeps PASS. Give a
+    // budget larger than host RAM so the memory-fit check must use the
+    // manager pool rather than RAM availability (and does not race with other
+    // tests consuming host memory).
+    let out = zks_env(
+        &["doctor", "--max-memory-bytes", "1099511627776"],
+        &envs,
+    );
     assert!(out.status.success(), "doctor on: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
     assert!(so.contains("host memory manager: ON"), "{so}");
     assert!(so.contains("pool_capacity_bytes="), "{so}");
+    assert!(so.contains("memory fit: PASS (host memory pool capacity"), "{so}");
     assert!(so.contains("memory manager: PASS"), "{so}");
+
+    // With the manager on, a cap below the required budget fails memory fit.
+    let out = zks_env(
+        &["doctor", "--max-memory-bytes", "2097152"],
+        &[
+            ("ZKS_HOST_MEMORY_MANAGER", "1"),
+            ("ZKS_HOST_MEMORY_DIR", spill_s),
+            ("ZKS_HOST_MEMORY_CAP_BYTES", "1048576"),
+        ],
+    );
+    assert!(!out.status.success(), "capped doctor must fail");
+    let so = stdout(&out);
+    assert!(so.contains("memory fit: FAIL (host memory pool capacity"), "{so}");
 
     // Pool cap refusal is an out-of-model host failure with no proof file.
     let capped = dir.join("capped.proof");

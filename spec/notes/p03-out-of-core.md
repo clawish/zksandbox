@@ -285,7 +285,10 @@ Measured on this host with current `images/js-v1` bundles (fixed seed,
 - cgroup `memory.peak`: echo 498,073,600 B == 475 MiB max; ct 471,863,296 B
   (nominal max 471,859,200 B; +4 KiB accounting). `VmHWM` stayed within caps.
 - Proofs byte-identical to manager-off baseline: echo sha256
-  `ebf66424…8549`, ct sha256 `9d0871ad…ba1c`; `zks verify` OK both.
+  `4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f`
+  (247,406 B), ct sha256
+  `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3`
+  (473,766 B); `zks verify` OK both.
 - Manager stats: echo 81 file allocs / 3.78 GB cumulative / 2.03 GB peak live;
   ct 446 / 6.54 GB / 2.33 GB; `live_bytes=0` at exit, scratch dir empty.
 - Full production details/tests: `spec/notes/f25-host-memory-manager.md`; TASKS/PLAN
