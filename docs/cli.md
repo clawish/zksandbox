@@ -65,6 +65,14 @@ lowering/manifest recipe (for example, BigInt requires the `js-v1-bigint` profil
 scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). The compiler prints
 `profile`, `image_id`, `artifact_hash`, `bundle_bytes`, and the deterministic entry list.
 
+Plain local builds use whatever compiler/linker is available (`clang-20`, else `clang`) and
+produce a valid custom image with its own `image_id`, `vk` and proof bytes — no toolchain
+warning or refusal. The official reference image record (`images/OFFICIAL_IMAGES.md`,
+`images/official-images.json`) uses the exact pinned toolchain in
+`compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`); compare your compile output /
+receipt `image_id` against that record, and verify with the `vk` emitted with your own
+bundle.
+
 ### `zks prerun <bundle.zks | script.js> [options]`
 
 Real local execution/trace before proving — the cost-preview path. Accepts exactly one

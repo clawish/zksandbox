@@ -59,11 +59,13 @@ node verifier/v01-e2e.mjs
 bash images/js-v1-a20/build.sh
 ```
 
-The live pipeline requires `clang-20` and `ld.lld` at the exact versions in
-`compiler/toolchain-versions.json` (Ubuntu clang/lld 20.1.2; checked by
-`images/check-toolchain.sh`), Node per `compiler/tool-versions.json`, Rust pinned
-by root `rust-toolchain.toml`, and
-`engine/target/release/zks` (`cargo build --locked --release -p zks` in
+Plain local builds use whatever `clang-20`/`clang` and linker are present and
+produce a custom image (different `image_id`/vk/proof are expected). The official
+reference path requires the exact pinned `clang`/`lld`/`rustc` versions in
+`compiler/toolchain-versions.json` (Ubuntu clang/lld 20.1.2; export
+`ZKVM_OFFICIAL_BUILD=1` or run `images/check-build-repro.sh`). The pipeline uses
+Node per `compiler/tool-versions.json`, Rust pinned by root `rust-toolchain.toml`,
+and `engine/target/release/zks` (`cargo build --locked --release -p zks` in
 `engine/`). Evidence is recorded in [`spec/notes/v01-evidence.md`](../../spec/notes/v01-evidence.md)
 (F-23c minimal-attested refresh; production image evidence in
 [`spec/notes/f23-minimal-attested-output.md`](../../spec/notes/f23-minimal-attested-output.md)).

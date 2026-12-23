@@ -6,6 +6,7 @@
 # Usage: images/check-build-repro.sh [example] [--no-proof]
 # Env:   F45_EXAMPLE (default: echo), F45_PROVE=0 to skip the proof step.
 set -euo pipefail
+export ZKVM_OFFICIAL_BUILD=1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EXAMPLE="${1:-${F45_EXAMPLE:-echo}}"
 if [ "${2:-}" = "--no-proof" ]; then F45_PROVE=0; fi

@@ -25,7 +25,7 @@ Two owner decisions from 2026-12-23:
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-46a — official-only toolchain preflight.** Remove the unconditional
+- [x] **F-46a — official-only toolchain preflight.** Remove the unconditional
       `source check-toolchain.sh` from every user-facing `images/*/build.sh`
       (or make it conditional on `ZKVM_OFFICIAL_BUILD=1`): plain local builds
       proceed with whatever compiler/linker is present, no error and no warning.

@@ -41,7 +41,7 @@ export PATH="$PWD/engine/target/release:$PATH"
 
 Upgrade with `npm install -g @zksandbox/cli@latest`; remove with `npm uninstall -g @zksandbox/cli`.
 
-The release ships a bundled Linux x64 binary; `zks verify`, `.zks` bundle runs, and the raw engine verbs need only Node.js >= 20. `zks compile` and compiling script runs additionally need Python 3, Rust 1.100.1 with `rust-src`, and clang-20/lld-20 — see [`packages/cli/README.md`](packages/cli/README.md) for the exact list.
+The release ships a bundled Linux x64 binary; `zks verify`, `.zks` bundle runs, and the raw engine verbs need only Node.js >= 20. `zks compile` and compiling script runs additionally need Python 3, Rust with `rust-src`, and a C compiler/linker (`clang-20`, or `clang`, plus LLD) — see [`packages/cli/README.md`](packages/cli/README.md) for the exact list. A custom build with your local toolchain is a valid image with its own `image_id`, `vk` and proof bytes; the official reference image (`images/OFFICIAL_IMAGES.md`) uses the exact pinned toolchain in `compiler/toolchain-versions.json`.
 
 ### 2. Compile
 

@@ -28,14 +28,19 @@ image profiles, but the external build tools are not bundled:
 
 - **Node.js >= 20** (packaged `acorn` parser is included)
 - **Python 3**
-- **Rust 1.100.1** with the `rust-src` component and Cargo (the pinned
+- **Rust** with the `rust-src` component and Cargo (the pinned
   `rust-toolchain.toml` is included; an uncached Cargo environment may need access to
   crates.io for the build dependencies)
-- **clang-20** and **lld-20** (`/usr/bin/ld.lld-20` linked as `ld.lld`) for the RV64IM
-  guest ELF
+- a C compiler/linker for the RV64IM guest ELF: `clang-20` (preferred), falling back to
+  `clang`, with LLD (e.g. `/usr/bin/ld.lld-20` or the toolchain's `ld.lld`)
 - write access to the installed package assets for Cargo build caches during compilation
 
-Missing tools fail with the build script's error; there is no hidden download fallback.
+A custom build with whatever toolchain is available works normally and is verified with
+the `vk` generated with its own bundle; its `image_id` and proof bytes may differ from the
+official reference. The official image record (`images/OFFICIAL_IMAGES.md`) pins exact
+Ubuntu clang/lld 20.1.2 + rustc 1.100.1 (`compiler/toolchain-versions.json`,
+`ZKVM_OFFICIAL_BUILD=1`). Missing tools fail with the build script's error; there is no
+hidden download fallback.
 `zks doctor` reports host memory, the image profile, and the compile toolchain
 (and, when the opt-in host memory manager is enabled via `ZKS_HOST_MEMORY_MANAGER=1`,
 its scratch directory, free space, cap and pool capacity).

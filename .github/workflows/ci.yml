@@ -62,6 +62,8 @@ jobs:
   v01:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      ZKVM_OFFICIAL_BUILD: "1"
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
@@ -155,6 +157,8 @@ jobs:
   v05:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      ZKVM_OFFICIAL_BUILD: "1"
     steps:
       - name: Checkout (SHA-256 repository)
         run: |

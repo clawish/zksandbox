@@ -6,9 +6,20 @@
 # canonical manifest.json + image_id.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-# F-45: exact toolchain check before any build output.
-# shellcheck source=../check-toolchain.sh
-source "$ROOT/images/check-toolchain.sh"
+# F-46: custom/local builds use any available compiler/linker and are simply a
+# different image (verified with its own vk). Only the official reproducible
+# reference path enforces the exact pinned toolchain.
+if [ "${ZKVM_OFFICIAL_BUILD:-0}" = "1" ]; then
+  # shellcheck source=../check-toolchain.sh
+  source "$ROOT/images/check-toolchain.sh"
+else
+  _clang_req="${ZKVM_CLANG:-}"
+  if [ -z "$_clang_req" ]; then
+    if command -v clang-20 >/dev/null 2>&1; then _clang_req=clang-20; else _clang_req=clang; fi
+  fi
+  IMAGE_CLANG="$_clang_req"
+  export IMAGE_CLANG
+fi
 IMG="$ROOT/images/js-v1"
 OUT="${1:-$IMG/build}"
 WRITE_MANIFEST=0
