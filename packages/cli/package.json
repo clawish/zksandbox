@@ -1,6 +1,6 @@
 {
   "name": "@zksandbox/cli",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Standalone zksandbox host CLI: compile, run, prove, and verify provable programs",
   "license": "MIT",
   "author": "zksandbox",

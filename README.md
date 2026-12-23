@@ -15,8 +15,8 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 - 🧩 **Provable-language sandbox.** Runs JavaScript and other language subsets, returning output with a cryptographic proof.
 - 🔐 **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
 - 🎯 **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
-- 🪶 **Low resource requirements.** Runs on ordinary computer CPU with modest memory (and in 0.2 can use disk-backed scratch for even lower RAM), no GPU required.
-- 💾 **Dynamic memory management (0.2).** The host can serve large prover working tables from a RAM + disk scratch pool (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run in a few hundred MiB instead of gigabytes. Clients use ordinary memory, proofs stay byte-identical, and the verifier is unchanged.
+- 🪶 **Low resource requirements.** Runs on ordinary computer CPU with modest memory; the host memory manager can use disk-backed scratch for even lower RAM. No GPU required.
+- 💾 **Dynamic memory management.** The host can serve large prover working tables from a RAM + disk scratch pool (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run in a few hundred MiB instead of gigabytes. Clients use ordinary memory, proofs stay byte-identical, and the verifier is unchanged.
 - 🔄 **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 - 🌐 **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 - 🔌 **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
@@ -168,13 +168,13 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## Status
 
-**0.1.0** — first release. The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`), deterministic verifier wasm, and 102-case conformance corpus are implemented; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
+**0.2.0** — memory and release-hardening release. The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`, official record `js-v1@0.1.0`), deterministic verifier wasm, and 102-case conformance corpus are implemented. 0.2 adds the opt-in host memory manager (`ZKS_HOST_MEMORY_MANAGER=1`; A=24 proofs in a few hundred MiB via RAM+disk scratch, proofs byte-identical), prover tenant housekeeping (smaller spill volume/wall), the `credit-transfer-batch` large example (T=2^20 at a 512 MiB cap), reproducible image-build toolchain pinning + two-checkout check, and the versioned official image record/release; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
 
 - **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length (cost in cycles); measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40, done), large-example showcase (`credit-transfer-batch` T=2^20 at 512 MiB, F-44 done), official image record/version (`js-v1@0.1.0`, F-46 done), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
+- **Roadmap.** 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43), `zks image` manager + official image index (F-47). Still gated: F-05b CI-reproducible image build on backend hardening; parked: F-06b, F-13; future roadmap: F-36 private mode.
 
 ## References
 
