@@ -130,7 +130,7 @@ Measured on an 8 GB, 4-vCPU Linux x64 machine with the production `js-v1` image 
 | [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 0.25 s | 20.4 s | 0.74 s | 387.6 KB | 775.9 KB | 48 B |
 | [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 0.15 s | 13.9 s | 0.20 s | 288.3 KB | 577.3 KB | 48 B |
 | [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473.8 KB | 948.2 KB | 48 B |
-| [`credit-transfer-batch`](examples/credit-transfer-batch) | 8 accounts / 8 transfers + batch outbound summary | 1,048,576 | 1.31 s | 141.17 s† | 1.89 s | 569.1 KB | — | 48 B |
+| [`credit-transfer-batch`](examples/credit-transfer-batch) | 8 accounts / 8 transfers + batch outbound summary | 1,048,576 | 1.31 s | 141.17 s† | 1.89 s | 569.1 KB | 1,138.9 KB (not committed) | 48 B |
 
 † `credit-transfer-batch` measured on the 12 GiB/12-vCPU WSL host used for F-44:
 manager-off in-memory 141.17 s / 2002.1 MiB peak RSS; manager-on under a 512 MiB

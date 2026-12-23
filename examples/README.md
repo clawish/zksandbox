@@ -37,7 +37,8 @@ expected output, script and README; the 569,142 B proof (sha256
 `8cc3689cc1609f34dbbd47fa669a223be2473f1144dd624665f85c8e04ff64d9`) is
 byte-identical with the manager off and on at a 512 MiB cgroup cap, verifies
 `OK`, and is recorded with timing/RSS/spill evidence in
-`spec/notes/f44-large-example.md`.
+`spec/notes/f44-large-example.md`. Its proof/instance/receipt are not committed:
+the canonical receipt JSON would be ~1,138.9 KB (2× proof seal bytes + metadata).
 **Reproducible-build note (F-45):** all committed `.vk`, `image_id` and proof
 hashes above are aligned on the declared host (12 GiB WSL2; pinned clang/lld
 20.1.2 + rustc 1.100.1 in `compiler/toolchain-versions.json`). Image recipes
