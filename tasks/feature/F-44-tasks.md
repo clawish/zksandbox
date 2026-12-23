@@ -67,3 +67,13 @@ the host memory manager."
 manager-off vs manager-on proofs are byte-identical and verify OK; the manager-on
 run at the chosen cap stays at/below cap with cgroup peak evidence and empty
 scratch; numbers + commands are reproducible from the note/README.
+
+- [ ] **F-44c — README feature highlight (owner 2026-12-23 16:02).** Add a
+      **Dynamic memory management** bullet to README **Feature highlights** (and
+      the same in `docs/overview.md` guarantees if it fits): the prover can serve
+      large working tables from a host-managed RAM + disk scratch pool
+      (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run in a few hundred MiB
+      instead of gigabytes; clients use ordinary memory, proofs stay byte-identical,
+      verifier unchanged. Mention it is 0.2 (not a 0.1.x feature) and keep the
+      existing "low resource requirements" bullet consistent. Do this after the
+      F-44a/b edits so there is no README collision.
