@@ -18,10 +18,11 @@ on a 2 GiB host. All committed artifacts use the same fixed seed:
 | [`json-greeting`](./json-greeting) | `{"name":"John","visits":3}` | `hello John, visit #3` | 65,536 | 385,662 B | same |
 | [`seed`](./seed) | — | `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f` | 16,384 | 285,886 B | `script.js`, `.vk`, `.proof`, `.instance`, `.receipt.json` |
 | [`credit-transfer`](./credit-transfer) | `alice=100, bob=40, carol=7`; transfer 25 alice→bob | `[{"id":"alice","balance":75},{"id":"bob","balance":65},{"id":"carol","balance":7}]` + one-way `outbound.request` | 262,144 | 470,422 B *(see note)* | `script.js`, `input.json`, `output.json`, `.vk` |
+| [`credit-transfer-batch`](./credit-transfer-batch) | 8 accounts, 8 transfers (576 B input, total 78) | final accounts JSON + one batch `outbound.request` summary | 1,048,576 | 569,142 B *(see note)* | `script.js`, `input.json`, `output.json`, `.vk`, `README.md` |
 
-All four small examples **verify** with `zks verify` (status `OK`, exit `0`,
-proof verified) and their receipts are canonical v2 receipts whose `seal` equals
-the checked-in `.proof` file.
+All five small/reference examples **verify** with `zks verify` (status `OK`, exit
+`0`, proof verified); the committed small receipts are canonical v2 receipts whose
+`seal` equals the checked-in `.proof` file.
 
 **credit-transfer note:** this script compiles and executes (`zks prerun`) with
 the result above, but its padded trace is `T=262,144`; generating its proof on
@@ -29,6 +30,14 @@ this host exceeds the 2 GiB shared exec memory cap. Its recorded proof
 (`470,422 B`, verify OK) is in `spec/notes/f33-credit-transfer-demo.md`; run
 `examples/generate.sh credit-transfer` on a host with ≥4 GiB free memory to
 write its `.proof` / `.instance` / `.receipt.json`.
+
+**credit-transfer-batch note:** this is the F-44 large showcase (`T=2^20`). Its
+committed folder carries the verifying key (`credit-transfer-batch.vk`), input,
+expected output, script and README; the 569,142 B proof (sha256
+`8cc3689cc1609f34dbbd47fa669a223be2473f1144dd624665f85c8e04ff64d9`) is
+byte-identical with the manager off and on at a 512 MiB cgroup cap, verifies
+`OK`, and is recorded with timing/RSS/spill evidence in
+`spec/notes/f44-large-example.md`.
 
 ## Contents per folder
 
@@ -40,7 +49,7 @@ write its `.proof` / `.instance` / `.receipt.json`.
 | `<name>.proof` | proof/seal (`ZKSP` v1) |
 | `<name>.instance` | public instance (`ZKSI` v1): `(T, input, output, exit_code)` |
 | `<name>.receipt.json` | canonical receipt v2 (seal + image/artifact/output/input commitments) |
-| `output.json` (credit-transfer) | expected result bytes for comparison |
+| `output.json` (credit-transfer, credit-transfer-batch) | expected `output.write` bytes for comparison |
 
 ## Verify a committed example
 
@@ -77,3 +86,6 @@ If an example uses a runtime extension (`bigint`, `libm`, `map-set`,
 `examples/generate.sh` rebuilds every folder's `.vk` / `.proof` / `.instance` /
 `.receipt.json` with the pinned seed and image; run it with `RAYON_NUM_THREADS=1
 MALLOC_ARENA_MAX=1` on a memory-constrained host. It prints each result summary.
+For the large examples, `EXAMPLES_VK_ONLY=1 ./examples/generate.sh
+credit-transfer-batch` regenerates only the committed verifying key without
+running the long proof.

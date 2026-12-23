@@ -100,6 +100,7 @@ A valid check reports status `OK` and exit code 0. The public instance binds `(c
 | [`json-greeting`](examples/json-greeting) | JSON parse/stringify and records |
 | [`seed`](examples/seed) | deterministic seed handling |
 | [`credit-transfer`](examples/credit-transfer) | ledger transfer + outbound request |
+| [`credit-transfer-batch`](examples/credit-transfer-batch) | larger `T=2^20` batch ledger showcase |
 
 Each folder holds the script, input, verifying key, proof, instance, and receipt where applicable. See [`examples/README.md`](examples/README.md) for results and reproduction commands.
 

@@ -23,7 +23,7 @@ the host memory manager."
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-44a — large example.** New folder `examples/credit-transfer-batch/`
+- [x] **F-44a — large example.** New folder `examples/credit-transfer-batch/`
       (or equivalent name), modeled on `examples/credit-transfer/`: `script.js`
       parses `{accounts:[{id,balance}], transfers:[{from,to,amount}]}` with the
       same shape comments/integer checks, loops over `transfers` applying each

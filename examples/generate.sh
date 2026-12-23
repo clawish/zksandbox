@@ -13,7 +13,7 @@ mkdir -p "$TMP"
 
 names=("$@")
 if [ "${#names[@]}" -eq 0 ]; then
-  names=(echo sha256 json-greeting seed credit-transfer)
+  names=(echo sha256 json-greeting seed credit-transfer credit-transfer-batch)
 fi
 
 for name in "${names[@]}"; do
@@ -35,6 +35,9 @@ for _ in range(struct.unpack('>H', b[8:10])[0]):
     if nm == 'vk.bin':
         open(sys.argv[2], 'wb').write(data)
 PY
+  if [ "${EXAMPLES_VK_ONLY:-0}" = "1" ]; then
+    continue
+  fi
   input=()
   if [ -f "$d/input.txt" ]; then input=(--input-file "$d/input.txt"); fi
   if [ -f "$d/input.json" ]; then input=(--input-file "$d/input.json"); fi
