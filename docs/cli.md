@@ -148,6 +148,14 @@ and `--image` rules as `zks run`; the same host memory config flags (`--config`,
 Produces the raw `ZKSP` proof and optional `ZKSI` public instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
 
+### `zks init [--global]`
+
+Writes an optional commented host config template: `./.zksandbox/config.toml` by
+default, or `~/.zksandbox/config.toml` with `--global`. It never overwrites an
+existing file and is never required — zero config uses the defaults
+(`[memory] ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`). Use
+`--config <path>`, `--ram <size>`, or `--scratch <size>` to override per run.
+
 ### `zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--memory-stats]`
 
 Read-only environment check — runs no proof and writes nothing. Reports:
