@@ -103,6 +103,14 @@ systemd-run --user --scope -q -p MemoryMax=512M -- bash -c \
   512 MiB cgroup cap with 511.6 MiB peak RSS using the host memory manager",
   not that the in-memory proof is impossible on an 8 GiB machine here.
 
+**Host-build caveat:** the committed `.vk`, `image_id`, proof size and proof hashes
+in this note are from the benchmark host (12 GiB WSL). A fresh build on the
+8 GB box gives a different image/vk and proof (`image_id 6d5e7e43…`, proof
+571,414 B `32e1d161…`) with the same behaviour (T=1,048,576; off 115.96 s /
+2,002 MiB, on @512 MiB 194.18 s / 512.5 MiB / proof identical off-on / verify OK).
+Cross-host build byte-identity is the gated F-05b task; treat vk/proof hashes as
+host-local until then and verify with the vk emitted with your own bundle.
+
 ## Verification / constraints
 
 - `zks prerun` T=1,048,576, output equals `output.json` (225 B); both proofs

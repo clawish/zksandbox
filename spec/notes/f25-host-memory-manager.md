@@ -116,6 +116,12 @@ All runs used the fixed seed
   cap and byte-identical proofs respected). Credit-transfer under the ≤475 MiB cap
   meets the P-03 rule at 5.29× RAM reduction in 1.81× wall.
 
+**Host-build caveat:** proof hashes in the table are from the build host(s); until
+the gated F-05b reproducible-image gate lands, a fresh build on another host can
+produce a different image/vk and proof bytes. The byte-identity claim is off-vs-on
+within one host/build, and `zks verify` is checked against the vk emitted with that
+bundle.
+
 ## Follow-up notes
 
 - F-40 (prover tenant housekeeping) is complete (`spec/notes/f40-tenant-housekeeping.md`,

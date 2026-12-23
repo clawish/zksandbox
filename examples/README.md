@@ -38,6 +38,11 @@ expected output, script and README; the 569,142 B proof (sha256
 byte-identical with the manager off and on at a 512 MiB cgroup cap, verifies
 `OK`, and is recorded with timing/RSS/spill evidence in
 `spec/notes/f44-large-example.md`.
+**Host-build note:** the committed `.vk`, `image_id` and proof bytes come from the
+benchmark host. Until the reproducible-image gate (F-05b) lands, a fresh
+`zks compile` on another host can produce a different vk/image and therefore
+different proof bytes; verify with the vk emitted with your own bundle, not a vk
+from another host.
 
 ## Contents per folder
 

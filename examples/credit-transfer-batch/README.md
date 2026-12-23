@@ -48,3 +48,10 @@ EXAMPLES_VK_ONLY=1 ./examples/generate.sh credit-transfer-batch
 The proof/instance are not committed because the in-memory and manager-backed
 measurements are large; their hashes and reproduction commands are recorded in
 [`../../spec/notes/f44-large-example.md`](../../spec/notes/f44-large-example.md).
+
+## Host-build caveat
+
+The committed `.vk` and the benchmark proof (569,142 B, sha256 `8cc3689c…`) come
+from the benchmark host. Until F-05b (reproducible image build) lands, `zks compile`
+on another host may emit a different image/vk and therefore different proof bytes;
+verify with the vk from your own bundle.
