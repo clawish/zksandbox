@@ -137,6 +137,19 @@ manager-off in-memory 141.17 s / 2002.1 MiB peak RSS; manager-on under a 512 MiB
 cgroup cap 228.13 s / 511.6 MiB peak RSS (same proof, `zks verify` OK). See
 [`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md).
 
+### Full memory vs memory + scratch
+
+Measured on the 8 GB / 4-vCPU box, single-threaded, fixed seed, with **swap 0 B** (no OS swap); manager-on runs under cgroup caps (`MemoryMax`). The proof is byte-identical between the two modes within each row and verifies `OK`; the scratch directory is empty after each run. Proof hashes/sizes are host-local (see the F-45 caveat); scratch peak is the manager's peak live mapped bytes.
+
+| Transfer case | Mode | Peak RSS | Scratch peak live | Swap used | Prove time |
+|---|---|---:|---:|---:|---:|
+| `credit-transfer` (T=262,144) | full in-memory | 1,414 MiB | — | 0 B | 40.61 s |
+| `credit-transfer` (T=262,144) | memory + scratch @450 MiB cap | **449 MiB** | 1,263 MiB | 0 B | 55.34 s |
+| `credit-transfer-batch` (T=1,048,576) | full in-memory | 2,002 MiB | — | 0 B | 115.96 s |
+| `credit-transfer-batch` (T=1,048,576) | memory + scratch @512 MiB cap | **513 MiB** | 1,703 MiB | 0 B | 194.18 s |
+
+The smaller `credit-transfer` case shows the same trade at 1/4 the trace length. No swap is touched: the disk-backed working store is explicit host memory manager scratch, not OS swap. See [`spec/notes/f25-host-memory-manager.md`](spec/notes/f25-host-memory-manager.md), [`spec/notes/f40-tenant-housekeeping.md`](spec/notes/f40-tenant-housekeeping.md) and [`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md).
+
 The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, so its file size is about 2× the proof plus ~0.6 KB of fields. For a ledger, store the small part — a receipt digest (48 B SHA-384) or the receipt fields without the seal — and keep the seal in evidence storage (see [`docs/zk-primer.md`](docs/zk-primer.md) §6). Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
 ## Documentation
