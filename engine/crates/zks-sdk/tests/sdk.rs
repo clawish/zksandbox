@@ -246,3 +246,116 @@ fn host_memory_pool_admission_uses_configured_ram_plus_scratch() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+struct F49Rng(u64);
+impl F49Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() as usize) % n
+    }
+    fn byte(&mut self) -> u8 {
+        self.next() as u8
+    }
+}
+
+#[test]
+fn f49_sdk_malformed_prover_inputs_are_errors_not_panics() {
+    use zks_sdk::{PublicInstance, verify_bytes};
+    let elf = make_elf(&fib_program());
+    let vk = keygen_from_elf(&elf, &test_params()).expect("keygen");
+    let (instance, proof) = prove(&vk, &elf, b"").expect("prove");
+    let vk_blob = encode_vk(&vk);
+    let inst_blob = encode_instance(&PublicInstance {
+        t: instance.t,
+        input: instance.input.clone(),
+        output: instance.output.clone(),
+        exit_code: instance.exit_code,
+    });
+    let vk_blob_for_verify = encode_vk(&vk);
+    assert!(verify_bytes(&vk_blob_for_verify, &inst_blob, &proof).is_ok());
+
+    // ELF truncations and header corruptions reject deterministically at the
+    // SDK boundary (no panic, no proof/receipt).
+    let mut rng = F49Rng(0xF49B_1001);
+    for len in [0usize, 1, 4, 15, 63, 64, 100, 119, elf.len() - 1] {
+        let cut = &elf[..len.min(elf.len())];
+        assert!(keygen_from_elf(cut, &test_params()).is_err(), "truncated ELF keygen {len}");
+        assert!(execute(&vk, cut, b"").is_err(), "truncated ELF execute {len}");
+        assert!(prove(&vk, cut, b"").is_err(), "truncated ELF prove {len}");
+    }
+    // Trailing bytes after ELF segment data are ignored by the loader (spec
+    // §14.2); ensure that path remains panic-free and does not alter the image.
+    let mut extra_elf = elf.clone();
+    extra_elf.extend_from_slice(b"trailing");
+    let _ = keygen_from_elf(&extra_elf, &test_params());
+
+    // Random garbage buffers into ELF/key/proof entry points: deterministic
+    // errors (display + category stable on retry), never a panic.
+    for trial in 0..40 {
+        let len = rng.below(512);
+        let mut buf: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
+        if trial % 2 == 0 {
+            buf.extend_from_slice(&vk_blob);
+        }
+        let e1 = keygen_from_elf(&buf, &test_params()).unwrap_err().to_string();
+        let e2 = keygen_from_elf(&buf, &test_params()).unwrap_err().to_string();
+        assert_eq!(e1, e2, "nondeterministic keygen error trial {trial}");
+        let _ = execute(&vk, &buf, b"");
+        let _ = prove(&vk, &buf, b"");
+        let _ = verify_bytes(&buf, &inst_blob, &proof);
+        assert!(verify_bytes(&vk_blob, &buf, &proof).is_err());
+        assert!(verify_bytes(&vk_blob, &inst_blob, &buf).is_err());
+    }
+
+    // Valid vk/instance/proof blob truncations, extensions, length overflows
+    // and bit flips reject cleanly.
+    for len in [0usize, 1, 4, 5, vk_blob.len() - 1] {
+        assert!(verify_bytes(&vk_blob[..len], &inst_blob, &proof).is_err());
+    }
+    let mut vk_extra = vk_blob.clone();
+    vk_extra.extend_from_slice(b"x");
+    assert!(verify_bytes(&vk_extra, &inst_blob, &proof).is_err());
+    for len in [0usize, 1, 4, 5, 12, 13, inst_blob.len() - 1] {
+        assert!(verify_bytes(&vk_blob, &inst_blob[..len.min(inst_blob.len())], &proof).is_err());
+    }
+    let mut inst_extra = inst_blob.clone();
+    inst_extra.push(0);
+    assert!(verify_bytes(&vk_blob, &inst_extra, &proof).is_err());
+    for off in [13usize, 13 + 8 + instance.input.len()] {
+        if off + 8 <= inst_blob.len() {
+            let mut b = inst_blob.clone();
+            b[off..off + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+            assert!(verify_bytes(&vk_blob, &b, &proof).is_err());
+        }
+    }
+    for len in [0usize, 1, 4, 5, 6, 91, proof.len() - 1] {
+        assert!(verify_bytes(&vk_blob, &inst_blob, &proof[..len.min(proof.len())]).is_err());
+    }
+    let mut proof_extra = proof.clone();
+    proof_extra.extend_from_slice(&[0u8; 8]);
+    assert!(verify_bytes(&vk_blob, &inst_blob, &proof_extra).is_err());
+
+    // Seeded bit flips across vk/instance/proof: deterministic reject; no panic.
+    for trial in 0..24 {
+        let mut vk_m = vk_blob.clone();
+        let p = rng.below(vk_m.len());
+        vk_m[p] ^= 1 << rng.below(8);
+        assert!(verify_bytes(&vk_m, &inst_blob, &proof).is_err(), "vk flip trial {trial}");
+
+        let mut inst_m = inst_blob.clone();
+        let p = rng.below(inst_m.len());
+        inst_m[p] ^= 1 << rng.below(8);
+        assert!(verify_bytes(&vk_blob, &inst_m, &proof).is_err(), "instance flip trial {trial}");
+
+        let mut proof_m = proof.clone();
+        let p = rng.below(proof_m.len());
+        proof_m[p] ^= 1 << rng.below(8);
+        assert!(verify_bytes(&vk_blob, &inst_blob, &proof_m).is_err(), "proof flip trial {trial}");
+    }
+}

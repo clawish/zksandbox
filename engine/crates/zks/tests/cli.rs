@@ -88,6 +88,27 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn encode_test_bundle(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = b"ZKSBNDL\x01".to_vec();
+    out.extend_from_slice(&(entries.len() as u16).to_be_bytes());
+    for (name, data) in entries {
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&(data.len() as u64).to_be_bytes());
+        out.extend_from_slice(data);
+    }
+    out
+}
+
+fn test_bundle_entries() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("runtime.elf", b"\x7fELF-fake".to_vec()),
+        ("manifest.json", b"{\"v\":1}".to_vec()),
+        ("vk.bin", b"ZKSV\x01fake".to_vec()),
+        ("artifact.bin", b"ZKSBART\x01fake".to_vec()),
+    ]
+}
+
 fn zks_in(cwd: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zks"));
     cmd.current_dir(cwd);
@@ -683,4 +704,78 @@ fn memory_config_precedence_init_sizes_and_malformed() {
     assert!(home_global.join(".zksandbox/config.toml").is_file());
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn f49_malformed_bundles_and_member_magics_reject_cleanly() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-f49b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Raw framing malformations.
+    let mut raw: Vec<(&str, Vec<u8>)> = vec![
+        ("empty", Vec::new()),
+        ("magic_only", b"ZKSBNDL\x01".to_vec()),
+        ("count_zero", b"ZKSBNDL\x01\x00\x00".to_vec()),
+        ("count_three", b"ZKSBNDL\x01\x00\x03".to_vec()),
+        ("bad_magic", b"NOTBNDL!\x01\x00\x00".to_vec()),
+    ];
+    let base = encode_test_bundle(&[
+        ("runtime.elf", b"\x7fELF-fake"),
+        ("manifest.json", b"{}"),
+        ("vk.bin", b"ZKSV\x01fake"),
+        ("artifact.bin", b"ZKSBART\x01fake"),
+    ]);
+    let mut trailing = base.clone();
+    trailing.push(0);
+    raw.push(("trailing", trailing));
+    let mut huge = base.clone();
+    // Last entry length field: replace with u64::MAX.
+    let n = huge.len();
+    huge[n - 16..n - 8].copy_from_slice(&u64::MAX.to_be_bytes());
+    raw.push(("huge_len", huge));
+
+    // Member-level malformations (framing/member magic).
+    let mut bad_manifest = test_bundle_entries();
+    bad_manifest[1].1 = b"not-an-object".to_vec();
+    raw.push(("json_member_not_object", encode_test_bundle(&bad_manifest.iter().map(|(a, b)| (*a, b.as_slice())).collect::<Vec<_>>())));
+    let mut bad_runtime = test_bundle_entries();
+    bad_runtime[0].1 = b"NOPE".to_vec();
+    raw.push(("runtime_bad_magic", encode_test_bundle(&bad_runtime.iter().map(|(a, b)| (*a, b.as_slice())).collect::<Vec<_>>())));
+    let mut bad_vk = test_bundle_entries();
+    bad_vk[2].1 = b"NOPE".to_vec();
+    raw.push(("vk_bad_magic", encode_test_bundle(&bad_vk.iter().map(|(a, b)| (*a, b.as_slice())).collect::<Vec<_>>())));
+    let mut bad_art = test_bundle_entries();
+    bad_art[3].1 = b"NOPE".to_vec();
+    raw.push(("artifact_bad_magic", encode_test_bundle(&bad_art.iter().map(|(a, b)| (*a, b.as_slice())).collect::<Vec<_>>())));
+    let mut bad_name = test_bundle_entries();
+    bad_name[1].0 = "manifest.js";
+    raw.push(("wrong_entry_name", encode_test_bundle(&bad_name.iter().map(|(a, b)| (*a, b.as_slice())).collect::<Vec<_>>())));
+    // Valid member magics but manifest lacks backend -> validate_bundle reject.
+    let minimal = encode_test_bundle(&[
+        ("runtime.elf", b"\x7fELF-fake"),
+        ("manifest.json", b"{}"),
+        ("vk.bin", b"ZKSV\x01fake"),
+        ("artifact.bin", b"ZKSBART\x01fake"),
+    ]);
+    raw.push(("empty_manifest_object", minimal));
+
+    for (i, (name, bytes)) in raw.iter().enumerate() {
+        let path = dir.join(format!("case-{name}-{i}.zks"));
+        let proof = dir.join(format!("case-{name}-{i}.proof"));
+        std::fs::write(&path, bytes).unwrap();
+        let out = zks(&[
+            "prove",
+            path.to_str().unwrap(),
+            "--out",
+            proof.to_str().unwrap(),
+        ]);
+        assert!(!out.status.success(), "malformed bundle {name} must reject");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("error:"), "{name}: {err}");
+        assert!(!proof.exists(), "{name}: refused bundle must not write proof");
+        assert!(stdout(&out).is_empty(), "{name}: no proof summary");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
