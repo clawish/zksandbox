@@ -113,7 +113,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   A local build with another compiler/linker works normally as a custom image with
   its own `image_id`/vk/proof; compare your compile/receipt `image_id` with the
   official record, or verify with your own generated vk. Official builds use the
-  pinned toolchain (`OFFICIAL_BUILD=1`).
+  pinned toolchain (`OFFICIAL_IMAGE_BUILD=1`).
 
 ## Limits and non-goals
 

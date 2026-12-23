@@ -63,7 +63,7 @@ Plain local builds use whatever `clang-20`/`clang` and linker are present and
 produce a custom image (different `image_id`/vk/proof are expected). The official
 reference path requires the exact pinned `clang`/`lld`/`rustc` versions in
 `compiler/toolchain-versions.json` (Ubuntu clang/lld 20.1.2; export
-`OFFICIAL_BUILD=1` or run `images/check-build-repro.sh`). The pipeline uses
+`OFFICIAL_IMAGE_BUILD=1` or run `images/check-build-repro.sh`). The pipeline uses
 Node per `compiler/tool-versions.json`, Rust pinned by root `rust-toolchain.toml`,
 and `engine/target/release/zks` (`cargo build --locked --release -p zks` in
 `engine/`). Evidence is recorded in [`spec/notes/v01-evidence.md`](../../spec/notes/v01-evidence.md)

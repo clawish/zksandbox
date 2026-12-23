@@ -1303,7 +1303,7 @@ changes image bytes; `image_id` remains the canonical content identity. Builds
 with another toolchain are legitimate custom images with their own `image_id`,
 `vk` and proof bytes, verified with their own generated `vk`; official
 reference builds use the pinned toolchain (`compiler/toolchain-versions.json`,
-`OFFICIAL_BUILD=1`). A host-side `zks image` manager is F-47 (0.3) and not
+`OFFICIAL_IMAGE_BUILD=1`). A host-side `zks image` manager is F-47 (0.3) and not
 part of this contract.
 
 ---

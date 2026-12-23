@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      OFFICIAL_BUILD: "1"
+      OFFICIAL_IMAGE_BUILD: "1"
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
@@ -158,7 +158,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      OFFICIAL_BUILD: "1"
+      OFFICIAL_IMAGE_BUILD: "1"
     steps:
       - name: Checkout (SHA-256 repository)
         run: |

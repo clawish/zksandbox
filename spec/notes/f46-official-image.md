@@ -7,15 +7,15 @@ change. F-05b remains gated.
 ## F-46a — official-only toolchain preflight
 
 - Every `images/*/build.sh` now sources `images/check-toolchain.sh` only when
-  `OFFICIAL_BUILD=1`. Plain local custom builds accept whatever
+  `OFFICIAL_IMAGE_BUILD=1`. Plain local custom builds accept whatever
   `clang-20`/`clang` and linker are available (`ZKVM_CLANG` overrides the
   compiler), with no preflight error or warning. A different compiler/linker is
   simply another custom image with its own `image_id`, `vk` and proof bytes.
-- The official path stays strict: `OFFICIAL_BUILD=1` checks the exact
+- The official path stays strict: `OFFICIAL_IMAGE_BUILD=1` checks the exact
   `rustc`/`cargo`/`clang`/`lld` pins in `compiler/toolchain-versions.json` via
   `images/check-toolchain.sh`. CI `v01`/`v05` jobs export
-  `OFFICIAL_BUILD=1` and also run `bash images/check-toolchain.sh` directly;
-  `images/check-build-repro.sh` exports `OFFICIAL_BUILD=1`; the official
+  `OFFICIAL_IMAGE_BUILD=1` and also run `bash images/check-toolchain.sh` directly;
+  `images/check-build-repro.sh` exports `OFFICIAL_IMAGE_BUILD=1`; the official
   release job in `publish.yml` exports it too. `check-toolchain.sh` remains
   strict when invoked directly.
 - Docs updated (`README.md`, `docs/cli.md`, `packages/cli/README.md`,
@@ -70,11 +70,11 @@ box-equivalent wrong clang supplied by the `/tmp/clang18wrap/clang-20` wrapper):
   fixed seed produced `T=8192`, proof 247,118 B sha256 `7727ec98…3249`; `zks
   verify --vk /tmp/f46-custom.vk` → `OK`. (This is a different image from the
   official `4004b3f9…`, as expected.)
-- **Official path rejects wrong clang:** `OFFICIAL_BUILD=1
+- **Official path rejects wrong clang:** `OFFICIAL_IMAGE_BUILD=1
   ZKVM_CLANG=/tmp/clang18wrap/clang-20 bash images/js-v1/build.sh /tmp/...`
   → exit 1 with `image build toolchain mismatch (F-45): clang required: Ubuntu
   clang version 20.1.2 ...; found ...: clang version 18.1.8`.
-- **Official path passes with pinned clang/lld 20.1.2:** `OFFICIAL_BUILD=1
+- **Official path passes with pinned clang/lld 20.1.2:** `OFFICIAL_IMAGE_BUILD=1
   bash images/js-v1/build.sh` reproduced tracked manifest `image_id=4004b3f9…`
   and `python3 images/official_images.py --check` →
   `official record check PASS: js-v1@0.1.0 image_id=4004b3f9… tag=image-js-v1-0.1.0`.
@@ -89,6 +89,6 @@ box-equivalent wrong clang supplied by the `/tmp/clang18wrap/clang-20` wrapper):
   `images/check-build-repro.sh echo` passes with the record check integrated.
 - The 8 GB box was not directly reachable in this session; the local
   clang-18.1.8 wrapper reproduces the box's wrong-toolchain behavior, and the
-  official gate is now explicit (`OFFICIAL_BUILD=1`) rather than silently
+  official gate is now explicit (`OFFICIAL_IMAGE_BUILD=1`) rather than silently
   blocking custom builds. F-05b remains gated; no CI-reproducibility claim
   beyond the recorded official path is made.

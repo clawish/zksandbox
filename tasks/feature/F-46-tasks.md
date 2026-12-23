@@ -26,11 +26,11 @@ Two owner decisions from 2026-12-23:
 
 - [x] **F-46a — official-only toolchain preflight.** Remove the unconditional
       `source check-toolchain.sh` from every user-facing `images/*/build.sh`
-      (or make it conditional on `OFFICIAL_BUILD=1`): plain local builds
+      (or make it conditional on `OFFICIAL_IMAGE_BUILD=1`): plain local builds
       proceed with whatever compiler/linker is present, no error and no warning.
       Official builds enforce exact versions: CI `v01`/`v05` jobs, release/publish
       jobs, `images/check-build-repro.sh`, and any official image-build wrapper
-      export `OFFICIAL_BUILD=1` (or call `check-toolchain.sh` directly before
+      export `OFFICIAL_IMAGE_BUILD=1` (or call `check-toolchain.sh` directly before
       the build). `check-toolchain.sh` stays strict when invoked. Update docs
       (`images/*/README.md`, `docs/cli.md`, README) to say: custom build = any
       toolchain, different image_id/vk/proof; official reference requires the
@@ -56,7 +56,7 @@ Two owner decisions from 2026-12-23:
       - a plain local `zks compile` with the box's clang-18 alias **succeeds**
         (no preflight error) and produces its own image/vk/proof;
       - the official path (CI job equivalent / check-build-repro or
-        `OFFICIAL_BUILD=1` build) **fails** on the wrong clang and passes on
+        `OFFICIAL_IMAGE_BUILD=1` build) **fails** on the wrong clang and passes on
         clang/lld 20.1.2 (VPS or corrected box);
       - record generator matches the tracked manifest/image_id; CI config tests
         pass (`cargo test --release --offline -p zks --test cli`,
