@@ -17,7 +17,7 @@ restatements.
 | **Phase 4 — 0.2.x backlog** | Post-0.1.x language/runtime extensions and parked investigations (not scheduled; specs pre-written in `spec/zksandbox.md` §9.2 + `spec/language/js.md` §11 for F-13…F-18) | F-06b, F-13…F-18, A=26/28 adequate-host confirmation |
 | **Phase 5 — 0.3.x backlog** | Later language/runtime expansion and roadmap items | F-16 guest GC (moved 0.3), F-41 multi-language images, F-42 Windows native |
 
-**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
+**Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images, F-42 Windows native). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
 
 ## Task references
 
