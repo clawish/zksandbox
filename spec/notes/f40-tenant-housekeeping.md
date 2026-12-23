@@ -107,5 +107,10 @@ run; `zks verify` → `OK`.
   and pending P-02 sweep explicitly not counted; `verifier.wasm` canonical
   rebuild remains 756,004 B sha256
   `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`.
+- F-44 large-example validation (`spec/notes/f44-large-example.md`): at
+  T=1,048,576 the manager-on run under a 512 MiB cgroup cap uses 531 allocs /
+  7,572,906,798 cumulative bytes / 1,785,702,711 peak live, 228.13 s, 511.6 MiB
+  peak RSS, proof byte-identical to the 141.17 s / 2002.1 MiB in-memory run and
+  `zks verify` OK; scratch empty.
 - No A=28 proof on a constrained host; no protocol/receipt/circuit/layout/
   manifest/image change.

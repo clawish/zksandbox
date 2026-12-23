@@ -115,6 +115,12 @@ Measured on an 8 GB, 4-vCPU Linux x64 machine with the production `js-v1` image 
 | [`json-greeting`](examples/json-greeting) | `hello John, visit #3` | 65,536 | 0.25 s | 20.4 s | 0.74 s | 387.6 KB | 775.9 KB | 48 B |
 | [`seed`](examples/seed) | `000102…1e1f` | 16,384 | 0.15 s | 13.9 s | 0.20 s | 288.3 KB | 577.3 KB | 48 B |
 | [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473.8 KB | 948.2 KB | 48 B |
+| [`credit-transfer-batch`](examples/credit-transfer-batch) | 8 accounts / 8 transfers + batch outbound summary | 1,048,576 | 1.31 s | 141.17 s† | 1.89 s | 569.1 KB | — | 48 B |
+
+† `credit-transfer-batch` measured on the 12 GiB/12-vCPU WSL host used for F-44:
+manager-off in-memory 141.17 s / 2002.1 MiB peak RSS; manager-on under a 512 MiB
+cgroup cap 228.13 s / 511.6 MiB peak RSS (same proof, `zks verify` OK). See
+[`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md).
 
 The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, so its file size is about 2× the proof plus ~0.6 KB of fields. For a ledger, store the small part — a receipt digest (48 B SHA-384) or the receipt fields without the seal — and keep the seal in evidence storage (see [`docs/zk-primer.md`](docs/zk-primer.md) §6). Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
@@ -153,7 +159,7 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40, done), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
+- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40, done), large-example showcase (`credit-transfer-batch` T=2^20 at 512 MiB, F-44 done), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
 
 ## References
 

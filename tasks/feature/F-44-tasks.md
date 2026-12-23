@@ -1,6 +1,6 @@
 # F-44 — large example + host-memory-manager performance showcase (0.2)
 
-**Status:** OPEN — 0.2.0, next (after F-40/F-25). **Type:** example + benchmark/
+**Status:** DONE 2026-12-23 — 0.2.0 (after F-40/F-25); evidence `spec/notes/f44-large-example.md`. **Type:** example + benchmark/
 evidence (no protocol/runtime/proof change). Owner direction 2026-12-23: "create a
 larger example and show performance."
 
@@ -37,7 +37,7 @@ the host memory manager."
       No runtime/compiler changes — if the JS subset blocks the design (e.g.
       array-of-record JSON shapes, loops), stop and report the blocker instead of
       widening scope.
-- [ ] **F-44b — benchmark + showcase.** Measure at the example's T on the 8 GB
+- [x] **F-44b — benchmark + showcase.** Measure at the example's T on the 8 GB
       box (fixed seed, `RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`):
       (a) in-memory attempt inside a protective cgroup cap (e.g. `MemoryMax=6G`,
       expected to fail/be refused — record exact error/exit, never let it OOM the

@@ -128,7 +128,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   RV64IM A=24 image is `images/js-v1` (`image_id=4004b3f9…`). The host CLI and backend
   crates use `zks` / `zks-*`; `@zksandbox/cli` npm packaging is prepared at `packages/cli` (published by `.github/workflows/publish.yml` on `main`).
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
-- **Roadmap.** 0.2 (in progress): host memory manager (F-25 done; opt-in RAM+disk pool for prover memory, client plain memory, no proof change), prover tenant housekeeping (F-40 done), CI-reproducible image build (gated on backend hardening). 0.3: guest GC, multi-language images, Windows native, GPU prover acceleration. See `TASKS.md` / `tasks/PLAN.md`.
+- **Roadmap.** 0.2 (in progress): host memory manager (F-25 done; opt-in RAM+disk pool for prover memory, client plain memory, no proof change), prover tenant housekeeping (F-40 done), large-example showcase (F-44 done: `credit-transfer-batch` T=2^20 proved in a 512 MiB cgroup cap with peak RSS 511.6 MiB; `spec/notes/f44-large-example.md`), CI-reproducible image build (F-05b gated on backend hardening). 0.3: guest GC, multi-language images, Windows native, GPU prover acceleration. See `TASKS.md` / `tasks/PLAN.md`.
 
 ## Read next
 

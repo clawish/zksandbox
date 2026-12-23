@@ -125,6 +125,14 @@ All runs used the fixed seed
   3,988,862,752 / 1,324,816,964 (was 446 / 6,540,013,716 / 2,331,449,928);
   on-cap walls improve to echo 24.66 s and credit-transfer 80.85 s with proofs
   byte-identical and `zks verify` OK. No manager interface or proof bytes changed.
+- F-44 large-example showcase (`spec/notes/f44-large-example.md`, 2026-12-23):
+  `examples/credit-transfer-batch` T=1,048,576 (8 accounts/8 transfers, 576 B
+  input, 225 B output) proves manager-off in 141.17 s / 2002.1 MiB peak RSS
+  (under a 6 GiB protective cap; default 5 GiB budget refuses with estimate
+  6,509,559,808 B) and manager-on under `MemoryMax=512M` in 228.13 s / 511.6 MiB
+  peak RSS (cgroup peak 537,112,576 B), proof sha256 `8cc3689c…4ff64d9`
+  byte-identical and `zks verify` OK; scratch empty, `file_allocs=531`,
+  `file_bytes=7,572,906,798`, `peak_live_bytes=1,785,702,711`.
 - The estimate gate is conservative (it can refuse a pool cap below the model's
   footprint estimate even when actual RSS would fit); the cap is host operational
   configuration, not a receipt/guest field.
