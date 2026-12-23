@@ -1,6 +1,6 @@
 # P-03 — Q10 out-of-core proving feasibility (report only)
 
-**Status:** in progress (Arche); report-only. **Type:** probe.
+**Status:** DONE 2026-12-23 (Arche) — **GO**: host memory manager meets the >=5× / <2× rule at A=24. Report-only. **Type:** probe.
 
 ## Job
 
@@ -19,12 +19,12 @@ implementation.
 
 ## Deliverables
 
-- [ ] Report in `spec/notes/f10-out-of-core.md`: which phase blocks disk-backed
+- [x] Report in `spec/notes/p03-out-of-core.md` (formerly f10 name): which phase blocks disk-backed
       operation (if any); peak RSS vs T with spilling; wall clock vs in-memory
       baseline; peak prover-scratch size and ordinary-machine feasibility.
-- [ ] Verdict against the spec rule: ≥5× RAM reduction for <2× wall clock ⇒
+- [x] Verdict against the spec rule: ≥5× RAM reduction for <2× wall clock ⇒
       out-of-core beats F-06b for 0.1.x, with raw commands/measurements.
-- [ ] Update `TASKS.md`/PLAN only with the report and verdict; no feature code
+- [x] Update `TASKS.md`/PLAN only with the report and verdict; no feature code
       or production manifest changes unless separately requested.
 
 ## Constraints

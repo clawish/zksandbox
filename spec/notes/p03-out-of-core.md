@@ -222,3 +222,41 @@ cap completes write + read-back with correct data, peak RSS capped at the limit,
 and release returns the space. This validates the *manager* (placement/lease)
 layer only; `shout`/`pcs open` timings and the dense twist working-set
 optimization are separate prover-side tasks (not part of this probe).
+
+---
+
+## 2026-12-23 — prover run under a cgroup memory cap (P-03 scope met)
+
+Host memory manager prototype: `probes/p03-mem-manager/spill_malloc.c`
+(`LD_PRELOAD`; malloc/free/realloc/calloc interposed, allocations >=1 MiB
+file-backed via `mmap(MAP_SHARED)` in `/tmp`, files unlinked at mmap time).
+The `zks` binary is **unmodified** — the prover sees plain `Vec` and no
+placement. Built at `a136f56` on the 8 GB/4-vCPU box; cgroup v2
+`MemoryMax` enforced; single-thread prover (`RAYON_NUM_THREADS=1
+MALLOC_ARENA_MAX=1`); fixed seed; echo and credit-transfer bundles compiled
+with current `js-v1`.
+
+| workload (A=24) | baseline | spilled | RAM × | wall × |
+|---|---:|---:|---:|---:|
+| echo (T=8,192) | 14.84 s, 1,996 MiB | 475 MiB cap: 28.33 s, 470 MiB peak RSS | 4.2× | 1.91× |
+| echo (T=8,192) | — | 1 GiB cap: 24.22 s, 1,018 MiB peak RSS | 2.0× | 1.63× |
+| credit-transfer (T=262,144) | 41.17 s, 2,374 MiB | 450 MiB cap: 64.41 s, 448 MiB peak RSS | **5.30×** | **1.56×** |
+| credit-transfer (T=262,144) | — | 1.5 GiB cap: 55.14 s, 1,516 MiB peak RSS | 1.57× | 1.34× |
+
+- cgroup `memory.peak` equaled the cap exactly in each spilled run; process
+  `VmHWM` stayed under it. Proofs are byte-identical to the baseline (echo
+  `4fb1f9c9…`, ct `c5bcc3db…`); `zks verify` → `OK`.
+- Spill counters: echo 75 allocations / 3.5 GiB cumulative / 1.89 GiB peak
+  live; ct 429 allocations / 5.92 GiB cumulative / 2.17 GiB peak live.
+  `map_live=0` at exit; spill dir empty (unlinked mappings).
+- Quality of the baseline: echo 14.84 s and ct 41.17 s single-thread on the
+  box; echo/ct in-memory peaks 1,996 / 2,374 MiB match the earlier profile.
+
+**Verdict:** out-of-core via a transparent host memory manager **meets the
+P-03 rule** (>=5× RAM reduction for <2× wall-clock) at A=24/T=262,144 —
+2,374 → 448 MiB at 1.56× wall. It does not require any prover/circuit change
+and no client-side `SpillVec`; the dense `ram twist` tables remain the peak
+live set but are spilled/reclaimed by the manager. **OQ 12 closed: GO for
+disk-backed prover scratch; F-06b chunked proving is not required for 0.1.x.**
+Productionizing the manager (real allocator/pool, budget accounting, scratch
+location) is a separate follow-up task; this note is the probe report.
