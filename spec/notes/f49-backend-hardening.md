@@ -1,7 +1,8 @@
 # F-49 — internal backend fork hardening (NOT an independent audit)
 
-**Status:** IN PROGRESS 2026-12-24. **Type:** internal robustness/soundness
-hardening + adversarial tests + evidence. **This is not an independent audit.**
+**Status:** DONE 2026-12-24 (internally hardened; **not independently audited**).
+**Type:** internal robustness/soundness hardening + adversarial tests +
+evidence. **This is not an independent audit.**
 The independent audit/validation milestone is F-50 (`spec/zksandbox.md` §9 OQ 5);
 OQ 5 stays **OPEN** pending F-50. No wire/receipt/circuit/layout/manifest/image
 or verifier-semantics change is intended; the pinned verifier wasm
@@ -161,3 +162,99 @@ F-49b adds deterministic adversarial/fuzz tests for the parser/verifier/prover/
 registry/bundle boundaries and cross-verifier checks. F-49c fixes F49-1/F49-2,
 adds the dependency/license check script + SBOM/provenance notes, records full
 gate evidence, and updates TASKS/PLAN/OQ 5 wording without claiming an audit.
+
+
+## F-49b — adversarial/fuzz tests (committed, deterministic, bounded)
+
+Added offline deterministic adversarial coverage across the verifier, SDK,
+registry/receipt/artifact parsers, backend adapter and CLI bundle boundary (no
+verifier semantics weakened):
+
+- `engine/crates/zks-verifier/tests/f49_adversarial.rs` — seeded proof-byte
+  mutations (truncation/extension/bit flips, all 256 `log_t` header values,
+  garbage), vk/instance/ELF parser mutations and 32 malformed in-memory proof
+  mutations through both `verify` and `verify_strict`; panic-free and
+  deterministic rejects; valid proof still accepts.
+- `engine/crates/zks-sdk/tests/sdk.rs` — `f49_sdk_malformed_prover_inputs_are_errors_not_panics`:
+  truncated/mutated ELFs, random garbage buffers, malformed vk/instance/proof
+  blobs and bit flips through the public SDK boundary; deterministic `SdkError`
+  results, no panic.
+- `compiler/crates/zkvm-registry/tests/f49_hardening.rs` — manifest rule-ID
+  matrix (`IO-B4/B5/B7/B8`), artifact/region/receipt boundaries, `validate_entry`
+  pairing/self-hash rejects, and 200 seeded parser mutations with deterministic
+  repeat results and no panic.
+- `compiler/crates/zkvm-backend/tests/f49_adversarial.rs` — registry-adapter
+  verify rejects with pinned `VR-B*`/`POLICY-T` rules on malformed receipt,
+  image_id, artifact, region and output cases; valid `T=64` fixture acceptance
+  and policy boundary (regression for F49-2).
+- `engine/crates/zks/tests/cli.rs` — malformed bundle framing/member-magic/name
+  rejects (F-49b) plus manifest schema/limits/ABI/input-boundary regression
+  cases (F-49c).
+
+## F-49c — fixes, dependency audit and evidence
+
+### Fixes
+
+- **F49-1 (fixed):** `engine/crates/zks/src/main.rs` `validate_bundle` now
+  validates the full manifest schema/limits used by the CLI (§3.1/§8.1):
+  `v=1`, exact top-level/language/backend keys, pinned profile names,
+  `backend.ram_log_words == vk.ABI A` in `3..=28`, language `js`/`floats=true`/
+  spec version and sorted allowed extensions + `libm` pairing, positive limits,
+  `max_call_depth <= u32::MAX`, `max_image_memory_bytes <= 2^(A+3)` (so
+  `run_memory_limit` is positive), closed v1 `slots`, allowed deduplicated
+  `precompiles`, allocator/gc pairing, softfloat/tables fields, artifact size
+  vs `max_artifact_bytes`, and public-input `max_input_bytes` (`IO-B6`) before
+  region build/trace/prove in `run`/`prove`/`prerun`. Valid bundles unchanged;
+  a crafted zero-limit bundle can no longer prove or produce a
+  `run_memory_limit=0` receipt.
+- **F49-2 (fixed):** `compiler/crates/zkvm-backend/src/registry.rs`
+  `verify_entry_with_policy` now accepts `log_t ∈ 6..=40` (minimum padded
+  `T=64`, matching wasm/host verifier and spec) instead of `7..=40`; the `ok`
+  fixture regression and policy `Some(64)`/`Some(63)` tests pass.
+
+### Dependency/license audit + SBOM
+
+`cargo-deny` is not installed in this environment; `scripts/check-deps.py`
+provides the documented equivalent offline check using
+`cargo metadata --offline --locked` for `engine`, `compiler`, `verifier`:
+rejects missing/non-allowlisted licenses (`MIT`, `Apache-2.0`, `Unicode-3.0`,
+`Unlicense` combinations only) and any non-crates.io, non-path source, and emits
+the per-package provenance inventory `spec/notes/f49-sbom.txt`
+(132 workspace-package records: engine 46 = 27 registry + 19 path, compiler
+53 = 27 + 26, verifier 33 = 16 + 17). All package licenses are permissive; no
+git/alternate-registry dependency. Provenance remains `engine/PROVENANCE.md`
+(open-magnetar fork lineage, dual MIT/Apache-2.0 engine; compiler MIT; verifier
+MIT) and the generated SBOM records locked versions/licenses per workspace.
+
+### Gate evidence (2026-12-24)
+
+- `python3 scripts/check-deps.py --write spec/notes/f49-sbom.txt`: PASS
+  (46/53/33 packages; all licenses allowlisted; no non-crates.io/path sources).
+- `cargo test --release --offline -p zks-verifier`: PASS (f49_adversarial 3
+  new tests + existing verifier/fuzz/vector suites).
+- `cargo test --release --offline -p zks-prover`: PASS (25 tests: 6 hostmem +
+  18 protocol + 1 vector).
+- `cargo test --release --offline -p zks-sdk --test sdk`: PASS (9 tests,
+  including F-49b malformed prover inputs).
+- `cargo test --release --offline -p zks --test cli`: PASS (9 tests,
+  including malformed bundles and manifest/input regressions).
+- Compiler tests: `cargo test --offline -p zkvm-receipt`, `-p zkvm-registry`,
+  `-p zkvm-backend` (including F-49b/F-49c adversarial and regression tests):
+  PASS.
+- `node compiler/tools/vector-runner.mjs`: PASS 102/102.
+- `node compiler/tools/v05-release-gate.mjs`: PASS mandatory 10/10; F-05b and
+  P-02 remain explicitly GATED/PENDING (not counted as passed).
+- F-08 deterministic verifier build unchanged: `verifier/verifier.wasm`
+  sha256 `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`
+  (756,004 B); no verifier-dependency crate source was changed in F-49.
+- No wire/receipt/circuit/layout/manifest/image/verifier-semantics change.
+
+### Residual items / non-claims
+
+F49-3 (registry only header-validates vk; backend/verifier rejects later),
+F49-4 (wasm FFI pointer/length assumption in pinned wrapper), F49-5
+(programmer-error asserts in inner proof crates behind validated byte decoders)
+and F49-6 (allocator corruption fallback invariant) remain documented residual
+risks/decisions; no contract change was made for them. **Internal hardening is
+not an audit:** OQ 5 stays OPEN pending the independent F-50 audit/validation
+milestone.

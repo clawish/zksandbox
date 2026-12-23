@@ -384,6 +384,7 @@ struct LoadedBundle {
     bundle: bundle::Bundle,
     image_id: String,
     run_memory_limit: u64,
+    max_input_bytes: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -482,6 +483,295 @@ fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
     Ok(ProfileInfo { max_script_bytes })
 }
 
+fn manifest_str<'a>(
+    json: &'a zkvm_receipt::canonical::Json,
+    what: &str,
+    key: &str,
+) -> CliResult<&'a str> {
+    json.get(key)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fail(format!("bundle manifest {what}.{key} must be a non-empty string")))
+}
+
+fn manifest_u64(
+    json: &zkvm_receipt::canonical::Json,
+    what: &str,
+    key: &str,
+) -> CliResult<u64> {
+    json.get(key)
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| fail(format!("bundle manifest {what}.{key} must be an unsigned integer")))
+}
+
+/// Validate the bundle manifest schema/limits (spec §3.1/§8.1) before any
+/// execution/proving. This mirrors the host registry validation for the
+/// fields the CLI relies on and enforces the §3.5 boundary limits (positive
+/// `run_memory_limit`, `max_input_bytes`, `max_artifact_bytes`).
+fn validate_manifest_for_bundle(
+    manifest: &zkvm_receipt::canonical::Json,
+    vk: &zks_sdk::VerifyingKey,
+) -> CliResult<(u64, u64, u64)> {
+    use zkvm_receipt::canonical::Json;
+    let top = manifest
+        .as_object()
+        .ok_or_else(|| fail("bundle manifest is not a JSON object"))?;
+    let base_keys = [
+        "v", "backend", "language", "limits", "slots", "precompiles", "allocator",
+        "softfloat", "tables",
+    ];
+    let has_libm = top.iter().any(|(k, _)| k == "libm");
+    for key in base_keys {
+        if !top.iter().any(|(k, _)| k == key) {
+            return Err(fail(format!("bundle manifest missing top-level field {key:?}")));
+        }
+    }
+    if top.len() != base_keys.len() + usize::from(has_libm)
+        || top.iter().any(|(k, _)| !base_keys.contains(&k.as_str()) && k != "libm")
+    {
+        return Err(fail("bundle manifest top-level fields do not match the §3.1 shape"));
+    }
+    if manifest.get("v").and_then(|v| v.as_u64()) != Some(1) {
+        return Err(fail("bundle manifest v must be 1"));
+    }
+
+    let backend = manifest
+        .get("backend")
+        .ok_or_else(|| fail("bundle manifest has no backend object"))?;
+    let backend_obj = backend
+        .as_object()
+        .ok_or_else(|| fail("bundle manifest backend must be an object"))?;
+    let backend_keys = ["id", "version", "verifying_key", "pcs", "pcs_profile", "hash_profile", "ram_log_words"];
+    if backend_obj.len() != backend_keys.len()
+        || backend_obj.iter().any(|(k, _)| !backend_keys.contains(&k.as_str()))
+    {
+        return Err(fail("bundle manifest backend must have exactly the §3.1 fields"));
+    }
+    let backend_id = manifest_str(backend, "backend", "id")?;
+    if backend_id != "rv64im" {
+        return Err(fail(format!(
+            "bundle manifest backend.id={backend_id:?} is not supported (expected \"rv64im\")"
+        )));
+    }
+    let _version = manifest_str(backend, "backend", "version")?;
+    let manifest_a = manifest_u64(backend, "backend", "ram_log_words")?;
+    if !(3..=28).contains(&manifest_a) {
+        return Err(fail(format!(
+            "bundle manifest backend.ram_log_words={manifest_a} is outside 3..=28"
+        )));
+    }
+    if manifest_a != u64::from(vk.abi.ram_log_words) {
+        return Err(fail(format!(
+            "bundle manifest backend.ram_log_words={manifest_a} disagrees with vk A={}",
+            vk.abi.ram_log_words
+        )));
+    }
+    for (key, want) in [
+        ("pcs", "ligerito"),
+        ("pcs_profile", "provable-120"),
+        ("hash_profile", "sha384"),
+    ] {
+        let got = manifest_str(backend, "backend", key)?;
+        if got != want {
+            return Err(fail(format!(
+                "bundle manifest backend.{key}={got:?} is outside the pinned production profile (expected {want:?})"
+            )));
+        }
+    }
+
+    let language = manifest
+        .get("language")
+        .ok_or_else(|| fail("bundle manifest has no language object"))?;
+    let lang_obj = language
+        .as_object()
+        .ok_or_else(|| fail("bundle manifest language must be an object"))?;
+    let has_ext = lang_obj.iter().any(|(k, _)| k == "extensions");
+    if lang_obj.len() != 5 + usize::from(has_ext)
+        || lang_obj
+            .iter()
+            .any(|(k, _)| !["id", "spec_version", "ecma_edition", "unicode_version", "floats", "extensions"].contains(&k.as_str()))
+    {
+        return Err(fail("bundle manifest language must have exactly the §3.1 fields (plus optional extensions on 2.0.0)"));
+    }
+    let lang_id = manifest_str(language, "language", "id")?;
+    if lang_id != "js" {
+        return Err(fail(format!("bundle manifest language.id={lang_id:?} is not supported")));
+    }
+    let spec_version = manifest_str(language, "language", "spec_version")?;
+    if !["1.0.0", "2.0.0"].contains(&spec_version) {
+        return Err(fail(format!("bundle manifest language.spec_version={spec_version:?} is not supported")));
+    }
+    let _ecma = manifest_str(language, "language", "ecma_edition")?;
+    let _unicode = manifest_str(language, "language", "unicode_version")?;
+    if language.get("floats") != Some(&Json::Bool(true)) {
+        return Err(fail("bundle manifest language.floats must be true"));
+    }
+    let allowed_ext = ["map-set", "bigint", "libm", "number-formats", "gc"];
+    let mut extensions: Vec<String> = Vec::new();
+    if has_ext {
+        if spec_version == "1.0.0" {
+            return Err(fail("bundle manifest language.extensions is illegal on 1.0.0"));
+        }
+        let arr = language
+            .get("extensions")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| fail("bundle manifest language.extensions must be an array"))?;
+        for item in arr {
+            let id = item
+                .as_str()
+                .ok_or_else(|| fail("bundle manifest language.extensions entries must be strings"))?;
+            if !allowed_ext.contains(&id) {
+                return Err(fail(format!("bundle manifest unknown language extension {id:?}")));
+            }
+            if let Some(prev) = extensions.last() {
+                if prev == id {
+                    return Err(fail(format!("bundle manifest duplicate extension {id:?}")));
+                }
+                if prev.as_str() > id {
+                    return Err(fail("bundle manifest language.extensions must be sorted"));
+                }
+            }
+            extensions.push(id.to_string());
+        }
+    }
+    let libm_active = extensions.iter().any(|e| e == "libm");
+    if has_libm && spec_version == "1.0.0" {
+        return Err(fail("bundle manifest top-level libm is forbidden on 1.0.0"));
+    }
+    if libm_active != has_libm {
+        return Err(fail("bundle manifest libm presence must match the libm extension"));
+    }
+    if has_libm {
+        let libm = manifest
+            .get("libm")
+            .ok_or_else(|| fail("bundle manifest missing libm object"))?;
+        let obj = libm
+            .as_object()
+            .ok_or_else(|| fail("bundle manifest libm must be an object"))?;
+        if obj.len() != 2 || obj.iter().any(|(k, _)| !["id", "hash"].contains(&k.as_str())) {
+            return Err(fail("bundle manifest libm must have exactly id and hash"));
+        }
+        let _ = manifest_str(libm, "libm", "id")?;
+        let _ = manifest_str(libm, "libm", "hash")?;
+    }
+
+    let limits = manifest
+        .get("limits")
+        .ok_or_else(|| fail("bundle manifest has no limits object"))?;
+    let limits_obj = limits
+        .as_object()
+        .ok_or_else(|| fail("bundle manifest limits must be an object"))?;
+    if limits_obj.len() != 6 {
+        return Err(fail("bundle manifest limits must have exactly 6 fields"));
+    }
+    let mut vals = std::collections::HashMap::new();
+    for key in [
+        "max_image_memory_bytes",
+        "max_call_depth",
+        "max_output_bytes",
+        "max_script_bytes",
+        "max_artifact_bytes",
+        "max_input_bytes",
+    ] {
+        let v = manifest_u64(limits, "limits", key)?;
+        if v == 0 {
+            return Err(fail(format!("bundle manifest limits.{key} must be positive")));
+        }
+        vals.insert(key, v);
+    }
+    if *vals.get("max_call_depth").unwrap_or(&0) > u64::from(u32::MAX) {
+        return Err(fail("bundle manifest limits.max_call_depth exceeds u32"));
+    }
+    let mem_cap = 1u64
+        .checked_shl(vk.abi.ram_log_words + 3)
+        .ok_or_else(|| fail("bundle manifest 2^(A+3) overflow"))?;
+    let max_image_memory_bytes = *vals.get("max_image_memory_bytes").unwrap_or(&0);
+    if max_image_memory_bytes > mem_cap {
+        return Err(fail(format!(
+            "bundle manifest limits.max_image_memory_bytes={max_image_memory_bytes} exceeds 2^(A+3)={mem_cap}"
+        )));
+    }
+
+    let slots = manifest
+        .get("slots")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| fail("bundle manifest slots must be an array"))?;
+    let slot_names: Vec<&str> = slots
+        .iter()
+        .map(|v| v.as_str().ok_or_else(|| fail("bundle manifest slots entries must be strings")))
+        .collect::<CliResult<_>>()?;
+    if slot_names != ["output.write", "crypto.sha256", "outbound.request"] {
+        return Err(fail("bundle manifest slots do not match the closed v1 slot table"));
+    }
+    let pre = manifest
+        .get("precompiles")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| fail("bundle manifest precompiles must be an array"))?;
+    let allowed_pre = ["mulpair", "divrempair"];
+    let mut pre_names: Vec<&str> = Vec::new();
+    for item in pre {
+        let name = item
+            .as_str()
+            .ok_or_else(|| fail("bundle manifest precompiles entries must be strings"))?;
+        if !allowed_pre.contains(&name) {
+            return Err(fail(format!(
+                "bundle manifest precompile {name:?} is not in the allowed RV64IM menu"
+            )));
+        }
+        if pre_names.contains(&name) {
+            return Err(fail(format!("bundle manifest precompile {name:?} is duplicated")));
+        }
+        pre_names.push(name);
+    }
+
+    let allocator = manifest
+        .get("allocator")
+        .ok_or_else(|| fail("bundle manifest has no allocator object"))?;
+    let alloc_obj = allocator
+        .as_object()
+        .ok_or_else(|| fail("bundle manifest allocator must be an object"))?;
+    let gc_active = extensions.iter().any(|e| e == "gc");
+    if gc_active {
+        if alloc_obj.len() != 3
+            || alloc_obj.iter().any(|(k, _)| !["id", "gc", "gc_threshold_bytes"].contains(&k.as_str()))
+        {
+            return Err(fail("bundle manifest gc extension requires allocator.{gc,gc_threshold_bytes}"));
+        }
+        if manifest_str(allocator, "allocator", "gc")? != "zkvm-runtime-ms-v1" {
+            return Err(fail("bundle manifest allocator.gc is not the pinned collector"));
+        }
+        let threshold = manifest_u64(allocator, "allocator", "gc_threshold_bytes")?;
+        if threshold == 0 || threshold > max_image_memory_bytes {
+            return Err(fail("bundle manifest allocator.gc_threshold_bytes out of range"));
+        }
+    } else if alloc_obj.len() != 1 || alloc_obj.iter().any(|(k, _)| k != "id") {
+        return Err(fail("bundle manifest allocator fields require the gc extension"));
+    }
+    let _ = manifest_str(allocator, "allocator", "id")?;
+
+    let softfloat = manifest
+        .get("softfloat")
+        .ok_or_else(|| fail("bundle manifest has no softfloat object"))?;
+    if softfloat.as_object().is_none() {
+        return Err(fail("bundle manifest softfloat must be an object"));
+    }
+    let _ = manifest_str(softfloat, "softfloat", "id")?;
+    let _ = manifest_str(softfloat, "softfloat", "hash")?;
+    let tables = manifest
+        .get("tables")
+        .ok_or_else(|| fail("bundle manifest has no tables object"))?;
+    if tables.as_object().is_none() {
+        return Err(fail("bundle manifest tables must be an object"));
+    }
+    let _ = manifest_str(tables, "tables", "case_mapping")?;
+
+    Ok((
+        max_image_memory_bytes,
+        *vals.get("max_input_bytes").unwrap_or(&0),
+        *vals.get("max_artifact_bytes").unwrap_or(&0),
+    ))
+}
+
 fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
     let manifest = zkvm_receipt::canonical::parse_canonical(&b.manifest_json)
         .map_err(|e| fail(format!("bundle manifest.json is not canonical JSON: {e}")))?;
@@ -527,6 +817,8 @@ fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
             "bundle vk.bin is outside the pinned ligerito/provable-120/sha384 profile",
         ));
     }
+    let (max_image_memory_bytes, max_input_bytes, max_artifact_bytes) =
+        validate_manifest_for_bundle(&manifest, &vk)?;
     if b.runtime_elf.len() < 4 || &b.runtime_elf[..4] != bundle::ELF_MAGIC {
         return Err(fail("bundle runtime.elf is not an ELF executable"));
     }
@@ -541,6 +833,12 @@ fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
     let image_id = zkvm_receipt::hash::hex_encode(&zkvm_receipt::hash::image_id(&b.manifest_json));
     let artifact = zkvm_receipt::artifact::Artifact::parse(&b.artifact)
         .map_err(|e| fail(format!("bundle artifact.bin is invalid: {e}")))?;
+    if b.artifact.len() as u64 > max_artifact_bytes {
+        return Err(fail(format!(
+            "bundle artifact bytes {} exceed manifest max_artifact_bytes {max_artifact_bytes}",
+            b.artifact.len()
+        )));
+    }
     if artifact.image_id != image_id {
         return Err(fail("bundle artifact meta.image_id does not match manifest image_id"));
     }
@@ -561,18 +859,12 @@ fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
     if artifact.payload_sha384 != sha384_hex(&b.runtime_elf) {
         return Err(fail("bundle artifact payload_sha384 does not match runtime.elf"));
     }
-    let limits = manifest
-        .get("limits")
-        .ok_or_else(|| fail("bundle manifest has no limits"))?;
-    let max_memory_bytes = limits
-        .get("max_image_memory_bytes")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| fail("bundle manifest has no max_image_memory_bytes"))?;
-    let run_memory_limit = max_memory_bytes.min(DEFAULT_RUN_MEMORY_LIMIT);
+    let run_memory_limit = max_image_memory_bytes.min(DEFAULT_RUN_MEMORY_LIMIT);
     Ok(LoadedBundle {
         bundle: b,
         image_id,
         run_memory_limit,
+        max_input_bytes,
     })
 }
 
@@ -941,6 +1233,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         let root = find_repo_root()?;
         let source = &positionals[0];
         let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+        check_public_input_limit(&loaded, &input)?;
         let region_bytes = build_bound_region(&loaded, &input, &seed)?;
         let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
             .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
@@ -1152,6 +1445,17 @@ fn resolve_public_source(
             other.label()
         ))),
     }
+}
+
+fn check_public_input_limit(loaded: &LoadedBundle, input: &[u8]) -> CliResult<()> {
+    if input.len() as u64 > loaded.max_input_bytes {
+        return Err(fail(format!(
+            "IO-B6: input length {} exceeds image max_input_bytes {}; no proof and no receipt produced",
+            input.len(),
+            loaded.max_input_bytes
+        )));
+    }
+    Ok(())
 }
 
 fn build_bound_region(loaded: &LoadedBundle, input: &[u8], seed: &[u8; 32]) -> CliResult<Vec<u8>> {
@@ -1477,6 +1781,7 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
     let source = &positionals[0];
     let (loaded, source_kind) =
         resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+    check_public_input_limit(&loaded, &input)?;
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
         .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
@@ -1596,6 +1901,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     let root = find_repo_root()?;
     let source = &positionals[0];
     let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+    check_public_input_limit(&loaded, &input)?;
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
         .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;

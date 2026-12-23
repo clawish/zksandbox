@@ -779,3 +779,177 @@ fn f49_malformed_bundles_and_member_magics_reject_cleanly() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn f49_fixture(name: &str) -> Vec<u8> {
+    std::fs::read(repo_root().join("verifier/fixtures").join(name)).unwrap()
+}
+
+fn f49_artifact_payload(artifact: &[u8]) -> Vec<u8> {
+    let meta_len = u16::from_be_bytes([artifact[10], artifact[11]]) as usize;
+    artifact[12 + meta_len..].to_vec()
+}
+
+fn f49_manifest_field(manifest: &[u8], key: &str) -> String {
+    let json = zkvm_receipt::canonical::parse_canonical(manifest).unwrap();
+    let mut cur = &json;
+    for part in key.split('.') {
+        cur = cur.get(part).unwrap();
+    }
+    cur.as_str().unwrap().to_string()
+}
+
+fn f49_replace_manifest_field(manifest: &[u8], old: &str, new: &str) -> Vec<u8> {
+    let text = String::from_utf8(manifest.to_vec()).unwrap();
+    let pos = text.find(old).unwrap_or_else(|| panic!("missing {:?}", old));
+    let mut out = text[..pos].to_string();
+    out.push_str(new);
+    out.push_str(&text[pos + old.len()..]);
+    out.into_bytes()
+}
+
+/// Build a syntactically valid fixture bundle whose manifest has been mutated,
+/// with the artifact meta image_id updated so validation reaches the manifest
+/// schema/limits checks (rather than failing on the artifact image_id pairing).
+fn f49_bundle_with_manifest(old_manifest: &[u8], new_manifest: &[u8]) -> Vec<u8> {
+    let old_id = zkvm_receipt::hash::hex_encode(&zkvm_receipt::hash::image_id(old_manifest));
+    let new_id = zkvm_receipt::hash::hex_encode(&zkvm_receipt::hash::image_id(new_manifest));
+    let artifact = f49_fixture("v01/artifact.bin");
+    let old_id_b = old_id.as_bytes();
+    let new_id_b = new_id.as_bytes();
+    let mut replaced = Vec::with_capacity(artifact.len());
+    let mut pos = 0;
+    let mut found = false;
+    while pos < artifact.len() {
+        if artifact[pos..].starts_with(old_id_b) {
+            replaced.extend_from_slice(new_id_b);
+            pos += old_id_b.len();
+            found = true;
+        } else {
+            replaced.push(artifact[pos]);
+            pos += 1;
+        }
+    }
+    assert!(found, "fixture artifact meta has old image_id");
+    let runtime = f49_artifact_payload(&replaced);
+    let vk_hex = f49_manifest_field(new_manifest, "backend.verifying_key");
+    let vk = zkvm_receipt::hash::hex_decode(&vk_hex).unwrap();
+    encode_test_bundle(&[
+        ("runtime.elf", &runtime),
+        ("manifest.json", new_manifest),
+        ("vk.bin", &vk),
+        ("artifact.bin", &replaced),
+    ])
+}
+
+#[test]
+fn f49_bundle_manifest_schema_limits_and_input_boundary_are_enforced() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-f49c-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = f49_fixture("v01/manifest.json");
+
+    // A valid fixture bundle still passes the strengthened validation.
+    let valid_bundle = f49_bundle_with_manifest(&manifest, &manifest);
+    let valid_path = dir.join("valid.zks");
+    std::fs::write(&valid_path, &valid_bundle).unwrap();
+    let out = zks(&["prerun", valid_path.to_str().unwrap()]);
+    assert!(
+        out.status.success(),
+        "valid fixture bundle must prerun: {}{}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Malformed manifests that previously slipped through validation now
+    // reject before execution/proving/receipt, with no output artifacts.
+    let manifest_cases = [
+        (
+            "\"v\":1",
+            "\"v\":2",
+            "v must be 1",
+        ),
+        (
+            "\"max_image_memory_bytes\":4194304",
+            "\"max_image_memory_bytes\":0",
+            "must be positive",
+        ),
+        (
+            "\"max_call_depth\":1024",
+            "\"max_call_depth\":4294967296",
+            "max_call_depth exceeds u32",
+        ),
+        (
+            "\"ram_log_words\":20",
+            "\"ram_log_words\":21",
+            "disagrees with vk A=20",
+        ),
+        (
+            "\"output.write\"",
+            "\"evil.write\"",
+            "closed v1 slot table",
+        ),
+        (
+            "\"precompiles\":[]",
+            "\"precompiles\":[\"evil\"]",
+            "allowed RV64IM menu",
+        ),
+        (
+            "\"max_artifact_bytes\":16777216",
+            "\"max_artifact_bytes\":1",
+            "max_artifact_bytes",
+        ),
+    ];
+    for (i, (old, new, needle)) in manifest_cases.iter().enumerate() {
+        let mutated = f49_replace_manifest_field(&manifest, old, new);
+        let bundle = f49_bundle_with_manifest(&manifest, &mutated);
+        let bpath = dir.join(format!("bad-{i}.zks"));
+        let proof = dir.join(format!("bad-{i}.proof"));
+        std::fs::write(&bpath, &bundle).unwrap();
+        let out = zks(&[
+            "prove",
+            bpath.to_str().unwrap(),
+            "--out",
+            proof.to_str().unwrap(),
+        ]);
+        assert!(!out.status.success(), "case {i} {needle} must reject");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(needle), "case {i}: expected {needle:?}, got {err}");
+        assert!(!proof.exists(), "case {i}: refused bundle wrote proof");
+    }
+
+    // max_input_bytes is enforced at the public boundary (IO-B6) before trace/prove.
+    let mutated = f49_replace_manifest_field(&manifest, "\"max_input_bytes\":16777216", "\"max_input_bytes\":4");
+    let bundle = f49_bundle_with_manifest(&manifest, &mutated);
+    let bpath = dir.join("small-input.zks");
+    let input = dir.join("input.bin");
+    let proof = dir.join("small-input.proof");
+    let receipt = dir.join("small-input.receipt.json");
+    std::fs::write(&bpath, &bundle).unwrap();
+    std::fs::write(&input, b"hello").unwrap();
+    let out = zks(&[
+        "prove",
+        bpath.to_str().unwrap(),
+        "--input-file",
+        input.to_str().unwrap(),
+        "--out",
+        proof.to_str().unwrap(),
+    ]);
+    assert!(!out.status.success(), "oversized input must reject");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("IO-B6") && err.contains("max_input_bytes"), "{err}");
+    assert!(!proof.exists());
+    let out = zks(&[
+        "run",
+        bpath.to_str().unwrap(),
+        "--input-file",
+        input.to_str().unwrap(),
+        "--out",
+        receipt.to_str().unwrap(),
+    ]);
+    assert!(!out.status.success(), "oversized input run must reject");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("IO-B6") && err.contains("max_input_bytes"), "{err}");
+    assert!(!receipt.exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

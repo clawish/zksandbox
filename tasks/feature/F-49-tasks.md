@@ -22,13 +22,13 @@ threat model + evidence. This does **not** replace the independent audit gate
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-49a — inventory + threat model** (`spec/notes/f49-backend-hardening.md`):
+- [x] **F-49a — inventory + threat model** (`spec/notes/f49-backend-hardening.md`):
       map every trusted/verifier component to spec clauses; list `unsafe` blocks,
       `unwrap`/`expect`/panic/abort/overflow sites, allocation/deserialization
       parsers, dependencies + licenses; trust boundaries and attacker-controlled
       inputs (proof, vk, instance, artifact, bundle, image manifest). Report
       findings + priorities before code changes.
-- [ ] **F-49b — adversarial/fuzz tests.** Add/extend verifier and prover input
+- [x] **F-49b — adversarial/fuzz tests.** Add/extend verifier and prover input
       mutation tests: truncated/oversized/bit-flipped proofs, malformed vk/
       instance/artifact/bundle/manifest, wrong lengths/types, boundary field
       values; deterministic reject with the correct `VR-*`/`IO-*` rule ID where
@@ -36,7 +36,7 @@ threat model + evidence. This does **not** replace the independent audit gate
       valid+synthetic rejects; panic-free/exit-code guarantees; property-based
       or seeded fuzz loop runnable offline and in CI (bounded corpus/runtime).
       No weakening of existing strict rejects.
-- [ ] **F-49c — fixes + evidence.** Fix the concrete findings (panic->error, bounds
+- [x] **F-49c — fixes + evidence.** Fix the concrete findings (panic->error, bounds
       checks, missing validation, unsafe/overflow), keeping proofs/wire/images
       unchanged; if a finding requires a spec rule change, stop and report it
       rather than changing the contract. Add `cargo deny`/dependency/license
