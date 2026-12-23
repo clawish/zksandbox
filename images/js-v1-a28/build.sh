@@ -6,6 +6,9 @@
 # canonical manifest.json + image_id.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# F-45: exact toolchain check before any build output.
+# shellcheck source=../check-toolchain.sh
+source "$ROOT/images/check-toolchain.sh"
 IMG="$ROOT/images/js-v1-a28"
 OUT="${1:-$IMG/build}"
 WRITE_MANIFEST=0
@@ -60,7 +63,7 @@ main()
 PY
 )
 
-clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
+"$IMAGE_CLANG" --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -O2 \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -fuse-ld=lld -static -Wl,--build-id=none -Wl,-z,max-page-size=8 \

@@ -78,6 +78,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-20 lld-20
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
+      - name: Verify pinned image-build toolchain (F-45)
+        run: bash images/check-toolchain.sh
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
       - name: Build engine release zks CLI
@@ -170,6 +172,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-20 lld-20
           sudo ln -sf /usr/bin/ld.lld-20 /usr/local/bin/ld.lld
+      - name: Verify pinned image-build toolchain (F-45)
+        run: bash images/check-toolchain.sh
       - name: Install pinned parser toolchain (npm ci only)
         run: npm --prefix compiler/tools/parser ci
       - name: Build engine release zks CLI

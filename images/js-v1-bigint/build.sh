@@ -7,6 +7,9 @@
 # untouched.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# F-45: exact toolchain check before any build output.
+# shellcheck source=../check-toolchain.sh
+source "$ROOT/images/check-toolchain.sh"
 IMG="$ROOT/images/js-v1-bigint"
 ASSETS="$ROOT/images/js-v1"
 OUT="${1:-$IMG/build}"
@@ -107,7 +110,7 @@ ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix
 (cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
-clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Os \
+"$IMAGE_CLANG" --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Os \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \

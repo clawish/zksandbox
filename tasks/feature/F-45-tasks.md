@@ -54,10 +54,10 @@ to those notes).
 
 ## Deliverables
 
-- [ ] **F-45a — diagnosis note** (`spec/notes/f45-build-determinism.md`): diff
+- [x] **F-45a — diagnosis note** (`spec/notes/f45-build-determinism.md`): diff
       table host A vs host B, root cause, and the candidate fix (or the gate
       blocker if it's in the fork core).
-- [ ] **F-45b — fix**: make a clean build of the same commit byte-identical across
+- [x] **F-45b — fix**: make a clean build of the same commit byte-identical across
       hosts/checkout paths (bundle bytes, `image_id`, vk, proof for a fixed
       example), with a test/script that checks it; no wire/receipt/proof change.
       If toolchain pinning is the cause, pin the exact missing component/version in

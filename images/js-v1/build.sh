@@ -6,6 +6,9 @@
 # canonical manifest.json + image_id.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# F-45: exact toolchain check before any build output.
+# shellcheck source=../check-toolchain.sh
+source "$ROOT/images/check-toolchain.sh"
 IMG="$ROOT/images/js-v1"
 OUT="${1:-$IMG/build}"
 WRITE_MANIFEST=0
@@ -101,11 +104,19 @@ fi
 RUST_SYSROOT="$(rustc --print sysroot)"
 CANONICAL_SRC_PATH="/home/tauora/zksandbox-wsl"
 CANONICAL_RUST_SYSROOT="/home/tauora/.rustup/toolchains/1.100.1-x86_64-unknown-linux-gnu"
-ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix=$RUST_SYSROOT=$CANONICAL_RUST_SYSROOT -C opt-level=z -C lto=fat -C embed-bitcode=yes -C codegen-units=1 -C panic=abort"
-(cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
+# F-45: keep the Cargo-visible rustflags string byte-identical across hosts and
+# checkout paths (Cargo hashes rustflags into crate metadata), remap the actual
+# checkout/sysroot paths in the wrapper, and pin the canonical crate metadata so
+# local path package IDs do not perturb code layout. This reproduces the tracked
+# manifest/ELF/vk byte-for-byte from any checkout path.
+ABI_RUSTFLAGS="--remap-path-prefix=$CANONICAL_SRC_PATH=$CANONICAL_SRC_PATH --remap-path-prefix=$CANONICAL_RUST_SYSROOT=$CANONICAL_RUST_SYSROOT -C opt-level=z -C lto=fat -C embed-bitcode=yes -C codegen-units=1 -C panic=abort"
+(cd "$ABI_DIR" && F45_REMAP_FROM="$ROOT" F45_REMAP_TO="$CANONICAL_SRC_PATH" \
+  F45_REMAP_SYSROOT="$RUST_SYSROOT" F45_REMAP_SYSROOT_TO="$CANONICAL_RUST_SYSROOT" \
+  RUSTC_WRAPPER="$ROOT/images/rustc-remap-wrapper.sh" \
+  RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
-clang-20 --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Oz \
+"$IMAGE_CLANG" --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Oz \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
