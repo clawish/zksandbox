@@ -1,7 +1,6 @@
-# F-05b — CI-reproducible runtime image build (GATED)
+# F-05b — CI-reproducible runtime image build (DONE)
 
-**Status:** gated — do not start until the backend fork's hardening milestone is
-cleared by the owner. **Type:** feature.
+**Status:** **DONE 2026-12-24** — delivered via F-45 (pinned toolchain + two-checkout repro) and F-46 (official-image build/record check in the publish workflow); see `spec/notes/f45-build-determinism.md`, `spec/notes/f46-official-image.md`. Backend hardening/audit remains OQ 5. **Type:** feature.
 
 ## Job
 

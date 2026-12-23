@@ -1328,7 +1328,7 @@ part of this contract.
 | 2 | RegExp scope: RE2-safe class vs total ban | **closed: total ban in 0.1.x** (`language/js.md` JS-B5) |
 | 3 | BigInt / `Map` / `Set` | deferred to 0.2.x (JS-B9) |
 | 4 | Async / slot-call cancellation semantics | **closed for 0.1.x**: no async, no responses, no cancellation |
-| 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05 is staged (a: local proof, b: CI-reproducible build gated on the hardening milestone) |
+| 5 | Backend fork hardening + audit milestone | own work item (was: zkDTVM audit timeline, external). F-05a/b are **DONE** (F-45 pinned toolchain + F-46 official-image CI build/record check, 2026-12-24); fork hardening/audit remains open |
 | 6 | Deterministic GC | 0.1.x has none (§4.1); a pinned collector is a **0.3.x** item (moved 2026-12-23) |
 | 7 | Correctly-rounded transcendental libm | 0.2.x path for `language/js.md` JS-B17 |
 | 8 | `ecma_edition` / `unicode_version` values for the first image | **closed 2026-12-19:** both built images record `ECMA-262-2024` / `15.0.0` in `language` (`images/js-v1/`, `images/js-v1-a20/`); recorded per image constitutively (§3.1) |

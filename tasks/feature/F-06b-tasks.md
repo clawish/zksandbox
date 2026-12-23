@@ -1,6 +1,6 @@
-# F-06b — chained receipts / recursive backend (0.2.x, NOT SCHEDULED)
+# F-06b — chained receipts / recursive backend (CLOSED)
 
-**Status:** parked 0.2.x — not scheduled. **Type:** feature.
+**Status:** **CLOSED 2026-12-24** — owner ruling: host memory management solves the long-run memory problem; a chain/recursive mode would change the whole proof/verifier/wire process. Not planned. **Type:** feature.
 
 ## Job
 

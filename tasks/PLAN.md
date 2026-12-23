@@ -11,10 +11,10 @@ restatements.
 | Phase | Purpose | State |
 |---|---|---|
 | **Phase 0 — gates** | Prove the numeric law is practical and the vertical slice is understood | **DONE** (`P-01`, `F-VS`) |
-| **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05b gated) |
+| **Phase 1 — compiler** | Bundle → subset check → WASM → RV64I bridge → image/artifact → receipt → verifier | **DONE** (F-01…F-08; F-05a/b done) |
 | **Phase 2 — runtime and module** | In-runtime JS semantics, metering, low-A image, memory-safe proving path | F-11 production A=24 image DONE (`images/js-v1/`); F-12 real runtime integration + §4.3 metering/limits DONE (`spec/notes/f12-runtime-integration.md`, real A=24 seal verified); F-19 image registry + per-run hot switch DONE (`spec/notes/f19-image-registry.md`; spec §8.1); F-14 Map/Set (`map-set`) 2.0.0 extension DONE (`spec/notes/f14-map-set.md`); F-20 refreshed production image DONE and F-22 re-proved it at T=2^21 (`spec/notes/f22-a24-reproof.md`); A=28 separated in `images/js-v1-a28/`; P-02 host-limited sweep done; F-05b gated |
 | **Phase 3 — verification hardening** | End-to-end artifact pipeline and release-acceptance checks | **DONE** (V-01–V-06); gated/parked items remain |
-| **Phase 4 — 0.2.x** | Host memory manager, prover tenant housekeeping, reproducible image CI, docs; parked F-06b/F-13 | **F-25, F-40, F-44, F-45, F-46, F-48, F-39 done**; F-05b gated; F-14/15/17/18 done |
+| **Phase 4 — 0.2.x** | Host memory manager, prover tenant housekeeping, reproducible image CI, docs; parked F-06b/F-13 | **F-25, F-40, F-44, F-45, F-46, F-48, F-39 done**; F-05b closed (F-45/F-46); F-06b closed; F-14/15/17/18 done |
 | **Phase 5 — 0.3.x backlog** | Later language/runtime expansion and roadmap items | F-16 guest GC (moved 0.3), F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration, F-47 image manager |
 
 **Release scope:** Phases 0–3 are the `0.1.x` release series; Phase 4 is the `0.2.x` backlog (host memory manager F-25/F-48, tenant housekeeping F-40, CI gate F-05b, docs F-39, parked F-13/F-06b); Phase 5 is the `0.3.x` backlog (F-16 guest GC, F-41 multi-language images, F-42 Windows native, F-43 GPU prover acceleration). Release/package versions follow Semantic Versioning 2.0.0 (`0.MINOR.PATCH` pre-1.0; see `spec/zksandbox.md` §8 and `docs/versioning.md`): versions are release labels, one release cut/tag per merge, not per-commit counts. Wire-format versions (`receipt.v`, `zksandbox/*/v1` labels, artifact/image versions) are separate axes and bump only on their own contract changes.
@@ -46,7 +46,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-04.4 | Startup/cycle measurement report | `spec/zksandbox.md` §4.3; `spec/notes/runtime-costs.md` | DONE |
 | F-04p | `mul64`/`divrem64` precompile menu (Tier-1; Tier-2 backlog) | `spec/zksandbox.md` §3.6; `tasks/feature/F-04p-tasks.md` | DONE Tier-1 |
 | F-05a | Low-A integration image + local seal/verify recipe | `spec/zksandbox.md` §3.1, §3.2, §8; `images/js-v1-a20/` | DONE |
-| F-05b | CI-reproducible image build | `spec/zksandbox.md` §3.1, §3.2, §8 | GATED |
+| F-05b | CI-reproducible image build | `spec/zksandbox.md` §3.1, §3.2, §8; `spec/notes/f45-build-determinism.md`; `spec/notes/f46-official-image.md` | **DONE 2026-12-24** — covered by F-45 pinned toolchain + F-46 official-image CI build/record check; OQ 5 hardening/audit remains separate |
 | F-05c | Narrow backend boundary (`keygen/execute/prove/verify`, pinned profile) | `spec/zksandbox.md` §3.1, §3.3 | DONE |
 | F-06 | Receipt assembly (`zkvm-receipt`, claim tuple, status map) | `spec/zksandbox.md` §3.3–§3.5 | DONE |
 | F-07 | Vector runner over all seven classes, standalone + CI | `spec/zksandbox.md` §7; `tasks/feature/F-07-tasks.md` | DONE |
@@ -108,7 +108,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 
 | ID | Instruction | Spec | State |
 |---|---|---|---|
-| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | 0.2.x, not scheduled |
+| F-06b | Chained receipts / recursive backend | `spec/zksandbox.md` §3.3, §8 | **CLOSED 2026-12-24** — superseded by host memory manager; not planned | `spec/zksandbox.md` §3.3, §8; `tasks/feature/F-06b-tasks.md` | 0.2.x, not scheduled |
 | F-13 | Tier-2 precompiles (`sha256_compress`, `sha256_extend`, `keccak_permute` on demand) | `spec/zksandbox.md` §3.6, §9.1; `tasks/feature/F-13-tasks.md` | 0.2.x, parked |
 | F-14 | `Map`/`Set` language extension (0.2.x `map-set`) | `spec/language/js.md` §11.0–§11.1; `spec/zksandbox.md` §9.2.1; `tasks/feature/F-14-tasks.md` | DONE (`spec/notes/f14-map-set.md`; 2.0.0 image + vectors/oracle + registry dispatch) |
 | F-15 | `BigInt` language extension | `spec/language/js.md` §2.1/§3; `spec/zksandbox.md` §9.1; `tasks/feature/F-15-tasks.md` | DONE (`spec/notes/f15-bigint.md`; 2.0.0 image + oracle vectors + registry dispatch) |
