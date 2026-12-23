@@ -74,7 +74,7 @@ toolchain in `compiler/toolchain-versions.json` (`OFFICIAL_IMAGE_BUILD=1`); see
 
 ### 3. Run
 
-Check the host first — `zks doctor` reports host memory, the required prover budget (default 5 GiB), the `js-v1` image, and compile tools:
+Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity/live accounting, the `js-v1` image, and compile tools:
 
 ```sh
 zks doctor
@@ -91,7 +91,7 @@ zks prerun echo.zks --input "hello world"
 
 `zks run --max-t <n>` caps the proof cost: after tracing, a run whose cost in cycles exceeds `n` is refused before proving (no proof or receipt).
 
-`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. `--max-memory-bytes <n>` sets the required host memory budget checked before work starts; `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
+`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The host memory manager is always part of the host and reads two budgets from an optional `.zksandbox/config.toml` (or `~/.zksandbox/config.toml`): `[memory] ram` (default `1g`) and `scratch` (default `2g`; `0` = pure RAM), with `scratch_dir` default `~/.zksandbox/tmp`; override per run with `--ram`/`--scratch` or `--config <path>`, and optionally write a template with `zks init`. Zero config works. `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
 
 ### 4. Verify
 

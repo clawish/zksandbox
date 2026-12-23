@@ -87,14 +87,18 @@ source (a `.zks` bundle or `.js` script compiled on demand with `--image`, defau
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
 | `--image <profile>` | image profile used when compiling a script source (default `js-v1`) |
+| `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
+| `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
+| `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
+| `--memory-stats` | print one `[host-memory]` accounting line at exit |
 | `--help` | command help |
 
 `prerun` executes and traces the script, then prints source, `image_id`, `status`,
 `exit_code`, the exact padded trace length **`T`**, output length and output hex, under the
 banner `PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced`. It is
 not an estimate — the script actually runs — and it calls no prover, writes no proof, and
-never emits a receipt. `--max-memory-bytes`, `--max-t`, and `--out` are rejected (those
-belong to `run`). Input `--input` and `--input-file` are mutually exclusive.
+never emits a receipt. `--max-t` and `--out` are rejected (those belong to `run`).
+`--config`, `--ram`, `--scratch`, and `--memory-stats` select the host memory config. Input `--input` and `--input-file` are mutually exclusive.
 
 ### `zks run <bundle.zks | script.js> [options]`
 
@@ -113,7 +117,10 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
 | `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
-| `--max-memory-bytes <n>` | required host memory for proving (default **5 GiB**): checked before compile/trace; if host available memory is lower, `run` refuses to start (`host memory insufficient`); not accepted by `prerun` |
+| `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
+| `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
+| `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
+| `--memory-stats` | print one `[host-memory]` accounting line at exit |
 | `--max-t <n>` | maximum allowed padded trace length `T` (positive integer): after tracing, if `T > n`, `run` refuses before proving with a clear error and writes no proof/receipt; omitted means no explicit cap |
 | `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
 | `--help` | command help |
@@ -136,30 +143,30 @@ Prints the CLI version (`zks 0.2.0`) and exits 0. The version matches the
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
-and `--image` rules as `zks run`; an explicit `--max-memory-bytes` keeps its post-trace
-`(A,T)` estimate admission gate. Produces the raw `ZKSP` proof and optional `ZKSI` public
-instance without deriving a receipt. This is useful for inspection or external verification;
+and `--image` rules as `zks run`; the same host memory config flags (`--config`, `--ram`,
+`--scratch`, `--memory-stats`) apply, and admission uses the configured `[memory]` pool.
+Produces the raw `ZKSP` proof and optional `ZKSI` public instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
 
-### `zks doctor [--max-memory-bytes <n>]`
+### `zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--memory-stats]`
 
 Read-only environment check — runs no proof and writes nothing. Reports:
-host memory total/available, cgroup memory headroom if present, the required
-prover budget (default **5 GiB**), memory fit, host memory manager configuration
-when enabled (scratch dir/free, cap, pool capacity, live/peak bytes), the `js-v1`
-image profile, and the script-compile toolchain (`node`, `clang-20`, `cargo`,
-`rustc`), with `PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails.
-With the manager off, memory fit checks host RAM/cgroup availability against the
-budget; with the manager on, it checks the effective pool capacity
-`min(scratch free space + prover budget, cap)` instead, so a constrained host with
-enough scratch space is not failed on RAM availability alone.
+host memory total/available and cgroup memory headroom if present; the
+effective host memory config (`ram`, `scratch`, `scratch_dir` and each value's
+source: flag, config file or default); scratch free space, effective pool
+capacity `ram + min(scratch, scratch_free)` (or `ram` for pure RAM), and
+live/peak RAM and scratch accounting; the `js-v1` image profile; and the
+script-compile toolchain (`node`, `clang-20`, `cargo`, `rustc`), with
+`PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails. A
+scratch directory on tmpfs (or an unreadable/uncreatable directory) fails
+clearly.
 
-`zks run` performs the same memory-fit preflight before compiling/tracing:
-when host available memory is below the required budget it refuses to start
-with `host memory insufficient: available … < required …; not starting` and
-writes no receipt. Pass `--max-memory-bytes <n>` to lower/raise the required
-budget. There is no post-trace estimate refusal in `run`; an actual runtime
-memory failure is left to the host/OS.
+`zks run`/`prove`/`prerun` use the same host memory config and refuse before
+work starts if the configured scratch directory is unusable. Admission accepts
+runs that fit the configured `ram + scratch` pool; a too-small pool refuses
+cleanly as an out-of-model host failure with no proof, instance or receipt.
+There is no separate prover memory budget flag; use `--ram`/`--scratch` or a
+config file.
 
 **Host memory manager (0.2, F-48 — configured by `[memory]`).** The host memory
 manager is always part of the host: it owns one RAM + disk scratch block for any
@@ -186,8 +193,9 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
   source (flag/file/default), scratch free space, pool capacity and live/peak
   scratch bytes.
-- **No manager env flags:** the old `ZKS_HOST_MEMORY_*` variables are removed;
-  `scratch=0` is pure RAM (byte-identical to the old manager-off path).
+- **No manager env flags:** the legacy environment variables are removed; the
+  manager is always part of the host. `scratch=0` disables spilling and is
+  pure RAM (byte-identical proofs).
 - **Admission:** a run is admitted when it fits `ram + scratch`; a genuinely
   too-small pool refuses cleanly as an out-of-model host failure (no proof,
   instance or receipt).
@@ -198,7 +206,7 @@ These low-level commands remain available for development, fixtures, and raw ELF
 
 ```text
 zks keygen --elf <guest.elf> --out <vk.vk> [keygen options]
-zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--max-memory-bytes <n>]
+zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--config <path>] [--ram <size>] [--scratch <size>]
 zks run    --elf <guest.elf> [--input <file.bin>] [--hash ...] [--ram-log-words ...] [--input-log-words ...] [--output-log-words ...]
 ```
 

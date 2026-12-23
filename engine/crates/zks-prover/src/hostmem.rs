@@ -1,27 +1,23 @@
-//! Host-side memory manager for the `zks` CLI prover (F-25, 0.2.0).
+//! Host-side memory manager for the `zks` host (F-48, 0.2.0).
 //!
-//! When enabled, allocations at or above a host-configured threshold are served
-//! from a file-backed `mmap(MAP_SHARED)` mapping in a host-configured scratch
-//! directory (RAM+disk pool), while smaller allocations stay on the system heap.
-//! Clients still allocate/free ordinary Rust `Vec` memory and never observe
-//! placement; proof bytes are unchanged.
+//! The host memory manager is always part of the host: it owns one working pool
+//! made of two budgets, both host-only and never part of a receipt:
 //!
-//! The manager is **off by default** (`ZKS_HOST_MEMORY_MANAGER` unset/0), in
-//! which case [`super::memtrace::CountingAlloc`] forwards to `System` exactly as
-//! before. Configuration environment names:
+//! * `ram` — RAM budget (default 1g);
+//! * `scratch` — explicit disk scratch budget (default 2g; `0` = pure RAM).
 //!
-//! | env | meaning |
-//! |---|---|
-//! | `ZKS_HOST_MEMORY_MANAGER=1` | enable the manager |
-//! | `ZKS_HOST_MEMORY_DIR=<path>` | scratch directory (default `<temp>/zksandbox-host-memory`) |
-//! | `ZKS_HOST_MEMORY_THRESHOLD_BYTES=<n>` | file-backed threshold (default 1 MiB) |
-//! | `ZKS_HOST_MEMORY_CAP_BYTES=<n>` | optional pool cap (live managed bytes / admission capacity) |
-//! | `ZKS_HOST_MEMORY_STATS=1` | print one `[host-memory]` accounting line at CLI exit |
+//! Total working capacity is `ram + scratch`. Allocations at or above an
+//! internal 1 MiB threshold are served from the pool: the RAM portion up to
+//! the `ram` budget via anonymous memory, and any overflow from a file-backed
+//! `MAP_SHARED` mapping in the configured scratch directory (files are
+//! created, mapped, closed and unlinked immediately, so freeing or exiting
+//! releases them). Smaller allocations stay on the normal system heap.
 //!
-//! Scratch files are unlinked immediately after `mmap` (so freeing/exit releases
-//! the space), and no file path is retained in client-visible state. As
-//! documented in `spec/TERMS.md`, this is a host memory manager backed by prover
-//! scratch storage, not OS swap or a guest/protocol field.
+//! Clients allocate and free ordinary Rust `Vec` memory and never observe
+//! placement; proof bytes are unchanged. `scratch = 0` disables spilling and
+//! is pure RAM. When the pool is exhausted or the scratch directory is invalid
+//! (including tmpfs), an allocation returns null; the CLI allocator turns that
+//! into a clean out-of-model host failure with no proof and no receipt.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CString;
@@ -30,23 +26,16 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Environment variable enabling the manager (`1|true|yes|on`; default off).
-pub const ENV_ENABLE: &str = "ZKS_HOST_MEMORY_MANAGER";
-/// Environment variable selecting the file-backed scratch directory.
-pub const ENV_DIR: &str = "ZKS_HOST_MEMORY_DIR";
-/// Environment variable setting the file-backed allocation threshold in bytes.
-pub const ENV_THRESHOLD: &str = "ZKS_HOST_MEMORY_THRESHOLD_BYTES";
-/// Optional pool cap in bytes (admission capacity and live managed-byte limit).
-pub const ENV_CAP: &str = "ZKS_HOST_MEMORY_CAP_BYTES";
-/// Environment variable enabling the exit accounting line.
-pub const ENV_STATS: &str = "ZKS_HOST_MEMORY_STATS";
-/// Default file-backed allocation threshold (1 MiB, matching the P-03 probe).
-pub const DEFAULT_THRESHOLD_BYTES: usize = 1 << 20;
-/// Default scratch directory name under the OS temp directory.
-pub const DEFAULT_DIR_NAME: &str = "zksandbox-host-memory";
+/// Internal file-backed / managed allocation threshold (1 MiB). Not part of
+/// the F-48 host config interface (which has only `ram`, `scratch`,
+/// `scratch_dir`).
+pub const THRESHOLD_BYTES: usize = 1 << 20;
 
 const HEADER_RESERVE: usize = 64;
-const BIG_MAGIC: u64 = 0x5A4B_484F_53544D_21; // "ZKHOSTM!"
+/// Header magic for an anonymous RAM-pool mapping.
+const RAM_MAGIC: u64 = 0x5A4B_5241_4D21_3032; // "ZK RAM!02"
+/// Header magic for a file-backed scratch mapping.
+const FILE_MAGIC: u64 = 0x5A4B_484F_53544D_21; // "ZKHOSTM!"
 
 #[repr(C)]
 struct BigHeader {
@@ -60,31 +49,41 @@ struct BigHeader {
 const _: () = assert!(std::mem::size_of::<BigHeader>() <= HEADER_RESERVE);
 const _: () = assert!(HEADER_RESERVE % 16 == 0);
 
-/// Manager configuration snapshot.
-#[derive(Clone, Debug)]
-pub struct ManagerConfig {
-    pub enabled: bool,
-    pub dir: PathBuf,
-    pub threshold_bytes: usize,
-    pub cap_bytes: Option<u64>,
-    pub init_error: Option<String>,
+/// Host memory configuration: the two budgets plus the scratch directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryConfig {
+    pub ram_bytes: u64,
+    pub scratch_bytes: u64,
+    pub scratch_dir: PathBuf,
 }
 
-/// Manager accounting snapshot (only file-backed allocations are counted here;
-/// total heap live/peak remains in [`super::memtrace`]).
+/// Manager accounting snapshot. Only managed allocations (>= 1 MiB) are
+/// counted here; total heap live/peak remains in [`super::memtrace`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ManagerStats {
-    /// Number of file-backed mappings created.
+    /// Number of anonymous RAM-pool mappings created.
+    pub ram_allocs: u64,
+    /// Cumulative requested bytes of RAM-pool mappings created.
+    pub ram_bytes: u64,
+    /// Currently live requested bytes of RAM-pool mappings.
+    pub ram_live_bytes: u64,
+    /// Peak live requested bytes of RAM-pool mappings.
+    pub ram_peak_live_bytes: u64,
+    /// Number of file-backed scratch mappings created.
     pub file_allocs: u64,
-    /// Cumulative requested bytes of file-backed mappings created.
+    /// Cumulative requested bytes of file-backed scratch mappings created.
     pub file_bytes: u64,
-    /// Currently live requested bytes of file-backed mappings.
+    /// Currently live requested bytes of file-backed scratch mappings.
+    pub scratch_live_bytes: u64,
+    /// Peak live requested bytes of file-backed scratch mappings.
+    pub scratch_peak_live_bytes: u64,
+    /// Currently live managed bytes (RAM + scratch).
     pub live_bytes: u64,
-    /// Peak live requested bytes of file-backed mappings.
+    /// Peak live managed bytes (RAM + scratch).
     pub peak_live_bytes: u64,
-    /// Big-allocation failures (I/O, pool cap, or scratch dir error).
+    /// Managed-allocation failures (pool budget, scratch I/O, invalid dir).
     pub failures: u64,
-    /// Failures specifically due to `ZKS_HOST_MEMORY_CAP_BYTES`.
+    /// Failures due to `ram + scratch` pool capacity exhaustion.
     pub cap_refusals: u64,
     /// Big allocations that stayed on the system heap (alignment/size edge).
     pub system_fallbacks: u64,
@@ -93,29 +92,38 @@ pub struct ManagerStats {
 /// Manager/pool view used by `zks doctor` and admission.
 #[derive(Clone, Debug)]
 pub struct PoolInfo {
-    pub enabled: bool,
-    pub dir: PathBuf,
-    pub threshold_bytes: usize,
-    pub cap_bytes: Option<u64>,
+    pub ram_bytes: u64,
+    pub scratch_bytes: u64,
+    pub scratch_dir: PathBuf,
     pub dir_free_bytes: Option<u64>,
-    pub ram_budget_bytes: u64,
-    /// Effective pool capacity: `min(disk_free + ram_budget, cap)` (or
-    /// `disk_free + ram_budget` without a cap); `None` if the manager cannot
-    /// determine capacity (e.g. scratch dir error).
+    /// Effective pool capacity: `ram + min(scratch, scratch_free)` when
+    /// scratch is enabled, or `ram` for pure RAM (`scratch = 0`); `None` if
+    /// the manager cannot determine capacity (e.g. scratch dir error).
     pub pool_capacity_bytes: Option<u64>,
     pub init_error: Option<String>,
     pub stats: ManagerStats,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Ram,
+    Scratch,
+}
+
 struct Manager {
-    enabled: bool,
     dir: PathBuf,
     dir_bytes: Vec<u8>,
-    threshold: usize,
-    cap: Option<u64>,
+    ram_budget: u64,
+    scratch_budget: u64,
     init_error: Option<String>,
-    file_allocs: AtomicU64,
-    file_bytes: AtomicU64,
+    ram_live: AtomicU64,
+    ram_peak: AtomicU64,
+    ram_allocs: AtomicU64,
+    ram_total: AtomicU64,
+    scratch_live: AtomicU64,
+    scratch_peak: AtomicU64,
+    scratch_allocs: AtomicU64,
+    scratch_total: AtomicU64,
     live: AtomicU64,
     peak: AtomicU64,
     failures: AtomicU64,
@@ -124,27 +132,47 @@ struct Manager {
 }
 
 impl Manager {
-    fn disabled() -> Self {
-        Manager::with_config(false, PathBuf::new(), DEFAULT_THRESHOLD_BYTES, None, None)
-    }
-
-    fn with_config(
-        enabled: bool,
-        dir: PathBuf,
-        threshold: usize,
-        cap: Option<u64>,
-        init_error: Option<String>,
-    ) -> Self {
+    fn new(config: MemoryConfig) -> Self {
+        let dir = config.scratch_dir;
         let dir_bytes = dir.to_string_lossy().as_bytes().to_vec();
+        let mut init_error: Option<String> = None;
+        if config.ram_bytes == 0 {
+            init_error = Some("ram budget must be greater than 0".to_string());
+        }
+        if init_error.is_none() && config.scratch_bytes > 0 {
+            if !dir_bytes_safe(&dir) {
+                init_error = Some(format!("scratch directory path too long: {}", dir.display()));
+            } else if !dir.is_dir() {
+                match fs::DirBuilder::new().recursive(true).create(&dir) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        init_error = Some(format!("cannot create {}: {e}", dir.display()));
+                    }
+                }
+            }
+            if init_error.is_none() {
+                if let Err(e) = check_scratch_filesystem(&dir) {
+                    init_error = Some(e);
+                }
+            }
+            if init_error.is_none() && scratch_free_bytes(&dir) == Some(0) {
+                init_error = Some(format!("scratch directory {} has no free space", dir.display()));
+            }
+        }
         Manager {
-            enabled,
             dir,
             dir_bytes,
-            threshold: threshold.max(1),
-            cap,
+            ram_budget: config.ram_bytes,
+            scratch_budget: config.scratch_bytes,
             init_error,
-            file_allocs: AtomicU64::new(0),
-            file_bytes: AtomicU64::new(0),
+            ram_live: AtomicU64::new(0),
+            ram_peak: AtomicU64::new(0),
+            ram_allocs: AtomicU64::new(0),
+            ram_total: AtomicU64::new(0),
+            scratch_live: AtomicU64::new(0),
+            scratch_peak: AtomicU64::new(0),
+            scratch_allocs: AtomicU64::new(0),
+            scratch_total: AtomicU64::new(0),
             live: AtomicU64::new(0),
             peak: AtomicU64::new(0),
             failures: AtomicU64::new(0),
@@ -153,62 +181,16 @@ impl Manager {
         }
     }
 
-    fn from_env() -> Self {
-        if !env_flag(ENV_ENABLE) {
-            return Manager::disabled();
-        }
-        let dir = std::env::var_os(ENV_DIR)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join(DEFAULT_DIR_NAME));
-        let threshold = match std::env::var(ENV_THRESHOLD) {
-            Ok(v) => match v.trim().parse::<usize>() {
-                Ok(n) if n > 0 => n,
-                _ => {
-                    return Manager::with_config(
-                        true,
-                        dir.clone(),
-                        DEFAULT_THRESHOLD_BYTES,
-                        None,
-                        Some(format!("invalid {ENV_THRESHOLD}={v:?}")),
-                    );
-                }
-            },
-            Err(_) => DEFAULT_THRESHOLD_BYTES,
-        };
-        let cap = match std::env::var(ENV_CAP) {
-            Ok(v) if !v.trim().is_empty() => match v.trim().parse::<u64>() {
-                Ok(n) => Some(n),
-                Err(_) => {
-                    return Manager::with_config(
-                        true,
-                        dir.clone(),
-                        threshold,
-                        None,
-                        Some(format!("invalid {ENV_CAP}={v:?}")),
-                    );
-                }
-            },
-            _ => None,
-        };
-        let init_error = if dir_bytes_safe(&dir) {
-            match fs::DirBuilder::new().recursive(true).create(&dir) {
-                Ok(()) => None,
-                Err(e) => Some(format!("cannot create {}: {e}", dir.display())),
-            }
-        } else {
-            Some(format!(
-                "scratch directory path too long: {}",
-                dir.display()
-            ))
-        };
-        Manager::with_config(true, dir, threshold, cap, init_error)
-    }
-
     fn stats(&self) -> ManagerStats {
         ManagerStats {
-            file_allocs: self.file_allocs.load(Ordering::Relaxed),
-            file_bytes: self.file_bytes.load(Ordering::Relaxed),
+            ram_allocs: self.ram_allocs.load(Ordering::Relaxed),
+            ram_bytes: self.ram_total.load(Ordering::Relaxed),
+            ram_live_bytes: self.ram_live.load(Ordering::Relaxed),
+            ram_peak_live_bytes: self.ram_peak.load(Ordering::Relaxed),
+            file_allocs: self.scratch_allocs.load(Ordering::Relaxed),
+            file_bytes: self.scratch_total.load(Ordering::Relaxed),
+            scratch_live_bytes: self.scratch_live.load(Ordering::Relaxed),
+            scratch_peak_live_bytes: self.scratch_peak.load(Ordering::Relaxed),
             live_bytes: self.live.load(Ordering::Relaxed),
             peak_live_bytes: self.peak.load(Ordering::Relaxed),
             failures: self.failures.load(Ordering::Relaxed),
@@ -217,96 +199,107 @@ impl Manager {
         }
     }
 
-    fn config(&self) -> ManagerConfig {
-        ManagerConfig {
-            enabled: self.enabled,
-            dir: self.dir.clone(),
-            threshold_bytes: self.threshold,
-            cap_bytes: self.cap,
-            init_error: self.init_error.clone(),
-        }
-    }
-
     fn dir_free_bytes(&self) -> Option<u64> {
-        if self.init_error.is_some() || self.dir_bytes.is_empty() {
+        if self.init_error.is_some() || self.scratch_budget == 0 {
             return None;
         }
-        let c = CString::new(self.dir_bytes.clone()).ok()?;
-        #[cfg(unix)]
-        {
-            // SAFETY: `c` is a valid NUL-terminated path and `stat` is zeroed.
-            unsafe {
-                let mut stat: libc::statvfs = std::mem::zeroed();
-                if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
-                    return None;
-                }
-                let block = u64::try_from(stat.f_frsize).ok().filter(|&v| v > 0)?;
-                let avail = u64::try_from(stat.f_bavail).ok()?;
-                Some(avail.saturating_mul(block))
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = c;
-            None
-        }
+        scratch_free_bytes(&self.dir)
     }
 
-    fn pool_info(&self, ram_budget_bytes: u64) -> PoolInfo {
+    fn pool_info(&self) -> PoolInfo {
         let dir_free_bytes = self.dir_free_bytes();
-        let pool_capacity_bytes = if !self.enabled || self.init_error.is_some() {
+        let pool_capacity_bytes = if self.init_error.is_some() {
             None
+        } else if self.scratch_budget == 0 {
+            Some(self.ram_budget)
         } else {
             match dir_free_bytes {
-                Some(free) => {
-                    let sum = free.saturating_add(ram_budget_bytes);
-                    Some(self.cap.map_or(sum, |c| c.min(sum)))
-                }
-                None => self.cap,
+                Some(free) => Some(
+                    self.ram_budget
+                        .saturating_add(self.scratch_budget.min(free)),
+                ),
+                None => None,
             }
         };
         PoolInfo {
-            enabled: self.enabled,
-            dir: self.dir.clone(),
-            threshold_bytes: self.threshold,
-            cap_bytes: self.cap,
+            ram_bytes: self.ram_budget,
+            scratch_bytes: self.scratch_budget,
+            scratch_dir: self.dir.clone(),
             dir_free_bytes,
-            ram_budget_bytes,
             pool_capacity_bytes,
             init_error: self.init_error.clone(),
             stats: self.stats(),
         }
     }
 
-    fn try_reserve(&self, size: u64) -> bool {
-        if let Some(cap) = self.cap {
-            let mut cur = self.live.load(Ordering::Relaxed);
-            loop {
-                let Some(next) = cur.checked_add(size) else {
-                    self.note_failure(true);
-                    return false;
-                };
-                if next > cap {
-                    self.note_failure(true);
-                    return false;
-                }
-                match self.live.compare_exchange_weak(
-                    cur,
-                    next,
-                    Ordering::AcqRel,
-                    Ordering::Relaxed,
-                ) {
-                    Ok(_) => return true,
-                    Err(actual) => cur = actual,
-                }
+    fn try_reserve_category(live: &AtomicU64, budget: u64, size: u64) -> bool {
+        let mut cur = live.load(Ordering::Relaxed);
+        loop {
+            let Some(next) = cur.checked_add(size) else {
+                return false;
+            };
+            if next > budget {
+                return false;
+            }
+            match live.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
             }
         }
-        self.live.fetch_add(size, Ordering::Relaxed);
-        true
     }
 
-    fn release(&self, size: u64) {
+    fn reserve_ram(&self, size: u64) -> bool {
+        Self::try_reserve_category(&self.ram_live, self.ram_budget, size)
+    }
+
+    fn reserve_scratch(&self, size: u64) -> bool {
+        if self.scratch_budget == 0 {
+            return false;
+        }
+        Self::try_reserve_category(&self.scratch_live, self.scratch_budget, size)
+    }
+
+    fn release(&self, kind: Kind, size: u64) {
+        match kind {
+            Kind::Ram => {
+                self.ram_live.fetch_sub(size, Ordering::Relaxed);
+            }
+            Kind::Scratch => {
+                self.scratch_live.fetch_sub(size, Ordering::Relaxed);
+            }
+        }
         self.live.fetch_sub(size, Ordering::Relaxed);
+    }
+
+    fn note_peak(&self, kind: Kind) {
+        let total = self.live.load(Ordering::Relaxed);
+        let mut peak = self.peak.load(Ordering::Relaxed);
+        while total > peak {
+            match self
+                .peak
+                .compare_exchange_weak(peak, total, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(actual) => peak = actual,
+            }
+        }
+        let (live, peak_atomic) = match kind {
+            Kind::Ram => (&self.ram_live, &self.ram_peak),
+            Kind::Scratch => (&self.scratch_live, &self.scratch_peak),
+        };
+        let live = live.load(Ordering::Relaxed);
+        let mut peak = peak_atomic.load(Ordering::Relaxed);
+        while live > peak {
+            match peak_atomic.compare_exchange_weak(
+                peak,
+                live,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => peak = actual,
+            }
+        }
     }
 
     fn note_failure(&self, cap: bool) {
@@ -316,22 +309,32 @@ impl Manager {
         }
     }
 
-    fn note_peak(&self) {
-        let live = self.live.load(Ordering::Relaxed);
-        let mut peak = self.peak.load(Ordering::Relaxed);
-        while live > peak {
-            match self
-                .peak
-                .compare_exchange_weak(peak, live, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => break,
-                Err(actual) => peak = actual,
-            }
+    fn choose_kind(&self, size: u64) -> Option<Kind> {
+        // Prefer the RAM budget while it fits; spill to file-backed scratch
+        // when RAM is exhausted or disabled? (scratch=0 means pure RAM, so a
+        // too-large allocation is simply refused).
+        if self.reserve_ram(size) {
+            self.live.fetch_add(size, Ordering::Relaxed);
+            return Some(Kind::Ram);
         }
+        if self.scratch_budget == 0 {
+            return None;
+        }
+        let free_ok = self
+            .dir_free_bytes()
+            .is_some_and(|free| free >= size);
+        if !free_ok {
+            return None;
+        }
+        if self.reserve_scratch(size) {
+            self.live.fetch_add(size, Ordering::Relaxed);
+            return Some(Kind::Scratch);
+        }
+        None
     }
 
     unsafe fn alloc(&self, layout: Layout, zeroed: bool) -> *mut u8 {
-        if !self.enabled || layout.size() < self.threshold {
+        if layout.size() < THRESHOLD_BYTES {
             // SAFETY: forwarded unchanged to the system allocator.
             return unsafe {
                 if zeroed {
@@ -345,32 +348,35 @@ impl Manager {
             self.note_failure(false);
             return std::ptr::null_mut();
         }
-        // SAFETY: `layout` is a valid Rust layout and the returned pointer is
-        // either null or a fresh mapping owned by this manager.
-        unsafe { self.alloc_big(layout) }
-    }
-
-    unsafe fn alloc_big(&self, layout: Layout) -> *mut u8 {
-        let size = layout.size() as u64;
-        if !self.try_reserve(size) {
+        let Some(kind) = self.choose_kind(layout.size() as u64) else {
+            self.note_failure(true);
             return std::ptr::null_mut();
-        }
-        match self.create_mapping(layout) {
+        };
+        match self.create_mapping(layout, kind) {
             Some(ptr) => {
-                self.file_allocs.fetch_add(1, Ordering::Relaxed);
-                self.file_bytes.fetch_add(size, Ordering::Relaxed);
-                self.note_peak();
+                let size = layout.size() as u64;
+                match kind {
+                    Kind::Ram => {
+                        self.ram_allocs.fetch_add(1, Ordering::Relaxed);
+                        self.ram_total.fetch_add(size, Ordering::Relaxed);
+                    }
+                    Kind::Scratch => {
+                        self.scratch_allocs.fetch_add(1, Ordering::Relaxed);
+                        self.scratch_total.fetch_add(size, Ordering::Relaxed);
+                    }
+                }
+                self.note_peak(kind);
                 ptr
             }
             None => {
-                self.release(size);
+                self.release(kind, layout.size() as u64);
                 self.note_failure(false);
                 std::ptr::null_mut()
             }
         }
     }
 
-    fn create_mapping(&self, layout: Layout) -> Option<*mut u8> {
+    fn create_mapping(&self, layout: Layout, kind: Kind) -> Option<*mut u8> {
         let size = layout.size();
         let align = layout.align().max(1);
         let page = page_size();
@@ -383,44 +389,62 @@ impl Manager {
             return None;
         }
         let mut path = [0u8; 512];
-        self.build_path(&mut path)?;
-        // SAFETY: `path` is NUL-terminated; flags/mode are valid POSIX values.
-        let fd = unsafe {
-            libc::open(
-                path.as_ptr() as *const libc::c_char,
-                libc::O_RDWR | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
-                0o600,
-            )
-        };
-        if fd < 0 {
-            return None;
-        }
-        // SAFETY: `fd` is an open file descriptor; ftruncate length fits off_t.
-        if unsafe { libc::ftruncate(fd, map_len as libc::off_t) } != 0 {
-            // SAFETY: `fd` is open.
-            unsafe {
-                libc::close(fd);
-                libc::unlink(path.as_ptr() as *const libc::c_char);
+        let mapped = match kind {
+            Kind::Scratch => {
+                self.build_path(&mut path)?;
+                // SAFETY: `path` is NUL-terminated; flags/mode are valid POSIX values.
+                let fd = unsafe {
+                    libc::open(
+                        path.as_ptr() as *const libc::c_char,
+                        libc::O_RDWR | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
+                        0o600,
+                    )
+                };
+                if fd < 0 {
+                    return None;
+                }
+                // SAFETY: `fd` is an open file descriptor; ftruncate length fits off_t.
+                if unsafe { libc::ftruncate(fd, map_len as libc::off_t) } != 0 {
+                    // SAFETY: `fd` is open.
+                    unsafe {
+                        libc::close(fd);
+                        libc::unlink(path.as_ptr() as *const libc::c_char);
+                    }
+                    return None;
+                }
+                // SAFETY: file-backed shared mapping; fd is valid.
+                let mapped = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        map_len,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_SHARED,
+                        fd,
+                        0,
+                    )
+                };
+                // SAFETY: close is valid regardless of mmap result.
+                unsafe {
+                    libc::close(fd);
+                    // Unlink immediately: the mapping owns the storage; free/exit releases it.
+                    libc::unlink(path.as_ptr() as *const libc::c_char);
+                }
+                mapped
             }
-            return None;
-        }
-        // SAFETY: anonymous-looking file-backed shared mapping; fd is valid.
-        let mapped = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                map_len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                fd,
-                0,
-            )
+            Kind::Ram => {
+                // SAFETY: anonymous private mapping; fd is ignored (-1).
+                unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        map_len,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                        -1,
+                        0,
+                    )
+                }
+            }
         };
-        // SAFETY: close is valid regardless of mmap result.
-        unsafe {
-            libc::close(fd);
-            // Unlink immediately: the mapping owns the storage; free/exit releases it.
-            libc::unlink(path.as_ptr() as *const libc::c_char);
-        }
         if mapped == libc::MAP_FAILED {
             return None;
         }
@@ -437,12 +461,16 @@ impl Manager {
             return None;
         }
         let header = header_addr as *mut BigHeader;
+        let magic = match kind {
+            Kind::Ram => RAM_MAGIC,
+            Kind::Scratch => FILE_MAGIC,
+        };
         // SAFETY: header lies inside the writable mapping and is aligned.
         unsafe {
             std::ptr::write(
                 header,
                 BigHeader {
-                    magic: BIG_MAGIC,
+                    magic,
                     size: size as u64,
                     map_len: map_len as u64,
                     base,
@@ -455,7 +483,7 @@ impl Manager {
 
     fn build_path(&self, out: &mut [u8; 512]) -> Option<usize> {
         let prefix = &self.dir_bytes;
-        let need = prefix.len() + 1 + 16 + 20 + 1 + 20 + 4 + 1;
+        let need = prefix.len() + 1 + 15 + 20 + 1 + 20 + 4 + 1;
         if need > out.len() {
             return None;
         }
@@ -478,7 +506,7 @@ impl Manager {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if !self.enabled || layout.size() < self.threshold {
+        if layout.size() < THRESHOLD_BYTES {
             // SAFETY: forwarded unchanged to the system allocator.
             unsafe { System.dealloc(ptr, layout) };
             return;
@@ -487,19 +515,23 @@ impl Manager {
         unsafe {
             let header = ptr.sub(HEADER_RESERVE) as *mut BigHeader;
             let h = std::ptr::read(header);
-            if h.magic != BIG_MAGIC {
-                System.dealloc(ptr, layout);
-                return;
-            }
-            let _ = libc::munmap(h.base as *mut libc::c_void, h.map_len as usize);
-            self.release(h.size);
+            let kind = match h.magic {
+                RAM_MAGIC => Kind::Ram,
+                FILE_MAGIC => Kind::Scratch,
+                _ => {
+                    System.dealloc(ptr, layout);
+                    return;
+                }
+            };
+            libc::munmap(h.base as *mut libc::c_void, h.map_len as usize);
+            self.release(kind, h.size);
         }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if !self.enabled || layout.size() < self.threshold {
+        if layout.size() < THRESHOLD_BYTES {
             // Old allocation is a system heap allocation.
-            if !self.enabled || new_size < self.threshold {
+            if new_size < THRESHOLD_BYTES {
                 // SAFETY: forwarded unchanged to the system allocator.
                 return unsafe { System.realloc(ptr, layout, new_size) };
             }
@@ -512,43 +544,71 @@ impl Manager {
             if np.is_null() {
                 return np;
             }
-            // SAFETY: both ranges are valid; copy the overlapping prefix.
+            // SAFETY: both spans are valid; copy the overlapping prefix.
             unsafe {
                 std::ptr::copy_nonoverlapping(ptr, np, layout.size().min(new_size));
                 System.dealloc(ptr, layout);
             }
             return np;
         }
-        // Old allocation is file-backed (big).
-        // SAFETY: header lies before ptr for this big allocation.
+        // Old allocation is managed (big); inspect its header.
+        // SAFETY: header lies before ptr for this managed allocation.
         let header = unsafe { ptr.sub(HEADER_RESERVE) as *mut BigHeader };
         let h = unsafe { std::ptr::read(header) };
-        if h.magic != BIG_MAGIC {
-            // SAFETY: unexpected mismatch; preserve safety by delegating.
-            return unsafe { System.realloc(ptr, layout, new_size) };
-        }
-        if new_size >= self.threshold {
+        let kind = match h.magic {
+            RAM_MAGIC => Kind::Ram,
+            FILE_MAGIC => Kind::Scratch,
+            _ => {
+                // SAFETY: unexpected mismatch; preserve safety by delegating.
+                return unsafe { System.realloc(ptr, layout, new_size) };
+            }
+        };
+        if new_size >= THRESHOLD_BYTES {
+            // Try in-place growth/shrink when the new size fits the mapping.
+            // SAFETY: ptr is inside the mapping at a known offset from base.
             let offset = unsafe { ptr.offset_from(h.base) } as u64;
-            let map_len = h.map_len;
             if offset
                 .checked_add(new_size as u64)
-                .is_some_and(|end| end <= map_len)
+                .is_some_and(|end| end <= h.map_len)
             {
                 let old = h.size;
                 let new_sz = new_size as u64;
                 if new_sz > old {
                     let delta = new_sz - old;
-                    if !self.try_reserve(delta) {
+                    let reserved = match kind {
+                        Kind::Ram => self.reserve_ram(delta),
+                        Kind::Scratch => {
+                            let free_ok = self
+                                .dir_free_bytes()
+                                .is_some_and(|free| free >= delta);
+                            free_ok && self.reserve_scratch(delta)
+                        }
+                    };
+                    if !reserved {
+                        self.note_failure(true);
                         return std::ptr::null_mut();
                     }
+                    self.live.fetch_add(delta, Ordering::Relaxed);
                 } else if old > new_sz {
-                    self.release(old - new_sz);
+                    self.release(kind, old - new_sz);
                 }
                 let mut nh = h;
                 nh.size = new_sz;
                 // SAFETY: header is inside the still-live mapping.
                 unsafe { std::ptr::write(header, nh) };
-                self.note_peak();
+                if new_sz > old {
+                    // Extend cumulative requested accounting for growth too.
+                    match kind {
+                        Kind::Ram => {
+                            self.ram_total.fetch_add(new_sz - old, Ordering::Relaxed);
+                        }
+                        Kind::Scratch => {
+                            self.scratch_total
+                                .fetch_add(new_sz - old, Ordering::Relaxed);
+                        }
+                    }
+                }
+                self.note_peak(kind);
                 return ptr;
             }
         }
@@ -556,8 +616,8 @@ impl Manager {
             Ok(l) => l,
             Err(_) => return std::ptr::null_mut(),
         };
-        let new_big = new_size >= self.threshold;
-        // SAFETY: validate/allocate new storage while old is intact.
+        let new_big = new_size >= THRESHOLD_BYTES;
+        // SAFETY: allocate new storage while old is intact.
         let np = unsafe {
             if new_big {
                 self.alloc(new_layout, false)
@@ -596,14 +656,62 @@ fn push_dec(buf: &mut [u8; 512], n: &mut usize, mut v: u64) {
     }
 }
 
-fn env_flag(name: &str) -> bool {
-    std::env::var(name)
-        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
-        .unwrap_or(false)
-}
-
 fn dir_bytes_safe(path: &Path) -> bool {
     path.to_string_lossy().len() + 80 < 512
+}
+
+fn scratch_free_bytes(dir: &Path) -> Option<u64> {
+    let c = CString::new(dir.to_string_lossy().as_bytes()).ok()?;
+    #[cfg(unix)]
+    {
+        // SAFETY: `c` is a valid NUL-terminated path and `statvfs` is zeroed.
+        unsafe {
+            let mut stat: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(c.as_ptr(), &mut stat) != 0 {
+                return None;
+            }
+            let block = u64::try_from(stat.f_frsize).ok().filter(|&v| v > 0)?;
+            let avail = u64::try_from(stat.f_bavail).ok()?;
+            Some(avail.saturating_mul(block))
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = c;
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn check_scratch_filesystem(dir: &Path) -> Result<(), String> {
+    const TMPFS_MAGIC: i64 = 0x0102_1994;
+    const RAMFS_MAGIC: i64 = 0x8584_58f6;
+    let c = CString::new(dir.to_string_lossy().as_bytes())
+        .map_err(|_| format!("scratch directory path is not valid UTF-8/C string: {}", dir.display()))?;
+    // SAFETY: `c` is a valid NUL-terminated path and `statfs` is zeroed.
+    let f_type = unsafe {
+        let mut st: libc::statfs = std::mem::zeroed();
+        if libc::statfs(c.as_ptr(), &mut st) != 0 {
+            return Err(format!(
+                "cannot stat scratch directory {}: {}",
+                dir.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        st.f_type as i64
+    };
+    if f_type == TMPFS_MAGIC || f_type == RAMFS_MAGIC {
+        return Err(format!(
+            "scratch directory {} is on tmpfs/ramfs; choose a real disk (not tmpfs)",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn check_scratch_filesystem(_dir: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -619,36 +727,20 @@ fn page_size() -> usize {
 
 static GLOBAL: OnceLock<Manager> = OnceLock::new();
 
-impl Manager {
-    /// Initialize the process-wide manager from the environment (idempotent).
-    pub fn init_global() {
-        let _ = GLOBAL.set(Manager::from_env());
-    }
-}
-
-/// Initialize the process-wide manager from the environment (idempotent;
-/// call before the first prover allocation).
-pub fn init_from_env() {
-    Manager::init_global();
+/// Initialize the process-wide manager with the resolved host config. Must be
+/// called before the first managed allocation (the CLI resolves config in
+/// every memory-using command; idempotent).
+pub fn init(config: MemoryConfig) {
+    let _ = GLOBAL.set(Manager::new(config));
 }
 
 fn global() -> Option<&'static Manager> {
     GLOBAL.get()
 }
 
-/// Whether the process-wide host memory manager is enabled.
-pub fn is_enabled() -> bool {
-    global().is_some_and(|m| m.enabled)
-}
-
-/// Whether `ZKS_HOST_MEMORY_STATS=1` requests the exit accounting line.
-pub fn stats_requested() -> bool {
-    env_flag(ENV_STATS)
-}
-
-/// Configuration snapshot of the process-wide manager.
-pub fn config() -> Option<ManagerConfig> {
-    global().map(Manager::config)
+/// Whether the process-wide host memory manager has been initialized.
+pub fn is_active() -> bool {
+    global().is_some()
 }
 
 /// Accounting snapshot of the process-wide manager.
@@ -656,30 +748,40 @@ pub fn stats() -> ManagerStats {
     global().map(Manager::stats).unwrap_or_default()
 }
 
-/// Pool view for `ram_budget_bytes` (free scratch space + RAM budget,
-/// bounded by the optional cap).
-pub fn pool_info(ram_budget_bytes: u64) -> PoolInfo {
+/// Pool view for the configured host memory budgets.
+pub fn pool_info() -> PoolInfo {
     match global() {
-        Some(m) => m.pool_info(ram_budget_bytes),
-        None => Manager::disabled().pool_info(ram_budget_bytes),
+        Some(m) => m.pool_info(),
+        None => Manager::new(MemoryConfig {
+            ram_bytes: 0,
+            scratch_bytes: 0,
+            scratch_dir: PathBuf::new(),
+        })
+        .pool_info(),
     }
 }
 
 /// One-line accounting report for CLI diagnostics/tests.
 pub fn format_stats_line() -> String {
-    let info = pool_info(0);
+    let info = pool_info();
     let s = info.stats;
     format!(
-        "[host-memory] enabled={} dir={} threshold_bytes={} cap={} free_bytes={} file_allocs={} file_bytes={} live_bytes={} peak_live_bytes={} failures={} cap_refusals={} system_fallbacks={}",
-        info.enabled,
-        info.dir.display(),
-        info.threshold_bytes,
-        info.cap_bytes
-            .map_or_else(|| "none".to_string(), |v| v.to_string()),
+        "[host-memory] ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} ram_allocs={} ram_bytes_total={} ram_live_bytes={} ram_peak_live_bytes={} file_allocs={} file_bytes={} scratch_live_bytes={} scratch_peak_live_bytes={} live_bytes={} peak_live_bytes={} failures={} cap_refusals={} system_fallbacks={}",
+        info.ram_bytes,
+        info.scratch_bytes,
+        info.scratch_dir.display(),
         info.dir_free_bytes
             .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+        info.pool_capacity_bytes
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+        s.ram_allocs,
+        s.ram_bytes,
+        s.ram_live_bytes,
+        s.ram_peak_live_bytes,
         s.file_allocs,
         s.file_bytes,
+        s.scratch_live_bytes,
+        s.scratch_peak_live_bytes,
         s.live_bytes,
         s.peak_live_bytes,
         s.failures,
@@ -689,12 +791,12 @@ pub fn format_stats_line() -> String {
 }
 
 /// Clean out-of-model exit when a global manager-backed allocation fails
-/// (pool cap or scratch I/O) after admission. Writes a fixed message with
-/// `write(2)` (no allocation) and exits 1; the CLI has not written any
-/// proof/instance/receipt yet at that point. Unit tests on `Manager` itself
-/// still see `null`/`None` and never take this path.
+/// (pool capacity, scratch I/O, or invalid scratch dir) after admission.
+/// Writes a fixed message with `write(2)` (no allocation) and exits 1; the CLI
+/// has not written any proof/instance/receipt yet at that point. Unit tests on
+/// `Manager` itself still see `null` and never take this path.
 pub(crate) fn fatal_allocation_failure() -> ! {
-    const MSG: &[u8] = b"out-of-model host failure: host memory manager could not satisfy an allocation (pool cap or scratch I/O); no proof and no receipt produced\n";
+    const MSG: &[u8] = b"out-of-model host failure: host memory manager could not satisfy an allocation (ram+scratch pool exhausted or scratch I/O); no proof and no receipt produced\n";
     #[cfg(unix)]
     unsafe {
         let _ = libc::write(2, MSG.as_ptr() as *const libc::c_void, MSG.len());
@@ -749,19 +851,19 @@ mod tests {
         dir
     }
 
-    fn manager(tag: &str, enabled: bool, threshold: usize, cap: Option<u64>) -> (Manager, PathBuf) {
+    fn manager(tag: &str, ram: u64, scratch: u64) -> (Manager, PathBuf) {
         let dir = temp_dir(tag);
-        let init_error = if enabled {
-            fs::create_dir_all(&dir).unwrap();
-            None
-        } else {
-            None
-        };
         (
-            Manager::with_config(enabled, dir.clone(), threshold, cap, init_error),
+            Manager::new(MemoryConfig {
+                ram_bytes: ram,
+                scratch_bytes: scratch,
+                scratch_dir: dir.clone(),
+            }),
             dir,
         )
     }
+
+    const MIB: u64 = 1 << 20;
 
     fn write_pattern(ptr: *mut u8, len: usize) {
         for i in 0..len {
@@ -777,126 +879,172 @@ mod tests {
     }
 
     #[test]
-    fn default_off_forwards_to_system_and_leaves_stats_empty() {
-        let (m, dir) = manager("off", false, DEFAULT_THRESHOLD_BYTES, None);
+    fn pure_ram_scratch_zero_disables_spilling_and_refuses_over_budget() {
+        let (m, dir) = manager("pure-ram", 4 * MIB, 0);
         unsafe {
-            let layout = Layout::from_size_align(2 << 20, 64).unwrap();
-            let p = m.alloc(layout, false);
+            let l1 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            let p = m.alloc(l1, false);
             assert!(!p.is_null());
             assert_eq!((p as usize) % 64, 0);
-            write_pattern(p, layout.size());
-            check_pattern(p, layout.size());
-            let q = m.realloc(p, layout, 3 << 20);
+            write_pattern(p, l1.size());
+            check_pattern(p, l1.size());
+            let l2 = Layout::from_size_align(MIB as usize, 64).unwrap();
+            let q = m.alloc(l2, false);
             assert!(!q.is_null());
-            check_pattern(q, layout.size());
-            let l2 = Layout::from_size_align(3 << 20, 64).unwrap();
+            assert_eq!(m.stats().ram_live_bytes, 3 * MIB);
+            assert_eq!(m.stats().file_allocs, 0);
+            assert_eq!(m.stats().scratch_live_bytes, 0);
+
+            // Over the RAM budget with scratch=0: clean null refusal.
+            let l3 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            let r = m.alloc(l3, false);
+            assert!(r.is_null(), "pure RAM must refuse above ram budget");
+            assert!(m.stats().cap_refusals >= 1);
+            assert_eq!(m.stats().live_bytes, 3 * MIB);
+
+            m.dealloc(p, l1);
+            assert_eq!(m.stats().live_bytes, MIB);
+            let r2 = m.alloc(l3, false);
+            assert!(!r2.is_null(), "freed RAM budget is reusable");
+            m.dealloc(r2, l3);
             m.dealloc(q, l2);
+            assert_eq!(m.stats().live_bytes, 0);
         }
-        let s = m.stats();
-        assert_eq!(s, ManagerStats::default());
-        assert!(!dir.exists());
+        assert!(!dir.exists(), "scratch=0 must not create a scratch dir");
+        let info = m.pool_info();
+        assert_eq!(info.pool_capacity_bytes, Some(4 * MIB));
+        assert_eq!(info.init_error, None);
+    }
+
+    #[test]
+    fn spills_to_file_backed_scratch_above_ram_budget_and_unlinks() {
+        let (m, dir) = manager("spill", 2 * MIB, 4 * MIB);
+        let p1;
+        let p2;
+        unsafe {
+            let l1 = Layout::from_size_align(MIB as usize, 64).unwrap();
+            p1 = m.alloc(l1, false);
+            assert!(!p1.is_null());
+            assert_eq!(m.stats().ram_live_bytes, MIB);
+            assert_eq!(m.stats().file_allocs, 0);
+
+            // This exceeds the 2 MiB RAM budget, so it spills to scratch.
+            let l2 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            p2 = m.alloc(l2, false);
+            assert!(!p2.is_null());
+            assert_eq!((p2 as usize) % 64, 0);
+            write_pattern(p1, l1.size());
+            write_pattern(p2, l2.size());
+            check_pattern(p1, l1.size());
+            check_pattern(p2, l2.size());
+            let s = m.stats();
+            assert_eq!(s.ram_live_bytes, MIB);
+            assert_eq!(s.scratch_live_bytes, 2 * MIB);
+            assert_eq!(s.file_allocs, 1);
+            assert_eq!(s.live_bytes, 3 * MIB);
+            assert!(s.peak_live_bytes >= 3 * MIB);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "scratch file unlinked at mmap");
+
+            m.dealloc(p1, l1);
+            m.dealloc(p2, l2);
+            assert_eq!(m.stats().live_bytes, 0);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        }
+        let info = m.pool_info();
+        assert_eq!(info.init_error, None);
+        assert!(info.pool_capacity_bytes.unwrap() >= 2 * MIB);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn big_alloc_free_realloc_alignment_and_unlink() {
-        let (m, dir) = manager("roundtrip", true, 4096, None);
+        let (m, dir) = manager("roundtrip", 8 * MIB, 8 * MIB);
         unsafe {
-            let layout = Layout::from_size_align(1 << 20, 64).unwrap();
+            let layout = Layout::from_size_align(MIB as usize, 64).unwrap();
             let p = m.alloc(layout, false);
             assert!(!p.is_null());
             assert_eq!((p as usize) % 64, 0);
-            // File is unlinked at mmap: scratch dir stays empty while mapping is live.
             assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
             write_pattern(p, layout.size());
 
-            // Grow beyond the old mapping; content preserved and old file released.
-            let q = m.realloc(p, layout, 2 << 20);
+            // Grow beyond the old mapping; content preserved and old block released.
+            let q = m.realloc(p, layout, 2 * MIB as usize);
             assert!(!q.is_null());
             check_pattern(q, layout.size());
-            let l2 = Layout::from_size_align(2 << 20, 64).unwrap();
-            assert_eq!(m.stats().live_bytes, 2 << 20);
-            // Realloc allocates the new mapping before releasing the old one.
-            assert_eq!(m.stats().peak_live_bytes, (3 << 20) as u64);
-            assert_eq!(m.stats().file_allocs, 2);
+            let l2 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            assert_eq!(m.stats().live_bytes, 2 * MIB);
 
-            // Shrink in place above threshold.
-            let r = m.realloc(q, l2, 8192);
+            // Shrink below threshold crosses back to the system heap.
+            let r = m.realloc(q, l2, 512);
             assert!(!r.is_null());
-            check_pattern(r, 8192);
-            assert_eq!(m.stats().live_bytes, 8192);
-            let l3 = Layout::from_size_align(8192, 64).unwrap();
-
-            // Big -> small crosses back to the system heap.
-            let s = m.realloc(r, l3, 512);
-            assert!(!s.is_null());
-            check_pattern(s, 512);
+            check_pattern(r, 512);
             assert_eq!(m.stats().live_bytes, 0);
             let l4 = Layout::from_size_align(512, 64).unwrap();
-            // Small -> big transitions from the system heap to a file mapping.
-            let sb = Layout::from_size_align(512, 64).unwrap();
-            let small = m.alloc(sb, false);
+            m.dealloc(r, l4);
+
+            // Small -> big transitions from the system heap to the manager.
+            let small_layout = Layout::from_size_align(512, 64).unwrap();
+            let small = System.alloc(small_layout);
             assert!(!small.is_null());
             write_pattern(small, 512);
-            let big_from_small = m.realloc(small, sb, 8192);
+            let big_from_small = m.realloc(small, small_layout, MIB as usize);
             assert!(!big_from_small.is_null());
             check_pattern(big_from_small, 512);
-            let lb = Layout::from_size_align(8192, 64).unwrap();
-            assert_eq!(m.stats().live_bytes, 8192);
+            let lb = Layout::from_size_align(MIB as usize, 64).unwrap();
+            assert_eq!(m.stats().live_bytes, MIB);
             m.dealloc(big_from_small, lb);
             assert_eq!(m.stats().live_bytes, 0);
-            m.dealloc(s, l4);
-            assert_eq!(m.stats().live_bytes, 0);
 
-            // Large aligned layout stays file-backed and actually aligned.
-            let aligned = Layout::from_size_align(1 << 20, 8192).unwrap();
+            // Large aligned layout is file/RAM managed and actually aligned.
+            let aligned = Layout::from_size_align(MIB as usize, 8192).unwrap();
             let a = m.alloc(aligned, true);
             assert!(!a.is_null());
             assert_eq!((a as usize) % 8192, 0);
-            // Fresh file mapping is zero-filled.
             assert_eq!(*a, 0);
             assert_eq!(*a.add(aligned.size() - 1), 0);
             write_pattern(a, aligned.size());
             check_pattern(a, aligned.size());
             m.dealloc(a, aligned);
             assert_eq!(m.stats().live_bytes, 0);
-            assert!(m.stats().file_allocs >= 3);
             assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         }
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn cap_refuses_cleanly_and_recovers_after_free() {
-        let cap = 12_000u64;
-        let (m, dir) = manager("cap", true, 4096, Some(cap));
+    fn pool_exhaustion_refuses_cleanly_and_recovers_after_free() {
+        let (m, dir) = manager("cap", MIB, MIB);
         unsafe {
-            let l1 = Layout::from_size_align(8_000, 8).unwrap();
+            let l1 = Layout::from_size_align(MIB as usize, 8).unwrap();
             let p = m.alloc(l1, false);
             assert!(!p.is_null());
-            write_pattern(p, 8_000);
-            assert_eq!(m.stats().live_bytes, 8_000);
+            write_pattern(p, l1.size());
+            assert_eq!(m.stats().live_bytes, MIB);
 
-            let l2 = Layout::from_size_align(8_000, 8).unwrap();
+            let l2 = Layout::from_size_align(MIB as usize, 8).unwrap();
             let q = m.alloc(l2, false);
-            assert!(q.is_null(), "pool cap must refuse an over-cap allocation");
+            assert!(!q.is_null(), "spills into the 1 MiB scratch budget");
+            assert_eq!(m.stats().scratch_live_bytes, MIB);
+            let l3 = Layout::from_size_align(MIB as usize, 8).unwrap();
+            let r = m.alloc(l3, false);
+            assert!(r.is_null(), "ram+scratch budget must refuse over-cap allocation");
             assert!(m.stats().cap_refusals >= 1);
-            assert_eq!(m.stats().live_bytes, 8_000);
 
             m.dealloc(p, l1);
-            assert_eq!(m.stats().live_bytes, 0);
-            let r = m.alloc(l2, false);
-            assert!(!r.is_null(), "freed capacity is reusable");
-            m.dealloc(r, l2);
+            let r = m.alloc(l3, false);
+            assert!(!r.is_null(), "freed RAM capacity is reusable");
+            m.dealloc(r, l3);
+            m.dealloc(q, l2);
             assert_eq!(m.stats().live_bytes, 0);
         }
-        let info = m.pool_info(1 << 20);
-        assert_eq!(info.pool_capacity_bytes, Some(cap));
+        let info = m.pool_info();
+        assert!(info.pool_capacity_bytes.unwrap() >= 2 * MIB);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn small_allocations_stay_on_system_heap() {
-        let (m, dir) = manager("small", true, 4096, Some(1));
+        let (m, dir) = manager("small", MIB, MIB);
         unsafe {
             let small = Layout::from_size_align(64, 8).unwrap();
             let p = m.alloc(small, false);
@@ -909,7 +1057,35 @@ mod tests {
             m.dealloc(q, l2);
         }
         assert_eq!(m.stats().file_allocs, 0);
+        assert_eq!(m.stats().ram_allocs, 0);
         assert_eq!(m.stats().live_bytes, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tmpfs_scratch_dir_is_refused_clearly() {
+        let shm = PathBuf::from("/dev/shm");
+        if !shm.is_dir() {
+            return;
+        }
+        let dir = shm.join(format!("zks-hostmem-tmpfs-{}", std::process::id()));
+        let m = Manager::new(MemoryConfig {
+            ram_bytes: MIB,
+            scratch_bytes: MIB,
+            scratch_dir: dir.clone(),
+        });
+        let info = m.pool_info();
+        let err = info.init_error.expect("tmpfs must be refused");
+        assert!(err.contains("tmpfs"), "{err}");
+        assert_eq!(info.pool_capacity_bytes, None);
+        // Even a permitted RAM allocation fails while the configured scratch
+        // dir is invalid; the error is reported as an out-of-model failure by
+        // the CLI rather than writing to tmpfs.
+        let l = Layout::from_size_align(MIB as usize, 64).unwrap();
+        unsafe {
+            assert!(m.alloc(l, false).is_null());
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

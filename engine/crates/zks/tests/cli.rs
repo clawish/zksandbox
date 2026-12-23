@@ -73,6 +73,11 @@ fn zks(args: &[&str]) -> Output {
 fn zks_env(args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_zks"));
     cmd.args(args);
+    if !envs.iter().any(|(k, _)| *k == "HOME") {
+        let home = std::env::temp_dir().join(format!("zks-cli-home-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&home);
+        cmd.env("HOME", home);
+    }
     for (k, v) in envs {
         cmd.env(k, v);
     }
@@ -292,7 +297,6 @@ fn public_compile_prerun_and_suffix_errors() {
     for (flag, val) in [
         ("--out", receipt.to_str().unwrap()),
         ("--max-t", "64"),
-        ("--max-memory-bytes", "1"),
     ] {
         let out = zks(&["prerun", bundle_s, flag, val]);
         assert!(!out.status.success(), "prerun {flag} must be rejected");
@@ -315,7 +319,7 @@ fn public_compile_prerun_and_suffix_errors() {
     // with the exact clear error and no receipt/out file.
     let cap_receipt = dir.join("max-t-refused.json");
     let below = (t - 1).to_string();
-    let out = zks(&["run", bundle_s, "--max-t", &below, "--max-memory-bytes", "2147483648", "--out", cap_receipt.to_str().unwrap()]);
+    let out = zks(&["run", bundle_s, "--max-t", &below, "--out", cap_receipt.to_str().unwrap()]);
     assert!(!out.status.success(), "T > --max-t must refuse before proving");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -330,7 +334,7 @@ fn public_compile_prerun_and_suffix_errors() {
     // run --max-t at actual T proves, verifies, and emits the canonical receipt.
     let cap_ok_receipt = dir.join("max-t-ok.json");
     let at = t.to_string();
-    let out = zks(&["run", bundle_s, "--max-t", &at, "--max-memory-bytes", "2147483648", "--out", cap_ok_receipt.to_str().unwrap()]);
+    let out = zks(&["run", bundle_s, "--max-t", &at, "--out", cap_ok_receipt.to_str().unwrap()]);
     assert!(
         out.status.success(),
         "run --max-t at actual T must succeed: {}",
@@ -355,15 +359,6 @@ fn public_compile_prerun_and_suffix_errors() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("64 hex"));
 
-    // public run preflight refuses before starting when the required host
-    // memory budget exceeds the host's available memory, with no receipt file.
-    let budget_receipt = dir.join("budget-refused.json");
-    let out = zks(&["run", bundle_s, "--max-memory-bytes", "999999999999999", "--out", budget_receipt.to_str().unwrap()]);
-    assert!(!out.status.success(), "huge memory requirement must refuse before starting");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("host memory insufficient"), "{err}");
-    assert!(!budget_receipt.exists(), "refused run must not write a receipt");
-    assert!(!stdout(&out).contains("image_id:"), "refused run must not start executing");
 
     // suffix/magic mismatches are rejected clearly (script named .zks; output named .json for bundle).
     let fake_zks = dir.join("not-a-bundle.zks");
@@ -379,154 +374,142 @@ fn public_compile_prerun_and_suffix_errors() {
 }
 
 #[test]
-fn prove_with_insufficient_host_memory_refuses_pre_proof_without_receipt() {
+fn prove_with_invalid_tmpfs_scratch_dir_refuses_without_proof() {
+    let shm = std::path::Path::new("/dev/shm");
+    if !shm.is_dir() {
+        return;
+    }
     let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-budget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
     let elf = dir.join("fib.elf");
     let vk = dir.join("vk.bin");
     let proof = dir.join("proof.bin");
+    let cfg = dir.join("config.toml");
     std::fs::write(&elf, make_elf(&fib_program())).expect("write elf");
-    let (elf, vk, proof) = (elf.to_str().unwrap(), vk.to_str().unwrap(), proof.to_str().unwrap());
+    let tmpfs_dir = shm.join(format!("zks-cli-tmpfs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmpfs_dir);
+    std::fs::write(
+        &cfg,
+        format!(
+            "[memory]\nram = \"1g\"\nscratch = \"1g\"\nscratch_dir = \"{}\"\n",
+            tmpfs_dir.display()
+        ),
+    )
+    .expect("write config");
+    let (elf, vk, proof, cfg) = (
+        elf.to_str().unwrap(),
+        vk.to_str().unwrap(),
+        proof.to_str().unwrap(),
+        cfg.to_str().unwrap(),
+    );
     let mut args = vec!["keygen", "--elf", elf, "--out", vk, "--profile", "test"];
     args.extend(ABI);
     let out = zks(&args);
     assert!(out.status.success(), "keygen: {}", stdout(&out));
     let out = zks(&[
-        "prove", "--vk", vk, "--elf", elf, "--out", proof,
-        "--max-memory-bytes", "1",
+        "prove", "--vk", vk, "--elf", elf, "--out", proof, "--config", cfg,
     ]);
-    assert!(!out.status.success(), "tiny budget must refuse before proof");
+    assert!(!out.status.success(), "tmpfs scratch dir must refuse");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("out-of-model host failure"), "{stderr}");
+    assert!(stderr.contains("tmpfs"), "{stderr}");
     assert!(stderr.contains("no proof and no receipt produced"), "{stderr}");
     assert!(!std::path::Path::new(proof).exists(), "refused prove must not write proof");
-    std::fs::remove_dir_all(&dir).ok();
+    let _ = std::fs::remove_dir_all(&tmpfs_dir);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[test]
-fn host_memory_manager_proof_identity_stats_doctor_and_pool_refusal() {
+fn host_memory_config_proof_identity_stats_and_doctor() {
     let dir: PathBuf = std::env::temp_dir().join(format!(
         "zks-cli-hostmem-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let spill = dir.join("spill");
     let elf = dir.join("fib.elf");
     let vk = dir.join("vk.bin");
-    let proof_off = dir.join("off.proof");
-    let proof_on = dir.join("on.proof");
-    let inst_on = dir.join("on.inst");
+    let proof_a = dir.join("a.proof");
+    let proof_b = dir.join("b.proof");
+    let inst_b = dir.join("b.inst");
     std::fs::write(&elf, make_elf(&fib_program())).expect("write elf");
-    let (elf, vk, off, on, inst) = (
+    let (elf, vk, a, b, inst) = (
         elf.to_str().unwrap(),
         vk.to_str().unwrap(),
-        proof_off.to_str().unwrap(),
-        proof_on.to_str().unwrap(),
-        inst_on.to_str().unwrap(),
+        proof_a.to_str().unwrap(),
+        proof_b.to_str().unwrap(),
+        inst_b.to_str().unwrap(),
     );
     let mut args = vec!["keygen", "--elf", elf, "--out", vk, "--profile", "test"];
     args.extend(ABI);
     assert!(zks(&args).status.success(), "keygen");
 
-    // Manager off (default) baseline proof.
-    let out = zks(&["prove", "--vk", vk, "--elf", elf, "--out", off]);
-    assert!(out.status.success(), "prove off: {}", String::from_utf8_lossy(&out.stderr));
-    let off_bytes = std::fs::read(&proof_off).expect("off proof");
+    // Defaults (ram=1g, scratch=2g) prove and verify.
+    let out = zks(&["prove", "--vk", vk, "--elf", elf, "--out", a]);
+    assert!(out.status.success(), "prove defaults: {}", String::from_utf8_lossy(&out.stderr));
+    let a_bytes = std::fs::read(&proof_a).expect("proof a");
 
-    // Manager on with a small spill threshold: proof bytes must be identical,
-    // stats line reports file-backed traffic, scratch dir is empty afterward.
-    let spill_s = spill.to_str().unwrap();
-    let envs = [
-        ("ZKS_HOST_MEMORY_MANAGER", "1"),
-        ("ZKS_HOST_MEMORY_DIR", spill_s),
-        ("ZKS_HOST_MEMORY_THRESHOLD_BYTES", "1024"),
-        ("ZKS_HOST_MEMORY_STATS", "1"),
-    ];
-    let out = zks_env(
-        &[
-            "prove", "--vk", vk, "--elf", elf, "--out", on, "--instance", inst,
-        ],
-        &envs,
-    );
-    assert!(
-        out.status.success(),
-        "prove on: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(off_bytes, std::fs::read(&proof_on).expect("on proof"));
-    assert!(zks(&["verify", "--vk", vk, "--instance", inst, "--proof", on])
+    // Pure RAM (scratch=0) is byte-identical and reports manager accounting.
+    let out = zks(&[
+        "prove", "--vk", vk, "--elf", elf, "--out", b, "--instance", inst,
+        "--ram", "512m", "--scratch", "0", "--memory-stats",
+    ]);
+    assert!(out.status.success(), "prove pure RAM: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(a_bytes, std::fs::read(&proof_b).expect("proof b"));
+    assert!(zks(&["verify", "--vk", vk, "--instance", inst, "--proof", b])
         .status
         .success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("[host-memory] enabled=true"), "{err}");
-    let allocs = err
-        .split("file_allocs=")
-        .nth(1)
-        .and_then(|s| s.split_whitespace().next())
-        .and_then(|s| s.parse::<u64>().ok())
-        .expect("file_allocs in stats");
-    assert!(allocs > 0, "manager should spill eligible allocations: {err}");
+    assert!(err.contains("[host-memory] ram_bytes=536870912 scratch_bytes=0"), "{err}");
+    assert!(err.contains("pool_capacity_bytes=536870912"), "{err}");
+    assert!(err.contains("file_allocs=0"), "{err}");
+    assert!(err.contains("ram_live_bytes=0"), "{err}");
+    assert!(err.contains("live_bytes=0"), "{err}");
     assert!(err.contains("peak_live_bytes="), "{err}");
-    assert_eq!(std::fs::read_dir(&spill).unwrap().count(), 0, "scratch files unlinked");
 
-    // Doctor reports effective config/pool capacity and keeps PASS. Give a
-    // budget larger than host RAM so the memory-fit check must use the
-    // manager pool rather than RAM availability (and does not race with other
-    // tests consuming host memory).
-    let out = zks_env(
-        &["doctor", "--max-memory-bytes", "1099511627776"],
-        &envs,
+    // Doctor reports effective config/source, scratch free/pool capacity and
+    // live/peak accounting.
+    let out = zks(&[
+        "doctor", "--ram", "512m", "--scratch", "1g",
+    ]);
+    assert!(
+        out.status.success(),
+        "doctor: {}{}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.status.success(), "doctor on: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
-    assert!(so.contains("host memory manager: ON"), "{so}");
-    assert!(so.contains("pool_capacity_bytes="), "{so}");
-    assert!(so.contains("memory fit: PASS (host memory pool capacity"), "{so}");
-    assert!(so.contains("memory manager: PASS"), "{so}");
+    assert!(so.contains("memory config: ram=512.00 MiB (536870912 bytes, source=flag --ram)"), "{so}");
+    assert!(so.contains("memory config: scratch=1.00 GiB (1073741824 bytes, source=flag --scratch)"), "{so}");
+    assert!(so.contains("memory config: scratch_dir=") && so.contains("source=default"), "{so}");
+    assert!(so.contains("memory pool capacity: "), "{so}");
+    assert!(so.contains("host memory manager: PASS"), "{so}");
+    assert!(so.contains("pool_capacity_bytes=") && so.contains("ram_live_bytes=") && so.contains("scratch_live_bytes="), "{so}");
+    assert!(so.contains("live_bytes=0") && so.contains("peak_live_bytes="), "{so}");
 
-    // With the manager on, a cap below the required budget fails memory fit.
-    let out = zks_env(
-        &["doctor", "--max-memory-bytes", "2097152"],
-        &[
-            ("ZKS_HOST_MEMORY_MANAGER", "1"),
-            ("ZKS_HOST_MEMORY_DIR", spill_s),
-            ("ZKS_HOST_MEMORY_CAP_BYTES", "1048576"),
-        ],
-    );
-    assert!(!out.status.success(), "capped doctor must fail");
-    let so = stdout(&out);
-    assert!(so.contains("memory fit: FAIL (host memory pool capacity"), "{so}");
+    // A tmpfs scratch dir is refused clearly by doctor (nonzero, FAIL).
+    let shm = std::path::Path::new("/dev/shm");
+    if shm.is_dir() {
+        let tmpfs_dir = shm.join(format!("zks-cli-tmpfs-doc-{}", std::process::id()));
+        let cfg = dir.join("tmpfs.toml");
+        std::fs::write(
+            &cfg,
+            format!(
+                "[memory]\nram = \"1g\"\nscratch = \"1g\"\nscratch_dir = \"{}\"\n",
+                tmpfs_dir.display()
+            ),
+        )
+        .unwrap();
+        let out = zks(&["doctor", "--config", cfg.to_str().unwrap()]);
+        assert!(!out.status.success(), "tmpfs doctor must fail");
+        let so = stdout(&out);
+        assert!(so.contains("memory fit: FAIL") && so.contains("tmpfs"), "{so}");
+        let _ = std::fs::remove_dir_all(&tmpfs_dir);
+    }
 
-    // Pool cap refusal is an out-of-model host failure with no proof file.
-    let capped = dir.join("capped.proof");
-    let out = zks_env(
-        &[
-            "prove",
-            "--vk",
-            vk,
-            "--elf",
-            elf,
-            "--out",
-            capped.to_str().unwrap(),
-        ],
-        &[
-            ("ZKS_HOST_MEMORY_MANAGER", "1"),
-            ("ZKS_HOST_MEMORY_DIR", spill_s),
-            ("ZKS_HOST_MEMORY_CAP_BYTES", "1048576"),
-        ],
-    );
-    assert!(!out.status.success(), "pool cap must refuse");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("out-of-model host failure"), "{err}");
-    assert!(err.contains("no proof and no receipt produced"), "{err}");
-    assert!(!capped.exists(), "refused proof must not be written");
-
-    std::fs::remove_dir_all(&dir).ok();
+    let _ = std::fs::remove_dir_all(&dir);
 }
-
-
 #[test]
 fn memory_config_precedence_init_sizes_and_malformed() {
     let base: PathBuf = std::env::temp_dir().join(format!(

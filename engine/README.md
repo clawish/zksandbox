@@ -52,8 +52,10 @@ cosmetic suffix/magic rules.
 The binary is `zks` (`zks keygen|prove|verify|run`, `zks --help`; no `om`
 compatibility alias). Pass `--profile provable-120` to `keygen` for full
 120-bit provable security (default is `test`). Set `ZKS_TRACE=1` to print
-per-phase timing and heap usage, and `--max-memory-bytes <n>` on `prove` for the
-host `(A,T)` admission budget (refusal is out-of-model, with no proof/receipt).
+per-phase timing and heap usage. The always-on host memory manager is configured by
+`[memory] ram/scratch` in `.zksandbox/config.toml`/`~/.zksandbox/config.toml` or by
+`--config`/`--ram`/`--scratch` (defaults `1g`/`2g`; `scratch=0` = pure RAM); refusal
+for a too-small pool is out-of-model, with no proof/receipt.
 
 ## Directory Layout
 

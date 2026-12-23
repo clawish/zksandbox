@@ -102,11 +102,13 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 - **Precompiles are in-circuit.** `mulpair` (fused lo/hi 64×64 multiply, 192 trace slots)
   and `divrempair` (fused quotient/remainder, 840 slots) are gadgets proven inside the
   backend circuit, not host calls.
-- **Dynamic memory management (0.2, host-side).** A host may serve large prover working
-  tables from a RAM + disk scratch pool (`ZKS_HOST_MEMORY_MANAGER=1`), so A=24 proofs run
-  in a few hundred MiB instead of gigabytes. Clients allocate ordinary memory, proofs
-  stay byte-identical, and the verifier is unchanged. This is a 0.2 feature, not part of
-  0.1.x default behavior.
+- **Dynamic memory management (0.2, host-side).** The host memory manager is always part
+  of the host: it serves working tables from a RAM + disk scratch pool configured by
+  `[memory] ram/scratch` budgets (defaults `1g`/`2g`; `scratch=0` = pure RAM) in
+  `.zksandbox/config.toml` or `~/.zksandbox/config.toml`, with `--config`/`--ram`/
+  `--scratch` overrides and an optional `zks init` template. Clients allocate ordinary
+  memory, proofs stay byte-identical, and the verifier is unchanged. This is a 0.2
+  feature, not part of 0.1.x default behavior.
 - **Official images are versioned; custom builds are valid images.** The official
   reference image identity is tracked in `images/OFFICIAL_IMAGES.md` /
   `images/official-images.json` (`js-v1@0.1.0`, intrinsic `image_id=4004b3f9…e28a`).

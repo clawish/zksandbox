@@ -21,10 +21,10 @@ static COUNTING: AtomicBool = AtomicBool::new(false);
 pub struct CountingAlloc;
 
 impl CountingAlloc {
-    /// Initialize the host memory manager from env and start live/peak
-    /// counting if `ZKS_TRACE` is set (call first thing in `main`).
+    /// Start live/peak heap counting if `ZKS_TRACE` is set (call first thing
+    /// in `main`). Host memory manager configuration is initialized separately
+    /// from the resolved host config in each memory-using command.
     pub fn enable_from_env() {
-        super::hostmem::init_from_env();
         if enabled().is_some() {
             COUNTING.store(true, Ordering::Relaxed);
         }
@@ -53,7 +53,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         // the exact System path; manager on routes large blocks to files).
         let p = unsafe { super::hostmem::alloc_global(layout, false) };
         if p.is_null() {
-            if super::hostmem::is_enabled() {
+            if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
             return p;
@@ -66,7 +66,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         // SAFETY: forwarded with the caller's layout.
         let p = unsafe { super::hostmem::alloc_global(layout, true) };
         if p.is_null() {
-            if super::hostmem::is_enabled() {
+            if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
             return p;
@@ -85,7 +85,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         // SAFETY: forwarded with the original layout and new size.
         let p = unsafe { super::hostmem::realloc_global(ptr, layout, new_size) };
         if p.is_null() {
-            if super::hostmem::is_enabled() {
+            if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
             return p;

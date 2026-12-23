@@ -386,46 +386,16 @@ fn prove_input_inner(
     Ok((instance, zks_format::encode_proof(vk, &proof)))
 }
 
-/// Check the host memory admission for `(A, T)` against the effective host
-/// pool: with the host memory manager off this is the ordinary
-/// `prover.max_memory_bytes` estimate gate; with it on, estimated footprint is
-/// admitted against `min(scratch_free + max_memory_bytes, ZKS_HOST_MEMORY_CAP_BYTES)`
-/// (disk-backed pool) and a refusal is still an out-of-model host failure with
-/// no proof/receipt and no guest status.
+/// Check an explicit host prover memory budget for `(A, T)` against the
+/// declared footprint estimate. This is the SDK/raw explicit-budget gate (the
+/// CLI uses the configured `[memory] ram/scratch` pool admission built on the
+/// host memory manager). Refusal is an out-of-model host failure with no
+/// proof/receipt and no guest status.
 pub fn preflight_memory_budget(a: u32, t: u64, max_memory_bytes: u64) -> Result<(), SdkError> {
     let cfg = zkvm_receipt::prover_budget::HostProverConfig::new(max_memory_bytes);
-    let info = zks_prover::hostmem::pool_info(max_memory_bytes);
-    if !info.enabled {
-        return cfg
-            .admit(a, t)
-            .map(|_| ())
-            .map_err(|e| SdkError::Resource(e.failure_log()));
-    }
-    if let Some(err) = &info.init_error {
-        return Err(SdkError::Resource(format!(
-            "out-of-model host failure: host memory manager unavailable before proving: {err}; no proof and no receipt produced"
-        )));
-    }
-    let estimated = cfg
-        .estimate_footprint_bytes(a, t)
-        .map_err(|e| SdkError::Resource(e.failure_log()))?;
-    let Some(capacity) = info.pool_capacity_bytes else {
-        return Err(SdkError::Resource(format!(
-            "out-of-model host failure: cannot determine host memory pool capacity (scratch dir {} free space unavailable); no proof and no receipt produced",
-            info.dir.display()
-        )));
-    };
-    if estimated > capacity {
-        let free = info.dir_free_bytes.unwrap_or(0);
-        let cap_note = info
-            .cap_bytes
-            .map(|c| format!(", cap {c} bytes"))
-            .unwrap_or_default();
-        return Err(SdkError::Resource(format!(
-            "out-of-model host failure: host memory pool exhausted before proving: image A={a}, padded T={t}, estimated footprint {estimated} bytes > pool capacity {capacity} bytes (scratch free {free} + prover budget {max_memory_bytes}{cap_note}); no proof and no receipt produced"
-        )));
-    }
-    Ok(())
+    cfg.admit(a, t)
+        .map(|_| ())
+        .map_err(|e| SdkError::Resource(e.failure_log()))
 }
 
 /// Execute/trace first to learn the public padded trace length `T`, then

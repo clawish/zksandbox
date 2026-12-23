@@ -52,32 +52,29 @@ documented/visible and committed in the receipt.
 
 ### 1.2 Boundary rejects
 
-**Host proving configuration (outside the receipt).** The embedding host configures
-`prover.max_memory_bytes` and any scratch/storage budget it allows the prover process.
-These are operational capacity limits, **not** language/runtime memory limits and **not**
-receipt fields: they do not bound the runtime's linear memory (`run_memory_limit`) and
-are never committed. The host executes/traces first; that yields the real trace length
-and its padded `T` (the cost unit). Before proving, the host MUST select an admissible
-image profile (`backend.ram_log_words` A) and `T` whose measured prover footprint (trace
-+ dense 2^A RAM/ROM witness domain) fits its memory/scratch budget; if no admissible
-combination fits, the host MUST refuse before proving and report an out-of-model host
-failure (no receipt, no forged status). Another host with enough memory/scratch may
-accept the same run. Empirical warning: A=28 dense witness reached ~10.2 GiB on a hello
-run — A is a proving-memory parameter, not just guest address space. The
-user-facing `zks run` disables the post-trace estimate gate and instead refuses
-at startup when host available memory is below the required budget (default
-5 GiB; see §4.4); `zks prove` retains the estimate gate when its
-`--max-memory-bytes` option is given. **Host memory manager (0.2, host-only):**
-a host MAY provide the prover's working memory through a *host memory manager*
-(`spec/TERMS.md`) — one pool over RAM and disk with placement/eviction internal.
-The prover allocates and frees ordinary memory and MUST NOT branch on placement;
-proof bytes, receipts and `T` MUST NOT depend on where pages were placed. Pool
-capacity is host configuration alongside `prover.max_memory_bytes`; an exhausted
-pool is an out-of-model host failure (no receipt, no forged status), never a
-guest status. Disk-backed **prover scratch** is the store the manager provides;
-client-side lifetime/access discipline stays in the prover (§9.3, F-40). **No guest-side
-cycle/step meter exists**; `T` is public in the proof (`log_t`) and is the verifiable
-cost/proof-size parameter.
+**Host proving configuration (outside the receipt).** The host memory manager is
+always part of the host (`spec/TERMS.md`): it owns one RAM+disk working pool
+configured by two host-scoped budgets — `ram` (default `1g`) and explicit disk
+`scratch` (default `2g`; `0` = pure RAM) — plus `scratch_dir` (default
+`~/.zksandbox/tmp`, a real disk, not tmpfs). Total working capacity is
+`ram + scratch`. These are operational capacity limits, **not** language/runtime
+memory limits and **not** receipt fields: they do not bound the runtime's linear
+memory (`run_memory_limit`) and are never committed. The host executes/traces
+first; that yields the real trace length and its padded `T` (the cost unit).
+Before proving, the host MUST select an admissible image profile
+(`backend.ram_log_words` A) and `T` whose measured prover footprint (trace +
+dense 2^A RAM/ROM witness domain) fits the configured `ram + scratch` pool; if
+no admissible combination fits, the host MUST refuse before proving and report
+an out-of-model host failure (no receipt, no forged status). Another host with
+enough capacity may accept the same run. Empirical warning: A=28 dense witness
+reached ~10.2 GiB on a hello run — A is a proving-memory parameter, not just
+guest address space. The prover allocates and frees ordinary memory and MUST
+NOT branch on placement; proof bytes, receipts and `T` MUST NOT depend on where
+pages were placed. An exhausted pool is an out-of-model host failure (no
+receipt, no forged status), never a guest status. Disk-backed **prover scratch**
+is the store the manager provides; client-side lifetime/access discipline stays
+in the prover (§9.3, F-40). **No guest-side cycle/step meter exists**; `T` is
+public in the proof (`log_t`) and is the verifiable cost/proof-size parameter.
 
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
@@ -844,13 +841,15 @@ backend verbs remain available as an escape hatch; the public commands are:
 ```text
 zks compile <script.js> -o <bundle.zks> [--image <profile>]
 zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
-        [--seed-hex <64hex>] [--image <profile>]
+        [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+        [--ram <size>] [--scratch <size>]
 zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
-        [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
-        [--max-t <n>] [--out <receipt.json>]
+        [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+        [--ram <size>] [--scratch <size>] [--max-t <n>] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
-zks doctor [--max-memory-bytes <n>]
+zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
+zks init [--global]
 zks --help    (also printed by a bare `zks`)
 zks --version | -V
 ```
@@ -866,9 +865,9 @@ zks --version | -V
   script, then prints source, `image_id`, `status`, `exit_code`, the exact
   padded **`T`** from the trace, output length and output bytes, marked
   `PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced`.
-  It calls no prover, writes no proof and emits no receipt; `--max-memory-bytes`,
-  `--max-t`, and `--out` are rejected with `prerun`. It does not estimate:
-  the script actually runs (cost is known only after tracing, §4.3).
+  It calls no prover, writes no proof and emits no receipt; `--max-t` and
+  `--out` are rejected with `prerun`. It does not estimate: the script actually
+  runs (cost is known only after tracing, §4.3).
 - **`run`** — the default product path: accept exactly one source (a `.zks`
   bundle or a `.js` script; script input compiles on demand), execute, prove,
   verify, and print/emit the receipt. **`--max-t <n>`** is a positive-integer
@@ -877,21 +876,25 @@ zks --version | -V
   policy cap; if `T <= n`, it proves and emits the receipt normally. Omitted
   means no explicit cap. This is host-side policy only: no guest meter, no
   receipt field, no wire change.
-- **`--max-memory-bytes <n>`** is the required host memory for proving,
-  checked at startup before compiling or tracing: `run` compares host
-  available memory (`MemAvailable`, constrained by cgroup headroom when
-  present) with the required budget and refuses to start if available <
-  required (`host memory insufficient: available … < required …; not
-  starting`). The default is **5 GiB** (covers the production A=24 footprint
-  estimate up to T=262,144, ~4.9 GB). `run` has no post-trace estimate
-  admission; an actual runtime memory failure stays the host/OS failure it is.
-  `prove` keeps its `--max-memory-bytes` post-trace `(A,T)` admission gate when
-  explicitly supplied. `prerun` is not a proving path and rejects the flag.
-- **`zks doctor [--max-memory-bytes <n>]`** is the standalone read-only
-  diagnostic: reports host total/available memory, cgroup headroom, the
-  required budget/default, memory fit, image-profile presence and script
-  toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
-  PASS/WARN/FAIL lines and nonzero exit on a blocking failure.
+- **Host memory config flags** (`--config <path>`, `--ram <size>`,
+  `--scratch <size>`, `--memory-stats`) are accepted by `prerun`, `run`,
+  `prove`, and `doctor`. Precedence is `--config` > project
+  `.zksandbox/config.toml` (nearest ancestor of cwd) > user
+  `~/.zksandbox/config.toml` > defaults (`ram=1g`, `scratch=2g`,
+  `scratch_dir=~/.zksandbox/tmp`); `--ram`/`--scratch` override per run. Zero
+  config works silently. Admission uses the configured `ram + scratch` pool; a
+  too-small pool refuses cleanly before proving as an out-of-model host failure
+  (no proof, instance or receipt). `scratch=0` is pure RAM.
+- **`zks init [--global]`** optionally writes a commented `[memory]` template
+  to `./.zksandbox/config.toml` (or `~/.zksandbox/config.toml` with `--global`);
+  it is never auto-run and never overwrites an existing file.
+- **`zks doctor [--config <path>] [--ram <size>] [--scratch <size>]`** is the
+  standalone read-only diagnostic: reports host total/available memory, cgroup
+  headroom, effective `ram`/`scratch`/`scratch_dir` with source, scratch free
+  space, pool capacity and live/peak accounting, image-profile presence and
+  script toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
+  PASS/WARN/FAIL lines and nonzero exit on a blocking failure (including a
+  tmpfs scratch directory).
 - **Package lifecycle is npm-managed.** There are no `zks update` or
   `zks uninstall` subcommands; users upgrade/remove the package with
   `npm install -g @zksandbox/cli@latest` and `npm uninstall -g @zksandbox/cli`
@@ -1486,8 +1489,8 @@ circuit or wire change**; 0.1.x behavior is unchanged when no manager is active.
   Config resolution: `--config <path>` > project `.zksandbox/config.toml`
   (nearest ancestor of cwd) > user `~/.zksandbox/config.toml` > defaults;
   `--ram`/`--scratch` override per run; `zks init` optionally writes a template
-  `.zksandbox/config.toml` (zero-config works without it). `ZKS_HOST_MEMORY_*`
-  env vars are removed (no compatibility window pre-release). Admission MUST
+  `.zksandbox/config.toml` (zero-config works without it). All legacy manager
+  environment variables are removed (no compatibility window pre-release). Admission MUST
   accept workloads that fit the configured `ram + scratch` pool (the old
   conservative footprint estimate must not refuse a fitting T=2^20 run) and
   still refuse cleanly as an out-of-model host failure when the pool is too

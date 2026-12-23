@@ -41,9 +41,12 @@ official reference. The official image record (`images/OFFICIAL_IMAGES.md`) pins
 Ubuntu clang/lld 20.1.2 + rustc 1.100.1 (`compiler/toolchain-versions.json`,
 `OFFICIAL_IMAGE_BUILD=1`). Missing tools fail with the build script's error; there is no
 hidden download fallback.
-`zks doctor` reports host memory, the image profile, and the compile toolchain
-(and, when the opt-in host memory manager is enabled via `ZKS_HOST_MEMORY_MANAGER=1`,
-its scratch directory, free space, cap and pool capacity).
+`zks doctor` reports host memory, the image profile, the compile toolchain, and the
+always-on host memory manager's effective `[memory] ram/scratch/scratch_dir` config
+(with source), scratch free space, pool capacity and live/peak accounting. Configure
+the pool in `.zksandbox/config.toml`/`~/.zksandbox/config.toml` or with
+`--config`/`--ram`/`--scratch` (zero config uses defaults `ram=1g`, `scratch=2g`;
+`zks init` writes an optional template).
 
 ## Updating and uninstalling
 
