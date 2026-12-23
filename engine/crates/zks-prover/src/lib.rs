@@ -29,6 +29,7 @@
 //!   compatibility.
 
 pub mod common;
+pub mod hostmem;
 pub mod keygen;
 pub mod memtrace;
 pub mod params;

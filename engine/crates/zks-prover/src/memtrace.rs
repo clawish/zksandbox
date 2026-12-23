@@ -5,7 +5,7 @@
 //! and the heap peak within each phase. Diagnostics only; it never
 //! touches proof bytes.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Instant;
@@ -21,9 +21,10 @@ static COUNTING: AtomicBool = AtomicBool::new(false);
 pub struct CountingAlloc;
 
 impl CountingAlloc {
-    /// Start counting if `ZKS_TRACE` is set (call first thing in
-    /// `main`); otherwise the allocator only forwards.
+    /// Initialize the host memory manager from env and start live/peak
+    /// counting if `ZKS_TRACE` is set (call first thing in `main`).
     pub fn enable_from_env() {
+        super::hostmem::init_from_env();
         if enabled().is_some() {
             COUNTING.store(true, Ordering::Relaxed);
         }
@@ -48,36 +49,49 @@ impl CountingAlloc {
 // are updated on the side.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: forwarded with the caller's layout.
-        let p = unsafe { System.alloc(layout) };
-        if !p.is_null() {
-            Self::add(layout.size());
+        // SAFETY: forwarded with the caller's layout (host manager off means
+        // the exact System path; manager on routes large blocks to files).
+        let p = unsafe { super::hostmem::alloc_global(layout, false) };
+        if p.is_null() {
+            if super::hostmem::is_enabled() {
+                super::hostmem::fatal_allocation_failure();
+            }
+            return p;
         }
+        Self::add(layout.size());
         p
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded with the caller's layout.
-        let p = unsafe { System.alloc_zeroed(layout) };
-        if !p.is_null() {
-            Self::add(layout.size());
+        let p = unsafe { super::hostmem::alloc_global(layout, true) };
+        if p.is_null() {
+            if super::hostmem::is_enabled() {
+                super::hostmem::fatal_allocation_failure();
+            }
+            return p;
         }
+        Self::add(layout.size());
         p
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` was allocated by `System` with `layout`.
-        unsafe { System.dealloc(ptr, layout) };
+        // SAFETY: `ptr` was allocated by this allocator with `layout`.
+        unsafe { super::hostmem::dealloc_global(ptr, layout) };
         Self::sub(layout.size());
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: forwarded unchanged.
-        let p = unsafe { System.realloc(ptr, layout, new_size) };
-        if !p.is_null() {
-            Self::sub(layout.size());
-            Self::add(new_size);
+        // SAFETY: forwarded with the original layout and new size.
+        let p = unsafe { super::hostmem::realloc_global(ptr, layout, new_size) };
+        if p.is_null() {
+            if super::hostmem::is_enabled() {
+                super::hostmem::fatal_allocation_failure();
+            }
+            return p;
         }
+        Self::sub(layout.size());
+        Self::add(new_size);
         p
     }
 }

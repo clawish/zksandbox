@@ -321,6 +321,7 @@ dependencies = [
 name = "zks-prover"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "zks-circuit",
  "zks-elf",
  "zks-field",
