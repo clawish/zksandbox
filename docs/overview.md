@@ -107,6 +107,13 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   in a few hundred MiB instead of gigabytes. Clients allocate ordinary memory, proofs
   stay byte-identical, and the verifier is unchanged. This is a 0.2 feature, not part of
   0.1.x default behavior.
+- **Official images are versioned; custom builds are valid images.** The official
+  reference image identity is tracked in `images/OFFICIAL_IMAGES.md` /
+  `images/official-images.json` (`js-v1@0.1.0`, intrinsic `image_id=4004b3f9…e28a`).
+  A local build with another compiler/linker works normally as a custom image with
+  its own `image_id`/vk/proof; compare your compile/receipt `image_id` with the
+  official record, or verify with your own generated vk. Official builds use the
+  pinned toolchain (`ZKVM_OFFICIAL_BUILD=1`).
 
 ## Limits and non-goals
 
@@ -133,7 +140,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   RV64IM A=24 image is `images/js-v1` (`image_id=4004b3f9…`). The host CLI and backend
   crates use `zks` / `zks-*`; `@zksandbox/cli` npm packaging is prepared at `packages/cli` (published by `.github/workflows/publish.yml` on `main`).
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
-- **Roadmap.** 0.2 (in progress): host memory manager (F-25 done; opt-in RAM+disk pool for prover memory, client plain memory, no proof change), prover tenant housekeeping (F-40 done), large-example showcase (F-44 done: `credit-transfer-batch` T=2^20 proved in a 512 MiB cgroup cap with peak RSS 511.6 MiB; `spec/notes/f44-large-example.md`), CI-reproducible image build (F-05b gated on backend hardening). 0.3: guest GC, multi-language images, Windows native, GPU prover acceleration. See `TASKS.md` / `tasks/PLAN.md`.
+- **Roadmap.** 0.2 (in progress): host memory manager (F-25 done; opt-in RAM+disk pool for prover memory, client plain memory, no proof change), prover tenant housekeeping (F-40 done), large-example showcase (F-44 done: `credit-transfer-batch` T=2^20 proved in a 512 MiB cgroup cap with peak RSS 511.6 MiB; `spec/notes/f44-large-example.md`), official image record/version (`js-v1@0.1.0`, F-46 done; `images/OFFICIAL_IMAGES.md`), CI-reproducible image build (F-05b gated on backend hardening). 0.3: guest GC, multi-language images, Windows native, GPU prover acceleration. See `TASKS.md` / `tasks/PLAN.md`.
 
 ## Read next
 

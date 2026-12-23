@@ -1,7 +1,6 @@
 # F-46 — official image release record + official-only toolchain check (0.2.0)
 
-**Status:** OPEN — 0.2.0, next (owner 2026-12-23 20:12: "write down tasks, i'll let
-agent to do it"). **Type:** release/docs/CI hardening; no protocol/image-byte
+**Status:** DONE 2026-12-23 — evidence `spec/notes/f46-official-image.md`. **Type:** release/docs/CI hardening; no protocol/image-byte
 change intended. Precedes cutting 0.2.0.
 
 ## Job
@@ -49,7 +48,7 @@ Two owner decisions from 2026-12-23:
       attaches the record + manifest/vk and tags e.g. `image-js-v1-0.1.0`; bump
       `publish.yml`/docs to publish a new image record/tag when the record
       changes.
-- [ ] **F-46c — docs + verification.** Update README/docs (image reference + how
+- [x] **F-46c — docs + verification.** Update README/docs (image reference + how
       a user compares their custom image: `zks compile`/`receipt.image_id` vs
       official record), `spec/zksandbox.md` §8.1 pointer if needed, `TASKS.md`/
       `tasks/PLAN.md`, and evidence note (`spec/notes/f46-official-image.md`).

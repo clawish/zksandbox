@@ -19,6 +19,9 @@ hosts. The low-A A=20 integration image remains in
 
 ## Pinned image
 
+- Official record: [`../OFFICIAL_IMAGES.md`](../OFFICIAL_IMAGES.md) /
+  [`../official-images.json`](../official-images.json): `js-v1@0.1.0`, tag
+  `image-js-v1-0.1.0` (human version/tag; intrinsic identity is `image_id`).
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
   `4004b3f91976d2473becfd12f524abe1610e878697751755c46af37572e0c361a5869491fe6693c90c6551a4d6b9e28a`

@@ -52,11 +52,25 @@ const input = readInput();
 __call("output.write", [input]);
 ```
 
-Compile it to a deterministic `.zks` bundle (the same script and image always produce the same bytes):
+Compile it to a deterministic `.zks` bundle (the same script and image with the same toolchain produce the same bytes; a different compiler/linker is a valid custom image with its own `image_id`/`vk`/proof):
 
 ```sh
 zks compile echo.js -o echo.zks
 ```
+
+### Official image reference
+
+The official `js-v1` image identity is published as a versioned record in
+[`images/OFFICIAL_IMAGES.md`](images/OFFICIAL_IMAGES.md) (machine-readable:
+[`images/official-images.json`](images/official-images.json)). Current entry:
+`js-v1@0.1.0` / tag `image-js-v1-0.1.0`, `image_id`
+`4004b3f9…e28a`, with manifest/ELF/vk/artifact hashes and source commit. Compare
+the `image_id` printed by `zks compile` or the `receipt.image_id` of a run
+against that table: a match identifies the official image. A build with another
+local toolchain is a legitimate custom image — compare/verify it with the `vk`
+generated with your own bundle. Official reference builds pin the exact
+toolchain in `compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`); see
+[`spec/notes/f46-official-image.md`](spec/notes/f46-official-image.md).
 
 ### 3. Run
 
@@ -160,7 +174,7 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40, done), large-example showcase (`credit-transfer-batch` T=2^20 at 512 MiB, F-44 done), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
+- **Roadmap.** 0.2: host memory manager (F-25, done; opt-in `ZKS_HOST_MEMORY_MANAGER=1` RAM+disk prover scratch pool, see `docs/cli.md`), prover tenant housekeeping (F-40, done), large-example showcase (`credit-transfer-batch` T=2^20 at 512 MiB, F-44 done), official image record/version (`js-v1@0.1.0`, F-46 done), CI-reproducible image build (F-05b, gated on backend hardening), terminology docs (F-39, done). 0.3: guest GC (F-16), multi-language images (F-41), Windows native (F-42), GPU prover acceleration (F-43).
 
 ## References
 

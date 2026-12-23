@@ -1294,6 +1294,18 @@ boundary or the verifier, never produces an accepted receipt.
 host RAM budget (a pre-proof host gate, §1.2), and receipt migration. Those may be built
 on the registry without changing this contract.
 
+**Official image record (host-level, 0.2; F-46).** The project publishes a
+versioned record of its official reference images (`images/OFFICIAL_IMAGES.md` /
+`images/official-images.json`): a human version/tag (e.g. `js-v1@0.1.0`,
+`image-js-v1-0.1.0`) plus the intrinsic `image_id` and manifest/ELF/vk/artifact
+hashes. The human version is release metadata outside the manifest and never
+changes image bytes; `image_id` remains the canonical content identity. Builds
+with another toolchain are legitimate custom images with their own `image_id`,
+`vk` and proof bytes, verified with their own generated `vk`; official
+reference builds use the pinned toolchain (`compiler/toolchain-versions.json`,
+`ZKVM_OFFICIAL_BUILD=1`). A host-side `zks image` manager is F-47 (0.3) and not
+part of this contract.
+
 ---
 
 ## 9. Open Questions

@@ -68,10 +68,12 @@ scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). The com
 Plain local builds use whatever compiler/linker is available (`clang-20`, else `clang`) and
 produce a valid custom image with its own `image_id`, `vk` and proof bytes — no toolchain
 warning or refusal. The official reference image record (`images/OFFICIAL_IMAGES.md`,
-`images/official-images.json`) uses the exact pinned toolchain in
-`compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`); compare your compile output /
-receipt `image_id` against that record, and verify with the `vk` emitted with your own
-bundle.
+`images/official-images.json`; current `js-v1@0.1.0`, tag `image-js-v1-0.1.0`,
+`image_id=4004b3f9…e28a`) uses the exact pinned toolchain in
+`compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`) and is attached to its
+GitHub release tag by the publish workflow. Compare your `zks compile` output /
+`receipt.image_id` against that record; a custom image verifies with the `vk` emitted
+with its own bundle.
 
 ### `zks prerun <bundle.zks | script.js> [options]`
 
