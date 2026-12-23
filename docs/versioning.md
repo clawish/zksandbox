@@ -73,3 +73,17 @@ change, and a wire change always produces a new image/format version.
   not numbered.
 - The earlier patch-per-commit / “99 patches → minor” rule (2026-12-19(j)) is
   retired — see `spec/zksandbox.md` §8 and changelog 2026-12-21(h).
+
+## Official image release automation
+
+The `publish` workflow rebuilds the committed official image with the pinned
+toolchain, verifies `images/official-images.json` with
+`python3 images/official_images.py --check`, and creates the versioned
+`image-<image>-<version>` GitHub release when it is new. Creating that release
+needs a token with repository contents write permission. If the Actions
+`GITHUB_TOKEN` cannot create releases (`403 Resource not accessible by
+integration`), set a `GH_RELEASE_TOKEN` repository secret to a PAT with `repo`
+(contents write) access; the workflow uses it when present, falls back to the
+Actions token, and the release can always be created manually with `gh release
+create` from the recorded tag/assets.
+

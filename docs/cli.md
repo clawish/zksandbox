@@ -137,7 +137,7 @@ input_hash,run_memory_limit,output_hash,status,outbound_requests`).
 
 ### `zks --version` / `zks -V`
 
-Prints the CLI version (`zks 0.2.0`) and exits 0. The version matches the
+Prints the CLI version (`zks 0.2.1`) and exits 0. The version matches the
 `@zksandbox/cli` package version.
 
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`

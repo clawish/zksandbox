@@ -102,7 +102,11 @@ jobs:
         run: python3 images/official_images.py --check
       - name: Publish official image record/tag if new (or verify existing assets)
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Creating a GitHub release needs contents:write. Use a PAT/secret if
+          # the repository's Actions token cannot create releases (GitHub may
+          # return 403 Resource not accessible by integration); otherwise the
+          # workflow token is used and the release step must be run manually.
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || github.token }}
         run: |
           set -euo pipefail
           TAG=$(node -p "require('./images/official-images.json').images[0].tag")

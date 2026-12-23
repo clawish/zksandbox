@@ -17,6 +17,13 @@ The former A=28 recipe is retained as the non-default high-memory profile in
 hosts. The low-A A=20 integration image remains in
 [`../js-v1-a20/`](../js-v1-a20/README.md).
 
+## Version labels
+
+`js-v1` is the language image profile (`js` + profile generation `v1`);
+`manifest.json` `v: 1` is the manifest format version; the official release is
+`js-v1@0.1.0` / tag `image-js-v1-0.1.0` (a human label for the pinned `image_id`).
+Only `image_id` is the identity; see `../OFFICIAL_IMAGES.md`.
+
 ## Pinned image
 
 - Official record: [`../OFFICIAL_IMAGES.md`](../OFFICIAL_IMAGES.md) /
