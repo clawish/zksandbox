@@ -13,7 +13,7 @@ zks-elf = { path = "../zks-elf" }
 zks-field = { path = "../zks-field" }
 zks-format = { path = "../zks-format" }
 zks-isa = { path = "../zks-isa" }
-zks-memcheck = { path = "../zks-memcheck" }
+zks-memcheck = { path = "../zks-memcheck", features = ["prover"] }
 zks-mosaic = { path = "../zks-mosaic" }
 zks-protocol = { path = "../zks-protocol" }
 zks-pcs = { path = "../zks-pcs" }

@@ -40,6 +40,10 @@
 mod lazy;
 pub mod onehot;
 pub mod shout;
+#[cfg(not(feature = "prover"))]
+pub mod twist;
+#[cfg(feature = "prover")]
+#[path = "twist_prover.rs"]
 pub mod twist;
 
 /// Concatenate a transcript label suffix, as Python's

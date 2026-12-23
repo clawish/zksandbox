@@ -25,7 +25,7 @@ use zks_sumcheck::{PackedBits, VerificationError};
 use zks_transcript::Transcript;
 
 use crate::common::{
-    LABEL, ShoutPlan, absorb_commitment, absorb_statement, m0_words, mosaic_claims, same_point,
+    LABEL, absorb_commitment, absorb_statement, m0_words, mosaic_claims, same_point,
     seg_claims, transparent_root_packed,
 };
 use crate::keygen::{Derived, KeyError, WORD_BITS};
@@ -468,7 +468,14 @@ pub fn prove_execution(
     crate::memtrace::mark("routers");
 
     // Step 6: bytecode Shout.
-    let plan = ShoutPlan::new(derived, n, &virt, &reg_bits, &sh_claims, &st_claims[1])?;
+    let plan = crate::shout_plan::build_shout_plan(
+        derived,
+        n,
+        &virt,
+        &reg_bits,
+        &sh_claims,
+        &st_claims[1],
+    )?;
     let (shout_proof, shout_claims) = shout_prove(
         &plan.params,
         &plan.table,
@@ -478,6 +485,7 @@ pub fn prove_execution(
         b"shout/bytecode",
     );
     drop(sh_comps);
+    drop(plan);
     crate::memtrace::mark("shout");
 
     // Step 7: Mosaic, ring switching, PCS.

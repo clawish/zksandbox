@@ -118,10 +118,13 @@ All runs used the fixed seed
 
 ## Follow-up notes
 
-- F-40 (prover tenant housekeeping) remains the separate prover-side allocation
-  lifetime/reuse task: this manager intentionally changes no prover/client code or
-  proof bytes, so the P-03 cumulative spill bytes/alloc count remain the baseline
-  for F-40.
+- F-40 (prover tenant housekeeping) is complete (`spec/notes/f40-tenant-housekeeping.md`,
+  2026-12-23). On this host the same A=24 manager runs now use echo 73 allocs /
+  1,426,532,836 cumulative bytes / 1,024,700,548 peak live (was 81 /
+  3,775,343,080 / 2,031,333,512) and credit-transfer 407 allocs /
+  3,988,862,752 / 1,324,816,964 (was 446 / 6,540,013,716 / 2,331,449,928);
+  on-cap walls improve to echo 24.66 s and credit-transfer 80.85 s with proofs
+  byte-identical and `zks verify` OK. No manager interface or proof bytes changed.
 - The estimate gate is conservative (it can refuse a pool cap below the model's
   footprint estimate even when actual RSS would fit); the cap is host operational
   configuration, not a receipt/guest field.

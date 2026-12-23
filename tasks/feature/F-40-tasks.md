@@ -1,6 +1,6 @@
 # F-40 — prover tenant housekeeping (0.2 candidate)
 
-**Status:** open — 0.2.0 (after F-25). **Type:** optimization. Owner direction
+**Status:** DONE 2026-12-23 — 0.2.0 (after F-25); evidence `spec/notes/f40-tenant-housekeeping.md`. **Type:** optimization. Owner direction
 2026-12-23: tenant-side GC/lifetime/internal allocation discipline.
 
 ## Job
@@ -33,18 +33,18 @@ copies, and keep large-table access order friendly. Distinct from the host manag
 
 ## Deliverables
 
-- [ ] **F-40a — audit.** Use `ZKS_HOST_MEMORY_STATS=1` + `ZKS_TRACE=1` and the
+- [x] **F-40a — audit.** Use `ZKS_HOST_MEMORY_STATS=1` + `ZKS_TRACE=1` and the
       phase marks to list the top large-allocation sites, their sizes, live span
       (step/phase), and realloc sources (grown `Vec`s, temporary tables held across
       steps). Record the list in the evidence note; propose which sites are safe to
       release/reuse without touching proof bytes or ordering. Stop and report if a
       site's lifetime depends on a circuit/prover interface change.
-- [ ] **F-40b — lifetime discipline.** Implement the safe wins from F-40a:
+- [x] **F-40b — lifetime discipline.** Implement the safe wins from F-40a:
       drop step-scoped tables at the stage boundary, reuse buffers/arenas where the
       same size/type recurs, avoid needless Vec growth copies (e.g. reserve exact
       sizes; shrink/drop before later phases). No proof/receipt/circuit/layout
       change; proofs stay byte-identical for every touched workload.
-- [ ] **F-40c — measure + evidence.** On the 8 GB box with A=24 echo and
+- [x] **F-40c — measure + evidence.** On the 8 GB box with A=24 echo and
       credit-transfer, fixed seed, `RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`:
       baseline off vs manager on at the 475/450 MiB cgroup caps; record wall,
       `VmHWM`/cgroup peak, `file_allocs`, cumulative `file_bytes`, `peak_live_bytes`,
