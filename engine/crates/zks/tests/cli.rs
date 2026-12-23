@@ -83,6 +83,16 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn zks_in(cwd: &std::path::Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_zks"));
+    cmd.current_dir(cwd);
+    cmd.args(args);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("spawn zks")
+}
+
 /// ABI flags matching the fib guest's layout (A=4, I=O=1).
 const ABI: &[&str] = &[
     "--ram-log-words",
@@ -176,6 +186,7 @@ fn help_and_usage_errors() {
         vec!["verify", "--help"],
         vec!["run", "--help"],
         vec!["doctor", "--help"],
+        vec!["init", "--help"],
     ] {
         let out = zks(&args);
         assert!(out.status.success(), "{args:?}");
@@ -513,4 +524,133 @@ fn host_memory_manager_proof_identity_stats_doctor_and_pool_refusal() {
     assert!(!capped.exists(), "refused proof must not be written");
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+
+#[test]
+fn memory_config_precedence_init_sizes_and_malformed() {
+    let base: PathBuf = std::env::temp_dir().join(format!(
+        "zks-cli-f48a-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let proj = base.join("proj");
+    let sub = proj.join("sub");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    let repo = repo_root();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo.to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+
+    // Zero config: defaults work silently, no init needed.
+    let out = zks_in(&sub, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor zero-config: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("ram=1.00 GiB (1073741824 bytes, source=default)"), "{so}");
+    assert!(so.contains("scratch=2.00 GiB (2147483648 bytes, source=default)"), "{so}");
+    assert!(so.contains(&format!("scratch_dir={} (source=default)", home.join(".zksandbox/tmp").display())), "{so}");
+
+    // User config.
+    std::fs::create_dir_all(home.join(".zksandbox")).unwrap();
+    let user_cfg = home.join(".zksandbox/config.toml");
+    std::fs::write(
+        &user_cfg,
+        format!(
+            "[memory]\nram = \"512m\"\nscratch = \"1g\"\nscratch_dir = \"{}\"\n",
+            home.join("user-scratch").display()
+        ),
+    )
+    .unwrap();
+    let out = zks_in(&sub, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor user: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("ram=512.00 MiB (536870912 bytes, source=file "), "{so}");
+    assert!(so.contains("scratch=1.00 GiB (1073741824 bytes, source=file "), "{so}");
+    assert!(so.contains(&format!("scratch_dir={} (source=file ", home.join("user-scratch").display())), "{so}");
+
+    // Project config wins over user config (nearest ancestor of cwd).
+    std::fs::create_dir_all(proj.join(".zksandbox")).unwrap();
+    let project_cfg = proj.join(".zksandbox/config.toml");
+    std::fs::write(&project_cfg, "[memory]\nram = \"768m\"\n").unwrap();
+    let out = zks_in(&sub, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor project: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("ram=768.00 MiB (805306368 bytes, source=file "), "{so}");
+    assert!(so.contains("scratch=2.00 GiB (2147483648 bytes, source=default)"), "{so}");
+
+    // Explicit --config wins over project, and --ram/--scratch override it.
+    let explicit_cfg = base.join("explicit.toml");
+    std::fs::write(&explicit_cfg, "[memory]\nram = \"256m\"\nscratch = \"64m\"\n").unwrap();
+    let out = zks_in(
+        &sub,
+        &[
+            "doctor",
+            "--config",
+            explicit_cfg.to_str().unwrap(),
+            "--ram",
+            "128m",
+            "--scratch",
+            "0",
+        ],
+        &envs,
+    );
+    assert!(out.status.success(), "doctor explicit: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("ram=128.00 MiB (134217728 bytes, source=flag --ram)"), "{so}");
+    assert!(so.contains("scratch=0 B (0 bytes, source=flag --scratch)"), "{so}");
+
+    // Malformed config files and bad flag sizes fail clearly.
+    for (name, body, needle) in [
+        ("bad-size", "[memory]\nram = \"1x\"\n", "invalid config"),
+        ("bad-key", "[memory]\nrams = \"1g\"\n", "unknown key"),
+        ("bad-ram0", "[memory]\nram = \"0\"\n", "ram must be greater than 0"),
+        ("bad-syntax", "[memory]\nram = 1g\n", "expected a quoted string"),
+        ("bad-section", "[image]\nram = \"1g\"\n", "unsupported section"),
+    ] {
+        let p = base.join(format!("{name}.toml"));
+        std::fs::write(&p, body).unwrap();
+        let out = zks_in(&base, &["doctor", "--config", p.to_str().unwrap()], &envs);
+        assert!(!out.status.success(), "{name} must fail");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(needle), "{name}: {err}");
+    }
+    let out = zks_in(&base, &["doctor", "--ram", "1x"], &envs);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid --ram"));
+    let out = zks_in(&base, &["doctor", "--config", base.join("missing.toml").to_str().unwrap()], &envs);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot read --config"), "{err}");
+
+    // zks init writes the template, refuses overwrite; --global targets HOME.
+    let init_cwd = base.join("init-cwd");
+    std::fs::create_dir_all(&init_cwd).unwrap();
+    let out = zks_in(&init_cwd, &["init"], &envs);
+    assert!(out.status.success(), "init: {}", String::from_utf8_lossy(&out.stderr));
+    let written = init_cwd.join(".zksandbox/config.toml");
+    let template = std::fs::read_to_string(&written).expect("template written");
+    assert!(template.contains("[memory]") && template.contains("ram = \"1g\""), "{template}");
+    assert!(template.contains("scratch = \"2g\"") && template.contains("scratch_dir = \"~/.zksandbox/tmp\""), "{template}");
+    let out = zks_in(&init_cwd, &["init"], &envs);
+    assert!(!out.status.success(), "init must not overwrite");
+    assert!(std::fs::read_to_string(&written).unwrap() == template);
+    // Template is valid and resolves to the documented defaults.
+    let out = zks_in(&init_cwd, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor after init: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("ram=1.00 GiB (1073741824 bytes, source=default)"), "{so}");
+
+    let global_cwd = base.join("global-cwd");
+    let home_global = base.join("home-global");
+    std::fs::create_dir_all(&global_cwd).unwrap();
+    std::fs::create_dir_all(&home_global).unwrap();
+    let home_global_s = home_global.to_str().unwrap().to_string();
+    let global_envs = [("HOME", home_global_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+    let out = zks_in(&global_cwd, &["init", "--global"], &global_envs);
+    assert!(out.status.success(), "init global: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(home_global.join(".zksandbox/config.toml").is_file());
+
+    let _ = std::fs::remove_dir_all(&base);
 }

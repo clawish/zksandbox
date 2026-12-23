@@ -6,6 +6,7 @@
 //! stdout and exits 0, like `zks --help`.
 
 mod bundle;
+mod config;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,19 +22,23 @@ use zks_sdk::{
 
 const DEFAULT_PROVER_MAX_MEMORY_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
+static MEMORY_STATS_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 const USAGE: &str = "\
 zks — zksandbox host CLI (RV64IM/c6)
 
 Usage:
   zks compile <script.js> -o <bundle.zks> [--image <profile>]
   zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
-          [--seed-hex <64hex>] [--image <profile>]
+          [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+          [--ram <size>] [--scratch <size>]
   zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
-          [--seed-hex <64hex>] [--image <profile>] [--max-memory-bytes <n>]
-          [--max-t <n>] [--out <receipt.json>]
+          [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+          [--ram <size>] [--scratch <size>] [--max-t <n>] [--out <receipt.json>]
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
-  zks doctor [--max-memory-bytes <n>]
+  zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
+  zks init [--global]
   zks --version | -V
   zks --help
 
@@ -72,7 +77,7 @@ zks prove — execute and prove a bundle/script (or raw ELF escape hatch)
 
 Usage:
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
-  zks prove --vk <vk> --elf <guest.elf> --out <proof> [--input <file.bin>] [--instance <inst>] [--max-memory-bytes <n>]
+  zks prove --vk <vk> --elf <guest.elf> --out <proof> [--input <file.bin>] [--instance <inst>]
 
 Public flow options:
   <bundle.zks | script.js>  exactly one source (script compiles on demand)
@@ -82,25 +87,41 @@ Public flow options:
   --image <profile>         image profile when compiling a script (default: js-v1)
   --out <proof>             proof output path (required)
   --instance <inst>         public instance output path (optional)
-  --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
-                            preflight refuses to start if host available memory is lower)
+  --config <path>           host memory config file (default: project .zksandbox/config.toml
+                            or ~/.zksandbox/config.toml)
+  --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
+  --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --memory-stats            print host memory accounting at exit
   --help                    show this help
 
 Raw escape hatch options:
   --vk <vk.bin>             verifying key from `zks keygen` (required in raw mode)
   --elf <path>              guest ELF64 image the vk was made from (required in raw mode)
   --input <file.bin>        bound input region bytes (raw mode; any suffix)
-  --max-memory-bytes <n>    host prover memory budget (out-of-model refusal before proof)
 ";
 const DOCTOR_USAGE: &str = "\
 zks doctor — check whether this host can run zksandbox
 
-Usage: zks doctor [--max-memory-bytes <n>]
+Usage: zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
 
-Checks host memory (total/available, cgroup headroom), the required prover
-memory budget (default 5 GiB), the image profiles and the script-compile
-toolchain (node, clang-20, cargo, rustc). Prints PASS/WARN/FAIL lines and exits
-nonzero if a required check fails. Read-only: runs no proof and writes nothing.
+Checks host memory (total/available, cgroup headroom), the effective host
+memory config (ram/scratch/scratch_dir and their source), scratch free space,
+pool capacity and live/peak accounting, the image profiles and the
+script-compile toolchain (node, clang-20, cargo, rustc). Prints PASS/WARN/FAIL
+lines and exits nonzero if a required check fails. Read-only: runs no proof and
+writes nothing.
+";
+
+const INIT_USAGE: &str = "\
+zks init — write an optional host memory config template
+
+Usage: zks init [--global]
+
+Writes a commented [memory] template with the default budgets (ram=1g,
+scratch=2g, scratch_dir=~/.zksandbox/tmp). Without --global it writes
+./.zksandbox/config.toml; with --global it writes ~/.zksandbox/config.toml.
+Optional: zero config works with the same defaults. Never auto-run; does not
+overwrite an existing config file.
 ";
 
 const VERIFY_USAGE: &str = "\
@@ -143,13 +164,17 @@ Options:
   --input-file <path>       raw input bytes from a file (any suffix)
   --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
   --image <profile>         image profile when compiling a script (default: js-v1)
+  --config <path>           host memory config file (default: project/user config)
+  --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
+  --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --memory-stats            print host memory accounting at exit
   --help                    show this help
 
 PRERUN / NO PROOF — executes and traces locally; prints source, image_id,
 status, exit_code, the exact padded trace length T, output_len and output hex.
 Calls no prover, writes no proof and emits no receipt. It does not estimate:
-the script actually runs. --max-memory-bytes, --max-t and --out are rejected
-with prerun (they belong to `zks run`).
+the script actually runs. --max-t and --out are rejected with prerun (they
+belong to `zks run`).
 ";
 
 const RUN_USAGE: &str = "\
@@ -165,8 +190,11 @@ Public flow options:
   --input-file <path>       raw input bytes from a file (any suffix)
   --seed-hex <64hex>        32-byte seed (default: 32 zero bytes)
   --image <profile>         image profile when compiling a script (default: js-v1)
-  --max-memory-bytes <n>    required host memory for proving, checked at startup (default 5 GiB;
-                            preflight refuses to start if host available memory is lower)
+  --config <path>           host memory config file (default: project .zksandbox/config.toml
+                            or ~/.zksandbox/config.toml)
+  --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
+  --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --memory-stats            print host memory accounting at exit
   --max-t <n>               maximum allowed padded trace length T (positive integer); after
                             tracing, refuse before proving if T > n (no proof/receipt)
   --out <receipt.json>      write canonical receipt JSON (default: print it)
@@ -671,6 +699,33 @@ fn parse_plain_flags(
     Ok((values, bools, positionals))
 }
 
+fn memory_config_from_values(
+    values: &HashMap<String, String>,
+    bools: &HashMap<String, bool>,
+) -> CliResult<config::ResolvedMemoryConfig> {
+    if bools.contains_key("memory-stats") {
+        MEMORY_STATS_FLAG.store(true, Ordering::Relaxed);
+    }
+    let ram_bytes = match values.get("ram") {
+        Some(v) => Some(
+            config::parse_size(v).map_err(|e| usage_fail(format!("invalid --ram: {e}")))?,
+        ),
+        None => None,
+    };
+    let scratch_bytes = match values.get("scratch") {
+        Some(v) => Some(
+            config::parse_size(v).map_err(|e| usage_fail(format!("invalid --scratch: {e}")))?,
+        ),
+        None => None,
+    };
+    let overrides = config::Overrides {
+        config_path: values.get("config").cloned(),
+        ram_bytes,
+        scratch_bytes,
+    };
+    config::resolve(&overrides).map_err(fail)
+}
+
 fn cmd_compile(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
@@ -821,13 +876,17 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
             ("--image", "image"),
             ("--instance", "instance"),
             ("--max-memory-bytes", "max-memory-bytes"),
+            ("--config", "config"),
+            ("--ram", "ram"),
+            ("--scratch", "scratch"),
         ],
-        &[],
+        &[("--memory-stats", "memory-stats")],
     )?;
     if bools.contains_key("help") {
         print!("{PROVE_USAGE}");
         return Ok(());
     }
+    let _memory_config = memory_config_from_values(&values, &bools)?;
     if positionals.len() > 1 {
         return Err(usage_fail(format!(
             "prove accepts at most one source (bundle or script); got {} sources",
@@ -1200,6 +1259,22 @@ fn gib(bytes: u64) -> String {
     format!("{:.2} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
+fn human_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.2} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.2} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 fn tool_in_path(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|p| p.join(name).is_file()))
@@ -1209,8 +1284,13 @@ fn tool_in_path(name: &str) -> bool {
 fn cmd_doctor(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
-        &[("--max-memory-bytes", "max-memory-bytes")],
-        &[],
+        &[
+            ("--max-memory-bytes", "max-memory-bytes"),
+            ("--config", "config"),
+            ("--ram", "ram"),
+            ("--scratch", "scratch"),
+        ],
+        &[("--memory-stats", "memory-stats")],
     )?;
     if bools.contains_key("help") {
         print!("{DOCTOR_USAGE}");
@@ -1219,11 +1299,36 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
     if !positionals.is_empty() {
         return Err(usage_fail("doctor takes no positional arguments"));
     }
+    let resolved = memory_config_from_values(&values, &bools)?;
     let explicit = match values.get("max-memory-bytes") {
         Some(v) => Some(v.parse::<u64>().map_err(|_| usage_fail("invalid --max-memory-bytes"))?),
         None => None,
     };
     let required = explicit.unwrap_or(DEFAULT_PROVER_MAX_MEMORY_BYTES);
+    println!(
+        "memory config: ram={} ({} bytes, source={})",
+        human_size(resolved.ram_bytes),
+        resolved.ram_bytes,
+        resolved.ram_source.label()
+    );
+    println!(
+        "memory config: scratch={} ({} bytes, source={})",
+        human_size(resolved.scratch_bytes),
+        resolved.scratch_bytes,
+        resolved.scratch_source.label()
+    );
+    println!(
+        "memory config: scratch_dir={} (source={})",
+        resolved.scratch_dir.display(),
+        resolved.scratch_dir_source.label()
+    );
+    println!(
+        "memory pool capacity: {} ({} bytes = ram {} + scratch {})",
+        human_size(resolved.ram_bytes.saturating_add(resolved.scratch_bytes)),
+        resolved.ram_bytes.saturating_add(resolved.scratch_bytes),
+        human_size(resolved.ram_bytes),
+        human_size(resolved.scratch_bytes)
+    );
     let (total, avail, cmax, ccur) = host_memory_facts();
     let mut failures = 0usize;
     let mut warnings = 0usize;
@@ -1338,6 +1443,43 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
     }
 }
 
+fn cmd_init(args: &[String]) -> CliResult<()> {
+    let (_values, bools, positionals) = parse_plain_flags(args, &[], &[("--global", "global")])?;
+    if bools.contains_key("help") {
+        print!("{INIT_USAGE}");
+        return Ok(());
+    }
+    if !positionals.is_empty() {
+        return Err(usage_fail("init takes no positional arguments"));
+    }
+    let target = if bools.contains_key("global") {
+        let home = std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| fail("cannot determine home directory (HOME is unset)"))?;
+        PathBuf::from(home).join(".zksandbox").join("config.toml")
+    } else {
+        std::env::current_dir()
+            .map_err(|e| fail(format!("cannot determine current directory: {e}")))?
+            .join(".zksandbox")
+            .join("config.toml")
+    };
+    if target.exists() {
+        return Err(fail(format!(
+            "config already exists: {} (not overwriting)",
+            target.display()
+        )));
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| fail(format!("cannot create config directory {}: {e}", parent.display())))?;
+    }
+    std::fs::write(&target, config::TEMPLATE)
+        .map_err(|e| fail(format!("cannot write config {}: {e}", target.display())))?;
+    println!("wrote {}", target.display());
+    println!("optional: zero config uses the same defaults (ram=1g, scratch=2g)");
+    Ok(())
+}
+
 fn cmd_prerun(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
@@ -1349,13 +1491,17 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
             ("--out", "out"),
             ("--max-t", "max-t"),
             ("--max-memory-bytes", "max-memory-bytes"),
+            ("--config", "config"),
+            ("--ram", "ram"),
+            ("--scratch", "scratch"),
         ],
-        &[],
+        &[("--memory-stats", "memory-stats")],
     )?;
     if bools.contains_key("help") {
         print!("{PRERUN_USAGE}");
         return Ok(());
     }
+    let _memory_config = memory_config_from_values(&values, &bools)?;
     for disallowed in ["out", "max-t", "max-memory-bytes"] {
         if values.contains_key(disallowed) {
             return Err(usage_fail(format!(
@@ -1417,8 +1563,15 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             ("--max-code-words", "max-code-words"),
             ("--max-memory-bytes", "max-memory-bytes"),
             ("--max-t", "max-t"),
+            ("--config", "config"),
+            ("--ram", "ram"),
+            ("--scratch", "scratch"),
         ],
-        &[("--no-prove", "no-prove"), ("-n", "no-prove")],
+        &[
+            ("--no-prove", "no-prove"),
+            ("-n", "no-prove"),
+            ("--memory-stats", "memory-stats"),
+        ],
     )?;
     if bools.contains_key("help") {
         print!("{RUN_USAGE}");
@@ -1429,6 +1582,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             "--no-prove/-n was removed from `zks run`; use `zks prerun <bundle.zks|script.js>` for local execution/tracing without proof",
         ));
     }
+    let _memory_config = memory_config_from_values(&values, &bools)?;
 
     // Raw backend escape hatch: `zks run --elf ...`.
     if let Some(elf_path) = values.get("elf").cloned() {
@@ -1616,6 +1770,7 @@ fn dispatch(args: &[String]) -> CliResult<()> {
         "verify" => cmd_verify(&args[1..]),
         "run" => cmd_run(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
+        "init" => cmd_init(&args[1..]),
         other => Err(usage_fail(format!("unknown command {other:?}"))),
     }
 }
@@ -1638,7 +1793,7 @@ fn main() -> ExitCode {
             ExitCode::from(f.code)
         }
     };
-    if zks_sdk::hostmem::stats_requested() {
+    if MEMORY_STATS_FLAG.load(Ordering::Relaxed) || zks_sdk::hostmem::stats_requested() {
         eprintln!("{}", zks_sdk::hostmem::format_stats_line());
     }
     code
