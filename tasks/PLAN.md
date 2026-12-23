@@ -99,7 +99,7 @@ requirements and acceptance detail. Splits/slices have a brief in `tasks/`.
 | F-37 | Split `zks prerun` from `zks run`; add `run --max-t` | `spec/zksandbox.md` §4.4; `tasks/feature/F-37-tasks.md`; `spec/notes/f37-prerun-cost-cap.md` | **DONE 2026-12-22** — F-37a `69315bb` `prerun` exact trace/`T` no proof/receipt + remove `--no-prove`; F-37b `944fb32` `run --max-t` pre-proof cost cap; F-37c help/docs/package smoke/evidence; SDK release 7/7, CLI release 4/4 + bin 2/2, package smoke PASS; no wire/receipt/image change |
 | F-38 | CLI `--version` / `-V` | `spec/zksandbox.md` §4.4; `tasks/feature/F-38-tasks.md` | **DONE 2026-12-22** — `zks --version`/`-V` prints `zks 0.1.1`; no version subcommand |
 | F-39 | Terminology/doc sweep: host memory manager | `spec/TERMS.md`; `spec/notes/p03-out-of-core.md` | **DONE 2026-12-23** — swept spec/docs/tasks; TERMS term added |
-| F-40 | Prover tenant housekeeping (lifetimes, arena reuse, realloc churn) | `spec/notes/p03-out-of-core.md`; `tasks/feature/F-40-tasks.md` | **OPEN 0.2.0** (after F-25) |
+| F-40 | Prover tenant housekeeping (lifetimes, arena reuse, realloc churn) | `spec/notes/p03-out-of-core.md`; `tasks/feature/F-40-tasks.md` | **OPEN 0.2.0 — next** |
 | F-41 | Multi-language images (roadmap) | — | 0.3.x roadmap, not scheduled |
 | F-42 | Windows native (roadmap): `zks.exe`, per-platform npm packaging, compile path | — | 0.3.x roadmap, not scheduled |
 | F-43 | GPU prover acceleration (roadmap): optional GPU backend for heavy prover phases | — | 0.3.x roadmap, not scheduled |
