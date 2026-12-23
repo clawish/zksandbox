@@ -1,8 +1,8 @@
 # F-44 — large example + host-memory-manager performance showcase (0.2)
 
-**Status:** proposed — 0.2.0 (after F-40). **Type:** example + benchmark/evidence
-(no protocol/runtime/proof change). Owner direction 2026-12-23: "create a larger
-example and show performance."
+**Status:** OPEN — 0.2.0, next (after F-40/F-25). **Type:** example + benchmark/
+evidence (no protocol/runtime/proof change). Owner direction 2026-12-23: "create a
+larger example and show performance."
 
 ## Job
 
@@ -24,22 +24,34 @@ the host memory manager."
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
 - [ ] **F-44a — large example.** New folder `examples/credit-transfer-batch/`
-      (or equivalent name): a JS script that applies a batch of transfers over an
-      accounts JSON (build on the F-33 credit-transfer logic; loop over
-      `tx.transfers`), with `script.js`, `input.json`, `output.json`, README and
-      a generated `.vk`. Tune input size so `zks prerun` reports `T ≈ 2^20`
-      (record exact T); deterministic with the fixed seed
-      `000102…1e1f`; add to `examples/README.md` table and any examples index.
-      No runtime/compiler changes — if the JS subset blocks the design, stop and
-      report the blocker instead of widening scope.
+      (or equivalent name), modeled on `examples/credit-transfer/`: `script.js`
+      parses `{accounts:[{id,balance}], transfers:[{from,to,amount}]}` with the
+      same shape comments/integer checks, loops over `transfers` applying each
+      after validating sender/receiver/balance, then emits the final accounts
+      JSON and one outbound request per batch (existing slot only); include
+      `input.json`, expected `output.json`, README, generated `<name>.vk` via
+      `examples/generate.sh` (extend the default names list and `examples/README.md`
+      table). Tune accounts/transfers so `zks prerun` reports `T ≈ 2^20`
+      (accept 2^19–2^21; record the exact T and the input sizes). Fixed seed
+      `000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f`.
+      No runtime/compiler changes — if the JS subset blocks the design (e.g.
+      array-of-record JSON shapes, loops), stop and report the blocker instead of
+      widening scope.
 - [ ] **F-44b — benchmark + showcase.** Measure at the example's T on the 8 GB
-      box: (a) in-memory attempt (expected to fail/OOM or be refused; record the
-      exact failure) and (b) manager-on under cgroup caps (e.g. 512 MiB, and a
-      lower point if feasible): wall, peak RSS/VmHWM, cgroup `memory.peak`, scratch
-      bytes/peak live, proof sha256 off-vs-on (both identical), `zks verify` OK,
-      scratch dir empty at exit. Record commands + numbers in a note
-      (`spec/notes/f44-large-example.md`), README performance table and
-      `docs/overview.md` status; link from F-25 note.
+      box (fixed seed, `RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`):
+      (a) in-memory attempt inside a protective cgroup cap (e.g. `MemoryMax=6G`,
+      expected to fail/be refused — record exact error/exit, never let it OOM the
+      host); (b) manager-on (`ZKS_HOST_MEMORY_MANAGER=1`, `ZKS_HOST_MEMORY_DIR`,
+      `ZKS_HOST_MEMORY_STATS=1`) under cgroup caps (start 512 MiB; try a lower
+      point if it fits): wall, peak RSS/VmHWM, cgroup `memory.peak`, `file_allocs`,
+      cumulative `file_bytes`, `peak_live_bytes`, proof sha256 vs in-memory
+      baseline (must be identical; compute baseline hash from a lower-T run or
+      compare off/on where off fits), `zks verify` OK, scratch dir empty.
+      Write `spec/notes/f44-large-example.md` with commands/numbers, update
+      `examples/README.md`, README performance table, `docs/overview.md` status,
+      and link from the F-25 note. If the off baseline cannot be produced on the
+      box, say so explicitly and give the estimated/refusal evidence instead of
+      inventing bytes.
 
 ## Constraints
 
