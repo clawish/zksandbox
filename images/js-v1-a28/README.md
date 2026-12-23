@@ -41,7 +41,7 @@ Requirements: the vendored backend release binary
 (`engine/target/release/zks`; built from `engine/`), a `clang-20`/`clang` and
 LLD for `riscv64` (plain local builds accept whatever is present; the official
 reference path enforces the exact pins in `compiler/toolchain-versions.json` via
-`ZKVM_OFFICIAL_BUILD=1`), Rust `1.100.1`, Node (see
+`OFFICIAL_BUILD=1`), Rust `1.100.1`, Node (see
 `compiler/tool-versions.json`), Python 3.
 
 ```bash

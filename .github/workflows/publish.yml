@@ -72,7 +72,7 @@ jobs:
     permissions:
       contents: write
     env:
-      ZKVM_OFFICIAL_BUILD: "1"
+      OFFICIAL_BUILD: "1"
     steps:
       - uses: actions/checkout@v6
         with:

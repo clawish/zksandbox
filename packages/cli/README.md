@@ -39,7 +39,7 @@ A custom build with whatever toolchain is available works normally and is verifi
 the `vk` generated with its own bundle; its `image_id` and proof bytes may differ from the
 official reference. The official image record (`images/OFFICIAL_IMAGES.md`) pins exact
 Ubuntu clang/lld 20.1.2 + rustc 1.100.1 (`compiler/toolchain-versions.json`,
-`ZKVM_OFFICIAL_BUILD=1`). Missing tools fail with the build script's error; there is no
+`OFFICIAL_BUILD=1`). Missing tools fail with the build script's error; there is no
 hidden download fallback.
 `zks doctor` reports host memory, the image profile, and the compile toolchain
 (and, when the opt-in host memory manager is enabled via `ZKS_HOST_MEMORY_MANAGER=1`,

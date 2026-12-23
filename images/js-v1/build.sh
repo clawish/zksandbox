@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # F-46: custom/local builds use any available compiler/linker and are simply a
 # different image (verified with its own vk). Only the official reproducible
 # reference path enforces the exact pinned toolchain.
-if [ "${ZKVM_OFFICIAL_BUILD:-0}" = "1" ]; then
+if [ "${OFFICIAL_BUILD:-0}" = "1" ]; then
   # shellcheck source=../check-toolchain.sh
   source "$ROOT/images/check-toolchain.sh"
 else

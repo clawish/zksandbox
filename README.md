@@ -69,7 +69,7 @@ the `image_id` printed by `zks compile` or the `receipt.image_id` of a run
 against that table: a match identifies the official image. A build with another
 local toolchain is a legitimate custom image — compare/verify it with the `vk`
 generated with your own bundle. Official reference builds pin the exact
-toolchain in `compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`); see
+toolchain in `compiler/toolchain-versions.json` (`OFFICIAL_BUILD=1`); see
 [`spec/notes/f46-official-image.md`](spec/notes/f46-official-image.md).
 
 ### 3. Run

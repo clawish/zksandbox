@@ -6,7 +6,7 @@ The official **image_id** is the intrinsic SHA-384 content identity of
 the manifest bytes. The human **version/tag** is a release label; it is
 not embedded in the image and is bumped when the official image changes.
 Official builds require the pinned toolchain in
-`compiler/toolchain-versions.json` (`ZKVM_OFFICIAL_BUILD=1`).
+`compiler/toolchain-versions.json` (`OFFICIAL_BUILD=1`).
 
 | image | version | tag | image_id | manifest sha256 | ELF sha256 | vk sha256 | artifact_hash | source commit | date |
 |---|---|---|---|---|---|---|---|---|---|
@@ -25,7 +25,7 @@ image; otherwise keep/verify with your own generated `vk`.
 Reproduce the official image and check this record:
 
 ```sh
-ZKVM_OFFICIAL_BUILD=1 bash images/js-v1/build.sh
+OFFICIAL_BUILD=1 bash images/js-v1/build.sh
 python3 images/official_images.py --check
 ```
 
