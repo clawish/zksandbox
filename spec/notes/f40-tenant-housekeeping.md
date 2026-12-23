@@ -65,10 +65,10 @@ run; `zks verify` → `OK`.
 
 | workload (A=24) | manager | cap / enforcement | wall | peak RSS (VmHWM) | cgroup memory.peak | proof sha256 | verify |
 |---|---|---:|---:|---:|---:|---|---|
-| echo T=8,192 | off | none | 15.50 s | 1,035.5 MiB | n/a | `4fb1f9c9…13732f` | OK |
-| echo T=8,192 | on | 475 MiB cgroup | 24.66 s | 475.5 MiB | 498,073,600 B (= 475 MiB max) | same `4fb1f9c9…13732f` | OK |
-| credit-transfer T=262,144 | off | none | 51.57 s | 1,414.3 MiB | n/a | `c5bcc3db…72a73f3` | OK |
-| credit-transfer T=262,144 | on | 450 MiB cgroup | 80.85 s | 449.6 MiB | 471,859,200 B (= 450 MiB max) | same `c5bcc3db…72a73f3` | OK |
+| echo T=8,192 | off | none | 15.50 s | 1,035.5 MiB | n/a | `ebf66424…1538549` | OK |
+| echo T=8,192 | on | 475 MiB cgroup | 24.66 s | 475.5 MiB | 498,073,600 B (= 475 MiB max) | same `ebf66424…1538549` | OK |
+| credit-transfer T=262,144 | off | none | 51.57 s | 1,414.3 MiB | n/a | `9d0871ad…0a41ba1c` | OK |
+| credit-transfer T=262,144 | on | 450 MiB cgroup | 80.85 s | 449.6 MiB | 471,859,200 B (= 450 MiB max) | same `9d0871ad…0a41ba1c` | OK |
 
 - Manager accounting after F-40 (manager on, off/on proofs byte-identical):
   - echo: `file_allocs=73`, `file_bytes=1,426,532,836`, `peak_live_bytes=1,024,700,548`,
@@ -89,8 +89,9 @@ run; `zks verify` → `OK`.
   peak RSS; credit-transfer 2,374.2 → 1,414.3 MiB) because the same temporary
   dense tables were removed from the tenant path.
 - Scratch files are unlinked at `mmap`/free: `scratch_files=0`, `live_bytes=0`
-  after all four runs. Both proof hashes match F-25's evidence hashes, off and
-  on byte-identical; `zks verify` OK.
+  after all four runs. Both proof hashes match F-25's declared-host evidence
+  hashes (F-45c: echo 246,686 B `ebf66424…1538549`, credit-transfer 471,270 B
+  `9d0871ad…0a41ba1c`), off and on byte-identical; `zks verify` OK.
 
 ## Verification (release builds)
 

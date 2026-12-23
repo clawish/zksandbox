@@ -38,11 +38,13 @@ expected output, script and README; the 569,142 B proof (sha256
 byte-identical with the manager off and on at a 512 MiB cgroup cap, verifies
 `OK`, and is recorded with timing/RSS/spill evidence in
 `spec/notes/f44-large-example.md`.
-**Host-build note:** the committed `.vk`, `image_id` and proof bytes come from the
-benchmark host. Until the reproducible-image gate (F-05b) lands, a fresh
-`zks compile` on another host can produce a different vk/image and therefore
-different proof bytes; verify with the vk emitted with your own bundle, not a vk
-from another host.
+**Reproducible-build note (F-45):** all committed `.vk`, `image_id` and proof
+hashes above are aligned on the declared host (12 GiB WSL2; pinned clang/lld
+20.1.2 + rustc 1.100.1 in `compiler/toolchain-versions.json`). Image recipes
+preflight the exact toolchain and pin canonical path/crate metadata, so two clean
+checkout paths reproduce identical bundle/vk/proof bytes; F-05b CI remains gated
+on backend hardening. The earlier 8 GB box clang-18-alias values are recorded in
+`spec/notes/f45-build-determinism.md`.
 
 ## Contents per folder
 

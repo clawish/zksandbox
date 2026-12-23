@@ -103,13 +103,16 @@ systemd-run --user --scope -q -p MemoryMax=512M -- bash -c \
   512 MiB cgroup cap with 511.6 MiB peak RSS using the host memory manager",
   not that the in-memory proof is impossible on an 8 GiB machine here.
 
-**Host-build caveat:** the committed `.vk`, `image_id`, proof size and proof hashes
-in this note are from the benchmark host (12 GiB WSL). A fresh build on the
-8 GB box gives a different image/vk and proof (`image_id 6d5e7e43…`, proof
-571,414 B `32e1d161…`) with the same behaviour (T=1,048,576; off 115.96 s /
-2,002 MiB, on @512 MiB 194.18 s / 512.5 MiB / proof identical off-on / verify OK).
-Cross-host build byte-identity is the gated F-05b task; treat vk/proof hashes as
-host-local until then and verify with the vk emitted with your own bundle.
+**Host-build alignment (F-45c):** all hashes in this note are from the benchmark
+host (12 GiB WSL2) with the pinned image toolchain (clang/lld 20.1.2, rustc
+1.100.1). F-45 added the exact toolchain preflight and a path-independent
+runtime-ABI build; two clean checkout paths reproduce the same bundle
+`4765f61c…353566` (20,139,175 B), vk `9e1d3179…4102b2` (5,488,798 B), image_id
+`81d30536…83726` and proof `8cc3689c…4ff64d9` (569,142 B), verified `OK`. The
+earlier 8 GB box values (`image_id 6d5e7e43…`, proof 571,414 B `32e1d161…`, off
+115.96 s / 2,002 MiB, on @512 MiB 194.18 s / 512.5 MiB) came from clang-18
+aliased as `clang-20`; that toolchain is now rejected by the preflight
+(`spec/notes/f45-build-determinism.md`).
 
 ## Verification / constraints
 

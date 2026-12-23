@@ -49,9 +49,12 @@ The proof/instance are not committed because the in-memory and manager-backed
 measurements are large; their hashes and reproduction commands are recorded in
 [`../../spec/notes/f44-large-example.md`](../../spec/notes/f44-large-example.md).
 
-## Host-build caveat
+## Reproducible build (F-45)
 
-The committed `.vk` and the benchmark proof (569,142 B, sha256 `8cc3689c…`) come
-from the benchmark host. Until F-05b (reproducible image build) lands, `zks compile`
-on another host may emit a different image/vk and therefore different proof bytes;
-verify with the vk from your own bundle.
+The committed `.vk` and benchmark proof (569,142 B, sha256 `8cc3689c…`) are from
+the declared 12 GiB WSL2 host with the pinned toolchain in
+`compiler/toolchain-versions.json` (clang/lld 20.1.2, rustc 1.100.1). Image
+builds preflight the exact toolchain and are checkout-path independent (F-45);
+`images/check-build-repro.sh credit-transfer-batch --no-proof` reproduces the
+bundle/vk/image_id across two clean paths. The 8 GB box's earlier clang-18 alias
+values are superseded (`spec/notes/f45-build-determinism.md`).

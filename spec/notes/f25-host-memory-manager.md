@@ -98,10 +98,10 @@ All runs used the fixed seed
 
 | workload (A=24) | manager | cap / enforcement | wall | peak RSS (VmHWM) | cgroup memory.peak | proof sha256 | verify |
 |---|---|---:|---:|---:|---:|---|---|
-| echo T=8,192 | off (baseline) | none | 14.96 s | 1,995.5 MiB | n/a | 247,406 B `4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f` | OK |
-| echo T=8,192 | on | 475 MiB cgroup | 44.02 s | **470.8 MiB** | 498,073,600 B (= 475 MiB max) | same 247,406 B `4fb1f9c9…13732f` | OK |
-| credit-transfer T=262,144 | off (baseline) | none | 52.53 s | 2,374.2 MiB | n/a | 473,766 B `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3` | OK |
-| credit-transfer T=262,144 | on | 450 MiB cgroup | 94.85 s | **449.1 MiB** | 471,863,296 B (nominal max 471,859,200 B + 4 KiB page accounting) | same 473,766 B `c5bcc3db…72a73f3` | OK |
+| echo T=8,192 | off (baseline) | none | 14.96 s | 1,995.5 MiB | n/a | 246,686 B `ebf66424f0e81b00043205f40ae4592c10c9b1bf7b434d807c020b44e1538549` | OK |
+| echo T=8,192 | on | 475 MiB cgroup | 44.02 s | **470.8 MiB** | 498,073,600 B (= 475 MiB max) | same 246,686 B `ebf66424…1538549` | OK |
+| credit-transfer T=262,144 | off (baseline) | none | 52.53 s | 2,374.2 MiB | n/a | 471,270 B `9d0871ad5263aef7c1ce6d5b709a48e55521419d78cd84c8685b7ea90a41ba1c` | OK |
+| credit-transfer T=262,144 | on | 450 MiB cgroup | 94.85 s | **449.1 MiB** | 471,863,296 B (nominal max 471,859,200 B + 4 KiB page accounting) | same 471,270 B `9d0871ad…0a41ba1c` | OK |
 
 - Scratch accounting: echo `file_allocs=81 file_bytes=3,775,343,080 live_bytes=0
   peak_live_bytes=2,031,333,512 failures=0`; credit-transfer `file_allocs=446
@@ -116,11 +116,14 @@ All runs used the fixed seed
   cap and byte-identical proofs respected). Credit-transfer under the ≤475 MiB cap
   meets the P-03 rule at 5.29× RAM reduction in 1.81× wall.
 
-**Host-build caveat:** proof hashes in the table are from the build host(s); until
-the gated F-05b reproducible-image gate lands, a fresh build on another host can
-produce a different image/vk and proof bytes. The byte-identity claim is off-vs-on
-within one host/build, and `zks verify` is checked against the vk emitted with that
-bundle.
+**Declared build host (F-45c):** all hashes in this note are aligned on the
+12 GiB WSL2 host with the pinned image toolchain in
+`compiler/toolchain-versions.json` (Ubuntu clang/lld 20.1.2, rustc 1.100.1) and
+the F-45 path-independent runtime-ABI build. `images/check-build-repro.sh`
+reproduces the same bundle/vk/proof bytes from two clean checkout paths. The
+earlier 8 GB box values (`4fb1f9c9…`, `c5bcc3db…`, 247,406/473,766 B) came from
+clang-18 aliased as `clang-20` and are superseded; the toolchain preflight now
+rejects that alias (`spec/notes/f45-build-determinism.md`).
 
 ## Follow-up notes
 
@@ -158,9 +161,10 @@ bundle.
   (`1 TiB`) with the manager enabled, so it depends on pool capacity rather than
   concurrent tests' RAM use; with the manager off the RAM-only fit contract is
   unchanged.
-- Review fix-up verification: evidence proof hashes/sizes corrected to the
-  current-build outputs (echo `4fb1f9c9…13732f`, 247,406 B; credit-transfer
-  `c5bcc3db…72a73f3`, 473,766 B; off and on identical, `zks verify` OK).
+- F-45c evidence alignment: declared-host proof hashes/sizes are echo
+  `ebf66424…1538549` (246,686 B) and credit-transfer `9d0871ad…0a41ba1c`
+  (471,270 B), off and on identical, `zks verify` OK; the old box values are
+  labeled in `spec/notes/f45-build-determinism.md`.
 - `cargo check --offline -p zkvm-backend` (compiler workspace + lockfile
   dependency wiring) passed.
 - `verifier/build.sh` canonical rebuild reproduces pinned `verifier.wasm`

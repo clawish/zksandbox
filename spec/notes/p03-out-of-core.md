@@ -92,7 +92,10 @@ probe and remains the open item / follow-up task.
 
 The profile above was captured before F-23/F-24/F-26.6 and on the old A=20
 fixture. Re-measured on the current production `js-v1` image (A=24, RV64IM/c6,
-receipt v2) at commit `0a635a6` (`zks 0.1.1`), on the 8 GB / 4-vCPU box:
+receipt v2) at commit `0a635a6` (`zks 0.1.1`), on the 8 GB / 4-vCPU box (its
+old clang-18-as-`clang-20` alias gives box-local proof sizes 247,406/473,766 B;
+F-45 later pinned the toolchain and aligned declared-host F-25/F-40/F-44
+evidence to clang/lld 20.1.2, see `spec/notes/f45-build-determinism.md`):
 
 ```sh
 RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1 ZKS_TRACE=1 \
@@ -244,8 +247,9 @@ with current `js-v1`.
 | credit-transfer (T=262,144) | — | 1.5 GiB cap: 55.14 s, 1,516 MiB peak RSS | 1.57× | 1.34× |
 
 - cgroup `memory.peak` equaled the cap exactly in each spilled run; process
-  `VmHWM` stayed under it. Proofs are byte-identical to the baseline (echo
-  `4fb1f9c9…`, ct `c5bcc3db…`); `zks verify` → `OK`.
+  `VmHWM` stayed under it. Proofs are byte-identical to the baseline on that
+  probe box (echo `4fb1f9c9…`, ct `c5bcc3db…`; box clang-18 alias superseded by
+  F-45's pinned-toolchain declared host); `zks verify` → `OK`.
 - Spill counters: echo 75 allocations / 3.5 GiB cumulative / 1.89 GiB peak
   live; ct 429 allocations / 5.92 GiB cumulative / 2.17 GiB peak live.
   `map_live=0` at exit; spill dir empty (unlinked mappings).
@@ -285,10 +289,10 @@ Measured on this host with current `images/js-v1` bundles (fixed seed,
 - cgroup `memory.peak`: echo 498,073,600 B == 475 MiB max; ct 471,863,296 B
   (nominal max 471,859,200 B; +4 KiB accounting). `VmHWM` stayed within caps.
 - Proofs byte-identical to manager-off baseline: echo sha256
-  `4fb1f9c9053b17796649273760294e6024cc0d78c5191c92dc2581f25b13732f`
-  (247,406 B), ct sha256
-  `c5bcc3dbf5308dd5850e4a39eb7a5b1930e91e45cf594d7af931ab75172a73f3`
-  (473,766 B); `zks verify` OK both.
+  `ebf66424f0e81b00043205f40ae4592c10c9b1bf7b434d807c020b44e1538549`
+  (246,686 B), ct sha256
+  `9d0871ad5263aef7c1ce6d5b709a48e55521419d78cd84c8685b7ea90a41ba1c`
+  (471,270 B); `zks verify` OK both (declared F-25/F-40/F-44 host; F-45).
 - Manager stats: echo 81 file allocs / 3.78 GB cumulative / 2.03 GB peak live;
   ct 446 / 6.54 GB / 2.33 GB; `live_bytes=0` at exit, scratch dir empty.
 - Full production details/tests: `spec/notes/f25-host-memory-manager.md`; TASKS/PLAN

@@ -1,6 +1,6 @@
 # F-45 — cross-host build determinism (F-44 finding; prerequisite for F-05b)
 
-**Status:** OPEN — next (owner 2026-12-23: "give me command for agent to fix").
+**Status:** DONE 2026-12-23 — evidence `spec/notes/f45-build-determinism.md`; F-05b remains gated.
 **Type:** determinism bug/fix. No wire, receipt, circuit, proof-format, verifier,
 or manifest-schema change intended; the contract is that the *same* source +
 pinned recipe produces the same bytes on any host.
@@ -62,7 +62,7 @@ to those notes).
       example), with a test/script that checks it; no wire/receipt/proof change.
       If toolchain pinning is the cause, pin the exact missing component/version in
       the build recipe/CI (this is also input to F-05b).
-- [ ] **F-45c — evidence alignment**: after the fix, regenerate/report one
+- [x] **F-45c — evidence alignment**: after the fix, regenerate/report one
       declared-host table for F-25/F-40/F-44 (or label each host's hashes clearly);
       remove the mixed-host hash ambiguity; update TASKS/PLAN/caveats. Verify
       `zks verify` OK and run `cargo test --release --offline -p zks --test cli`,
