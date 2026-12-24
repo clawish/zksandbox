@@ -142,7 +142,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   RV64IM A=24 image is `images/js-v1` (`image_id=4004b3f9…`). The host CLI and backend
   crates use `zks` / `zks-*`; `@zksandbox/cli` npm packaging is prepared at `packages/cli` (published by `.github/workflows/publish.yml` on `main`).
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
-- **Roadmap.** 0.3.0 (next): guest deterministic GC (F-16). `zks image` manager (F-47) done 2026-12-24. F-49 internal backend hardening done 2026-12-24 (not an audit); F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register next, before F-50. 0.4.0: WASM source image (F-41). On hold/later: independent audit (F-50), Windows native (F-42), GPU prover (F-43), Rust image, private mode (F-36).
+- **Roadmap.** 0.3.0 feature scope done 2026-12-24: guest deterministic GC (F-16; AOT script-heap bridge + real gc image, proof unclaimed) and `zks image` manager (F-47). F-49 internal backend hardening done 2026-12-24 (not an audit); next: F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register, before F-50. 0.4.0: WASM source image (F-41). On hold/later: independent audit (F-50), Windows native (F-42), GPU prover (F-43), Rust image, private mode (F-36).
 
 ## Read next
 
