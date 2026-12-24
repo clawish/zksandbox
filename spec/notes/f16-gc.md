@@ -194,8 +194,8 @@ This proves the ceiling vector passes through the real gc image while the same
 script under no-GC hits pinned `MEMORY_LIMIT`, with no `memory_used` field.
 The output bytes for `48` correspond to the vector output hash above.
 
-Final `images/js-v1-gc` rebuild (default script `179700`) reproduces across two
-output paths (`/tmp/gc-repro-a`, `/tmp/gc-repro-b`):
+F-16d `images/js-v1-gc` rebuild (default script `179700`) reproduced across two
+output paths; these hashes are superseded by the F-16e cleanup rebuild below:
 
 - `image_id = 4cf190cf6765e7973675c63511ac08259cd41de16d3d30c1d30d4794d9ed0ef348d96461168de60c60d00dc230ecbe00`
 - `vk.bin` sha384 = `90c41db5a0dfde5873037c588b53d5210079a3584609f22c191d4d80c777a2e22c689a4fc578d89ddc3cf1d3283f07e5`
@@ -247,3 +247,66 @@ and pre-mainnet, so duplicate implementations are not kept for history.
 - Gates: `f16-gc-gate.mjs`, `zkvm-gc` tests, vector runner 102/102, V-05 10/10,
   official records check, verifier wasm unchanged. Real `zks run --elf` ceiling
   vector still output `48` / no-GC `MEMORY_LIMIT`.
+
+## F-16e — single GC implementation cleanup (2026-12-24)
+
+Owner ruling / `spec/zksandbox.md` §9.2.2 single-implementation rule: pre-mainnet
+we keep one collector. `zkvm-runtime::gc::GcHeap` (F-16b value-model scaffold)
+was test-only and is removed; `zkvm-gc::RawGc` over guest linear memory is now
+the sole collector implementation.
+
+- Deleted `compiler/crates/zkvm-runtime/src/gc.rs`, the `pub mod gc` declaration,
+  and the obsolete value-model tests `f16_gc_roots.rs` / `f16_gc_collector.rs`.
+  Shared `GcError`, `GcStats`, `GC_COLLECTOR_ID`, and `GC_WORK_*` constants now
+  live in `compiler/crates/zkvm-gc/src/lib.rs` (the crate still depends on
+  `zkvm-runtime` only for the shared `Status`/outcome-document vocabulary, not
+  for any collector).
+- Ported root/collector/stress/limit coverage to `RawGc` with a host-side raw
+  linear-memory + root-stack harness (`compiler/crates/zkvm-gc/tests/f16_raw_gc.rs`,
+  **10 tests passed**): allocation-only threshold trigger and deterministic
+  stats; zeroed/uninitialized root slots not roots; roots across frame/operand/
+  global/temporary/arg slots keeping children alive; reachable/unreachable
+  cycles; records/arrays child-slot traversal; pinned `MEMORY_LIMIT` retry and
+  exact outcome documents (`memory_used` absent); size-overflow outcome;
+  2,000/3,000-allocation bounded-live stress and deterministic repetition.
+- The JS host mirror inside `compiler/tools/f16-gc-gate.mjs` is explicitly
+  documented as **test-only** (Node vector harness); it is not shipped in any
+  image. The gate also asserts
+  `compiler/crates/zkvm-runtime/src/gc.rs` does not exist and runs
+  `cargo test -p zkvm-runtime` + `cargo test -p zkvm-gc`.
+- **v1 bytes unchanged (verified, no silent re-pin):** rebuilding
+  `images/js-v1` reproduces ELF sha384 `522036cead5d84686b4ddad83544158473904835b69f11820070145c73bdc0b9cb9cc7402d3f28adcdedc0e832057317`,
+  `vk.bin` sha384 `f524985bcd249ed5306b71b7924cbc91bcdbc2c1bade6b867ab5e890de2547756edacb76f7d0162d7131d686bcf66776`,
+  and `image_id 4004b3f91976d2473becfd12f524abe1610e878697751755c46af37572e0c361a5869491fe6693c90c6551a4d6b9e28a`
+  byte-identically. Removing the dead GC module did not move v1 bytes.
+- **gc image rebuilt** (`images/js-v1-gc`, reproducible across two output
+  paths): the code-layout change in `zkvm-gc`/`gc-abi` (not a protocol/manifest
+  schema change) updates the image hashes to:
+  - `image_id = 7b8cd9fa1adf4dbbd04c47638e9b56d35b3b8bf4ccfc3143aefb07025ceda07823db86aebaedef02ddd598be66f84e08`
+  - `vk.bin` sha384 = `8cce12adcaa62aa2cc6bc588188205bf562fe91eb89bd5103b99a4c4dde82087fb4842e44e271a319952279214ef41c7`
+  - `runtime.elf` sha384 = `83253b69d17537a3257e8bcf8f000fa6cb4d37f318becf945cf296101be880c6f0b0313e8243e1d751f3708d77aabba8`
+  - `artifact_hash = 76dd2b5a9f378c9f15d6b0cbf3131e68dad0f5082da8eb6f15bee8d62477922e900c4fb6ded6254895bcc21585dd2a46`;
+    `artifact_bytes = 56682`; `payload_len = 56272`;
+    `payload_sha384 = 83253b69d17537a3257e8bcf8f000fa6cb4d37f318becf945cf296101be880c6f0b0313e8243e1d751f3708d77aabba8`;
+    `compiler_image = 282307712f5e8bb69cb68de82c1e08d59225e9f472ddc65d4d3d8c3265740f8427f5a82108b3aefd72784c5f16a688ee`.
+  - Default script real execution (`zks run --elf`): `exit_code: 0`,
+    attested output `00000000000000025b5d313739373030` (`[]` + `179700`),
+    output hash `892ecbfdd64429f0236a7b5dafafac56e561fc202b64d2f9fc0622036676e254793e34208a25b16bc886886e607b5513`.
+  - Registry test `f16_gc_image` updated to the rebuilt `image_id` and passes.
+- **Ceiling vector through rebuilt real gc image** (same script and
+  `run_memory_limit = 16,842,752` as F-16d): gc image exits `0` with attested
+  output `00000000000000025b5d3438` (`[]` + `48`, hash
+  `af16789179549c816db2daf926f9ce1a752eaa88d61df0d242b46713bb6d2ca878e6ef6b5088df8be7774c3a87854150`);
+  the no-GC v1 image exits `6` with pinned
+  `{"status":"MEMORY_LIMIT","error":{"name":"Error","message":"memory limit exceeded"}}`,
+  no `memory_used`. Proof/verify remains explicitly unclaimed (real execution
+  only).
+
+### F-16e gates run
+
+- `node compiler/tools/f16-gc-gate.mjs` — `F16 GC PASS: conformance=5 ref_identity=4 pressure=1 reject=3 activation=ok runtime_gc=ok v1_corpus=unchanged`
+- `cargo test --offline -p zkvm-gc` — 10 passed; `cargo test --offline -p zkvm-runtime` — all non-GC runtime suites passed
+- `node compiler/tools/vector-runner.mjs` — `PASS (102/102)`
+- `node compiler/tools/v05-release-gate.mjs` — mandatory `10/10` (F-05b/P-02 still gated/not counted)
+- `python3 images/official_images.py --check` — PASS
+- `sha256sum verifier/verifier.wasm` — `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3` unchanged

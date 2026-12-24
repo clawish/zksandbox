@@ -40,10 +40,12 @@ function lowerToWasm(scriptPath, extensions, runtimeAbi = false) {
   fs.rmSync(tmp, { recursive: true, force: true });
   return wasm;
 }
-// JS host mirror of the pinned raw mark-sweep collector for lowered-WASM
-// vectors (the real image links the Rust zkvm-gc-abi staticlib implementing
-// the same rules). Roots are scanned from the lowering root stack, child slots
-// are validated as live block bases, and triggers/ceilings match §9.2.2.
+// TEST-ONLY JS host mirror of the pinned raw mark-sweep collector for
+// lowered-WASM vectors in Node. It is never shipped in any image and is not a
+// production collector; the single production implementation is the Rust
+// `zkvm-gc::RawGc` linked through the gc image's zkvm-gc-abi staticlib. Roots
+// are scanned from the lowering root stack, child slots are validated as live
+// block bases, and triggers/ceilings match §9.2.2.
 function makeJsGc(memRef, { threshold = 262144n, maxImage = 100663296n, runLimit = 67108864n } = {}) {
   const ARENA = 0x1000000n, ROOT_BASE = 0x400000n;
   const cap = (runLimit < maxImage ? runLimit : maxImage) - ARENA;
@@ -284,12 +286,16 @@ fs.writeFileSync(act, 'let x = [1, 2, 3]; let n = x.length;\n');
 const accepted = validate(['check', act, '--extensions', 'gc']);
 try { fs.unlinkSync(act); } catch (_) {}
 if (accepted.status !== 0) fail('gc extension profile rejected ordinary script');
-// Pinned deterministic collector stress/limit/root/cycle suite.
+// Single-implementation guard: the production crate must not carry the
+// obsolete value-model collector scaffold.
+if (fs.existsSync(path.join(REPO_ROOT, 'compiler/crates/zkvm-runtime/src/gc.rs'))) {
+  fail('obsolete value-model collector module present in zkvm-runtime');
+}
+// Pinned deterministic collector stress/limit/root/cycle suite (RawGc only).
 const rust = spawnSync('cargo', [
   'test', '--offline', '-q', '-p', 'zkvm-runtime',
-  '--test', 'f16_gc_roots', '--test', 'f16_gc_collector',
 ], { cwd: path.join(REPO_ROOT, 'compiler'), encoding: 'utf8', maxBuffer: 32 << 20 });
-if (rust.status !== 0) fail(`runtime gc stress tests failed:\n${rust.stdout}\n${rust.stderr}`);
+if (rust.status !== 0) fail(`runtime crate tests failed:\n${rust.stdout}\n${rust.stderr}`);
 const focus = spawnSync('cargo', [
   'test', '--offline', '-q', '-p', 'zkvm-gc',
 ], { cwd: path.join(REPO_ROOT, 'compiler'), encoding: 'utf8', maxBuffer: 32 << 20 });

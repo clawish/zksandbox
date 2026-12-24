@@ -7,10 +7,66 @@ extern crate alloc;
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use zkvm_runtime::gc::{
-    GcError, GcStats, GC_WORK_MARK_STEP, GC_WORK_SCAN_EDGE, GC_WORK_SWEEP_STEP,
-};
+use zkvm_runtime::{outcome_document, Status, MSG_ALLOC_SIZE_OVERFLOW, MSG_INTERNAL_FAULT, MSG_MEMORY_LIMIT};
 
+/// Pinned collector id recorded in `allocator.gc` (`IO-B11`).
+pub const GC_COLLECTOR_ID: &str = "zkvm-runtime-ms-v1";
+/// Pinned worst-case trace-cost accounting for a collection (host-side metric
+/// only; never a receipt field and no guest step meter).
+pub const GC_WORK_MARK_STEP: u64 = 8;
+pub const GC_WORK_SCAN_EDGE: u64 = 2;
+pub const GC_WORK_SWEEP_STEP: u64 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GcError {
+    /// Allocation or mark cannot complete inside the pinned ceiling.
+    MemoryLimit,
+    /// Size arithmetic overflow (`allocation size overflow`).
+    AllocationSizeOverflow,
+    /// Broken runtime/collector invariant (never a program outcome).
+    InternalFault,
+}
+
+impl GcError {
+    pub fn status(self) -> Status {
+        match self {
+            GcError::MemoryLimit | GcError::AllocationSizeOverflow => Status::MemoryLimit,
+            GcError::InternalFault => Status::InternalFault,
+        }
+    }
+    pub fn message(self) -> &'static str {
+        match self {
+            GcError::MemoryLimit => MSG_MEMORY_LIMIT,
+            GcError::AllocationSizeOverflow => MSG_ALLOC_SIZE_OVERFLOW,
+            GcError::InternalFault => MSG_INTERNAL_FAULT,
+        }
+    }
+    /// Canonical minimal outcome document (`spec/zksandbox.md` §4.2). No
+    /// `memory_used` or collector internals ever appear.
+    pub fn outcome_document(self) -> Vec<u8> {
+        outcome_document(self.status(), self.message())
+    }
+}
+
+/// Host-visible collector statistics / worst-case trace-cost metrics. These
+/// are deterministic functions of allocation history and roots; they are not
+/// receipt fields and not guest metering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GcStats {
+    pub live_bytes: u64,
+    pub live_objects: u64,
+    pub total_allocations: u64,
+    pub collection_attempts: u64,
+    pub completed_collections: u64,
+    pub last_marked_objects: u64,
+    pub last_scanned_edges: u64,
+    pub last_swept_objects: u64,
+    pub last_swept_bytes: u64,
+    /// Pinned worst-case cost units charged by the last collection.
+    pub last_work_units: u64,
+    /// Cumulative pinned cost units (ordinary trace work; no guest meter).
+    pub total_work_units: u64,
+}
 
 /// Script heap arena base fixed by lowering (`lower.mjs` runtime-ABI image).
 pub const RAW_SCRIPT_ARENA_BASE: u64 = 0x1000000;

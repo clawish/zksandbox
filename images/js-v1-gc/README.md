@@ -8,7 +8,7 @@ v1 `images/js-v1/` image.
 
 - Manifest: [`manifest.json`](manifest.json)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
-  `4cf190cf6765e7973675c63511ac08259cd41de16d3d30c1d30d4794d9ed0ef348d96461168de60c60d00dc230ecbe00`
+  `7b8cd9fa1adf4dbbd04c47638e9b56d35b3b8bf4ccfc3143aefb07025ceda07823db86aebaedef02ddd598be66f84e08`
 - `language`: `id=js`, `spec_version=2.0.0`, `extensions=["gc"]`,
   `ecma_edition=ECMA-262-2024`, `unicode_version=15.0.0`, `floats=true`.
 - `allocator`: `{"id":"zkvm-runtime-memory64-bump-v1","gc":"zkvm-runtime-ms-v1","gc_threshold_bytes":262144}`
@@ -39,9 +39,9 @@ bash images/js-v1-gc/build.sh /tmp/js-v1-gc
 # exit_code: 0; output: u64be(2) || "[]" || "179700"
 ```
 
-The pinned collector implementation and stress/limit tests live in
-`compiler/crates/zkvm-gc/` (raw lowered-heap collector) and
-`compiler/crates/zkvm-runtime/src/gc.rs` (value-model roots/collector); the
-strict gate is `compiler/tools/f16-gc-gate.mjs`. Evidence, real-image pressure
+The single production collector implementation and stress/limit/root tests
+live in `compiler/crates/zkvm-gc/` (`RawGc` over guest linear memory); the
+strict gate is `compiler/tools/f16-gc-gate.mjs`. The JS mirror inside that gate
+is test-only and never ships in an image. Evidence, real-image pressure
 vector results and the explicit no-proof/unclaimed notes are in
 [`spec/notes/f16-gc.md`](../../spec/notes/f16-gc.md).

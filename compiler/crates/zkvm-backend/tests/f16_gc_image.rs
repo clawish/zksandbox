@@ -45,7 +45,7 @@ fn gc_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
     assert_eq!(allocator.get("gc").unwrap().as_str(), Some(GC_COLLECTOR_ID));
     assert_eq!(allocator.get("gc_threshold_bytes").unwrap().as_u64(), Some(262_144));
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "4cf190cf6765e7973675c63511ac08259cd41de16d3d30c1d30d4794d9ed0ef348d96461168de60c60d00dc230ecbe00");
+    assert_eq!(v2_id, "7b8cd9fa1adf4dbbd04c47638e9b56d35b3b8bf4ccfc3143aefb07025ceda07823db86aebaedef02ddd598be66f84e08");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");
