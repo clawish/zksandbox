@@ -3,7 +3,7 @@
 # Builds a Map/Set script through the AOT pipeline + real zkvm-runtime ABI
 # staticlib, keygens under the pinned backend profile, and verifies/emits the
 # canonical 2.0.0 manifest (language.spec_version=2.0.0,
-# language.extensions=["map-set"]) + new image_id. The v1 images/js-v1 recipe
+# language.extensions=["gc"]) + new image_id. The v1 images/js-v1 recipe
 # is untouched.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
