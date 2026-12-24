@@ -1313,3 +1313,54 @@ fn f47_fake_index_e2e_add_use_compile_prove_verify_remove() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn doctor_recommended_min_pool_warns_without_failing() {
+    let base: PathBuf = std::env::temp_dir().join(format!(
+        "zks-cli-f51-doctor-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let cwd = base.join("cwd");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&cwd).unwrap();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo_root().to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+
+    // Default pool 1g + 2g passes and shows the derived recommended minimum.
+    let out = zks_in(&cwd, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor default: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("memory fit: PASS"), "{so}");
+    assert!(so.contains("recommended minimum ~1.30 GiB for image js-v1 (A=24, padded T=65536)"), "{so}");
+    assert!(!so.contains("memory fit: WARN"), "{so}");
+
+    // Small pool: non-fatal WARN (exit 0, overall PASS with warnings).
+    let out = zks_in(&cwd, &["doctor", "--ram", "32m", "--scratch", "0"], &envs);
+    assert!(out.status.success(), "doctor small pool must not fail: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("memory fit: WARN"), "{so}");
+    assert!(so.contains("pool 32.00 MiB"), "{so}");
+    assert!(so.contains("recommended minimum ~1.30 GiB for image js-v1 (A=24, padded T=65536)"), "{so}");
+    assert!(so.contains("runs may refuse before proving"), "{so}");
+    assert!(so.contains("increase [memory] ram/scratch"), "{so}");
+    assert!(so.contains("result: PASS"), "{so}");
+    assert!(!so.contains("result: FAIL"), "{so}");
+    assert!(so.contains("host memory manager: PASS"), "{so}");
+
+    // 512m RAM with no scratch is likewise below the derived minimum (WARN).
+    let out = zks_in(&cwd, &["doctor", "--ram", "512m", "--scratch", "0"], &envs);
+    assert!(out.status.success(), "doctor 512m pure RAM: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("memory fit: WARN") && so.contains("recommended minimum ~1.30 GiB"), "{so}");
+
+    // 512m + 1g = 1.50 GiB is above the derived ~1.30 GiB minimum (PASS).
+    let out = zks_in(&cwd, &["doctor", "--ram", "512m", "--scratch", "1g"], &envs);
+    assert!(out.status.success(), "doctor 512m+1g: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("memory fit: PASS") && so.contains("recommended minimum ~1.30 GiB"), "{so}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

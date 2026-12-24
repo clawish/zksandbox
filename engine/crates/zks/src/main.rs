@@ -1945,6 +1945,48 @@ fn tool_in_path(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Smallest padded trace length used for the production image baseline
+/// footprint (`js-v1` hello: T=65,536, F-23/F-48 evidence). The recommended
+/// pool is derived from the shared `zkvm-receipt::prover_budget` model at this
+/// T, never hardcoded in bytes.
+const DOCTOR_MIN_PADDED_T: u64 = 1 << 16;
+
+/// Resolve the active/default image profile (`[image] default` if configured,
+/// else bundled `js-v1`) and derive its recommended minimum host pool from the
+/// footprint model at the smallest padded T. Returns `(label, A, T, bytes)`.
+fn doctor_recommended_min_pool(
+    root: &Path,
+    config_default: Option<&str>,
+) -> Option<(String, u32, u64, u64)> {
+    let default_manifest = root.join("images/js-v1/manifest.json");
+    let (mut label, mut manifest_path) = match config_default {
+        None => ("js-v1".to_string(), default_manifest.clone()),
+        Some(sel) if sel == "js-v1" || sel == "js" => ("js-v1".to_string(), default_manifest.clone()),
+        Some(sel) if sel.contains('@') => match image::ImageStore::from_env()
+            .ok()
+            .and_then(|store| store.load(sel).ok())
+        {
+            Some(img) => (sel.to_string(), img.dir.join("manifest.json")),
+            None => ("js-v1".to_string(), default_manifest.clone()),
+        },
+        Some(sel) => {
+            let p = root.join("images").join(sel).join("manifest.json");
+            if p.is_file() { (sel.to_string(), p) } else { ("js-v1".to_string(), default_manifest.clone()) }
+        }
+    };
+    if !manifest_path.is_file() {
+        label = "js-v1".to_string();
+        manifest_path = default_manifest;
+    }
+    let bytes = std::fs::read(&manifest_path).ok()?;
+    let json = zkvm_receipt::canonical::parse_canonical(&bytes).ok()?;
+    let a64 = json.get("backend")?.get("ram_log_words")?.as_u64()?;
+    let a = u32::try_from(a64).ok()?;
+    let model = zkvm_receipt::prover_budget::HostProverConfig::new(0);
+    let recommended = model.estimate_footprint_bytes(a, DOCTOR_MIN_PADDED_T).ok()?;
+    Some((label, a, DOCTOR_MIN_PADDED_T, recommended))
+}
+
 fn cmd_doctor(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
@@ -1997,6 +2039,9 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             gib(mx.saturating_sub(ccur.unwrap_or(0)))
         );
     }
+    let recommended = find_repo_root()
+        .ok()
+        .and_then(|root| doctor_recommended_min_pool(&root, resolved.image_default.as_deref()));
     let info = zks_sdk::hostmem::pool_info();
     if let Some(capacity) = info.pool_capacity_bytes {
         println!(
@@ -2021,10 +2066,33 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         println!("host memory manager: FAIL ({err})");
         failures += 1;
     } else if let Some(capacity) = info.pool_capacity_bytes {
-        println!(
-            "memory fit: PASS (host memory pool capacity {} is the admission pool; RAM availability is not the limit)",
-            human_size(capacity)
-        );
+        if let Some((label, a, t, recommended)) = &recommended {
+            if capacity < *recommended {
+                println!(
+                    "memory fit: WARN (pool {} is below the recommended minimum ~{} for image {} (A={}, padded T={}); runs may refuse before proving with 'host memory pool too small'; increase [memory] ram/scratch)",
+                    human_size(capacity),
+                    human_size(*recommended),
+                    label,
+                    a,
+                    t
+                );
+                warnings += 1;
+            } else {
+                println!(
+                    "memory fit: PASS (host memory pool capacity {} is the admission pool; recommended minimum ~{} for image {} (A={}, padded T={}); RAM availability is not the limit)",
+                    human_size(capacity),
+                    human_size(*recommended),
+                    label,
+                    a,
+                    t
+                );
+            }
+        } else {
+            println!(
+                "memory fit: PASS (host memory pool capacity {} is the admission pool; recommended minimum unavailable for the active image); RAM availability is not the limit)",
+                human_size(capacity)
+            );
+        }
         println!(
             "host memory manager: PASS ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} ram_live_bytes={} ram_peak_live_bytes={} scratch_live_bytes={} scratch_peak_live_bytes={} live_bytes={} peak_live_bytes={} file_allocs={} failures={}",
             info.ram_bytes,

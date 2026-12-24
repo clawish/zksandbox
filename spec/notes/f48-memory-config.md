@@ -164,3 +164,31 @@ never enter the receipt.
   minimum admission footprint; F-51 adds a derived recommended minimum and a
   **non-fatal WARN** (owner: future smaller images may use smaller pools).
   Admission refusal remains the hard gate.
+
+## F-51 — `zks doctor` recommended minimum pool warning (2026-12-24)
+
+- `zks doctor` now derives the recommended minimum host pool for the
+  active/default image profile (`[image] default` if configured, else bundled
+  `js-v1`) from `zkvm-receipt::prover_budget` at the smallest baseline padded
+  `T = 65,536` (F-23/F-48 baseline; no hardcoded byte count). For `js-v1`
+  (`A=24`) the model gives `1,392,508,928` bytes ≈ `1.30 GiB`:
+  `256 MiB base + 64 B × 2^24 RAM words + 768 B × 65,536 trace cycles`.
+- `memory fit` prints the recommended minimum alongside the configured pool
+  capacity. When `pool_capacity_bytes < recommended_min`, it prints a
+  non-fatal `WARN` naming both sizes, the image/A/T and the hint to increase
+  `[memory] ram/scratch`; doctor exits 0 (`result: PASS` with warnings) because
+  future smaller images may legitimately use smaller pools. The pre-proof
+  admission refusal (`host memory pool too small before proving`) remains the
+  hard gate; no admission/proof/receipt/runtime/image change.
+- Observations on the 12 GiB WSL host:
+  - `zks doctor --ram 32m --scratch 0` → `memory fit: WARN (pool 32.00 MiB is
+    below the recommended minimum ~1.30 GiB for image js-v1 (A=24, padded
+    T=65536); ...)`, overall exit 0/PASS (1 warning).
+  - `zks doctor` defaults `1g+2g` → `memory fit: PASS (host memory pool
+    capacity 3.00 GiB ... recommended minimum ~1.30 GiB ...)`.
+  - Clarification on the brief's `--ram 512m --scratch 1g`: that pool is
+    `1.50 GiB` (`1,610,612,736 B`), which is **above** the derived
+    `1.30 GiB` (`1,392,508,928 B`) minimum, so it prints `PASS` with the
+    recommended minimum shown; `--ram 512m --scratch 0` (`512 MiB`) is the
+    sub-minimum case and prints `WARN`. No rule change was made to force a
+    warning for a pool above the derived minimum.

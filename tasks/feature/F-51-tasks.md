@@ -1,6 +1,6 @@
 # F-51 — `zks doctor` minimum host-pool warning (before 0.3.0 cut)
 
-**Status:** OPEN (owner ruling 2026-12-24): doctor should **warn**, not fail, when
+**Status:** DONE 2026-12-24 (owner ruling): doctor **warns**, not fails, when
 the configured `[memory] ram + scratch` pool is below the recommended minimum
 for the active/default image; future smaller images may need a smaller pool.
 **Type:** CLI diagnostic + docs/tests; no protocol/runtime/image change.
