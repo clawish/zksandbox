@@ -1,0 +1,774 @@
+//! F-48e.1 — `zks-paged`: explicit bounded paging over ordinary files.
+//!
+//! Option C for `[memory] ram` (P-11 `GO_WITH_CONDITIONS`, promoted from the
+//! probe `p06-blockstore`). Fixed-size blocks live in unlinked backing files
+//! and are read/written with positional `FileExt` I/O; only a bounded set of
+//! 64-byte-aligned resident buffers is held by this process. CLOCK eviction
+//! (with optional LRU), sequential prefetch, and dirty writeback before reuse
+//! are deterministic functions of the cache layout and access order: no wall
+//! clock, address-dependent ordering, or hash iteration order participates.
+//!
+//! This crate is maintained infrastructure only; F-48e.1 does not wire it into
+//! the production prover. No receipt/claim/wire/T/image change is made here.
+//!
+//! Caveats (see `spec/notes/p11-explicit-paging.md`):
+//! - `pread`/`pwrite` still pass through the OS page cache. This bounds the
+//!   process's own resident buffers (`VmHWM`), not kernel file-page cache.
+//! - `T: Copy` with an all-zero-bit valid representation (e.g. `K(u128)` or
+//!   integers) is required for zero-initialized tables and fold scratch.
+//! - Random-access tables (e.g. `m0_list` at A=24, 128 MiB) thrash unless
+//!   given a pinned window at least the table's size or address-sorted access;
+//!   see the `m0_random_access_needs_pinned_window` test and `src/bin/access_model.rs`.
+//! - Windows `FileExt` support is deferred to F-42; see `read_at`/`write_at`.
+
+use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::collections::HashMap;
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Clean operational error type: budget, I/O, disk space, or refusal.
+#[derive(Debug)]
+pub enum PagedError {
+    /// Configured resident budget cannot hold the required cache/window.
+    Budget { message: String },
+    /// Positional file I/O failed.
+    Io { op: &'static str, source: io::Error },
+    /// Backing-file growth/write failed due to insufficient disk space/quota.
+    Space { op: &'static str, source: io::Error },
+    /// Invalid configuration, alignment, range, lock state, or platform hook.
+    Refusal { message: String },
+}
+
+impl PagedError {
+    pub fn from_io(op: &'static str, err: io::Error) -> Self {
+        if err.kind() == io::ErrorKind::StorageFull
+            || matches!(err.raw_os_error(), Some(28 | 112)) // ENOSPC / EDQUOT
+        {
+            PagedError::Space { op, source: err }
+        } else {
+            PagedError::Io { op, source: err }
+        }
+    }
+    pub fn refusal(message: impl Into<String>) -> Self {
+        PagedError::Refusal { message: message.into() }
+    }
+    pub fn budget(message: impl Into<String>) -> Self {
+        PagedError::Budget { message: message.into() }
+    }
+    pub fn is_space(&self) -> bool {
+        matches!(self, PagedError::Space { .. })
+    }
+}
+
+impl fmt::Display for PagedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PagedError::Budget { message } => write!(f, "paged budget refusal: {message}"),
+            PagedError::Io { op, source } => write!(f, "paged I/O error ({op}): {source}"),
+            PagedError::Space { op, source } => write!(f, "paged out-of-space ({op}): {source}"),
+            PagedError::Refusal { message } => write!(f, "paged refusal: {message}"),
+        }
+    }
+}
+impl std::error::Error for PagedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            PagedError::Io { source, .. } | PagedError::Space { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Policy {
+    Clock,
+    Lru,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Total resident buffer budget in bytes (rounded down to whole blocks).
+    pub ram_budget: usize,
+    /// Fixed block size in bytes (power of two, >= 4096; default 256 KiB).
+    pub block_bytes: usize,
+    /// Sequential prefetch depth in blocks (default 2; 0 disables prefetch).
+    pub prefetch: usize,
+    /// Deterministic eviction policy (default CLOCK).
+    pub policy: Policy,
+    /// Directory used to create unlinked backing files.
+    pub scratch_dir: PathBuf,
+    /// Short tag used in the optional stats line.
+    pub tag: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            ram_budget: 256 << 20,
+            block_bytes: 256 << 10,
+            prefetch: 2,
+            policy: Policy::Clock,
+            scratch_dir: std::env::temp_dir().join("zks-paged"),
+            tag: "zks-paged".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub element_reads: u64,
+    pub element_writes: u64,
+    pub block_reads: u64,
+    pub block_writes: u64,
+    pub bytes_read: u64,
+    pub bytes_written: u64,
+    /// Demand hits (including blocks served from sequential prefetch).
+    pub hits: u64,
+    pub misses: u64,
+    pub prefetch_hits: u64,
+    pub evictions: u64,
+    pub dirty_writebacks: u64,
+    pub prefetch_issues: u64,
+    /// Prefetch attempts skipped because no free/disposable slot existed.
+    pub prefetch_dropped: u64,
+    pub tables_created: u64,
+}
+
+impl Stats {
+    pub fn hit_rate(&self) -> f64 {
+        let total = self.hits + self.misses;
+        if total == 0 { 0.0 } else { self.hits as f64 / total as f64 }
+    }
+}
+
+#[cfg(unix)]
+fn read_at(file: &File, buf: &mut [u8], off: u64) -> Result<(), PagedError> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(buf, off).map_err(|e| PagedError::from_io("pread", e))
+}
+
+#[cfg(unix)]
+fn write_at(file: &File, buf: &[u8], off: u64) -> Result<(), PagedError> {
+    use std::os::unix::fs::FileExt;
+    file.write_all_at(buf, off).map_err(|e| PagedError::from_io("pwrite", e))
+}
+
+// F-42 (Windows) hook: `std::os::windows::fs::FileExt::seek_read` /
+// `seek_write` loop until all bytes are transferred, then map partial reads to
+// zero-extension and partial writes to PagedError::Space/IO. Left unimplemented
+// here so this slice does not claim Windows support.
+#[cfg(windows)]
+fn read_at(_file: &File, _buf: &mut [u8], _off: u64) -> Result<(), PagedError> {
+    Err(PagedError::refusal(
+        "Windows FileExt paging hook deferred to F-42 (std::os::windows::fs::FileExt::seek_read)",
+    ))
+}
+
+#[cfg(windows)]
+fn write_at(_file: &File, _buf: &[u8], _off: u64) -> Result<(), PagedError> {
+    Err(PagedError::refusal(
+        "Windows FileExt paging hook deferred to F-42 (std::os::windows::fs::FileExt::seek_write)",
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_at(_file: &File, _buf: &mut [u8], _off: u64) -> Result<(), PagedError> {
+    Err(PagedError::refusal("positional file I/O unavailable on this platform"))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn write_at(_file: &File, _buf: &[u8], _off: u64) -> Result<(), PagedError> {
+    Err(PagedError::refusal("positional file I/O unavailable on this platform"))
+}
+
+/// 64-byte-aligned, zeroed buffer (sufficient for `K(u128)` and scalar types).
+struct AlignedBuf {
+    ptr: *mut u8,
+    len: usize,
+}
+
+impl AlignedBuf {
+    fn new(len: usize) -> Result<Self, PagedError> {
+        let layout = Layout::from_size_align(len, 64)
+            .map_err(|_| PagedError::refusal("invalid aligned block layout"))?;
+        let ptr = unsafe { alloc_zeroed(layout) };
+        if ptr.is_null() {
+            return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
+        }
+        Ok(Self { ptr, len })
+    }
+    fn as_slice(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+    }
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+}
+// SAFETY: uniquely owned by its Slot; all access is mediated by Inner's Mutex.
+unsafe impl Send for AlignedBuf {}
+unsafe impl Sync for AlignedBuf {}
+impl Drop for AlignedBuf {
+    fn drop(&mut self) {
+        if let Ok(layout) = Layout::from_size_align(self.len, 64) {
+            unsafe { dealloc(self.ptr, layout); }
+        }
+    }
+}
+
+struct Slot {
+    table: u32,
+    block: u64,
+    buf: AlignedBuf,
+    dirty: bool,
+    refbit: bool,
+    prefetched: bool,
+    stamp: u64,
+    valid: bool,
+}
+
+struct TableFile {
+    file: File,
+    file_bytes: u64,
+    last_miss_block: Option<u64>,
+    seq_streak: u64,
+}
+
+struct Inner {
+    cfg: Config,
+    slots: Vec<Slot>,
+    index: HashMap<(u32, u64), usize>,
+    free: Vec<usize>,
+    hand: usize,
+    tick: u64,
+    tables: Vec<TableFile>,
+    stats: Stats,
+}
+
+impl Inner {
+    fn choose_slot(&mut self) -> Result<usize, PagedError> {
+        if let Some(s) = self.free.pop() {
+            return Ok(s);
+        }
+        let cap = self.slots.len();
+        if cap == 0 {
+            return Err(PagedError::budget("cache capacity is zero"));
+        }
+        match self.cfg.policy {
+            Policy::Clock => {
+                for _ in 0..cap * 2 {
+                    let i = self.hand;
+                    self.hand = (self.hand + 1) % cap;
+                    let s = &mut self.slots[i];
+                    if s.prefetched && !s.dirty {
+                        return self.recycle(i);
+                    }
+                    if !s.refbit {
+                        return self.recycle(i);
+                    }
+                    s.refbit = false;
+                }
+                let i = self.hand;
+                self.hand = (self.hand + 1) % cap;
+                self.recycle(i)
+            }
+            Policy::Lru => {
+                let mut best = 0usize;
+                for i in 1..cap {
+                    if self.slots[i].stamp < self.slots[best].stamp {
+                        best = i;
+                    }
+                }
+                self.recycle(best)
+            }
+        }
+    }
+
+    fn recycle(&mut self, idx: usize) -> Result<usize, PagedError> {
+        if !self.slots[idx].valid {
+            return Err(PagedError::refusal("invalid cache slot in eviction"));
+        }
+        if self.slots[idx].dirty {
+            let tid = self.slots[idx].table as usize;
+            let off = self.slots[idx].block * self.cfg.block_bytes as u64;
+            let Some(tf) = self.tables.get(tid) else {
+                return Err(PagedError::refusal("dirty block references missing table"));
+            };
+            write_at(&tf.file, self.slots[idx].buf.as_slice(), off)?;
+            self.stats.dirty_writebacks += 1;
+            self.stats.block_writes += 1;
+            self.stats.bytes_written += self.slots[idx].buf.len as u64;
+        }
+        let s = &mut self.slots[idx];
+        self.index.remove(&(s.table, s.block));
+        self.stats.evictions += 1;
+        s.valid = false;
+        s.dirty = false;
+        s.refbit = false;
+        s.prefetched = false;
+        Ok(idx)
+    }
+
+    fn load_block(
+        &mut self,
+        tid: u32,
+        block: u64,
+        write: bool,
+        prefetched: bool,
+        slot_idx: usize,
+    ) -> Result<usize, PagedError> {
+        let block_bytes = self.cfg.block_bytes;
+        let Some(tf) = self.tables.get(tid as usize) else {
+            return Err(PagedError::refusal("block load references missing table"));
+        };
+        let off = block * block_bytes as u64;
+        let want = block_bytes.min(tf.file_bytes.saturating_sub(off) as usize);
+        {
+            let slot = &mut self.slots[slot_idx];
+            if want > 0 {
+                read_at(&tf.file, &mut slot.buf.as_mut_slice()[..want], off)?;
+            }
+            if want < block_bytes {
+                slot.buf.as_mut_slice()[want..].fill(0);
+            }
+            slot.table = tid;
+            slot.block = block;
+            slot.valid = true;
+            slot.dirty = write;
+            slot.prefetched = prefetched;
+            slot.refbit = false;
+            self.tick += 1;
+            slot.stamp = self.tick;
+        }
+        self.index.insert((tid, block), slot_idx);
+        self.stats.block_reads += 1;
+        self.stats.bytes_read += block_bytes as u64;
+        Ok(slot_idx)
+    }
+
+    fn access(&mut self, tid: u32, block: u64, write: bool) -> Result<usize, PagedError> {
+        if tid as usize >= self.tables.len() {
+            return Err(PagedError::refusal("access to missing table"));
+        }
+        if let Some(&idx) = self.index.get(&(tid, block)) {
+            self.tick += 1;
+            let s = &mut self.slots[idx];
+            let was_prefetched = s.prefetched;
+            s.refbit = true;
+            s.stamp = self.tick;
+            s.prefetched = false;
+            s.dirty |= write;
+            self.stats.hits += 1;
+            if was_prefetched {
+                self.stats.prefetch_hits += 1;
+            }
+            return Ok(idx);
+        }
+        self.stats.misses += 1;
+        let seq = self.tables[tid as usize]
+            .last_miss_block
+            .is_some_and(|last| block == last + 1);
+        {
+            let tf = &mut self.tables[tid as usize];
+            tf.seq_streak = if seq { tf.seq_streak + 1 } else { 1 };
+            tf.last_miss_block = Some(block);
+        }
+        let slot = self.choose_slot()?;
+        let idx = self.load_block(tid, block, write, false, slot)?;
+
+        // Sequential prefetch uses only free or disposable clean prefetched
+        // slots: it never evicts a live demand block.
+        let seq_streak = self.tables[tid as usize].seq_streak;
+        if self.cfg.prefetch > 0 && seq_streak >= 2 {
+            let depth = self.cfg.prefetch as u64;
+            let max_block = self.tables[tid as usize].file_bytes / self.cfg.block_bytes as u64;
+            for k in 1..=depth {
+                let nb = block + k;
+                if nb >= max_block || self.index.contains_key(&(tid, nb)) {
+                    continue;
+                }
+                let victim = if let Some(f) = self.free.last().copied() {
+                    Some(f)
+                } else {
+                    let cap = self.slots.len();
+                    let mut found = None;
+                    for _ in 0..cap {
+                        let i = self.hand;
+                        self.hand = (self.hand + 1) % cap;
+                        if self.slots[i].prefetched && !self.slots[i].dirty {
+                            found = Some(i);
+                            break;
+                        }
+                    }
+                    found
+                };
+                let Some(v) = victim else {
+                    self.stats.prefetch_dropped += 1;
+                    break;
+                };
+                if self.free.last().copied() == Some(v) {
+                    self.free.pop();
+                } else {
+                    self.recycle(v)?;
+                }
+                self.load_block(tid, nb, false, true, v)?;
+                self.stats.prefetch_issues += 1;
+            }
+        }
+        Ok(idx)
+    }
+}
+
+static FILE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Sanitize a caller tag for crash-safe ephemeral backing filenames.
+fn safe_tag(tag: &str) -> String {
+    let mut s = String::with_capacity(tag.len().min(32));
+    for c in tag.chars().take(32) {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            s.push(c);
+        } else {
+            s.push('_');
+        }
+    }
+    if s.is_empty() { "t".to_string() } else { s }
+}
+
+/// Shared bounded block store. Cloning is cheap (Arc).
+#[derive(Clone)]
+pub struct BlockStore {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl BlockStore {
+    pub fn new(cfg: Config) -> Result<Self, PagedError> {
+        if cfg.block_bytes < 4096 || !cfg.block_bytes.is_power_of_two() {
+            return Err(PagedError::refusal(
+                "block_bytes must be a power of two >= 4096",
+            ));
+        }
+        let cap = cfg.ram_budget / cfg.block_bytes;
+        if cap < 2 {
+            return Err(PagedError::budget(
+                "ram_budget must hold at least two whole blocks",
+            ));
+        }
+        std::fs::create_dir_all(&cfg.scratch_dir)
+            .map_err(|e| PagedError::from_io("create_dir_all", e))?;
+        let mut slots = Vec::with_capacity(cap);
+        for _ in 0..cap {
+            slots.push(Slot {
+                table: 0,
+                block: 0,
+                buf: AlignedBuf::new(cfg.block_bytes)?,
+                dirty: false,
+                refbit: false,
+                prefetched: false,
+                stamp: 0,
+                valid: false,
+            });
+        }
+        let free = (0..cap).rev().collect();
+        Ok(Self {
+            inner: Arc::new(Mutex::new(Inner {
+                free,
+                cfg,
+                slots,
+                index: HashMap::new(),
+                hand: 0,
+                tick: 0,
+                tables: Vec::new(),
+                stats: Stats::default(),
+            })),
+        })
+    }
+
+    pub fn config(&self) -> Config {
+        self.inner.lock().map(|g| g.cfg.clone()).unwrap_or_else(|_| Config::default())
+    }
+    pub fn stats(&self) -> Stats {
+        self.inner.lock().map(|g| g.stats).unwrap_or_default()
+    }
+    pub fn capacity_blocks(&self) -> usize {
+        self.inner.lock().map(|g| g.slots.len()).unwrap_or(0)
+    }
+    pub fn cached_blocks(&self) -> usize {
+        self.inner.lock().map(|g| g.index.len()).unwrap_or(0)
+    }
+    pub fn try_stats_line(&self) -> Result<String, PagedError> {
+        let g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        let s = g.stats;
+        let cap = g.slots.len();
+        let cached = g.index.len();
+        Ok(format!(
+            "[zks-paged] tag={} block_bytes={} cache_budget_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={}",
+            g.cfg.tag,
+            g.cfg.block_bytes,
+            cap * g.cfg.block_bytes,
+            cap,
+            cached,
+            g.cfg.policy,
+            g.cfg.prefetch,
+            s.element_reads,
+            s.element_writes,
+            s.block_reads,
+            s.block_writes,
+            s.bytes_read,
+            s.bytes_written,
+            s.hits,
+            s.misses,
+            s.prefetch_hits,
+            s.hit_rate(),
+            s.evictions,
+            s.dirty_writebacks,
+            s.prefetch_issues,
+            s.prefetch_dropped,
+            s.tables_created,
+        ))
+    }
+
+    /// Create a zero-initialized logical table of `len_elems` elements of `T`,
+    /// backed by an ephemeral unlinked file in `scratch_dir`.
+    pub fn table<T: Copy + Send + Sync + 'static>(
+        &self,
+        len_elems: usize,
+        tag: &str,
+    ) -> Result<PagedTable<T>, PagedError> {
+        let elem_bytes = std::mem::size_of::<T>();
+        if elem_bytes == 0 || std::mem::align_of::<T>() > 64 {
+            return Err(PagedError::refusal(
+                "PagedTable<T> requires non-zero size and alignment <= 64",
+            ));
+        }
+        let mut g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        if g.cfg.block_bytes % elem_bytes != 0 {
+            return Err(PagedError::refusal(
+                "block_bytes must be a multiple of size_of::<T>()",
+            ));
+        }
+        let tid = g.tables.len() as u32;
+        let raw_bytes = (len_elems as u64)
+            .checked_mul(elem_bytes as u64)
+            .ok_or_else(|| PagedError::refusal("table length overflows u64 bytes"))?;
+        let block_bytes = g.cfg.block_bytes as u64;
+        let file_bytes = raw_bytes.div_ceil(block_bytes).checked_mul(block_bytes)
+            .ok_or_else(|| PagedError::refusal("backing file size overflow"))?;
+
+        // Crash-safe temp naming: `create_new` never truncates/clobbers a
+        // pre-existing file (e.g. a leftover from a killed process), and the
+        // fd is unlinked immediately at open.
+        let base = format!("zks-paged-{}-{}-{}", std::process::id(), tid, safe_tag(tag));
+        let mut file = None;
+        let mut chosen_path = None;
+        for _ in 0..64 {
+            let seq = FILE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = g.cfg.scratch_dir.join(format!("{base}-{seq}.bin"));
+            match OpenOptions::new().read(true).write(true).create_new(true).open(&path) {
+                Ok(f) => { file = Some(f); chosen_path = Some(path); break; }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(PagedError::from_io("create", e)),
+            }
+        }
+        let (file, path) = match (file, chosen_path) {
+            (Some(f), Some(p)) => (f, p),
+            _ => return Err(PagedError::refusal("cannot allocate unique backing filename")),
+        };
+        if let Err(e) = std::fs::remove_file(&path) {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            return Err(PagedError::from_io("unlink", e));
+        }
+        if let Err(e) = file.set_len(file_bytes) {
+            return Err(PagedError::from_io("set_len", e));
+        }
+        g.stats.tables_created += 1;
+        g.tables.push(TableFile {
+            file,
+            file_bytes,
+            last_miss_block: None,
+            seq_streak: 0,
+        });
+        Ok(PagedTable {
+            store: self.clone(),
+            tid,
+            len_elems,
+            _marker: std::marker::PhantomData,
+        })
+    }
+}
+
+/// One typed logical table sharing its `BlockStore`'s bounded cache.
+pub struct PagedTable<T: Copy + Send + Sync + 'static> {
+    store: BlockStore,
+    tid: u32,
+    len_elems: usize,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
+    pub fn len(&self) -> usize { self.len_elems }
+    pub fn is_empty(&self) -> bool { self.len_elems == 0 }
+
+    fn elem_bytes() -> usize { std::mem::size_of::<T>() }
+    fn block_elems(&self) -> usize {
+        self.store.config().block_bytes / Self::elem_bytes()
+    }
+    fn block_of(&self, idx: usize) -> Result<(u64, usize), PagedError> {
+        let eb = Self::elem_bytes();
+        let byte_off = idx.checked_mul(eb)
+            .ok_or_else(|| PagedError::refusal("element offset overflow"))?;
+        let cfg = self.store.config();
+        Ok(((byte_off as u64) / cfg.block_bytes as u64, byte_off % cfg.block_bytes))
+    }
+    fn with_access<R>(&self, idx: usize, write: bool, f: impl FnOnce(&mut [u8]) -> R) -> Result<R, PagedError> {
+        if idx >= self.len_elems {
+            return Err(PagedError::refusal(format!("PagedTable index {idx} out of range {}", self.len_elems)));
+        }
+        let (block, off) = self.block_of(idx)?;
+        let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        let slot = g.access(self.tid, block, write)?;
+        let eb = Self::elem_bytes();
+        Ok(f(&mut g.slots[slot].buf.as_mut_slice()[off..off + eb]))
+    }
+
+    pub fn get(&self, idx: usize) -> Result<T, PagedError> {
+        self.with_access(idx, false, |bytes| unsafe {
+            std::ptr::read_unaligned(bytes.as_ptr() as *const T)
+        })
+    }
+    pub fn set(&self, idx: usize, val: T) -> Result<(), PagedError> {
+        self.with_access(idx, true, |bytes| unsafe {
+            std::ptr::write_unaligned(bytes.as_mut_ptr() as *mut T, val)
+        })
+    }
+
+    /// Sequential bulk read of `out.len()` elements starting at `start`.
+    pub fn load_range(&self, start: usize, out: &mut [T]) -> Result<(), PagedError> {
+        let end = start.checked_add(out.len())
+            .ok_or_else(|| PagedError::refusal("load_range end overflow"))?;
+        if end > self.len_elems {
+            return Err(PagedError::refusal("load_range out of range"));
+        }
+        if out.is_empty() { return Ok(()); }
+        self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?.stats.element_reads += out.len() as u64;
+        let cfg = self.store.config();
+        let eb = Self::elem_bytes();
+        let mut done = 0usize;
+        while done < out.len() {
+            let (block, block_off) = self.block_of(start + done)?;
+            let take_bytes = (cfg.block_bytes - block_off).min((out.len() - done) * eb);
+            let take = take_bytes / eb;
+            let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+            let slot = g.access(self.tid, block, false)?;
+            let src = &g.slots[slot].buf.as_slice()[block_off..block_off + take_bytes];
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(out[done..done + take].as_mut_ptr() as *mut u8, take_bytes)
+            };
+            dst.copy_from_slice(src);
+            drop(g);
+            done += take;
+        }
+        Ok(())
+    }
+
+    /// Sequential bulk write of `src.len()` elements starting at `start`.
+    pub fn store_range(&self, start: usize, src: &[T]) -> Result<(), PagedError> {
+        let end = start.checked_add(src.len())
+            .ok_or_else(|| PagedError::refusal("store_range end overflow"))?;
+        if end > self.len_elems {
+            return Err(PagedError::refusal("store_range out of range"));
+        }
+        if src.is_empty() { return Ok(()); }
+        self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?.stats.element_writes += src.len() as u64;
+        let cfg = self.store.config();
+        let eb = Self::elem_bytes();
+        let mut done = 0usize;
+        while done < src.len() {
+            let (block, block_off) = self.block_of(start + done)?;
+            let take_bytes = (cfg.block_bytes - block_off).min((src.len() - done) * eb);
+            let take = take_bytes / eb;
+            let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+            let slot = g.access(self.tid, block, true)?;
+            let dst = &mut g.slots[slot].buf.as_mut_slice()[block_off..block_off + take_bytes];
+            let s = unsafe {
+                std::slice::from_raw_parts(src[done..done + take].as_ptr() as *const u8, take_bytes)
+            };
+            dst.copy_from_slice(s);
+            drop(g);
+            done += take;
+        }
+        Ok(())
+    }
+
+    /// Streaming in-place fold: `out[i] = f(in[2i], in[2i+1])`, halving the
+    /// logical length. Scratch buffers are bounded to <= 1.5 * block_bytes
+    /// outside the cache budget. Requires an all-zero-bit valid `T`.
+    pub fn fold_in_place_with(&mut self, f: impl Fn(T, T) -> T) -> Result<(), PagedError> {
+        if !self.len_elems.is_multiple_of(2) {
+            return Err(PagedError::refusal("fold requires even length"));
+        }
+        let chunk = (self.block_elems() / 2).max(1);
+        let half = self.len_elems / 2;
+        let mut in_buf = zero_vec::<T>(chunk * 2)?;
+        let mut out_buf = zero_vec::<T>(chunk)?;
+        let mut out_start = 0usize;
+        while out_start < half {
+            let count = (half - out_start).min(chunk);
+            let in_start = 2 * out_start;
+            let in_count = count * 2;
+            self.load_range(in_start, &mut in_buf[..in_count])?;
+            for j in 0..count {
+                out_buf[j] = f(in_buf[2 * j], in_buf[2 * j + 1]);
+            }
+            self.store_range(out_start, &out_buf[..count])?;
+            out_start += count;
+        }
+        self.len_elems = half;
+        Ok(())
+    }
+}
+
+/// Zero-initialized scratch Vec<T> (caller guarantees all-zero bits valid for T).
+fn zero_vec<T: Copy>(n: usize) -> Result<Vec<T>, PagedError> {
+    let bytes = n.checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| PagedError::refusal("scratch buffer size overflow"))?;
+    let mut v = Vec::<T>::with_capacity(n);
+    let raw = unsafe {
+        std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, bytes)
+    };
+    raw.fill(0);
+    unsafe { v.set_len(n) };
+    Ok(v)
+}
+
+pub fn unique_tag() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    format!("p{}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aligned_buffers_are_64_byte_aligned() {
+        let buf = AlignedBuf::new(4096).unwrap();
+        assert_eq!((buf.ptr as usize) % 64, 0);
+        assert_eq!(buf.as_slice().len(), 4096);
+        assert!(buf.as_slice().iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn file_errors_classify_cleanly() {
+        let budget = PagedError::budget("tiny");
+        assert!(matches!(budget, PagedError::Budget { .. }));
+        let space = PagedError::from_io("set_len", io::Error::from_raw_os_error(28));
+        assert!(space.is_space() && matches!(space, PagedError::Space { .. }));
+        let io_err = PagedError::from_io("pread", io::Error::from(io::ErrorKind::UnexpectedEof));
+        assert!(!io_err.is_space() && matches!(io_err, PagedError::Io { .. }));
+        assert!(matches!(PagedError::refusal("bad"), PagedError::Refusal { .. }));
+    }
+}

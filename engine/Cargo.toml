@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/zks-field", "crates/zks-transcript", "crates/zks-sumcheck", "crates/zks-pcs", "crates/zks-mosaic", "crates/zks-spartan", "crates/zks-memcheck", "crates/zks-router", "crates/zks-isa", "crates/zks-circuit", "crates/zks-elf", "crates/zks-format", "crates/zks-protocol", "crates/zks-prover", "crates/zks-verifier", "crates/zks-sdk", "crates/zks"]
+members = ["crates/zks-field", "crates/zks-paged", "crates/zks-transcript", "crates/zks-sumcheck", "crates/zks-pcs", "crates/zks-mosaic", "crates/zks-spartan", "crates/zks-memcheck", "crates/zks-router", "crates/zks-isa", "crates/zks-circuit", "crates/zks-elf", "crates/zks-format", "crates/zks-protocol", "crates/zks-prover", "crates/zks-verifier", "crates/zks-sdk", "crates/zks"]
 
 [workspace.dependencies]
 rayon = "1"

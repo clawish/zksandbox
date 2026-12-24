@@ -12,7 +12,7 @@ zks-field = { path = "../zks-field" }
 zks-mosaic = { path = "../zks-mosaic" }
 zks-sumcheck = { path = "../zks-sumcheck" }
 zks-transcript = { path = "../zks-transcript" }
-p06-blockstore = { path = "../../../probes/p06-explicit-paging/blockstore", optional = true }
+p06-blockstore = { path = "../../../probes/p11-explicit-paging/blockstore", optional = true }
 
 [dev-dependencies]
 serde_json = "1"

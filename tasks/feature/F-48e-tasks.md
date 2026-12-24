@@ -27,7 +27,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 
 ## Slices (one commit each; report per slice)
 
-### F-48e.1 — promote probe blockstore to maintained crate `zks-paged`
+### F-48e.1 — promote probe blockstore to maintained crate `zks-paged` — **DONE 2026-12-25**
 - Move/rewrite `probes/p11-explicit-paging/blockstore` (`p06-blockstore`) into a
   maintained engine workspace crate (e.g. `engine/crates/zks-paged`): typed
   `PagedTable<T>`, fixed-size blocks (default 256 KiB), CLOCK + sequential

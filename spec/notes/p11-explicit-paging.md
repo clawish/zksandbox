@@ -282,3 +282,69 @@ the complete migration.
 - **Commits:** `a85f542c09a8145f1bd66e729c7763aaa916560e0034008cfd8465e3100f6f16`
   on `develop` (probe-only; default `zks` build verified clean, `cargo build
   --release -p zks --offline` PASS; `p06-blockstore` 3/3 unit tests PASS).
+
+## 11. F-48e.1 — promoted maintained crate `zks-paged` (2026-12-25)
+
+The P-11 probe blockstore is promoted into the engine workspace as
+`engine/crates/zks-paged` (no production wiring; default `zks` build/proofs/
+receipts/images unchanged). Probe files in `probes/p11-explicit-paging/` remain
+intact with their draft `p06-*` crate/feature/log names so historical logs and
+`run_bench.sh` stay reproducible; `engine/crates/zks-memcheck/Cargo.toml`'s
+optional `p06-blockstore` dependency path was updated to the renamed probe
+directory (`probes/p11-explicit-paging/blockstore`) so default and feature-gated
+workspace builds resolve.
+
+### API
+
+- `Config { ram_budget, block_bytes, prefetch, policy, scratch_dir, tag }` with
+  defaults `ram_budget = 256 MiB`, `block_bytes = 256 KiB`, `prefetch = 2`,
+  `policy = Policy::Clock`, `scratch_dir = <temp>/zks-paged`.
+- `Policy::{Clock, Lru}`; CLOCK hand and LRU `stamp` tick are deterministic
+  functions of access order and slot layout (no wall clock, address-dependent
+  policy, or HashMap iteration order).
+- `BlockStore::new(cfg) -> Result<BlockStore, PagedError>` (shared bounded
+  cache, cheap `Clone`); `table::<T>(len_elems, tag) -> Result<PagedTable<T>>`;
+  `config`, `stats`, `capacity_blocks`, `cached_blocks`, `try_stats_line`
+  (`[zks-paged]` telemetry).
+- `PagedTable<T: Copy + Send + Sync + 'static>` with `len`, `is_empty`,
+  `get`, `set`, `load_range`, `store_range`, `fold_in_place_with` (all fallible,
+  returning `Result`). Requires `align_of::<T>() <= 64`, `block_bytes %
+  size_of::<T>() == 0`, and an all-zero-bit valid representation for `T`.
+- `PagedError::{Budget, Io, Space, Refusal}` with `from_io` classifying
+  `ENOSPC`/`EDQUOT` as `Space`, `Display`/`Error` impls; no panics on
+  configuration, range, I/O or space failures.
+- Unlinked-at-open backing files (`create_new` + sanitized crash-safe
+  `zks-paged-<pid>-<tid>-<tag>-<seq>.bin` naming + immediate `remove_file`),
+  so no leftover files exist after drop or after a crash past open.
+- File-ext abstraction: `read_at`/`write_at` use `std::os::unix::fs::FileExt`
+  on Unix; `#[cfg(windows)]` hooks return `PagedError::Refusal` with an F-42
+  TODO for `std::os::windows::fs::FileExt::{seek_read, seek_write}`. **No
+  Windows support is claimed.**
+
+### Verification (12 GiB WSL2 host)
+
+- `cargo test --offline -p zks-paged` — **13 passed** (2 unit + 11 integration):
+  random/sequential roundtrip vs `Vec`, CLOCK+LRU fold equivalence (16 rounds),
+  bounded-cache/stat assertions, budget/alignment/range refusals, unlinked
+  files/no leftovers after drop, reopen/cleanup, crash-safe temp naming,
+  deterministic repeated stats, and scaled `m0_list` random-access thrash test
+  (4-block cache reads >4× table vs full-window cache 0 random-phase reads,
+  proving the pinned-window requirement for F-48e.2/.3).
+- `cargo build --offline --release -p zks` — default binary unchanged.
+- `cargo run --offline --release -q -p zks-paged --bin access_model -- 64 256 2`
+  reproduced the P-11 access shape: `m0_random_T_reads` 34.45 GB read /
+  50.3% hit / 7.70 s, `twist_3x128m_24r` 1.90 GB read / 98.7% hit,
+  `trace_seq_2pass` 16.8 MB read / 97.9% hit.
+
+### Concerns before F-48e.2 (config/budget wiring)
+
+1. **OS page cache:** `pread`/`pwrite` bound process buffers (`VmHWM`), not
+   kernel file-page cache; reclaim under host RAM pressure is unmeasured.
+2. **Pinned random window:** `m0_list` at A=24 (128 MiB) must get a pinned
+   window ≥128 MiB or address-sorted access; F-48e.2 must partition `[memory]
+   ram` accordingly.
+3. **Non-paged floor / small allocations:** F-48's mmap manager and <1 MiB
+   allocations remain interim until F-48e.4; no hard total-RSS claim yet.
+4. **Windows:** F-42 hook only; no Windows support claimed.
+5. **Concurrency:** single-thread deterministic cache; multi-thread contention
+   untested.
