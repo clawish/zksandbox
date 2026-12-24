@@ -86,3 +86,21 @@ returns pinned `MEMORY_LIMIT`. Proof/verify remains explicitly unclaimed.
       explicitly unclaimed. No receipt/claim/wire format change.
 - [x] Measure RSS/wall vs no-GC, update `spec/notes/f16-gc.md`, TASKS/PLAN,
       and close F-16 only when the above vector passes through the gc image.
+
+## F-16e — single GC implementation cleanup (NEXT; before 0.3.0)
+
+**Status:** OPEN. F-16b's `zkvm-runtime::gc::GcHeap` (value model) is an
+obsolete scaffold; production uses `zkvm-gc::RawGc` over guest memory (F-16d).
+Owner ruling 2026-12-24: pre-mainnet, keep one implementation.
+
+- [ ] Make `zkvm-gc::RawGc` the only collector; move shared constants/error/stat
+      types out of `zkvm-runtime::gc` or keep them in `zkvm-gc` as appropriate.
+- [ ] Port roots/collector/stress/limit tests to `RawGc` (host memory harness)
+      or delete if superseded; remove `GcHeap` from `zkvm-runtime`.
+- [ ] Keep the `f16-gc-gate.mjs` JS host mirror test-only and documented.
+- [ ] Rebuild v1 `images/js-v1`: ELF `522036ce…57317`, vk `f524985b…66776`,
+      image_id `4004b3f9…e28a` must stay byte-identical; stop and report if not.
+- [ ] Re-run `f16-gc-gate.mjs`, `cargo test -p zkvm-gc`/`zkvm-runtime`,
+      vector-runner 102/102, V-05 10/10, `official_images.py --check`,
+      verifier.wasm unchanged; real `zks run --elf` ceiling vector (output `48`;
+      no-GC `MEMORY_LIMIT`). Update `spec/notes/f16-gc.md` and TASKS/PLAN.

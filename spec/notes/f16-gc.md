@@ -225,3 +225,25 @@ meter or receipt field exists. **Proof/verify is unclaimed**: no proof or
 verification receipt was produced for these extension images (same scope as
 F-14/F-17/F-18), and the external `om` forks were not matching. External
 `om run`/proof evidence remains explicitly unclaimed.
+
+## F-16e — single GC implementation (NEXT; cleanup before 0.3.0)
+
+Status: OPEN. F-16b's value-model collector `zkvm-runtime::gc::GcHeap` was an
+intermediate scaffold written before the AOT script heap could be connected; it
+is not called by the production path. The production collector is
+`zkvm-gc::RawGc` over guest linear memory (F-16d, imported via `zkrt_gc_alloc`
+and linked only into the `gc` image). Per owner ruling (2026-12-24) we are new
+and pre-mainnet, so duplicate implementations are not kept for history.
+
+- Move shared constants/types (or keep them in `zkvm-gc`) so `RawGc` is the one
+  implementation.
+- Port the value-model roots/collector/stress/limit tests to `RawGc` with a
+  host-side raw-memory harness, or delete them if fully covered by RawGc tests +
+  gate vectors; delete `GcHeap` and its module from `zkvm-runtime`.
+- Keep the JS host mirror in `f16-gc-gate.mjs` test-only, clearly documented.
+- Verify v1 `images/js-v1` still rebuilds byte-identically (pinned ELF
+  `522036ce…`, vk `f524985b…`, image_id `4004b3f9…`). If removing the module
+  moves v1 bytes, stop and report — do not re-pin silently.
+- Gates: `f16-gc-gate.mjs`, `zkvm-gc` tests, vector runner 102/102, V-05 10/10,
+  official records check, verifier wasm unchanged. Real `zks run --elf` ceiling
+  vector still output `48` / no-GC `MEMORY_LIMIT`.
