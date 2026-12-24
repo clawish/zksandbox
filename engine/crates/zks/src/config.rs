@@ -29,6 +29,9 @@ pub const TEMPLATE: &str = "\
 # scratch = \"2g\"
 # Scratch directory; must be on a real disk, not tmpfs (default ~/.zksandbox/tmp).
 # scratch_dir = \"~/.zksandbox/tmp\"
+# Optional default official runtime image installed with `zks image add`:
+# [image]
+# default = \"js-v1@0.1.0\"
 ";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
