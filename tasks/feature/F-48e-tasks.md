@@ -2,9 +2,12 @@
 
 **Status:** OPEN (owner 2026-12-24): `ram` must mean a real maximum resident-RAM
 budget for a run, not just an anonymous-tier counter; scratch paging workspace
-must be bounded/swappable, slower is acceptable, and refusal happens only when
-the logical footprint exceeds total available capacity. **Type:** host memory
-manager + admission + docs/tests; no proof/receipt/image/wire change.
+must be bounded, slower is acceptable, and refusal happens only when the logical
+footprint exceeds total available capacity. **Owner chose Option C: explicit
+managed paging / bounded cache + disk I/O in our own code** — not cgroup
+dependence (A) and not madvise-as-contract (B); cgroup may remain optional.
+**Type:** host memory manager + prover table storage + admission + docs/tests;
+no proof/receipt/image/wire change.
 
 ## Problem
 
@@ -32,17 +35,22 @@ kill); a user setting `ram` cannot predict or trust the limit.
 - No proof/receipt/T change; placement stays invisible; `run_memory_limit` is
   still the separate guest semantic limit.
 
-## Work (investigate, then implement the cleanest mechanism)
+## Work (Option C: explicit managed paging; prototype + benchmark first)
 
 - Measure first: default gc (`T=8,388,608`) and pressure vector with
   `ram=512m/2g/3g`, `scratch=15g`, with and without an external cgroup cap;
   record RSS (`/proc/self/smaps_rollup`/`status`), VmHWM, cgroup peak, exit.
-- Candidate mechanism: manager-enforced RSS cap — monitor resident pages of
-  scratch mappings; `madvise(MADV_PAGEOUT)`/`DONTNEED` consumed ranges or run a
-  bounded page-cache window; count <1 MiB process RSS via smaps against the
-  budget so unmanaged allocations cannot silently exceed `ram`. Alternative:
-  explicit bounded read/write buffers instead of unbounded mmap working set.
-  Do not rely solely on an external cgroup unless owner accepts that contract.
+- Candidate mechanism (owner choice C): replace transparent mmap scratch for the
+  large prover tables with an explicit paged store over ordinary file I/O
+  (fixed-size blocks, bounded buffer cache whose size is the `ram` budget/derived
+  paging allowance, pread/pwrite/seek, sequential/block streaming where phases
+  allow). Prototype on the largest tables/passes first (trace, dense 2^A RAM/ROM
+  witness/twist, component witness/commit/PCS tables; use P-03/P-04 profiles and
+  F-40 compacted layouts), benchmark wall/RSS vs the cgroup reference
+  (credit-transfer A=24/T=262,144: 41.17 s/2,374 MiB in-memory vs 64.41 s/448 MiB
+  cgroup) and prove proof bytes stay identical before migrating all tables.
+  cgroup remains optional hardening, not the enforcement mechanism; madvise
+  trimming (Option B) is not the contract.
 - Add a clear pre-proof admission/refusal rule and `doctor` reporting of
   `ram` as hard budget + paging workspace allowance; document honestly.
 - Tests/acceptance:
