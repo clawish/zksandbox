@@ -87,9 +87,9 @@ returns pinned `MEMORY_LIMIT`. Proof/verify remains explicitly unclaimed.
 - [x] Measure RSS/wall vs no-GC, update `spec/notes/f16-gc.md`, TASKS/PLAN,
       and close F-16 only when the above vector passes through the gc image.
 
-## F-16e — single GC implementation cleanup (NEXT; before 0.3.0)
+## F-16e — single GC implementation cleanup (DONE 2026-12-24)
 
-**Status:** OPEN. F-16b's `zkvm-runtime::gc::GcHeap` (value model) is an
+**Status:** DONE 2026-12-24. F-16b's `zkvm-runtime::gc::GcHeap` (value model) is an
 obsolete scaffold; production uses `zkvm-gc::RawGc` over guest memory (F-16d).
 Owner ruling 2026-12-24: pre-mainnet, keep one implementation.
 
