@@ -245,6 +245,9 @@ with `--config <path>`:
 ram = "1g"          # RAM budget (default 1g)
 scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 # scratch_dir = "~/.zksandbox/tmp"   # default; must be on a real disk (not tmpfs)
+
+[run]
+timeout = "300s"    # wall-clock limit for run/prove/prerun (default 300s; 0 = off)
 ```
 
 - **Precedence:** `--config <path>` > nearest project `.zksandbox/config.toml` >
@@ -252,7 +255,14 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   override per run (sizes accept `k`/`m`/`g` or bytes). The same config file may
   carry an optional `[image] default = "js-v1@0.1.0"` image selection (F-47);
   `--image` overrides it per command.
-- **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`.
+- **Run timeout (F-53):** `[run] timeout = "300s"` (default **300s**, `0`
+  disables) and `--timeout <duration>` override bound wall-clock time for
+  execution + proving on `run`/`prove`/`prerun`. On expiry the host fails as an
+  out-of-model host failure (`host run timed out after <n>s; no proof and no
+  receipt produced`, nonzero exit); no guest status or receipt is emitted.
+  `--max-t` remains the deterministic cost cap; `verify` is unaffected.
+- **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`,
+  `timeout=300s`.
   **Low-memory example:** `ram=512m`, `scratch=2g` (still enough for the current
   examples; documented as a profile, not a fixed mode).
 - **`zks init`** (optional) writes a commented `.zksandbox/config.toml`

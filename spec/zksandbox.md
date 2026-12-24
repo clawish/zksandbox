@@ -901,6 +901,17 @@ zks --version | -V
 - **`zks init [--global]`** optionally writes a commented `[memory]` template
   to `./.zksandbox/config.toml` (or `~/.zksandbox/config.toml` with `--global`);
   it is never auto-run and never overwrites an existing file.
+- **Host run timeout (F-53; outside the receipt).** `[run] timeout = "300s"`
+  (host config, default **300s**; `0` disables) and `--timeout <duration>` on
+  `run`/`prove`/`prerun` bound wall-clock time for the host computation
+  (execution + proving). Precedence: `--timeout` > config file > default 300s.
+  On expiry the host stops as an **out-of-model host failure** (e.g. `error:
+  host run timed out after 300s; no proof and no receipt produced`, nonzero
+  exit) — no guest status, no partial proof/instance, no receipt; `zks verify`
+  is not subject to it. The timeout is a host wall guard only: `--max-t`
+  remains the deterministic cost cap; successful proofs/receipts and the guest
+  computation are unchanged. `zks init` template and `zks doctor` show the
+  effective value.
 - **`zks image <list|add|info|use|remove>` (0.3, F-47, host-level)** manages
   official image bundles from `images/official-images.json`
   (`--index <path>` / `ZKS_IMAGE_INDEX` override for local fake indexes).
@@ -1597,6 +1608,7 @@ placement.
 | 2026-12-24 (i) | **F-16 gc proof on 8 GB box (own tooling, no om):** official-toolchain box rebuild reproduced gc image `7b8cd9fa…` and pressure gc image `d7db4137…` byte-identically. Pressure gc image proved with `zks prove --vk --elf` (ram 5g/scratch 10g, wall 1:15, RSS 3.68 GB): proof `636,118 B` sha256 `08c29403…`, instance `74,587 B` sha256 `430ddce9…`, `zks verify` **OK**. Default gc script (`T=8,388,608`, est. 7.78 GB) OOM-killed (exit 137) on the 8 GB box; its proof remains pending. |
 | 2026-12-24 (j) | **F-51 queued — `zks doctor` pool warning (not failure):** doctor checks pool availability only and currently PASSes even for pools below any real run's need. F-51 adds a derived recommended minimum pool for the active/default image (A=24, smallest T; from `prover_budget`), prints **WARN** when `ram+scratch` is below it, and leaves the pre-proof admission refusal as the hard gate. Owner 2026-12-24: warning only, future smaller images may legitimately use smaller pools. |
 | 2026-12-24 (k) | **Memory-scope clarifications + gate rule:** host manager pool is process-wide (all managed allocations >= threshold: trace, guest runtime on host, witness, prover tables; not prover-only), phases share it and peaks stack (trace retained into proving, no reset), RAM/scratch placement invisible, guest `run_memory_limit` separate and attested. §9.2.2: conformance gates MUST exercise production `RawGc` (no JS reimplementation standing in). §4.4: `zks doctor` MUST warn non-fatally when pool is below a derived recommended minimum for active/default image; admission refusal stays hard gate. |
+| 2026-12-25 (a) | **F-53 host run timeout decided (owner: default 300s):** `[run] timeout = "300s"` host config (0 disables) + `--timeout` override on run/prove/prerun; expiry is an out-of-model host failure with no proof/instance/receipt; verify unaffected; `--max-t` remains deterministic cost cap; doctor/init show it. No wire/guest semantics. |
 | 2026-12-24 (l) | **F-51 implemented (`zks doctor` minimum-pool warning):** doctor derives the recommended minimum host pool for the active/default image from `zkvm-receipt::prover_budget` at baseline T=65,536 (js-v1 A=24: 1,392,508,928 B ≈1.30 GiB), shows it beside pool capacity, and prints non-fatal `memory fit: WARN` below it (exit 0; admission refusal remains hard gate). CLI tests + docs/F-48 note; no admission/proof/receipt/runtime/image change. Note: `512m+1g` =1.50 GiB is above the derived ~1.30 GiB minimum and prints PASS; `512m+0` warns. |
 | 2026-12-24 (m) | **F-16f done (real RawGc gate):** removed JS `makeJsGc` mirror; `f16-gc-gate.mjs` builds real gc/v1 ELFs via the image recipes and runs `zks run --elf` for conformance/pressure vectors (oracle hash, repeated-run identity, no-GC identity/MEMORY_LIMIT, tightened 64 KiB-arena collection evidence, reject/activation, v1 corpus). Gate wall 4:00.99 / RSS 861,472 KiB on 12 GiB host; production runtime/lowering/image unchanged; verifier.wasm unchanged. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |

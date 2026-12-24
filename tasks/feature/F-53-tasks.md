@@ -1,6 +1,6 @@
 # F-53 — optional wall-clock timeout for host run/prove (config + flag)
 
-**Status:** OPEN (owner suggestion 2026-12-25, e.g. 120s). **Type:** CLI host
+**Status:** OPEN (owner ruling 2026-12-25: default **300s**). **Type:** CLI host
 guard; no proof/receipt/wire/guest-semantics change.
 
 ## Idea
@@ -11,13 +11,12 @@ timeout so a user/automation can cap how long a host process runs.
 
 ## Proposed semantics
 
-- Host config entry, e.g. `[run] timeout = "120s"` (or `timeout_s`), plus
-  `--timeout <seconds|0>` per-command override; `0`/absent = no timeout.
+- Host config entry `[run] timeout = "300s"` (default **300s**; `0` disables),
+  plus `--timeout <duration|0>` per-command override on `run`/`prove`/`prerun`.
   Document in `examples`/`docs/cli.md`, `zks init` template, `zks doctor`
-  effective value. **Default recommendation: off (0) or generous (300s), not
-  120s**, because documented A=24 batch proof is 141s in-memory / 228s with
-  512 MiB pool; a 120s default would break valid workloads. Users who want a
-  120s guard can set it.
+  effective value. Precedence: `--timeout` > config file > default 300s.
+  (Owner ruling 2026-12-25: default 300s; documented A=24 batch proof is
+  141s in-memory / 228s at 512 MiB, so 300s default is deliberate.)
 - Applies to the host run/prove process (execution + proving); on expiry the
   host stops the computation as an **out-of-model host failure**:
   `error: host run timed out after <n>s; no proof and no receipt produced`
@@ -35,6 +34,5 @@ timeout so a user/automation can cap how long a host process runs.
 
 ## Open design points
 
-- Exact config section/key name (`[run] timeout` vs `[host] timeout_s`) and
-  default value; whether compile/prerun also respected (prerun = yes, it can
-  loop too).
+- Exact config key settled as `[run] timeout`; default 300s; applies to
+  `prerun` too (it executes/traces).
