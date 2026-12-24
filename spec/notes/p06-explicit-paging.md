@@ -279,4 +279,7 @@ the complete migration.
   measurements ran on the local WSL2 12 GiB host. If the 8 GB box is awake,
   suspend it on the owner side (`sleep box`); no box was left running by this
   probe.
-- **Commits:** probe-only commit on `develop` (default `zks` binary untouched).
+- **Commits:** `cce02fb3030041754b2e9cb7d4433940ccd4e25b9fd22bfa29e513ff7295e576`
+  on `develop` (probe-only; default `zks` build verified clean, `cargo build
+  --release -p zks --offline` PASS; `p06-blockstore` 3/3 unit tests PASS).
+  Commit not yet pushed to `origin/develop`.
