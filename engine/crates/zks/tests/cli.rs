@@ -1149,3 +1149,167 @@ fn f47_image_commands_list_add_info_use_remove_fake_index() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn f47_fake_index_e2e_add_use_compile_prove_verify_remove() {
+    let base: PathBuf = std::env::temp_dir().join(format!("zks-cli-f47e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let work = base.join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let (index, _bundle) = f47_fake_index_and_bundle(&work, "fake-image");
+    let index_s = index.to_str().unwrap().to_string();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo_root().to_str().unwrap().to_string();
+    let envs = [
+        ("HOME", home_s.as_str()),
+        ("ZKS_ROOT", repo_s.as_str()),
+        ("RAYON_NUM_THREADS", "1"),
+        ("MALLOC_ARENA_MAX", "1"),
+    ];
+    let script = work.join("hello.js");
+    std::fs::write(&script, "__call(\"output.write\", [\"hello\"]);\n").unwrap();
+
+    // add + use fake official image from local index.
+    let out = zks_in(&work, &["image", "add", "js-v1@0.1.0", "--index", &index_s], &envs);
+    assert!(out.status.success(), "add: {}", String::from_utf8_lossy(&out.stderr));
+    let out = zks_in(&work, &["image", "use", "js-v1@0.1.0"], &envs);
+    assert!(out.status.success(), "use: {}", String::from_utf8_lossy(&out.stderr));
+
+    // compile on demand with the installed default image (no --image flag).
+    let bundle = work.join("hello.zks");
+    let out = zks_in(
+        &work,
+        &["compile", "hello.js", "-o", bundle.to_str().unwrap()],
+        &envs,
+    );
+    assert!(
+        out.status.success(),
+        "compile installed image: {}{}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let so = stdout(&out);
+    assert!(so.contains("profile: js-v1@0.1.0"), "{so}");
+    assert!(
+        so.contains("image_id: 54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4"),
+        "{so}"
+    );
+    assert!(bundle.is_file());
+
+    // explicit --image name@release also selects installed image.
+    let bundle2 = work.join("hello2.zks");
+    let out = zks_in(
+        &work,
+        &[
+            "compile",
+            "hello.js",
+            "-o",
+            bundle2.to_str().unwrap(),
+            "--image",
+            "js-v1@0.1.0",
+        ],
+        &envs,
+    );
+    assert!(out.status.success(), "explicit installed image: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read(&bundle).unwrap(), std::fs::read(&bundle2).unwrap());
+
+    // prove + verify using the installed image's verified vk.
+    let proof = work.join("hello.proof");
+    let inst = work.join("hello.instance");
+    let out = zks_in(
+        &work,
+        &[
+            "prove",
+            bundle.to_str().unwrap(),
+            "--image",
+            "js-v1@0.1.0",
+            "--out",
+            proof.to_str().unwrap(),
+            "--instance",
+            inst.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    assert!(
+        out.status.success(),
+        "prove bundle: {}{}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let vk = home.join(".zksandbox/images/js-v1/0.1.0/vk.bin");
+    let out = zks_in(
+        &work,
+        &[
+            "verify",
+            "--vk",
+            vk.to_str().unwrap(),
+            "--instance",
+            inst.to_str().unwrap(),
+            "--proof",
+            proof.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    assert!(out.status.success(), "verify: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(stdout(&out).trim(), "OK");
+
+    // run/prove script.js compile-on-demand also routes through selected image.
+    let ondemand_receipt = work.join("ondemand.json");
+    let out = zks_in(
+        &work,
+        &[
+            "run",
+            "hello.js",
+            "--out",
+            ondemand_receipt.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    assert!(
+        out.status.success(),
+        "run script with selected image: {}{}",
+        stdout(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let so = stdout(&out);
+    assert!(so.contains("image_id: 54594194"), "{so}");
+    assert!(so.contains("verify: OK"), "{so}");
+    assert!(ondemand_receipt.is_file());
+
+    // corrupt cache blocks compile with a clear error (no silent fallback).
+    let installed = home.join(".zksandbox/images/js-v1/0.1.0");
+    let saved = std::fs::read(installed.join("manifest.json")).unwrap();
+    std::fs::write(installed.join("manifest.json"), b"corrupt").unwrap();
+    let bad_bundle = work.join("should-not-exist.zks");
+    let out = zks_in(
+        &work,
+        &["compile", "hello.js", "-o", bad_bundle.to_str().unwrap()],
+        &envs,
+    );
+    assert!(!out.status.success(), "corrupt installed image must block compile");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("corrupt installed image"), "{err}");
+    assert!(!bad_bundle.exists());
+    // `image add` repairs a corrupt installed cache.
+    let out = zks_in(&work, &["image", "add", "js-v1@0.1.0", "--index", &index_s], &envs);
+    assert!(out.status.success(), "repair add: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read(installed.join("manifest.json")).unwrap(), saved);
+
+    // remove clears selection and installed bytes.
+    let out = zks_in(&work, &["image", "remove", "js-v1@0.1.0"], &envs);
+    assert!(out.status.success(), "remove: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("removed: js-v1@0.1.0"), "{so}");
+    assert!(so.contains("default image: bundled js-v1"), "{so}");
+    assert!(!installed.exists());
+    let cfg = std::fs::read_to_string(home.join(".zksandbox/config.toml")).unwrap();
+    assert!(!cfg.contains("default = \"js-v1@0.1.0\""), "{cfg}");
+    let out = zks_in(&work, &["image", "list", "--index", &index_s], &envs);
+    let so = stdout(&out);
+    assert!(so.contains("default: bundled js-v1"), "{so}");
+    assert!(so.contains("installed=no"), "{so}");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -839,17 +839,18 @@ exact cost, and runs it end-to-end with proof by default. The low-level
 backend verbs remain available as an escape hatch; the public commands are:
 
 ```text
-zks compile <script.js> -o <bundle.zks> [--image <profile>]
+zks compile <script.js> -o <bundle.zks> [--image <profile|name@release>] [--config <path>]
 zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
-        [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+        [--seed-hex <64hex>] [--image <profile|name@release>] [--config <path>]
         [--ram <size>] [--scratch <size>]
 zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
-        [--seed-hex <64hex>] [--image <profile>] [--config <path>]
+        [--seed-hex <64hex>] [--image <profile|name@release>] [--config <path>]
         [--ram <size>] [--scratch <size>] [--max-t <n>] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
 zks verify --vk <vk> --instance <inst> --proof <proof>
 zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
 zks init [--global]
+zks image <list|add|info|use|remove> [options]
 zks --help    (also printed by a bare `zks`)
 zks --version | -V
 ```
@@ -888,6 +889,20 @@ zks --version | -V
 - **`zks init [--global]`** optionally writes a commented `[memory]` template
   to `./.zksandbox/config.toml` (or `~/.zksandbox/config.toml` with `--global`);
   it is never auto-run and never overwrites an existing file.
+- **`zks image <list|add|info|use|remove>` (0.3, F-47, host-level)** manages
+  official image bundles from `images/official-images.json`
+  (`--index <path>` / `ZKS_IMAGE_INDEX` override for local fake indexes).
+  `add` fetches a local/file or http(s) `ZKSIMG01` bundle (http refused in
+  `--offline`/`ZKS_IMAGE_OFFLINE=1` mode), verifies manifest/`image_id`/ELF/vk/
+  artifact hashes and artifact meta/payload consistency, and installs under
+  `~/.zksandbox/images/<image>/<release>/`; `use` writes `[image] default =
+  "<image>@<release>"` in `~/.zksandbox/config.toml`; `remove` deletes it and
+  clears a matching default; `info`/`list` inspect index/cache (and report
+  corrupt caches). Script compiles (`compile`/`run`/`prove`/`prerun`) resolve
+  `--image` > `[image] default` > bundled `js-v1`; bundles carry their own image
+  and are unchanged. No protocol/receipt/proof/image-byte change; custom/local
+  builds are never forced through the registry and the bundled default works
+  offline.
 - **`zks doctor [--config <path>] [--ram <size>] [--scratch <size>]`** is the
   standalone read-only diagnostic: reports host total/available memory, cgroup
   headroom, effective `ram`/`scratch`/`scratch_dir` with source, scratch free
@@ -1315,8 +1330,11 @@ changes image bytes; `image_id` remains the canonical content identity. Builds
 with another toolchain are legitimate custom images with their own `image_id`,
 `vk` and proof bytes, verified with their own generated `vk`; official
 reference builds use the pinned toolchain (`compiler/toolchain-versions.json`,
-`OFFICIAL_IMAGE_BUILD=1`). A host-side `zks image` manager is F-47 (0.3) and not
-part of this contract.
+`OFFICIAL_IMAGE_BUILD=1`). A host-side `zks image` manager (F-47, 0.3) is
+host-level tooling built on this record (index consumption, local store under
+`~/.zksandbox/images/`, verified `.zksimg` bundles); it changes no wire,
+manifest/image bytes or receipt contract and is not part of this normative
+protocol surface.
 
 ---
 
@@ -1547,6 +1565,7 @@ placement.
 | 2026-12-23 (c) | **F-25 host memory manager productionized (0.2.0; superseded by F-48 below).** `CountingAlloc` routed allocations >=1 MiB through file-backed `MAP_SHARED` scratch configured by the then-current environment variables (removed pre-release by F-48) with aligned base-pointer headers, unlink-at-mmap/free, and small allocations unchanged; the pre-F-48 manager-off path stayed System/byte-identical. Admission (`prove_with_budget`/new `prove_with_limits`) uses pool capacity `min(scratch free + prover budget, cap)` and clean out-of-model host refusal (no proof/receipt/status) on pool exhaustion; `zks doctor` reports manager config/free/pool/live/peak with PASS/WARN/FAIL and checks memory fit against the pool capacity when the manager is enabled (RAM-only when off). A=24 measurements: echo T=8,192 1,995.5→470.8 MiB at 475 MiB cap, credit-transfer T=262,144 2,374.2→449.1 MiB at 450 MiB cap (5.29× RAM, 1.81× wall); proofs byte-identical, `zks verify` OK, scratch unlinked/empty. No protocol/receipt/proof/verifier/image change; evidence `spec/notes/f25-host-memory-manager.md`. |
 | 2026-12-24 (b) | **Hardening roadmap (0.3.x/0.4):** F-49 internal backend fork hardening queued after 0.3.0 (F-47+F-16) and before the 0.4.0 WASM source image; F-50 independent audit is a separate on-hold/ external task; OQ 5 stays open until F-50. F-05b closed via F-45/F-46; F-06b closed (memory management supersedes chained receipts). |
 | 2026-12-24 (c) | **F-49 internal backend hardening (not an audit):** component/spec map, trust boundaries, unsafe/panic/deserialization inventory, dependency/license/SBOM audit (`scripts/check-deps.py`, `f49-sbom.txt`) and deterministic adversarial/fuzz suites for verifier/SDK/registry/backend/CLI. Fixed CLI `validate_bundle` full manifest schema/limits/artifact/input (`IO-B6`) validation (zero-limit bundle no longer proves with `run_memory_limit=0`) and `zkvm-backend` registry adapter minimum `log_t=6` (T=64) acceptance; residual risks documented. No wire/receipt/circuit/layout/manifest/image/verifier-semantics change; pinned verifier wasm `3e1f19c3…ebb54a3` unchanged. Evidence `spec/notes/f49-backend-hardening.md`. OQ 5 stays **OPEN** pending independent F-50 audit/validation. |
+| 2026-12-24 (d) | **F-47 host image manager (`zks image`).** Host-level official image index consumption (`images/official-images.json`, local fake-index `--index`/`ZKS_IMAGE_INDEX`), canonical `ZKSIMG01` bundle verification (manifest sha256/`image_id`/ELF/vk/`artifact_hash`, artifact meta/payload), local store `~/.zksandbox/images/<image>/<release>/`, commands `list/add/info/use/remove`, `[image] default` selection in host config and `--image name@release`, offline/local-file behavior, corrupt-cache rejection and repair. Bundled `js-v1` profile remains the offline default; no protocol/receipt/proof/circuit/manifest/image-byte/verifier change and custom builds are not registry-checked. Evidence `spec/notes/f47-image-manager.md`. |
 | 2026-12-24 (d) | **F-49d + F-49e queued (owner GO):** F-49d single-fault verifier vectors (one input per `VR-B1..B9` / `IO-B*` rule, boundary rows; planted-fault + `cargo-mutants` scoring; native/wasm/backend agreement) and F-49e `spec/SOUNDNESS.md` claims/status register, both after 0.3.0 and before F-50. No behavior/contract change; TASKS/tasks/PLAN updated. |
 | 2026-12-24 (e) | **F-49 verification (independent re-check):** `scripts/check-deps.py` PASS (132 records), vector runner 102/102, `verifier/verifier.wasm` sha256 `3e1f19c3…ebb54a3` unchanged, V-05 release gate PASS mandatory 10/10 (V-01…V-05b, F-08 dep/scan/node+browser/deterministic). F-49 stays **develop-only**, not merged to main; docs/README roadmap updated; next task F-47 (0.3.0), then F-16. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |

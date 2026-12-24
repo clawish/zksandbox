@@ -5,7 +5,8 @@
 
 The host binary is `zks` (built from `engine/` with `cargo build --release -p zks`).
 It provides the public **compile once, run with proof by default** flow and keeps the
-raw backend verbs as an escape hatch. The binary does not make network calls.
+raw backend verbs as an escape hatch. The binary makes no network calls except an explicit `zks image add` of an
+http(s) image bundle (local/file bundles and all other commands work offline).
 Running `zks` with no arguments prints the same usage as `zks --help` (stdout, exit 0).
 
 ## Quickstart
@@ -51,19 +52,23 @@ npm uninstall -g @zksandbox/cli        # remove
 
 ## Public commands
 
-### `zks compile <script.js> -o <bundle.zks> [--image <profile>]`
+### `zks compile <script.js> -o <bundle.zks> [--image <profile|name@release>] [--config <path>]`
 
 Compiles a JavaScript script with the selected runtime image profile through the existing
 AOT pipeline (script -> canonical WASM -> RV64IM ELF + runtime staticlib -> keygen ->
-artifact). Default profile is `js-v1` (A=24, RV64IM/c6). Current RV64IM profiles under
-`images/` are selectable by directory name (`js-v1`, `js-v1-a20`, `js-v1-bigint`,
-`js-v1-libm`, `js-v1-map-set`, `js-v1-number-formats`); historical RV64I profiles such as
-`js-v1-a28` are rejected with a clear error. Extension rules are enforced by the profile's
-lowering/manifest recipe (for example, BigInt requires the `js-v1-bigint` profile).
+artifact). By default it uses `--image` if supplied, else `[image] default` from the host
+config (see below), else the bundled `js-v1` profile (A=24, RV64IM/c6). Current RV64IM
+profiles under `images/` are selectable by directory name (`js-v1`, `js-v1-a20`,
+`js-v1-bigint`, `js-v1-libm`, `js-v1-map-set`, `js-v1-number-formats`); an installed
+official image is selected as `name@release` (for example `js-v1@0.1.0`). Historical RV64I
+profiles such as `js-v1-a28` are rejected with a clear error. Extension rules are enforced
+by the profile's lowering/manifest recipe (for example, BigInt requires the
+`js-v1-bigint` profile).
 
 `-o`/`--out` is required. The output suffix must be `.zks` (or an unknown/no suffix; a known
-scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). The compiler prints
-`profile`, `image_id`, `artifact_hash`, `bundle_bytes`, and the deterministic entry list.
+scheme suffix such as `.json`/`.elf` is rejected as an output mismatch). `--config <path>`
+selects the config file used for `[image] default`. The compiler prints `profile`,
+`image_id`, `artifact_hash`, `bundle_bytes`, and the deterministic entry list.
 
 Plain local builds use whatever compiler/linker is available (`clang-20`, else `clang`) and
 produce a valid custom image with its own `image_id`, `vk` and proof bytes — no toolchain
@@ -86,7 +91,7 @@ source (a `.zks` bundle or `.js` script compiled on demand with `--image`, defau
 | `--input <text>` | UTF-8 text bytes for `readInput()` (default: empty) |
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
-| `--image <profile>` | image profile used when compiling a script source (default `js-v1`) |
+| `--image <profile\|name@release>` | image profile or installed image used when compiling a script source (default: `[image] default`, else bundled `js-v1`) |
 | `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
 | `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
 | `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
@@ -116,7 +121,7 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--input <text>` | UTF-8 text bytes for `readInput()` (default: empty) |
 | `--input-file <path>` | raw input bytes from a file; any suffix is allowed |
 | `--seed-hex <64hex>` | 32-byte seed (64 hex chars; default: 32 zero bytes) |
-| `--image <profile>` | image profile used when compiling a script source (default `js-v1`; bundles carry their own image) |
+| `--image <profile\|name@release>` | image profile or installed image used when compiling a script source (default: `[image] default`, else bundled `js-v1`; bundles carry their own image) |
 | `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
 | `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
 | `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
@@ -143,7 +148,8 @@ Prints the CLI version (`zks 0.2.1`) and exits 0. The version matches the
 ### `zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]`
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
-and `--image` rules as `zks run`; the same host memory config flags (`--config`, `--ram`,
+and `--image` rules as `zks run` (script compile uses `--image` or `[image] default`;
+bundles carry their own image); the same host memory config flags (`--config`, `--ram`,
 `--scratch`, `--memory-stats`) apply, and admission uses the configured `[memory]` pool.
 Produces the raw `ZKSP` proof and optional `ZKSI` public instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
@@ -155,6 +161,52 @@ default, or `~/.zksandbox/config.toml` with `--global`. It never overwrites an
 existing file and is never required — zero config uses the defaults
 (`[memory] ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`). Use
 `--config <path>`, `--ram <size>`, or `--scratch <size>` to override per run.
+The template also shows a commented optional `[image] default = "js-v1@0.1.0"`
+selection for an image installed with `zks image add` (`zks image use`).
+
+### `zks image <list|add|info|use|remove> [options]` (0.3, F-47)
+
+npm/rustup-like host image manager over the official image index
+`images/official-images.json` (packaged at `assets/images/official-images.json`
+in the npm package). It operates on host-level image bundles and never checks or
+downloads anything for custom/local builds. The bundled `js-v1` profile stays
+the offline default; no other command touches the network.
+
+Installed images live under `~/.zksandbox/images/<image>/<release>/`
+(`manifest.json`, `vk.bin`, `runtime.elf`, `artifact.bin`, `image.json`
+metadata with recipe hashes, and the profile `recipe/`). `zks image add`
+downloads a canonical `ZKSIMG01` bundle, verifies the manifest sha256,
+`image_id`, ELF sha256, vk sha256, `artifact_hash`, artifact meta/payload
+consistency and optional `bundle_sha256`/`bundle_bytes` against the index
+entry, then installs atomically. A corrupt installed cache is rejected on
+`info`/`use`/compile; `add` repairs it and `remove` can remove it.
+
+| command | meaning |
+|---|---|
+| `zks image list [--index <path>] [--offline]` | list official index entries with `image_id`, language, size, installed/default status; shows `default: bundled js-v1` or the selected `name@release`; works offline |
+| `zks image info <name[@version]> [--index <path>] [--offline]` | show index fields, hashes, bundle URL and installed path/default/integrity status (works for not-yet-installed entries) |
+| `zks image add <name[@version]> [--index <path>] [--offline]` | fetch/verify/install an image bundle from its release asset or local/file URL; bad hash/unknown spec/network/offline/corrupt bundle fail clearly |
+| `zks image use <name[@version]>` | require a valid installed image and write `[image] default = "<name>@<release>"` in `~/.zksandbox/config.toml` |
+| `zks image remove <name[@version]>` | remove an installed image (also clears `[image] default` in the user config when it matches) |
+
+- **Image lookup:** `zks compile`, `zks run`, `zks prove`, `zks prerun` for a
+  `.js` source use `--image <profile|name@release>` first, then
+  `[image] default` from config (`--config` > project
+  `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > none), then bundled
+  `js-v1`. Bundles carry their own manifest/vk/artifact/runtime and are never
+  rewritten by image selection. `zks verify --vk ...` uses the supplied key and
+  works for proofs from any selected/installed image.
+- **Index override/offline:** `--index <path>` or `ZKS_IMAGE_INDEX` points at a
+  local index (tests use a local fake index + local bundle; no network). A
+  missing `bundle_url` derives the GitHub release asset
+  `<tag>/<tag>.zksimg` (override base with `ZKS_IMAGE_BASE_URL`). `--offline`
+  or `ZKS_IMAGE_OFFLINE=1` refuses http(s) fetches with a clear error while
+  local `file://`/path bundles still work. `image list`/`info`/`use`/`remove`
+  never fetch network resources.
+- **No protocol change:** installed images only provide runtime image recipes
+  and their manifest/vk/artifact reference assets; receipts/proofs still pin
+  the produced `image_id`, imports never enter a receipt, and custom/local
+  builds are neither checked against nor forced through the official registry.
 
 ### `zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--memory-stats]`
 
@@ -191,7 +243,9 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 
 - **Precedence:** `--config <path>` > nearest project `.zksandbox/config.toml` >
   `~/.zksandbox/config.toml` > defaults. `--ram <size>` and `--scratch <size>`
-  override per run (sizes accept `k`/`m`/`g` or bytes).
+  override per run (sizes accept `k`/`m`/`g` or bytes). The same config file may
+  carry an optional `[image] default = "js-v1@0.1.0"` image selection (F-47);
+  `--image` overrides it per command.
 - **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`.
   **Low-memory example:** `ram=512m`, `scratch=2g` (still enough for the current
   examples; documented as a profile, not a fixed mode).

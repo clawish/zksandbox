@@ -15,9 +15,12 @@ zks --version
 ```
 
 The release currently ships a **bundled Linux x64 native binary** (`vendor/linux-x64/zks`)
-and the matching compile assets. It does not download a binary or touch the network at
-runtime. Normal CLI operations (`--help`, `verify`, running/proving `.zks` bundles, raw
-`keygen`/`prove --vk --elf`/`run --elf`) need only **Node.js >= 20** and the bundled binary.
+and the matching compile assets, including the official image index
+(`assets/images/official-images.json`). It does not download a binary or touch the network
+at runtime, except an explicit `zks image add` of an http(s) image bundle (local bundles and
+all other commands are offline). Normal CLI operations (`--help`, `verify`, running/proving
+`.zks` bundles, raw `keygen`/`prove --vk --elf`/`run --elf`) need only **Node.js >= 20** and
+the bundled binary.
 
 ### Compile requirements
 
@@ -47,6 +50,20 @@ always-on host memory manager's effective `[memory] ram/scratch/scratch_dir` con
 the pool in `.zksandbox/config.toml`/`~/.zksandbox/config.toml` or with
 `--config`/`--ram`/`--scratch` (zero config uses defaults `ram=1g`, `scratch=2g`;
 `zks init` writes an optional template).
+
+### Official image manager (`zks image`, 0.3)
+
+The bundled `js-v1` profile is the offline default. The package also ships the official
+image index; `zks image list` shows official entries (`image_id`, language, size,
+installed/default), `zks image add js-v1@0.1.0` downloads and hash-verifies the release
+image bundle (or a local `file://`/path bundle via `--index`), installing under
+`~/.zksandbox/images/<image>/<release>/`. `zks image use js-v1@0.1.0` writes
+`[image] default` in `~/.zksandbox/config.toml` so `zks compile`/`run`/`prove`/`prerun`
+use the installed image unless `--image <profile|name@release>` overrides; `zks image
+info` inspects installed/index state and `zks image remove` removes it and clears the
+selection. `--offline` (or `ZKS_IMAGE_OFFLINE=1`) refuses network fetches while local
+bundles/indexes still work. Custom/local builds are neither checked against nor forced
+through the official image registry. See [`docs/cli.md`](https://github.com/clawish/zksandbox/blob/develop/docs/cli.md).
 
 ## Updating and uninstalling
 
@@ -81,7 +98,7 @@ for every option, bundle format, and suffix rule.
 - `bin/zks.js` — Node launcher that locates the bundled binary and sets `ZKS_ROOT` to the
   packaged assets (override with `ZKS_ROOT` if desired)
 - `vendor/linux-x64/zks` — prebuilt host CLI binary
-- `assets/` — runtime-image recipes and the encoder/compiler/guest assets used by compile
+- `assets/` — runtime-image recipes, official image index (`assets/images/official-images.json`), and the encoder/compiler/guest assets used by compile
 - `LICENSE`, `NOTICE`, this README
 
 ## Versioning and publishing

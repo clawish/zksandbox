@@ -35,13 +35,13 @@ remove; keep the bundled `js` image as the offline default. Later languages
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-47a — index + local store.** Define/consume `official-images.json`
+- [x] **F-47a — index + local store.** Define/consume `official-images.json`
       (from F-46b), cache dir + layout, offline behavior, integrity verification,
       and tests with a local fake index (no network in CI).
-- [ ] **F-47b — CLI commands.** Implement the list/add/use/remove/info verbs and
+- [x] **F-47b — CLI commands.** Implement the list/add/use/remove/info verbs and
       wire selected image into compile/run/prove/verify lookup; keep default js
       bundled and all existing verbs/behavior unchanged when unused.
-- [ ] **F-47c — docs + e2e.** Docs (`docs/cli.md`, README, packages/cli README),
+- [x] **F-47c — docs + e2e.** Docs (`docs/cli.md`, README, packages/cli README),
       fake-index e2e (add → use → compile/prove → verify → remove), error cases
       (bad hash, unknown image/version, offline, corrupt cache); cargo CLI tests,
       vector runner, V-05 gate; no wire/proof/receipt change.

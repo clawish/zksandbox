@@ -71,6 +71,14 @@ generated with your own bundle. Official reference builds pin the exact
 toolchain in `compiler/toolchain-versions.json` (`OFFICIAL_IMAGE_BUILD=1`); see
 [`spec/notes/f46-official-image.md`](spec/notes/f46-official-image.md).
 
+Official images can also be managed with the host CLI (`zks image`): `zks image list` shows
+the official index (bundled `js-v1` remains the offline default), `zks image add js-v1@0.1.0`
+downloads and hash-verifies the release image bundle into `~/.zksandbox/images/`, and
+`zks image use js-v1@0.1.0` selects it as the default for subsequent script compiles/proves
+(`--image name@release` overrides per run). `zks image info` inspects an entry and
+`zks image remove` removes it and clears the selection. No other command needs the network
+and custom/local builds are never forced through the registry. See [`docs/cli.md`](docs/cli.md).
+
 ### 3. Run
 
 Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity/live accounting, the `js-v1` image, and compile tools:
@@ -186,7 +194,7 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code: internally hardened (F-49, 2026-12-24) but **not independently audited**. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** **Next (0.3.0):** `zks image` manager + official image index (F-47), guest deterministic GC (F-16). F-49 internal backend hardening **DONE 2026-12-24** (not an audit); F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register queued after 0.3.0, before F-50. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
+- **Roadmap.** **Next (0.3.0):** guest deterministic GC (F-16). `zks image` manager + official image index (**F-47 DONE 2026-12-24**). F-49 internal backend hardening **DONE 2026-12-24** (not an audit); F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register queued after 0.3.0, before F-50. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
 
 ## References
 

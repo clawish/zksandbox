@@ -100,6 +100,10 @@ jobs:
         run: bash images/js-v1/build.sh
       - name: Verify official image record cannot drift
         run: python3 images/official_images.py --check
+      - name: Build deterministic official image bundle asset (F-47)
+        run: |
+          TAG=$(node -p "require('./images/official-images.json').images[0].tag")
+          python3 images/image_bundle.py --image js-v1 --output "images/js-v1/build/$TAG.zksimg"
       - name: Publish official image record/tag if new (or verify existing assets)
         env:
           # Creating a GitHub release needs contents:write. Use a PAT/secret if
@@ -116,13 +120,20 @@ jobs:
             tmp="$(mktemp -d)"
             gh release download "$TAG" --dir "$tmp" \
               --pattern official-images.json --pattern OFFICIAL_IMAGES.md \
-              --pattern manifest.json --pattern vk.bin --pattern runtime.elf --pattern artifact.bin
+              --pattern manifest.json --pattern vk.bin --pattern runtime.elf --pattern artifact.bin \
+              --pattern "$TAG.zksimg" || true
             cmp "$tmp/official-images.json" images/official-images.json
             cmp "$tmp/OFFICIAL_IMAGES.md" images/OFFICIAL_IMAGES.md
             cmp "$tmp/manifest.json" images/js-v1/manifest.json
             cmp "$tmp/vk.bin" images/js-v1/build/vk.bin
             cmp "$tmp/runtime.elf" images/js-v1/build/runtime.elf
             cmp "$tmp/artifact.bin" images/js-v1/build/artifact.bin
+            if [ -f "$tmp/$TAG.zksimg" ]; then
+              cmp "$tmp/$TAG.zksimg" "images/js-v1/build/$TAG.zksimg"
+            else
+              gh release upload "$TAG" "images/js-v1/build/$TAG.zksimg"
+              echo "uploaded missing deterministic image bundle asset $TAG.zksimg to existing release"
+            fi
             echo "$TAG already published with matching assets — skip"
             exit 0
           fi
@@ -135,4 +146,5 @@ jobs:
             images/js-v1/manifest.json \
             images/js-v1/build/vk.bin \
             images/js-v1/build/runtime.elf \
-            images/js-v1/build/artifact.bin
+            images/js-v1/build/artifact.bin \
+            "images/js-v1/build/$TAG.zksimg"
