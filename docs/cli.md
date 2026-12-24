@@ -290,7 +290,12 @@ timeout = "300s"    # wall-clock limit for run/prove/prerun (default 300s; 0 = o
   paging (Option C; P-11 `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a
   true resident cap; docs/doctor will advertise it as such only when F-48e.5
   closes. `zks doctor` currently warns when the pool is below the derived
-  admission minimum.
+  admission minimum. Target semantic (F-48e, Option C): `ram` is the process's
+  resident-memory budget (bounded paging cache + non-paged live data + fixed
+  overhead, with a pinned random-access window where required); OS page cache
+  for file-backed paging I/O is kernel-managed/reclaimable outside `ram` (use a
+  cgroup if a total-host-memory cap is needed). The explicit-paging crate uses
+  `cache_bytes` for the cache portion so it is never confused with total `ram`.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

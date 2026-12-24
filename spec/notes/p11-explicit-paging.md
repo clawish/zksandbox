@@ -348,3 +348,13 @@ workspace builds resolve.
 4. **Windows:** F-42 hook only; no Windows support claimed.
 5. **Concurrency:** single-thread deterministic cache; multi-thread contention
    untested.
+
+
+## F-48e.1b — review cleanups / contract clarifications (2026-12-25)
+
+- `zks-paged` `Config.ram_budget` is the **cache budget only**; renamed
+  `cache_bytes` so total `[memory] ram` = cache + non-paged live + pinned window
+  + fixed overhead. OS page cache for `pread`/`pwrite` is kernel-managed,
+  reclaimable, outside `ram`; F-48e.5 measures with/without cgroup.
+- Safety comments added on unsafe blocks; `T` requirements documented; global
+  mutex serialization noted for F-48e.3 timing.

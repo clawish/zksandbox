@@ -10,10 +10,13 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 
 ## Contract (target)
 
-- `[memory] ram = X` → hard cap on the run's **total resident process RAM**:
-  bounded paging buffers + non-paged live data + small documented fixed overhead.
-  A run admitted under `ram=X` must stay near X (say ≤ X + fixed allowance),
-  never OOM/exit 137; slower is acceptable.
+- `[memory] ram = X` → hard cap on the run's **process resident memory**: bounded
+  paging cache (`cache_bytes` in `zks-paged`) + non-paged live data + pinned
+  random-access window + small documented fixed overhead. A run admitted under
+  `ram=X` must stay near X (say ≤ X + fixed allowance), never OOM/exit 137;
+  slower is acceptable. OS page cache for pread/pwrite is kernel-managed,
+  reclaimable, and **outside `ram`** — state this explicitly; a host cgroup may
+  bound total host memory (F-48e.5 measures both with/without cgroup).
 - `scratch = Y` → disk capacity only (paging/backing files; no unbounded mmap
   page-cache working set). Working set is our bounded cache; eviction policy
   ours (CLOCK/LRU, block-aligned, sequential prefetch).
@@ -37,6 +40,18 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   platform file-ext abstraction (Unix now, Windows hook for F-42), unit tests
   (roundtrip/fold/bounds/reopen/no leftovers/crash-safe temp files).
 - No production prover wiring yet; feature-gated consumers only.
+
+### F-48e.1b — zks-paged API cleanup from F-48e.1 review
+- Rename `Config.ram_budget` → `cache_bytes` (or `cache_budget`) so the cache
+  portion is never confused with total `[memory] ram`; update call sites, tests,
+  README/notes, stats line. Keep defaults (256 MiB cache, 256 KiB blocks,
+  prefetch 2, CLOCK).
+- Add safety comments on every unsafe block (AlignedBuf raw ptr, unaligned
+  read/write casts, zero_vec::set_len) and document the `T` requirements
+  (Copy + Send + Sync + 'static, align_of ≤64, all-zero-bit valid).
+- Document single-thread/global-mutex serialization and its expected effect on
+  parallel folds (F-48e.3 measures; note as accepted until then).
+- Keep tests green; no production wiring; no behavior change.
 
 ### F-48e.2 — `ram` budget model, config, admission, doctor
 - Define budget partition for a given `ram` X: non-paged fixed/metadata floor

@@ -89,14 +89,18 @@ Placement between RAM and scratch is invisible and never changes proof bytes or
 inside the computation: host capacity never raises it.
 
 **Transitional note (F-48e, 2026-12-25).** Owner ruling: the target contract is
-`ram` = a hard resident-RAM budget enforced by explicit paged prover tables /
-bounded cache over ordinary file I/O (Option C; feasibility P-11
-`GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup optional rather than the
-enforcement mechanism. The current F-48 manager (mmap file-backed scratch) is
-**interim**: only its >=1 MiB anonymous-RAM tier is budgeted; mmap scratch page
-cache and <1 MiB allocations are not bounded by `ram`, so without an external
-cgroup limit it is not a total RSS cap. Do not present `ram` as a hard resident
-cap until F-48e.4/.5 lands.
+`ram` = a hard **process resident-memory** budget enforced by explicit paged
+prover tables / bounded cache over ordinary file I/O (Option C; feasibility
+P-11 `GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup optional rather than
+the enforcement mechanism. `ram` budgets the process's own resident memory:
+bounded paging cache + non-paged live data + small fixed overhead (and pinned
+random-access windows); **OS page cache for file-backed paging I/O is
+kernel-managed, reclaimable memory outside `ram`** (a host-level cgroup may
+bound total host memory if desired). The current F-48 manager (mmap file-backed
+scratch) is **interim**: only its >=1 MiB anonymous-RAM tier is budgeted; mmap
+scratch page cache and <1 MiB allocations are not bounded by `ram`, so without
+an external cgroup limit it is not a total RSS cap. Do not present `ram` as a
+hard resident cap until F-48e.4/.5 lands.
 
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
