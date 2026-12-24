@@ -1,0 +1,11 @@
+{
+  "name": "map-stays-js-b9",
+  "class": "reject",
+  "rule": "JS-B9",
+  "script": "script.js",
+  "expected_status": "reject",
+  "reject_kind": "validator",
+  "validator_extensions": [
+    "gc"
+  ]
+}

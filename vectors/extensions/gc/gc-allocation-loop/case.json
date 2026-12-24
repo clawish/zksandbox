@@ -1,0 +1,9 @@
+{
+  "name": "gc-allocation-loop",
+  "class": "gc",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "fd6791e763a53cabc0047439761195c760f89cbf209c106fb6af0035ff2c379da5dbd38e02bc414f45cc77ea14c454da",
+  "oracle": true,
+  "oracle_output": "90300"
+}

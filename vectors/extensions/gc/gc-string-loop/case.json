@@ -1,0 +1,9 @@
+{
+  "name": "gc-string-loop",
+  "class": "gc",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "17803b39843849c09cf63eb08666716afc5d91477eb42ae759cb315af0b98be0cf7777552036f0880de7d0b68b59667d",
+  "oracle": true,
+  "oracle_output": "x79"
+}
