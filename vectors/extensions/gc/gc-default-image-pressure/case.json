@@ -7,5 +7,7 @@
   "oracle": true,
   "oracle_output": "179700",
   "gc_threshold_bytes": 262144,
-  "require_collections": true
+  "require_collections": true,
+  "collection_run_memory_limit": 16842752,
+  "run_memory_limit": 67108864
 }

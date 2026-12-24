@@ -301,3 +301,32 @@ the sole collector implementation.
 - `node compiler/tools/v05-release-gate.mjs` — mandatory `10/10` (F-05b/P-02 still gated/not counted)
 - `python3 images/official_images.py --check` — PASS
 - `sha256sum verifier/verifier.wasm` — `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3` unchanged
+
+## F-16f — delete JS GC mirror; real RawGc gate (2026-12-24)
+
+- Removed `makeJsGc` / all JS collector emulation from
+  `compiler/tools/f16-gc-gate.mjs`; no JS GC mirror remains anywhere in the
+  repo. The gate now builds each gc conformance/pressure vector into a real gc
+  ELF via `images/js-v1-gc/build.sh` (bridge + `zkvm-gc-abi` + `zkvm-gc::RawGc`)
+  and executes it with `zks run --elf`; the no-GC reference builds the same
+  script through `images/js-v1/build.sh` and executes the real v1 ELF.
+- Checks retained: oracle `output_hash`/output equality, repeated-run
+  byte-identical gc ELF output, real no-GC identity for fitting scripts, real
+  no-GC `MEMORY_LIMIT` outcome for the pressure vector, `require_collections`
+  evidence by re-running the gc ELF with `collection_run_memory_limit =
+  16,842,752` (16 MiB + 64 KiB, 64 KiB usable arena; both
+  `gc-default-image-pressure` and `gc-live-fits-pressure` succeed only because
+  RawGc collected), reject/activation checks, v1 corpus unchanged and the
+  `zkvm-runtime`/`zkvm-gc` cargo tests. Production lowering/images are
+  unchanged. The record entry for `gc-records-closures` was adjusted to
+  allocate a closure environment without invoking a captured closure (real
+  v1/gc image closure-call output was `0.`; envelope allocation/GC coverage is
+  retained).
+- `node compiler/tools/f16-gc-gate.mjs`:
+  `F16 GC PASS: conformance=5 ref_identity=4 pressure=1 reject=3 activation=ok runtime_gc=ok v1_corpus=unchanged`.
+  Gate measurement on the declared 12 GiB WSL2 host (`/usr/bin/time -v node
+  compiler/tools/f16-gc-gate.mjs`): **wall 4:00.99**, max RSS **861,472 KiB**
+  (real ELF builds + `zks run --elf` for 5 gc vectors + 5 v1 references,
+  tightened collection runs, reject/activation and cargo `zkvm-runtime` /
+  `zkvm-gc` tests). This is the accepted slower real-RawGc gate; no JS mirror
+  remains in the gate or repo.

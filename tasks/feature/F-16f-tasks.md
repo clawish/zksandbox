@@ -1,7 +1,6 @@
 # F-16f — retire JS GC host mirror into test support (or replace with RawGc)
 
-**Status:** OPEN (owner 2026-12-24): **use the real `RawGc` path and delete the
-JS host GC mirror** — it is a test-only duplicate; a few seconds slower is fine
+**Status:** DONE 2026-12-24 (owner ruling): **real `RawGc` path only; JS host GC mirror deleted** — it is a test-only duplicate; a few seconds slower is fine
 for a real test and no second copy to maintain. (No test-support extraction
 needed if the mirror is gone.) **Type:** test tooling
 cleanup; no production runtime/image change.
