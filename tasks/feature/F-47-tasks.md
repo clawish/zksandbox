@@ -1,6 +1,6 @@
 # F-47 — `zks image` manager + official image index (0.3.0)
 
-**Status:** PROPOSED — 0.3.0 (owner 2026-12-23: image management delayed to 0.3).
+**Status:** **OPEN 0.3.0 — NEXT TASK for the agent** (owner 2026-12-23: image management delayed to 0.3; picked as next after F-49 verification, 2026-12-24).
 **Type:** CLI feature; no protocol/circuit/proof change.
 
 ## Job

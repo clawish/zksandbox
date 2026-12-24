@@ -1,6 +1,8 @@
 # F-49 — backend fork internal hardening (0.3.x / before WASM; audit excluded)
 
-**Status:** OPEN — queued after 0.3.0 (F-47 + F-16), **before the WASM source image**
+**Status:** **DONE 2026-12-24** — internally hardened, NOT independently audited (OQ 5 open
+pending F-50); follow-ons F-49d (single-fault vectors) + F-49e (`SOUNDNESS.md`) queued.
+Originally queued after 0.3.0 (F-47 + F-16), before the WASM source image
 (owner 2026-12-24). **Type:** security/robustness review + tests; no wire/receipt/
 circuit/image change intended. Independent audit is explicitly out of scope (F-50).
 

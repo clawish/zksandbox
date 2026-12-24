@@ -1,6 +1,6 @@
 # F-16 — deterministic GC (0.2.x backlog)
 
-**Status:** parked 0.2.x. **Type:** feature.
+**Status:** **OPEN 0.3.0** — after F-47. **Type:** feature.
 
 ## Job
 

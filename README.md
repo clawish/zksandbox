@@ -184,9 +184,9 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 - **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length (cost in cycles); measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
-- **Unaudited proof engine.** The proving code is research code, in hardening, not yet audited. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
+- **Unaudited proof engine.** The proving code is research code: internally hardened (F-49, 2026-12-24) but **not independently audited**. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** 0.3.0: `zks image` manager + official image index (F-47), guest deterministic GC (F-16). Next: F-49 internal backend hardening. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
+- **Roadmap.** **Next (0.3.0):** `zks image` manager + official image index (F-47), guest deterministic GC (F-16). F-49 internal backend hardening **DONE 2026-12-24** (not an audit); F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register queued after 0.3.0, before F-50. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
 
 ## References
 
