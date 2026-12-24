@@ -229,10 +229,16 @@ There is no separate prover memory budget flag; use `--ram`/`--scratch` or a
 config file.
 
 **Host memory manager (0.2, F-48 — configured by `[memory]`).** The host memory
-manager is always part of the host: it owns one RAM + disk scratch block for any
-client (runtime, prover, ...), so clients allocate ordinary memory and never see
-placement. Configure two host budgets in a `.zksandbox/config.toml` file (project)
-or `~/.zksandbox/config.toml` (user), or with `--config <path>`:
+manager is always part of the host: it owns one process-wide RAM + disk scratch
+pool for managed allocations (currently >= 1 MiB: trace buffers, guest runtime
+memory on the host, witness tables, prover temporaries — not a prover-only
+budget; smaller allocations stay on the system heap). Clients allocate ordinary
+memory and never see placement. Earlier phases stay live while later phases run
+(trace is retained into proving; peaks stack, no phase reset). This host pool is
+separate from the guest's attested `run_memory_limit`: host capacity never
+raises the guest limit. Configure two host budgets in a
+`.zksandbox/config.toml` file (project) or `~/.zksandbox/config.toml` (user), or
+with `--config <path>`:
 
 ```toml
 [memory]
@@ -253,8 +259,13 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   template; `zks init --global` writes `~/.zksandbox/config.toml`. It is never
   required and never auto-runs.
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
-  source (flag/file/default), scratch free space, pool capacity and live/peak
-  scratch bytes.
+  source (flag/file/default), scratch free space, pool capacity, a derived
+  recommended minimum pool for the active/default image (footprint model at
+  the smallest padded `T`), and live/peak bytes. If `ram + scratch` is below
+  the recommended minimum it prints a non-fatal WARN (both sizes + hint to
+  increase `[memory] ram/scratch`); runs may refuse before proving, and that
+  admission refusal remains the hard gate (a warning only, since future smaller
+  images may legitimately use smaller pools).
 - **No manager env flags:** the legacy environment variables are removed; the
   manager is always part of the host. `scratch=0` disables spilling and is
   pure RAM (byte-identical proofs).

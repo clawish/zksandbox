@@ -142,3 +142,25 @@ estimate (~256 MiB) pre-proof with no proof file.
 
 No wire/receipt/circuit/layout/manifest/image/verifier change; host settings
 never enter the receipt.
+
+
+## 2026-12-24 — scope clarifications (owner Q&A)
+
+- The host pool is a **process-wide** budget for managed allocations
+  (>=1 MiB internal threshold) across the whole host-side computation:
+  execution/trace buffers, guest-runtime allocations on the host, witness and
+  prover tables. It is **not** a prover-only budget; small allocations stay on
+  the system heap.
+- Phases (execute/trace -> witness -> commit -> ram twist -> pcs open) share the
+  pool and **peaks stack**: `prove_with_pool_limits` keeps the execution `ex`
+  alive into `prove_execution`; there is no phase reset. P-03 phase tables show
+  this; no automated per-phase memory-percentage test exists yet.
+- `run_memory_limit`/`max_image_memory_bytes` are separate attested semantic
+  guest limits (address-space ceiling), not a host partition. A bigger host
+  never enlarges them; a tiny host pool refuses before proving
+  (`host memory pool too small before proving`, observed with `--ram 32m
+  --scratch 0`: estimate 1,392,508,928 B > pool 33,554,432 B).
+- `zks doctor` currently PASSes even when the pool is below the image's
+  minimum admission footprint; F-51 adds a derived recommended minimum and a
+  **non-fatal WARN** (owner: future smaller images may use smaller pools).
+  Admission refusal remains the hard gate.
