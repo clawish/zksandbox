@@ -133,6 +133,22 @@ for (const dir of dirs) {
   conformance++;
 }
 
+// F-52: real v1 ELF closure capture/call regression. The v1 corpus vector
+// `control-closures-loop` captures the loop variable and invokes the closure;
+// the wasm-mirror runner passes it, so a runtime-ABI register-clobber bug in
+// real ELFs was invisible without this check. `gc-records-closures` above also
+// checks captured-variable + argument + return on both real gc and v1 ELFs.
+const closureDir = path.join(REPO_ROOT, 'vectors/control/control-closures-loop');
+const closureCase = JSON.parse(fs.readFileSync(path.join(closureDir, 'case.json'), 'utf8'));
+const closureImg = buildImage(V1_RECIPE, path.join(closureDir, closureCase.script), 'v1-f52-closure');
+const closureRun = runElf(closureImg.elf, closureImg.region, 67108864n);
+if (closureRun.exitCode !== 0 || closureRun.result.toString('utf8') !== closureCase.oracle_output ||
+    outputHash(closureRun.result) !== closureCase.expected_output_hash) {
+  fail(`F-52 real v1 closure capture/call failed: exit=${closureRun.exitCode} result=${closureRun.result.toString('utf8')}`);
+}
+fs.rmSync(closureImg.dir, { recursive: true, force: true });
+const realV1Closure = 1;
+
 // Reject/activation: gc activates no JS language bans (WeakRef/FinalizationRegistry
 // and Map remain JS-B9) and v2 manifest validator accepts gc extension profile.
 const zksBin = [
@@ -184,4 +200,4 @@ const v1Dirs = ['float', 'string', 'control', 'slot', 'reject', 'determinism', '
 const st = spawnSync('git', ['status', '--porcelain', '--', ...v1Dirs], { cwd: REPO_ROOT, encoding: 'utf8' });
 if (st.status !== 0 || (st.stdout || '').trim() !== '') fail(`vectors changed: ${st.stdout}`);
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {}
-console.log(`F16 GC PASS: conformance=${conformance} ref_identity=${refIdentity} pressure=${pressure} reject=${reject} activation=ok runtime_gc=ok v1_corpus=unchanged`);
+console.log(`F16 GC PASS: conformance=${conformance} ref_identity=${refIdentity} pressure=${pressure} reject=${reject} activation=ok runtime_gc=ok real_v1_closure=${realV1Closure} v1_corpus=unchanged`);

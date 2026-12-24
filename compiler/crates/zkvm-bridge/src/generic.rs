@@ -662,22 +662,29 @@ pub(crate) fn emit_generic(bytes: &[u8]) -> Result<(String, Vec<String>, String)
                             if ct.params.len() > 8 || ct.results.len() > 1 { return Err("call arity unsupported".into()); }
                             let n = ct.params.len();
                             depth = depth.saturating_sub(n);
-                            for k in 0..n {
-                                load_stack(&mut asm, &format!("a{}", k), depth + k);
-                            }
+                            // F-52: `zkrt_enter_call` and `zkrt_leave_call` are
+                            // Rust `extern "C"` helpers that may clobber every
+                            // caller-saved register (a0..a7, t0..t6). Load call
+                            // arguments only after enter_call, and store the
+                            // result before leave_call; otherwise real
+                            // runtime-ABI ELFs lose arguments and return 0 for
+                            // every user-function / closure call.
                             if runtime_abi && !is_import {
                                 asm.push_str("  call zkrt_enter_call\n  bnez a0, 1f\n  li a0, 0\n");
                                 emit_ld_sp(&mut asm, "ra", ra_off);
                                 emit_sp_add(&mut asm, frame as i64);
                                 asm.push_str("  ret\n1:\n");
                             }
-                            asm.push_str(&format!("  call {}\n", symname));
-                            if runtime_abi && !is_import {
-                                asm.push_str("  call zkrt_leave_call\n");
+                            for k in 0..n {
+                                load_stack(&mut asm, &format!("a{}", k), depth + k);
                             }
+                            asm.push_str(&format!("  call {}\n", symname));
                             if !ct.results.is_empty() {
                                 store_stack(&mut asm, "a0", depth);
                                 depth += 1;
+                            }
+                            if runtime_abi && !is_import {
+                                asm.push_str("  call zkrt_leave_call\n");
                             }
                         }
                         0x11 => { trap(&mut asm, 7); dead = true; }

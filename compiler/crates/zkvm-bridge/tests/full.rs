@@ -260,3 +260,51 @@ fn runtime_abi_emission_has_no_guest_metering_call() {
     assert!(!e.asm.contains("zkrt_step_limit"), "{}", e.asm);
     assert!(!e.asm.contains("zkrt_max_cycles"), "{}", e.asm);
 }
+
+#[test]
+fn runtime_abi_call_preserves_arguments_and_result_across_enter_leave_call() {
+    // F-52 regression: `zkrt_enter_call` and `zkrt_leave_call` are Rust
+    // extern "C" helpers that may clobber caller-saved a0..a7. Emit a
+    // runtime-ABI module whose main calls f0(10.0, 5.0) -> f64 and assert
+    // argument loads happen after enter_call and the result store happens
+    // before leave_call.
+    let mut ty = encode_u32_leb(3);
+    ty.push(0x60); ty.extend_from_slice(&encode_u32_leb(4));
+    ty.extend_from_slice(&[0x7e, 0x7e, 0x7e, 0x7e]);
+    ty.extend_from_slice(&encode_u32_leb(1)); ty.push(0x7f);
+    ty.push(0x60); ty.extend_from_slice(&encode_u32_leb(2));
+    ty.extend_from_slice(&[0x7c, 0x7c]);
+    ty.extend_from_slice(&encode_u32_leb(1)); ty.push(0x7c);
+    ty.push(0x60); ty.extend_from_slice(&encode_u32_leb(0));
+    ty.extend_from_slice(&encode_u32_leb(1)); ty.push(0x7c);
+
+    let mut imp = encode_u32_leb(1);
+    imp.extend_from_slice(&encode_u32_leb(9)); imp.extend_from_slice(b"zksandbox");
+    imp.extend_from_slice(&encode_u32_leb(9)); imp.extend_from_slice(b"zkrt_init");
+    imp.push(0x00); imp.extend_from_slice(&encode_u32_leb(0));
+    let mut func = encode_u32_leb(2);
+    func.extend_from_slice(&encode_u32_leb(1));
+    func.extend_from_slice(&encode_u32_leb(2));
+    let mut exp = encode_u32_leb(1);
+    exp.extend_from_slice(&encode_u32_leb(4)); exp.extend_from_slice(b"main");
+    exp.push(0x00); exp.extend_from_slice(&encode_u32_leb(2));
+
+    let b0 = vec![0x00, 0x20, 0x00, 0x20, 0x01, 0xa0, 0x0b];
+    let mut b1 = vec![0x00];
+    b1.push(0x44); b1.extend_from_slice(&10.0f64.to_le_bytes());
+    b1.push(0x44); b1.extend_from_slice(&5.0f64.to_le_bytes());
+    b1.extend_from_slice(&[0x10, 0x01, 0x0b]);
+    let mut code = encode_u32_leb(2);
+    code.extend_from_slice(&encode_u32_leb(b0.len() as u32)); code.extend_from_slice(&b0);
+    code.extend_from_slice(&encode_u32_leb(b1.len() as u32)); code.extend_from_slice(&b1);
+
+    let wasm = encode_module(&[(1, ty), (2, imp), (3, func), (7, exp), (10, code)]).unwrap();
+    let e = emit_i32_module(&wasm).expect("runtime-abi f64 call emit");
+    let main = &e.asm[e.asm.find("\nmain:").unwrap_or_else(|| panic!("no main in {}", e.asm))..];
+    let pos = |needle: &str| main.find(needle).unwrap_or_else(|| panic!("missing {needle} in {main}"));
+    assert!(pos("call zkrt_enter_call") < pos("ld a0,"), "{}", e.asm);
+    assert!(pos("ld a0,") < pos("ld a1,"), "{}", e.asm);
+    assert!(pos("ld a1,") < pos("call zf_f0"), "{}", e.asm);
+    assert!(pos("call zf_f0") < pos("sd a0,"), "{}", e.asm);
+    assert!(pos("sd a0,") < pos("call zkrt_leave_call"), "{}", e.asm);
+}

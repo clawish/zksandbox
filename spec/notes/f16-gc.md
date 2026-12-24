@@ -318,11 +318,11 @@ the sole collector implementation.
   `gc-default-image-pressure` and `gc-live-fits-pressure` succeed only because
   RawGc collected), reject/activation checks, v1 corpus unchanged and the
   `zkvm-runtime`/`zkvm-gc` cargo tests. Production lowering/images are
-  unchanged. The record entry for `gc-records-closures` was adjusted to
-  allocate a closure environment without invoking a captured closure (real
-  v1/gc image closure-call output was `0.`; envelope allocation/GC coverage is
-  retained).
-- `node compiler/tools/f16-gc-gate.mjs`:
+  unchanged. The record entry for `gc-records-closures` was temporarily
+  adjusted to allocate a closure environment without invoking a captured
+  closure (real v1/gc image closure-call output was `0.`; envelope
+  allocation/GC coverage was retained).
+- `node compiler/tools/f16-gc-gate.mjs` (F-16f):
   `F16 GC PASS: conformance=5 ref_identity=4 pressure=1 reject=3 activation=ok runtime_gc=ok v1_corpus=unchanged`.
   Gate measurement on the declared 12 GiB WSL2 host (`/usr/bin/time -v node
   compiler/tools/f16-gc-gate.mjs`): **wall 4:00.99**, max RSS **861,472 KiB**
@@ -330,3 +330,13 @@ the sole collector implementation.
   tightened collection runs, reject/activation and cargo `zkvm-runtime` /
   `zkvm-gc` tests). This is the accepted slower real-RawGc gate; no JS mirror
   remains in the gate or repo.
+
+### F-52 follow-up (2026-12-25)
+
+The `0.` closure-call output was a runtime-ABI register-clobber bug in
+`zkvm-bridge` call emission (`zkrt_enter_call`/`zkrt_leave_call` clobbering
+`a0..a7`), not a GC issue. F-52 fixed the emitter, restored
+`gc-records-closures` to `a: add(5)` and added a real v1 ELF closure regression
+(`control-closures-loop`) to the gate. Current gate result:
+`F16 GC PASS: conformance=5 ref_identity=4 pressure=1 reject=3 activation=ok runtime_gc=ok real_v1_closure=1 v1_corpus=unchanged`.
+Pinned v1/gc ELFs/vk/image_ids unchanged; see `spec/notes/f52-closure-call.md`.
