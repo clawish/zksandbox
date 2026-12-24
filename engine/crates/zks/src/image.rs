@@ -874,15 +874,64 @@ impl ImageStore {
         Ok(out)
     }
 
-    pub fn remove(&self, spec: &str) -> Result<InstalledImage, String> {
-        let img = self.load(spec)?;
-        fs::remove_dir_all(&img.dir)
-            .map_err(|e| format!("cannot remove installed image {}: {e}", img.dir.display()))?;
-        if let Some(parent) = img.dir.parent() {
+    fn resolve_dir(&self, spec: &str) -> Result<PathBuf, String> {
+        let (name, rel) = match spec.split_once('@') {
+            Some((n, r)) => (n, Some(r)),
+            None => (spec, None),
+        };
+        if let Some(rel) = rel {
+            let rel = rel.split_once('@').map(|(_, r)| r).unwrap_or(rel);
+            let p = self.root.join(name).join(rel);
+            if !p.is_dir() {
+                return Err(format!("image {spec:?} is not installed"));
+            }
+            return Ok(p);
+        }
+        let vers = self.installed_versions(name)?;
+        if vers.is_empty() {
+            return Err(format!("image {name:?} is not installed"));
+        }
+        // If metadata is corrupt/missing, installed_versions may miss it; fall back
+        // to scanning subdirectories so `image remove` can repair a corrupt cache.
+        if vers.len() == 1 {
+            return Ok(vers[0].1.clone());
+        }
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Ok(rd) = fs::read_dir(self.root.join(name)) {
+            for ent in rd.flatten() {
+                if ent.path().is_dir() {
+                    dirs.push(ent.path());
+                }
+            }
+        }
+        dirs.sort();
+        dirs.last()
+            .cloned()
+            .ok_or_else(|| format!("image {name:?} is not installed"))
+    }
+
+    /// Remove an installed image directory (also works on a corrupt cache).
+    /// Returns `(image@release, removed_dir)`.
+    pub fn remove(&self, spec: &str) -> Result<(String, PathBuf), String> {
+        let dir = self.resolve_dir(spec)?;
+        let image = dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .ok_or_else(|| "invalid installed image path".to_string())?;
+        let release = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .ok_or_else(|| "invalid installed image path".to_string())?;
+        let canonical = format!("{image}@{release}");
+        fs::remove_dir_all(&dir)
+            .map_err(|e| format!("cannot remove installed image {}: {e}", dir.display()))?;
+        if let Some(parent) = dir.parent() {
             let _ = fs::remove_dir(parent);
         }
-        Ok(img)
+        Ok((canonical, dir))
     }
+
 }
 
 #[cfg(test)]
@@ -1008,7 +1057,8 @@ mod tests {
         fs::write(img.dir.join("recipe/build.sh"), b"changed").unwrap();
         assert!(store.load("js-v1@0.1.0").is_err());
         store.install(&entry, &v).unwrap();
-        store.remove("js-v1@0.1.0").unwrap();
+        let (removed_spec, _) = store.remove("js-v1@0.1.0").unwrap();
+        assert_eq!(removed_spec, "js-v1@0.1.0");
         assert!(store.list_installed().unwrap().is_empty());
         assert!(store.load("js-v1@0.1.0").is_err());
         let _ = fs::remove_dir_all(&dir);

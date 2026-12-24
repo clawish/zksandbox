@@ -38,6 +38,7 @@ Usage:
   zks verify --vk <vk> --instance <inst> --proof <proof>
   zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
   zks init [--global]
+  zks image <list|add|use|info|remove> [options]
   zks --version | -V
   zks --help
 
@@ -215,6 +216,26 @@ execution/tracing only (--no-prove was removed).
 Raw --elf mode keeps the legacy local-execution output (exit_code/output hex).
 ";
 
+const IMAGE_USAGE: &str = "\
+zks image — manage official runtime images
+
+Usage:
+  zks image list [--index <path>] [--offline]
+  zks image add <name[@version]> [--index <path>] [--offline]
+  zks image info <name[@version]> [--index <path>] [--offline]
+  zks image use <name[@version]>
+  zks image remove <name[@version]>
+
+Official images come from images/official-images.json (override with
+--index <path> or ZKS_IMAGE_INDEX). Installed images live under
+~/.zksandbox/images/<name>/<release>/ and are verified against the index
+manifest/vk/ELF/image_id hashes before installation. The bundled js-v1
+profile is the offline default; `zks image use` writes [image] default in
+~/.zksandbox/config.toml, and `zks image remove` clears it when it matches.
+Network fetch is only needed for `add` of an http(s) bundle; use --offline or
+ZKS_IMAGE_OFFLINE=1 to refuse network URLs (local file bundles still work).
+";
+
 /// A failure with its process exit code.
 struct Failure {
     message: String,
@@ -388,9 +409,19 @@ struct LoadedBundle {
     max_input_bytes: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct ProfileInfo {
+#[derive(Clone, Debug)]
+enum ProfileKind {
+    Bundled,
+    Installed,
+}
+
+#[derive(Clone, Debug)]
+struct ResolvedProfile {
+    display: String,
+    name: String,
+    dir: PathBuf,
     max_script_bytes: u64,
+    kind: ProfileKind,
 }
 
 fn validate_profile_name(profile: &str, root: &Path) -> CliResult<PathBuf> {
@@ -443,21 +474,8 @@ fn available_profiles(root: &Path) -> Vec<String> {
     out
 }
 
-fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
-    let dir = validate_profile_name(profile, root)?;
-    if !dir.join("build.sh").is_file() {
-        return Err(usage_fail(format!(
-            "image profile {profile:?} has no build.sh recipe"
-        )));
-    }
-    let manifest_path = dir.join("manifest.json");
-    let manifest = std::fs::read(&manifest_path).map_err(|e| {
-        fail(format!(
-            "cannot read image profile manifest {}: {e}",
-            manifest_path.display()
-        ))
-    })?;
-    let parsed = zkvm_receipt::canonical::parse_canonical(&manifest)
+fn parse_profile_manifest_limits(profile: &str, manifest: &[u8]) -> CliResult<u64> {
+    let parsed = zkvm_receipt::canonical::parse_canonical(manifest)
         .map_err(|e| fail(format!("image profile {profile:?} manifest is not canonical JSON: {e}")))?;
     let backend_id = parsed
         .get("backend")
@@ -466,8 +484,7 @@ fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
         .unwrap_or("");
     if backend_id != "rv64im" {
         return Err(usage_fail(format!(
-            "image profile {profile:?} has backend.id={backend_id:?}; this CLI only supports current RV64IM profiles ({})",
-            available_profiles(root).join(", ")
+            "image profile {profile:?} has backend.id={backend_id:?}; this CLI only supports current RV64IM profiles"
         )));
     }
     let limits = parsed
@@ -481,7 +498,130 @@ fn load_profile(root: &Path, profile: &str) -> CliResult<ProfileInfo> {
         .get("max_image_memory_bytes")
         .and_then(|v| v.as_u64())
         .ok_or_else(|| fail(format!("image profile {profile:?} manifest has no max_image_memory_bytes")))?;
-    Ok(ProfileInfo { max_script_bytes })
+    Ok(max_script_bytes)
+}
+
+fn load_bundled_profile(root: &Path, profile: &str) -> CliResult<ResolvedProfile> {
+    let dir = validate_profile_name(profile, root)?;
+    if !dir.join("build.sh").is_file() {
+        return Err(usage_fail(format!(
+            "image profile {profile:?} has no build.sh recipe"
+        )));
+    }
+    let manifest_path = dir.join("manifest.json");
+    let manifest = std::fs::read(&manifest_path).map_err(|e| {
+        fail(format!(
+            "cannot read image profile manifest {}: {e}",
+            manifest_path.display()
+        ))
+    })?;
+    let max_script_bytes = parse_profile_manifest_limits(profile, &manifest)?;
+    Ok(ResolvedProfile {
+        display: profile.to_string(),
+        name: profile.to_string(),
+        dir,
+        max_script_bytes,
+        kind: ProfileKind::Bundled,
+    })
+}
+
+fn load_installed_profile(spec: &str) -> CliResult<ResolvedProfile> {
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let img = store.load(spec).map_err(fail)?;
+    let manifest = std::fs::read(img.dir.join("manifest.json"))
+        .map_err(|e| fail(format!("cannot read installed image manifest {}: {e}", img.dir.display())))?;
+    let display = img.entry.spec();
+    let max_script_bytes = parse_profile_manifest_limits(&display, &manifest)?;
+    Ok(ResolvedProfile {
+        display,
+        name: img.entry.image.clone(),
+        dir: img.dir.join("recipe"),
+        max_script_bytes,
+        kind: ProfileKind::Installed,
+    })
+}
+
+/// Resolve the compile/publish image profile: explicit `--image` wins (bundled
+/// profile name or installed `name@release`), then config `[image] default`,
+/// then the bundled `js-v1` default. No network check is performed here.
+fn resolve_profile(
+    root: &Path,
+    image_flag: Option<&str>,
+    config_default: Option<&str>,
+) -> CliResult<ResolvedProfile> {
+    if let Some(sel) = image_flag {
+        if sel.contains('@') {
+            return load_installed_profile(sel);
+        }
+        return load_bundled_profile(root, sel);
+    }
+    if let Some(sel) = config_default {
+        if sel == DEFAULT_PROFILE || sel == "js" {
+            return load_bundled_profile(root, DEFAULT_PROFILE);
+        }
+        if sel.contains('@') {
+            return load_installed_profile(sel).map_err(|f| {
+                fail(format!(
+                    "selected image {sel:?} is not usable: {} (run `zks image add {sel}`)",
+                    f.message
+                ))
+            });
+        }
+        if root.join("images").join(sel).join("build.sh").is_file() {
+            return load_bundled_profile(root, sel);
+        }
+        return Err(fail(format!(
+            "selected image {sel:?} is not an installed image or bundled profile; run `zks image add {sel}`"
+        )));
+    }
+    load_bundled_profile(root, DEFAULT_PROFILE)
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> CliResult<()> {
+    std::fs::create_dir_all(dst)
+        .map_err(|e| fail(format!("cannot create {}: {e}", dst.display())))?;
+    let rd = std::fs::read_dir(src)
+        .map_err(|e| fail(format!("cannot read recipe directory {}: {e}", src.display())))?;
+    for ent in rd {
+        let ent = ent.map_err(|e| fail(format!("cannot read recipe entry: {e}")))?;
+        let sp = ent.path();
+        let dp = dst.join(ent.file_name());
+        if sp.is_dir() {
+            copy_dir_all(&sp, &dp)?;
+        } else if sp.is_file() {
+            std::fs::copy(&sp, &dp)
+                .map_err(|e| fail(format!("cannot copy recipe file {}: {e}", sp.display())))?;
+        }
+    }
+    Ok(())
+}
+
+fn stage_installed_recipe(root: &Path, profile: &ResolvedProfile) -> CliResult<(TempDir, PathBuf)> {
+    let stage = TempDir::new("image-compile")?;
+    let stage_root = &stage.path;
+    std::fs::create_dir_all(stage_root.join("images"))
+        .map_err(|e| fail(format!("cannot create image staging directory: {e}")))?;
+    let recipe_dst = stage_root.join("images").join(&profile.name);
+    copy_dir_all(&profile.dir, &recipe_dst)?;
+    for link in ["compiler", "engine", "vectors"] {
+        let src = root.join(link);
+        if src.exists() {
+            std::os::unix::fs::symlink(&src, stage_root.join(link))
+                .map_err(|e| fail(format!("cannot stage {link}: {e}")))?;
+        }
+    }
+    let tc = root.join("rust-toolchain.toml");
+    if tc.is_file() {
+        let _ = std::os::unix::fs::symlink(&tc, stage_root.join("rust-toolchain.toml"));
+    }
+    for helper in ["check-toolchain.sh", "rustc-remap-wrapper.sh"] {
+        let src = root.join("images").join(helper);
+        if src.is_file() {
+            let _ = std::os::unix::fs::symlink(&src, stage_root.join("images").join(helper));
+        }
+    }
+    let build_sh = recipe_dst.join("build.sh");
+    Ok((stage, build_sh))
 }
 
 fn manifest_str<'a>(
@@ -505,10 +645,6 @@ fn manifest_u64(
         .ok_or_else(|| fail(format!("bundle manifest {what}.{key} must be an unsigned integer")))
 }
 
-/// Validate the bundle manifest schema/limits (spec §3.1/§8.1) before any
-/// execution/proving. This mirrors the host registry validation for the
-/// fields the CLI relies on and enforces the §3.5 boundary limits (positive
-/// `run_memory_limit`, `max_input_bytes`, `max_artifact_bytes`).
 pub(crate) fn validate_manifest_for_bundle(
     manifest: &zkvm_receipt::canonical::Json,
     vk: &zks_sdk::VerifyingKey,
@@ -869,7 +1005,7 @@ fn validate_bundle(b: bundle::Bundle) -> CliResult<LoadedBundle> {
     })
 }
 
-fn compile_script(root: &Path, profile: &str, script_path: &Path) -> CliResult<bundle::Bundle> {
+fn compile_script(root: &Path, profile: &ResolvedProfile, script_path: &Path) -> CliResult<bundle::Bundle> {
     let script_path_str = script_path
         .to_str()
         .ok_or_else(|| fail("script path is not valid UTF-8"))?;
@@ -885,21 +1021,30 @@ fn compile_script(root: &Path, profile: &str, script_path: &Path) -> CliResult<b
             bundle::Kind::Script.label()
         )));
     }
-    let info = load_profile(root, profile)?;
-    if script_bytes.len() as u64 > info.max_script_bytes {
+    if script_bytes.len() as u64 > profile.max_script_bytes {
         return Err(fail(format!(
-            "script is {} bytes; image profile {profile:?} max_script_bytes is {}",
+            "script is {} bytes; image profile {:?} max_script_bytes is {}",
             script_bytes.len(),
-            info.max_script_bytes
+            profile.display,
+            profile.max_script_bytes
         )));
     }
     let tmp = TempDir::new("compile")?;
-    let build_sh = root.join("images").join(profile).join("build.sh");
+    let mut _stage: Option<TempDir> = None;
+    let (build_sh, build_cwd) = match &profile.kind {
+        ProfileKind::Bundled => (profile.dir.join("build.sh"), root.to_path_buf()),
+        ProfileKind::Installed => {
+            let (stage, build_sh) = stage_installed_recipe(root, profile)?;
+            let path = stage.path.clone();
+            _stage = Some(stage);
+            (build_sh, path)
+        }
+    };
     let exe = std::env::current_exe().map_err(|e| fail(format!("cannot locate current zks executable: {e}")))?;
     let out = Command::new("bash")
         .arg(&build_sh)
         .arg(&tmp.path)
-        .current_dir(root)
+        .current_dir(&build_cwd)
         .env("ZKVM_SCRIPT", &script_abs)
         .env("ZKS", &exe)
         .output()
@@ -914,7 +1059,8 @@ fn compile_script(root: &Path, profile: &str, script_path: &Path) -> CliResult<b
             detail.push_str(stdout.trim());
         }
         return Err(fail(format!(
-            "compile failed for profile {profile:?} ({}):{}",
+            "compile failed for profile {:?} ({}):{}",
+            profile.display,
             out.status,
             if detail.is_empty() { " image build pipeline exited nonzero".to_string() } else { format!("\n{detail}") }
         )));
@@ -1047,10 +1193,262 @@ fn ensure_memory_ready() -> CliResult<()> {
     Ok(())
 }
 
+fn image_index_from_values(values: &HashMap<String, String>) -> CliResult<image::Index> {
+    let path = if let Some(v) = values.get("index") {
+        PathBuf::from(v.strip_prefix("file://").unwrap_or(v))
+    } else if let Ok(v) = std::env::var("ZKS_IMAGE_INDEX") {
+        if !v.trim().is_empty() {
+            PathBuf::from(v.trim().strip_prefix("file://").unwrap_or(v.trim()))
+        } else {
+            find_repo_root()?.join("images/official-images.json")
+        }
+    } else {
+        find_repo_root()?.join("images/official-images.json")
+    };
+    if !path.is_file() {
+        return Err(fail(format!(
+            "official image index not found at {} (pass --index <path> or set ZKS_IMAGE_INDEX)",
+            path.display()
+        )));
+    }
+    image::load_index(&path).map_err(fail)
+}
+
+fn image_offline(bools: &HashMap<String, bool>) -> bool {
+    bools.contains_key("offline") || image::offline_mode_from_env()
+}
+
+fn image_one_positional<'a>(positionals: &'a [String], what: &str) -> CliResult<&'a str> {
+    if positionals.is_empty() {
+        return Err(usage_fail(format!("{what} requires <name[@version]>")));
+    }
+    if positionals.len() > 1 {
+        return Err(usage_fail(format!(
+            "{what} accepts exactly one <name[@version]> (got {})",
+            positionals.len()
+        )));
+    }
+    Ok(positionals[0].as_str())
+}
+
+fn cmd_image_list(args: &[String]) -> CliResult<()> {
+    let (values, bools, positionals) = parse_plain_flags(
+        args,
+        &[("--index", "index")],
+        &[("--offline", "offline")],
+    )?;
+    if bools.contains_key("help") {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    }
+    if !positionals.is_empty() {
+        return Err(usage_fail("image list takes no positional arguments"));
+    }
+    let idx = image_index_from_values(&values)?;
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let cfg = config::resolve(&config::Overrides::default()).map_err(fail)?;
+    let selected = cfg.image_default.clone();
+    match &selected {
+        Some(sel) => println!("default: {sel} (config)"),
+        None => println!("default: bundled {DEFAULT_PROFILE}"),
+    }
+    for entry in &idx.entries {
+        let dir = store.install_dir(entry);
+        let mut installed = "no";
+        let mut corrupt = None;
+        if dir.exists() || image::ImageStore::metadata_path(&dir).is_file() {
+            let candidate = image::InstalledImage {
+                entry: entry.clone(),
+                dir: dir.clone(),
+            };
+            match store.verify_installed(&candidate) {
+                Ok(()) => installed = "yes",
+                Err(e) => {
+                    installed = "corrupt";
+                    corrupt = Some(e);
+                }
+            }
+        }
+        let is_default = selected.as_deref() == Some(entry.spec().as_str());
+        println!(
+            "{}  image_id={}  language={}  size={}  installed={}  default={}",
+            entry.spec(),
+            entry.image_id,
+            entry.language,
+            entry
+                .bundle_bytes
+                .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+            installed,
+            if is_default { "yes" } else { "no" }
+        );
+        if let Some(e) = corrupt {
+            println!("  error: {e}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_image_info(args: &[String]) -> CliResult<()> {
+    let (values, bools, positionals) = parse_plain_flags(
+        args,
+        &[("--index", "index")],
+        &[("--offline", "offline")],
+    )?;
+    if bools.contains_key("help") {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    }
+    let spec = image_one_positional(&positionals, "image info")?;
+    let idx = image_index_from_values(&values)?;
+    let entry = idx.find(spec).map_err(fail)?.clone();
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let dir = store.install_dir(&entry);
+    let cfg = config::resolve(&config::Overrides::default()).map_err(fail)?;
+    let is_default = cfg.image_default.as_deref() == Some(entry.spec().as_str());
+    let mut installed = "no";
+    let mut corruption = None;
+    if dir.exists() || image::ImageStore::metadata_path(&dir).is_file() {
+        let candidate = image::InstalledImage {
+            entry: entry.clone(),
+            dir: dir.clone(),
+        };
+        match store.verify_installed(&candidate) {
+            Ok(()) => installed = "yes",
+            Err(e) => {
+                installed = "corrupt";
+                corruption = Some(e);
+            }
+        }
+    }
+    println!("image: {}", entry.image);
+    println!("version: {}", entry.version);
+    println!("tag: {}", entry.tag);
+    println!("image_id: {}", entry.image_id);
+    println!("manifest_sha256: {}", entry.manifest_sha256);
+    println!("elf_sha256: {}", entry.elf_sha256);
+    println!("vk_sha256: {}", entry.vk_sha256);
+    println!("artifact_hash: {}", entry.artifact_hash);
+    println!("language: {}", entry.language);
+    println!(
+        "size: {}",
+        entry
+            .bundle_bytes
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string())
+    );
+    println!("bundle_url: {}", entry.bundle_url);
+    if !entry.source_commit.is_empty() {
+        println!("source_commit: {}", entry.source_commit);
+    }
+    if !entry.date.is_empty() {
+        println!("date: {}", entry.date);
+    }
+    println!("installed: {installed}");
+    if installed != "no" {
+        println!("path: {}", dir.display());
+    }
+    println!("default: {}", if is_default { "yes" } else { "no" });
+    if let Some(e) = corruption {
+        return Err(fail(e));
+    }
+    Ok(())
+}
+
+fn cmd_image_add(args: &[String]) -> CliResult<()> {
+    let (values, bools, positionals) = parse_plain_flags(
+        args,
+        &[("--index", "index")],
+        &[("--offline", "offline")],
+    )?;
+    if bools.contains_key("help") {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    }
+    let spec = image_one_positional(&positionals, "image add")?;
+    let idx = image_index_from_values(&values)?;
+    let entry = idx.find(spec).map_err(fail)?.clone();
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let dest = store.install_dir(&entry);
+    if image::ImageStore::metadata_path(&dest).is_file() || dest.exists() {
+        let candidate = image::InstalledImage {
+            entry: entry.clone(),
+            dir: dest.clone(),
+        };
+        if store.verify_installed(&candidate).is_ok() {
+            println!("already installed: {}", entry.spec());
+            println!("image_id: {}", entry.image_id);
+            println!("path: {}", dest.display());
+            return Ok(());
+        }
+    }
+    let source = idx.bundle_source(&entry);
+    let bytes = image::fetch_bundle(&source, image_offline(&bools)).map_err(fail)?;
+    let verified = image::verify_bundle(&entry, &bytes).map_err(fail)?;
+    let installed = store.install(&entry, &verified).map_err(fail)?;
+    println!("installed: {}", entry.spec());
+    println!("image_id: {}", entry.image_id);
+    println!("path: {}", installed.dir.display());
+    Ok(())
+}
+
+fn cmd_image_use(args: &[String]) -> CliResult<()> {
+    let (_values, bools, positionals) = parse_plain_flags(args, &[], &[])?;
+    if bools.contains_key("help") {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    }
+    let spec = image_one_positional(&positionals, "image use")?;
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let img = store.load(spec).map_err(fail)?;
+    let spec = img.entry.spec();
+    let path = config::set_user_image_default(Some(&spec)).map_err(fail)?;
+    println!("default image: {spec}");
+    println!("config: {}", path.display());
+    Ok(())
+}
+
+fn cmd_image_remove(args: &[String]) -> CliResult<()> {
+    let (_values, bools, positionals) = parse_plain_flags(args, &[], &[])?;
+    if bools.contains_key("help") {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    }
+    let spec = image_one_positional(&positionals, "image remove")?;
+    let store = image::ImageStore::from_env().map_err(fail)?;
+    let (removed_spec, dir) = store.remove(spec).map_err(fail)?;
+    let cleared = config::clear_user_image_default_if(&removed_spec).map_err(fail)?;
+    println!("removed: {removed_spec}");
+    println!("path: {}", dir.display());
+    if cleared {
+        println!("default image: bundled {DEFAULT_PROFILE}");
+    }
+    Ok(())
+}
+
+fn cmd_image(args: &[String]) -> CliResult<()> {
+    let Some(sub) = args.first() else {
+        print!("{IMAGE_USAGE}");
+        return Ok(());
+    };
+    match sub.as_str() {
+        "--help" | "-h" | "help" => {
+            print!("{IMAGE_USAGE}");
+            Ok(())
+        }
+        "list" => cmd_image_list(&args[1..]),
+        "add" => cmd_image_add(&args[1..]),
+        "info" => cmd_image_info(&args[1..]),
+        "use" => cmd_image_use(&args[1..]),
+        "remove" => cmd_image_remove(&args[1..]),
+        other => Err(usage_fail(format!(
+            "unknown image subcommand {other:?} (expected list|add|info|use|remove)"
+        ))),
+    }
+}
+
 fn cmd_compile(args: &[String]) -> CliResult<()> {
     let (values, bools, positionals) = parse_plain_flags(
         args,
-        &[("-o", "out"), ("--out", "out"), ("--image", "image")],
+        &[("-o", "out"), ("--out", "out"), ("--image", "image"), ("--config", "config")],
         &[],
     )?;
     if bools.contains_key("help") {
@@ -1070,12 +1468,23 @@ fn cmd_compile(args: &[String]) -> CliResult<()> {
         .get("out")
         .ok_or_else(|| usage_fail("compile requires -o <bundle.zks>"))?
         .clone();
-    let profile = values.get("image").map(String::as_str).unwrap_or(DEFAULT_PROFILE);
     bundle::check_output_suffix(&out, bundle::Kind::Bundle).map_err(usage_fail)?;
     let script = &positionals[0];
     bundle::read_script_source(script).map_err(fail)?;
     let root = find_repo_root()?;
-    let bundle = compile_script(&root, profile, Path::new(script))?;
+    let cfg = config::resolve(&config::Overrides {
+        config_path: values.get("config").cloned(),
+        ram_bytes: None,
+        scratch_bytes: None,
+    })
+    .map_err(fail)?;
+    let profile = resolve_profile(
+        &root,
+        values.get("image").map(String::as_str),
+        cfg.image_default.as_deref(),
+    )?;
+    let profile_display = profile.display.clone();
+    let bundle = compile_script(&root, &profile, Path::new(script))?;
     let loaded = validate_bundle(bundle)?;
     let bytes = bundle::encode_bundle(&loaded.bundle);
     if let Some(parent) = Path::new(&out).parent() {
@@ -1086,7 +1495,7 @@ fn cmd_compile(args: &[String]) -> CliResult<()> {
     }
     write_file(&out, &bytes)?;
     println!("compiled: {out}");
-    println!("profile: {profile}");
+    println!("profile: {profile_display}");
     println!("image_id: {}", loaded.image_id);
     println!("artifact_hash: {}", zkvm_receipt::hash::hex_encode(&zkvm_receipt::hash::artifact_hash(&loaded.bundle.artifact)));
     println!("bundle_bytes: {}", bytes.len());
@@ -1206,7 +1615,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         print!("{PROVE_USAGE}");
         return Ok(());
     }
-    let _memory_config = memory_config_from_values(&values, &bools)?;
+    let memory_config = memory_config_from_values(&values, &bools)?;
     if positionals.len() > 1 {
         return Err(usage_fail(format!(
             "prove accepts at most one source (bundle or script); got {} sources",
@@ -1233,7 +1642,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         let seed = parse_seed_hex(values.get("seed-hex").map(String::as_str))?;
         let root = find_repo_root()?;
         let source = &positionals[0];
-        let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+        let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str), memory_config.image_default.as_deref())?;
         check_public_input_limit(&loaded, &input)?;
         let region_bytes = build_bound_region(&loaded, &input, &seed)?;
         let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
@@ -1422,6 +1831,7 @@ fn resolve_public_source(
     root: &Path,
     source: &str,
     image_profile: Option<&str>,
+    config_default: Option<&str>,
 ) -> CliResult<(LoadedBundle, &'static str)> {
     let bytes = read_file(source)?;
     let kind = check_source_suffix(source, &bytes)?;
@@ -1433,8 +1843,8 @@ fn resolve_public_source(
             Ok((loaded, "bundle"))
         }
         bundle::Kind::Script => {
-            let profile = image_profile.unwrap_or(DEFAULT_PROFILE);
-            let b = compile_script(root, profile, Path::new(source))?;
+            let profile = resolve_profile(root, image_profile, config_default)?;
+            let b = compile_script(root, &profile, Path::new(source))?;
             let loaded = validate_bundle(b)?;
             Ok((loaded, "script (compiled on demand)"))
         }
@@ -1755,7 +2165,7 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
         print!("{PRERUN_USAGE}");
         return Ok(());
     }
-    let _memory_config = memory_config_from_values(&values, &bools)?;
+    let memory_config = memory_config_from_values(&values, &bools)?;
     ensure_memory_ready()?;
     for disallowed in ["out", "max-t"] {
         if values.contains_key(disallowed) {
@@ -1781,7 +2191,7 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
     let root = find_repo_root()?;
     let source = &positionals[0];
     let (loaded, source_kind) =
-        resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+        resolve_public_source(&root, source, values.get("image").map(String::as_str), memory_config.image_default.as_deref())?;
     check_public_input_limit(&loaded, &input)?;
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
@@ -1837,7 +2247,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             "--no-prove/-n was removed from `zks run`; use `zks prerun <bundle.zks|script.js>` for local execution/tracing without proof",
         ));
     }
-    let _memory_config = memory_config_from_values(&values, &bools)?;
+    let memory_config = memory_config_from_values(&values, &bools)?;
     ensure_memory_ready()?;
 
     // Raw backend escape hatch: `zks run --elf ...`.
@@ -1901,7 +2311,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     let seed = parse_seed_hex(values.get("seed-hex").map(String::as_str))?;
     let root = find_repo_root()?;
     let source = &positionals[0];
-    let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str))?;
+    let (loaded, source_kind) = resolve_public_source(&root, source, values.get("image").map(String::as_str), memory_config.image_default.as_deref())?;
     check_public_input_limit(&loaded, &input)?;
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
@@ -1997,6 +2407,7 @@ fn dispatch(args: &[String]) -> CliResult<()> {
         "run" => cmd_run(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
         "init" => cmd_init(&args[1..]),
+        "image" => cmd_image(&args[1..]),
         other => Err(usage_fail(format!("unknown command {other:?}"))),
     }
 }

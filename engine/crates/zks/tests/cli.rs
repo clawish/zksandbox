@@ -7,6 +7,8 @@ mod common;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use sha2::{Digest, Sha256, Sha384};
+
 use common::*;
 
 /// Fibonacci by pairs (Python `fib_program`); output 13, exit 0,
@@ -780,6 +782,82 @@ fn f49_malformed_bundles_and_member_magics_reject_cleanly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+fn f47_sha256(bytes: &[u8]) -> String {
+    let d = Sha256::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn f47_sha384(bytes: &[u8]) -> String {
+    let d = Sha384::digest(bytes);
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn f47_encode_sorted_entries(entries: &std::collections::BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut out = b"ZKSIMG01".to_vec();
+    out.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+    for (name, data) in entries {
+        out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&(data.len() as u64).to_be_bytes());
+        out.extend_from_slice(data);
+    }
+    out
+}
+
+/// Create a local fake index + fake image bundle (using the real v01 A=20
+/// fixture as the fixed build output of a fake recipe). No network involved.
+fn f47_fake_index_and_bundle(dir: &std::path::Path, tag: &str) -> (PathBuf, PathBuf) {
+    let manifest = f49_fixture("v01/manifest.json");
+    let artifact = f49_fixture("v01/artifact.bin");
+    let elf = f49_artifact_payload(&artifact);
+    let manifest_json: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let vk_hex = manifest_json["backend"]["verifying_key"].as_str().unwrap();
+    let vk = zkvm_receipt::hash::hex_decode(vk_hex).unwrap();
+    let image_id = f47_sha384(&[b"zksandbox/image/v1\x00".as_slice(), &manifest].concat());
+    let artifact_hash = f47_sha384(&[b"zksandbox/artifact/v1\x00".as_slice(), &artifact].concat());
+    let mut entries = std::collections::BTreeMap::new();
+    entries.insert("manifest.json".into(), manifest.clone());
+    entries.insert("vk.bin".into(), vk.clone());
+    entries.insert("runtime.elf".into(), elf.clone());
+    entries.insert("artifact.bin".into(), artifact.clone());
+    let build_sh = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nOUT=\"$1\"\nmkdir -p \"$OUT\"\ncp \"$DIR/manifest.json\" \"$OUT/manifest.json\"\ncp \"$DIR/vk.bin\" \"$OUT/vk.bin\"\ncp \"$DIR/runtime.elf\" \"$OUT/runtime.elf\"\ncp \"$DIR/artifact.bin\" \"$OUT/artifact.bin\"\n"
+    );
+    entries.insert("recipe/build.sh".into(), build_sh.into_bytes());
+    entries.insert("recipe/manifest.json".into(), manifest.clone());
+    entries.insert("recipe/vk.bin".into(), vk.clone());
+    entries.insert("recipe/runtime.elf".into(), elf.clone());
+    entries.insert("recipe/artifact.bin".into(), artifact.clone());
+
+    let bundle = f47_encode_sorted_entries(&entries);
+    let bundle_path = dir.join(format!("{tag}.zksimg"));
+    std::fs::write(&bundle_path, &bundle).unwrap();
+    let bundle_name = bundle_path.file_name().unwrap().to_str().unwrap();
+    let doc = serde_json::json!({
+        "schema": 1,
+        "images": [{
+            "image": "js-v1",
+            "version": "js-v1@0.1.0",
+            "tag": "image-js-v1-0.1.0",
+            "image_id": image_id,
+            "manifest_sha256": f47_sha256(&manifest),
+            "elf_sha256": f47_sha256(&elf),
+            "vk_sha256": f47_sha256(&vk),
+            "artifact_hash": artifact_hash,
+            "language": "js",
+            "bundle_url": bundle_name,
+            "bundle_sha256": f47_sha256(&bundle),
+            "bundle_bytes": bundle.len(),
+            "source_commit": "0".repeat(40),
+            "date": "2026-12-24"
+        }]
+    });
+    let index_path = dir.join("official-images.json");
+    std::fs::write(&index_path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    (index_path, bundle_path)
+}
+
 fn f49_fixture(name: &str) -> Vec<u8> {
     std::fs::read(repo_root().join("verifier/fixtures").join(name)).unwrap()
 }
@@ -952,4 +1030,122 @@ fn f49_bundle_manifest_schema_limits_and_input_boundary_are_enforced() {
     assert!(!receipt.exists());
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn f47_image_commands_list_add_info_use_remove_fake_index() {
+    let base: PathBuf = std::env::temp_dir().join(format!("zks-cli-f47b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let work = base.join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let (index, _bundle) = f47_fake_index_and_bundle(&work, "fake-image");
+    let index_s = index.to_str().unwrap().to_string();
+    let home_s = home.to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str())];
+
+    // list works offline from the fake index before install.
+    let out = zks_in(&work, &["image", "list", "--index", &index_s], &envs);
+    assert!(out.status.success(), "list: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("default: bundled js-v1"), "{so}");
+    assert!(so.contains("js-v1@0.1.0"), "{so}");
+    assert!(so.contains("language=js"), "{so}");
+    assert!(so.contains("installed=no"), "{so}");
+    assert!(so.contains("default=no"), "{so}");
+
+    // add verifies hashes and installs under ~/.zksandbox/images/js-v1/0.1.0.
+    let out = zks_in(&work, &["image", "add", "js-v1@0.1.0", "--index", &index_s], &envs);
+    assert!(out.status.success(), "add: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("installed: js-v1@0.1.0"), "{so}");
+    let installed = home.join(".zksandbox/images/js-v1/0.1.0");
+    assert!(installed.join("image.json").is_file());
+    assert!(installed.join("recipe/build.sh").is_file());
+    assert!(installed.join("manifest.json").is_file());
+
+    // info inspects index + installed cache.
+    let out = zks_in(&work, &["image", "info", "js-v1@0.1.0", "--index", &index_s], &envs);
+    assert!(out.status.success(), "info: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("image: js-v1"), "{so}");
+    assert!(so.contains("version: js-v1@0.1.0"), "{so}");
+    assert!(so.contains("image_id: "), "{so}");
+    assert!(so.contains("installed: yes"), "{so}");
+    assert!(so.contains("default: no"), "{so}");
+
+    // use selects the installed image in user config [image] default.
+    let out = zks_in(&work, &["image", "use", "js-v1@0.1.0"], &envs);
+    assert!(out.status.success(), "use: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout(&out).contains("default image: js-v1@0.1.0"));
+    let cfg = home.join(".zksandbox/config.toml");
+    let text = std::fs::read_to_string(&cfg).unwrap();
+    assert!(text.contains("[image]") && text.contains("default = \"js-v1@0.1.0\""), "{text}");
+
+    let out = zks_in(&work, &["image", "list", "--index", &index_s], &envs);
+    let so = stdout(&out);
+    assert!(so.contains("default: js-v1@0.1.0 (config)"), "{so}");
+    assert!(so.contains("installed=yes"), "{so}");
+    assert!(so.contains("default=yes"), "{so}");
+
+    // Unknown image/version is a clear error.
+    let out = zks_in(&work, &["image", "add", "js-v1@9.9.9", "--index", &index_s], &envs);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown image/version"));
+
+    // Bad bundle hash is refused with no install side effect.
+    let bad_dir = base.join("badhash");
+    let bad_home = base.join("bad-home");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    std::fs::create_dir_all(&bad_home).unwrap();
+    let bad_home_s = bad_home.to_str().unwrap().to_string();
+    let bad_envs = [("HOME", bad_home_s.as_str())];
+    let (bad_index, _) = f47_fake_index_and_bundle(&bad_dir, "bad");
+    let bad_text = std::fs::read_to_string(&bad_index).unwrap().replace(
+        &f47_sha256(&std::fs::read(bad_dir.join("bad.zksimg")).unwrap()),
+        &"0".repeat(64),
+    );
+    std::fs::write(&bad_index, bad_text).unwrap();
+    let out = zks_in(&work, &["image", "add", "js-v1@0.1.0", "--index", bad_index.to_str().unwrap()], &bad_envs);
+    assert!(!out.status.success(), "bad bundle hash must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("sha256 mismatch"));
+    assert!(!bad_home.join(".zksandbox/images/js-v1/0.1.0").exists());
+
+    // Offline mode refuses an HTTP bundle but local fake list/info still work.
+    let remote_dir = base.join("remote");
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    let (remote_index, _) = f47_fake_index_and_bundle(&remote_dir, "remote");
+    let txt = std::fs::read_to_string(&remote_index).unwrap().replace(
+        "remote.zksimg",
+        "https://example.invalid/remote.zksimg",
+    );
+    std::fs::write(&remote_index, txt).unwrap();
+    let out = zks_in(&work, &["image", "list", "--index", remote_index.to_str().unwrap(), "--offline"], &envs);
+    assert!(out.status.success());
+    let offline_home = base.join("offline-home");
+    std::fs::create_dir_all(&offline_home).unwrap();
+    let offline_home_s = offline_home.to_str().unwrap().to_string();
+    let offline_envs = [("HOME", offline_home_s.as_str())];
+    let out = zks_in(&work, &["image", "add", "js-v1@0.1.0", "--index", remote_index.to_str().unwrap(), "--offline"], &offline_envs);
+    assert!(!out.status.success(), "offline add must fail: {}{}", stdout(&out), String::from_utf8_lossy(&out.stderr));
+    assert!(!offline_home.join(".zksandbox/images/js-v1/0.1.0").exists());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("offline"));
+
+    // Corrupt cache: info fails, list reports corrupt, remove repairs/removes.
+    std::fs::write(installed.join("manifest.json"), b"corrupted").unwrap();
+    let out = zks_in(&work, &["image", "info", "js-v1@0.1.0", "--index", &index_s], &envs);
+    assert!(!out.status.success(), "corrupt cache info must fail");
+    let so = stdout(&out);
+    assert!(so.contains("installed: corrupt"), "{so}");
+    let out = zks_in(&work, &["image", "list", "--index", &index_s], &envs);
+    assert!(stdout(&out).contains("installed=corrupt"));
+    let out = zks_in(&work, &["image", "remove", "js-v1@0.1.0"], &envs);
+    assert!(out.status.success(), "remove corrupt: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!installed.exists());
+    let out = zks_in(&work, &["image", "remove", "js-v1@0.1.0"], &envs);
+    assert!(!out.status.success(), "removing absent image must fail");
+
+    let _ = std::fs::remove_dir_all(&base);
 }
