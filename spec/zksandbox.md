@@ -76,6 +76,18 @@ is the store the manager provides; client-side lifetime/access discipline stays
 in the prover (§9.3, F-40). **No guest-side cycle/step meter exists**; `T` is
 public in the proof (`log_t`) and is the verifiable cost/proof-size parameter.
 
+**Scope of the host pool (clarification, 2026-12-24).** The manager is a
+process-wide budget for managed allocations (currently allocations >= an
+internal 1 MiB threshold) across the whole host-side computation — execution
+trace buffers, guest-runtime memory allocated on the host, witness tables and
+prover temporaries alike; it is not a prover-only budget, and small allocations
+below the threshold remain on the system heap. Data held by earlier phases
+(notably the execution trace passed into proving) stays live while later phases
+run: phases share the pool, peaks stack, and there is no phase reset.
+Placement between RAM and scratch is invisible and never changes proof bytes or
+`T`. The guest's `run_memory_limit` remains a separate attested semantic limit
+inside the computation: host capacity never raises it.
+
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
 
@@ -909,7 +921,12 @@ zks --version | -V
   space, pool capacity and live/peak accounting, image-profile presence and
   script toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
   PASS/WARN/FAIL lines and nonzero exit on a blocking failure (including a
-  tmpfs scratch directory).
+  tmpfs scratch directory). It MUST also derive a recommended minimum pool for
+  the active/default image profile (from the footprint model at the smallest
+  padded `T`) and, when `ram + scratch` is below it, print a **non-fatal WARN**
+  naming both sizes and the risk that runs may refuse before proving — never a
+  hard failure (future smaller images may legitimately use smaller pools); the
+  pre-proof admission refusal remains the authoritative gate.
 - **Package lifecycle is npm-managed.** There are no `zks update` or
   `zks uninstall` subcommands; users upgrade/remove the package with
   `npm install -g @zksandbox/cli@latest` and `npm uninstall -g @zksandbox/cli`
@@ -1451,7 +1468,9 @@ pinned deterministic mark-sweep collector that preserves every other §4 rule:
 - **Single implementation.** The production collector is implemented once, over the
   guest linear-memory script heap (`zkvm-gc`, linked only into the `gc` image). A
   value-model collector may exist only as a test oracle and MUST NOT ship in a
-  production image; do not keep a second production collector.
+  production image; do not keep a second production collector. Conformance gates
+  MUST exercise that production collector (built gc image/ELF or a harness
+  linking `zkvm-gc`); a test-only JS reimplementation must not stand in for it.
 
 #### 9.2.3 Tier-2 precompiles (F-13)
 
@@ -1577,6 +1596,7 @@ placement.
 | 2026-12-24 (h) | **F-16e done (single GC implementation):** removed `zkvm-runtime::gc::GcHeap` scaffold + tests; `zkvm-gc::RawGc` is the sole collector; shared `GcError`/`GcStats`/`GC_WORK_*` moved to `zkvm-gc`; tests ported (10); JS mirror in gate test-only. Independent re-check: f16 gate PASS, vector 102/102, V-05 mandatory 10/10, verifier wasm unchanged; v1 ELF/vk/image_id byte-identical; rebuilt gc image `7b8cd9fa…4e08` and real `zks run --elf` ceiling vector `48` / no-GC `MEMORY_LIMIT`. Pressure gc-image proof+verify OK on 8 GB box (proof 636,118 B sha256 `08c29403…`); default-script proof pending (T=8,388,608 / 7.78 GB > box). |
 | 2026-12-24 (i) | **F-16 gc proof on 8 GB box (own tooling, no om):** official-toolchain box rebuild reproduced gc image `7b8cd9fa…` and pressure gc image `d7db4137…` byte-identically. Pressure gc image proved with `zks prove --vk --elf` (ram 5g/scratch 10g, wall 1:15, RSS 3.68 GB): proof `636,118 B` sha256 `08c29403…`, instance `74,587 B` sha256 `430ddce9…`, `zks verify` **OK**. Default gc script (`T=8,388,608`, est. 7.78 GB) OOM-killed (exit 137) on the 8 GB box; its proof remains pending. |
 | 2026-12-24 (j) | **F-51 queued — `zks doctor` pool warning (not failure):** doctor checks pool availability only and currently PASSes even for pools below any real run's need. F-51 adds a derived recommended minimum pool for the active/default image (A=24, smallest T; from `prover_budget`), prints **WARN** when `ram+scratch` is below it, and leaves the pre-proof admission refusal as the hard gate. Owner 2026-12-24: warning only, future smaller images may legitimately use smaller pools. |
+| 2026-12-24 (k) | **Memory-scope clarifications + gate rule:** host manager pool is process-wide (all managed allocations >= threshold: trace, guest runtime on host, witness, prover tables; not prover-only), phases share it and peaks stack (trace retained into proving, no reset), RAM/scratch placement invisible, guest `run_memory_limit` separate and attested. §9.2.2: conformance gates MUST exercise production `RawGc` (no JS reimplementation standing in). §4.4: `zks doctor` MUST warn non-fatally when pool is below a derived recommended minimum for active/default image; admission refusal stays hard gate. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |
 | 2026-12-23 (e) | **Host memory interface finalized (0.2.0, F-48):** manager always part of the host; host-scoped `[memory] ram`/`scratch` budgets (defaults 1g/2g; scratch=0 pure RAM), `scratch_dir` default `~/.zksandbox/tmp`, config precedence `--config` > project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults, `--ram`/`--scratch` overrides + optional `zks init`; all legacy manager environment variables removed pre-release; admission must accept a fitting `ram+scratch` pool. No wire/image/receipt change. |
 | 2026-12-23 (f) | **F-48 implemented:** dependency-free `[memory]` parser/units/precedence, `--config`/`--ram`/`--scratch`/`--memory-stats`, `zks init`, always-on RAM+scratch manager (anonymous RAM budget + file-backed unlinked scratch, `scratch=0` pure RAM, tmpfs/free-space checks), legacy env flags removed; recalibrated post-F-40 footprint model (256 MiB + 64 B/RAM word + 768 B/cycle; A=24/T=2^20 = 2 GiB) admits default `1g+2g` and refuses cleanly below capacity; default-config echo/credit-transfer/batch proofs byte-identical and verify OK, scratch empty. No wire/receipt/circuit/layout/manifest/image/verifier change; evidence `spec/notes/f48-memory-config.md`. |
