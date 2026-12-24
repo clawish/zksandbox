@@ -43,5 +43,5 @@ The single production collector implementation and stress/limit/root tests
 live in `compiler/crates/zkvm-gc/` (`RawGc` over guest linear memory); the
 strict gate is `compiler/tools/f16-gc-gate.mjs`. The JS mirror inside that gate
 is test-only and never ships in an image. Evidence, real-image pressure
-vector results and the explicit no-proof/unclaimed notes are in
+vector results and proof-status notes are in
 [`spec/notes/f16-gc.md`](../../spec/notes/f16-gc.md).

@@ -221,10 +221,23 @@ Measured with `/usr/bin/time -v` on the declared 12 GiB WSL2 host:
 | full `f16-gc-gate.mjs` | 2.36 s | 69,916 KiB |
 
 Collector execution adds deterministic trace work/cost; no guest step/cycle
-meter or receipt field exists. **Proof/verify is unclaimed**: no proof or
-verification receipt was produced for these extension images (same scope as
-F-14/F-17/F-18), and the external `om` forks were not matching. External
-`om run`/proof evidence remains explicitly unclaimed.
+meter or receipt field exists. **Proof status (updated 2026-12-24):** no
+external `om` binary is needed — our own `zks prove --vk --elf` / `zks verify`
+works. On the 8 GB box (official toolchain clang 20.1.2 / rustc 1.100.1, which
+reproduced gc image `7b8cd9fa…` and the pressure-script gc image `d7db4137…`
+byte-identically), the **ceiling-pressure gc image** was proved and verified:
+
+- `zks prove --config <ram 5g / scratch 10g> --vk /tmp/gc-box-pressure/vk.bin
+  --elf runtime.elf --input region.bin --out proof.bin --instance inst.bin`
+  → exit 0, wall 1:15.47, max RSS 3,676,968 KiB
+- proof `636,118 B`, sha256 `08c29403308aa52caf8fed22a1e5a067784ca72fdf0d8e82c83cf030f06fee44`
+- instance `74,587 B`, sha256 `430ddce9865860c1fc692ff5eefb198dc4b2428f891d7955586260b18dcb36dd`
+- `zks verify --vk vk.bin --instance inst.bin --proof proof.bin` → **OK** (exit 0)
+
+The **default gc script** image (`7b8cd9fa…`) has `T = 8,388,608`, estimated
+footprint 7.78 GB; proving it on the 8 GB box was killed by host OOM (exit 137)
+even with `ram=5g scratch=15g`. Its proof/verify remains pending — needs a
+larger-RAM host or more out-of-core tuning; do not claim it yet.
 
 ## F-16e — single GC implementation cleanup (2026-12-24)
 
@@ -277,8 +290,8 @@ the sole collector implementation.
   `af16789179549c816db2daf926f9ce1a752eaa88d61df0d242b46713bb6d2ca878e6ef6b5088df8be7774c3a87854150`);
   the no-GC v1 image exits `6` with pinned
   `{"status":"MEMORY_LIMIT","error":{"name":"Error","message":"memory limit exceeded"}}`,
-  no `memory_used`. Proof/verify remains explicitly unclaimed (real execution
-  only).
+  no `memory_used`. Proof: pressure gc image proved **OK** on the 8 GB box as
+  recorded above; default gc script proof pending (T=8,388,608, 7.78 GB).
 
 ### F-16e gates run
 
