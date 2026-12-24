@@ -9,7 +9,7 @@ for the active/default image; future smaller images may need a smaller pool.
 
 - `zks run`/`prove` already refuse correctly before proving when the pool cannot
   hold the admission footprint estimate (`host memory pool too small before
-  proving: image A=24, padded T=65636, estimated footprint ~1.39 GB > pool ...`).
+  proving: image A=24, padded T=65536, estimated footprint ~1.39 GB > pool ...`).
 - But `zks doctor --ram 32m --scratch 0` currently prints
   `memory fit: PASS (host memory pool capacity 32.00 MiB is the admission pool; ...)`
   and overall PASS — it checks pool availability only, not requirement fit.
