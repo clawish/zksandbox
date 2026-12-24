@@ -1,0 +1,35 @@
+source: /tmp/f45-check.zks (bundle)
+image_id: 81d3053679684f1d6d8ad7aff5ea71b18b9445ff57503b432a6c0dd7508b6983726ad5369cff0c0de7063a52a9d36ca1
+T: 1048576
+exit_code: 0
+input_len: 1836740
+output_len: 288
+proof_bytes: 569142
+proof_out: /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/batch-p256-b256-p2.proof
+[p06-init] ram_budget=268435456 block_bytes=262144 prefetch=2 policy=Clock dir=/home/tauora/.zksandbox/tmp/p06
+[p06-blockstore] tag=p06 block_bytes=262144 cache_budget_bytes=268435456 capacity_blocks=1024 cached_blocks=4 policy=Clock prefetch=2 elem_reads=1008 elem_writes=316 block_reads=4 block_writes=0 bytes_read=1048576 bytes_written=0 hits=450 misses=4 prefetch_hits=0 hit_rate=0.991189 evictions=0 dirty_writebacks=0 prefetch_issues=0 prefetch_dropped=0 files_created=4
+[p06-blockstore] tag=p06 block_bytes=262144 cache_budget_bytes=268435456 capacity_blocks=1024 cached_blocks=1024 policy=Clock prefetch=2 elem_reads=201327588 elem_writes=67109177 block_reads=9621 block_writes=2581 bytes_read=2522087424 bytes_written=676593664 hits=17260 misses=9111 prefetch_hits=510 hit_rate=0.654507 evictions=8597 dirty_writebacks=2581 prefetch_issues=510 prefetch_dropped=8440 files_created=7
+[host-memory] ram_bytes=2684354560 scratch_bytes=0 scratch_dir=/home/tauora/.zksandbox/tmp scratch_free_bytes=unknown pool_capacity_bytes=2684354560 ram_allocs=513 ram_bytes_total=6572888326 ram_live_bytes=0 ram_peak_live_bytes=1785702711 file_allocs=0 file_bytes=0 scratch_live_bytes=0 scratch_peak_live_bytes=0 live_bytes=0 peak_live_bytes=1785702711 failures=0 cap_refusals=0 system_fallbacks=0
+	Command being timed: "/home/tauora/zksandbox-wsl/probes/p06-explicit-paging/target/release/zks prove /tmp/f45-check.zks --input-file /home/tauora/zksandbox-wsl/examples/credit-transfer-batch/input.json --seed-hex 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --ram 2560m --scratch 0 --out /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/batch-p256-b256-p2.proof --instance /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/batch-p256-b256-p2.instance --memory-stats"
+	User time (seconds): 180.96
+	System time (seconds): 13.62
+	Percent of CPU this job got: 100%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:14.02
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2059720
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 1692195
+	Voluntary context switches: 2538
+	Involuntary context switches: 855
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 1195616
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

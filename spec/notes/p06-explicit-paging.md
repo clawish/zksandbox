@@ -1,0 +1,282 @@
+# P-06 (2026-12-24) — explicit bounded paging / cache probe (Option C for host memory)
+
+**Status:** DONE 2026-12-24. **Verdict: `GO_WITH_CONDITIONS`** for F-48e.
+**Type:** probe (feasibility/measurement → report/gate). No production
+behavior, proof, receipt, image, wire, or verifier change; the default `zks`
+binary is unchanged and the new `p06-paging` cargo feature is off by default.
+Brief: [`../../tasks/probe/P-06-tasks.md`](../../tasks/probe/P-06-tasks.md)
+(the historical c=6 multiply-fit probe remains DONE in
+[`p06-c6-mul-fit.md`](./p06-c6-mul-fit.md)).
+Probe code & raw results: [`../../probes/p06-explicit-paging/`](../../probes/p06-explicit-paging/).
+
+## 0. Summary
+
+Option C (explicit managed paging over ordinary files with a bounded CLOCK
+cache) is **feasible and fast** for the dominant dense A=24 twist address-round
+tables: on credit-transfer `T=262,144`, paging 768 MiB of dense `hist`/`vtab`
+tables through a bounded 256 MiB cache costs **1.02–1.09× local in-memory wall**
+and **0.85–0.90× the 8 GB-box mmap+cgroup reference**, with **byte-identical
+proofs** (`9d0871ad…0a41ba1c`) and `zks verify OK` across all 10 cache/block/
+policy configurations. On batch `T=2^20`, a paired A/B at 256/512 MiB cache
+costs **1.005–1.008× local in-memory wall** and **0.85× the 8 GB-box cgroup
+reference**, with byte-identical proofs (`8cc3689c…4ff64d9`). Peak RSS is
+deterministically bounded by `non-paged live + cache budget + small fixed
+overhead`; no cgroup is needed to bound the cache buffers.
+
+The condition: our probe pages the **streaming** dense tables only. Access
+characterisation shows the remaining **random-access** dense `m0_list`
+(128 MiB at A=24) thrashes below a 128 MiB cache (34.4 GB read, 50.3% hit
+rate, 7.53 s in the isolated model vs 134 MiB / 99.9% / 0.06 s at 256 MiB).
+F-48e must therefore **pin or chunk random-access tables** rather than put
+every table through one small global cache, and must migrate the remaining
+~650 MiB non-paged floor to reach a true `[memory] ram` = 256–512 MiB total
+budget.
+
+## 1. Measurement host and toolchain
+
+| item | value |
+|---|---|
+| host | WSL2 on Windows 11 (`6.6.87.2-microsoft-standard-WSL2`), local 12 GiB box |
+| CPU | AMD Ryzen 5 5600U, 12 vCPU (6 cores / 12 threads) |
+| RAM / swap | 11,961 MiB total, ~9,000 MiB available; 8 GiB swap; `/dev/sdd` ext4 |
+| toolchain | `rustc 1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1`; no `clang` on this host |
+| bundles (reused, exact F-48 hashes) | `ct.zks` 16,096,507 B `28257980…9f01`; `batch.zks` 20,139,175 B `4765f61c…5566`; `echo.zks` 138,661 B `c7f4210f…ecbd` |
+| env | `RAYON_NUM_THREADS=1 MALLOC_ARENA_MAX=1`, fixed seed `00010203…1e1f`, `--scratch 0` (pure anonymous RAM for non-paged allocations) |
+| cgroup v2 | `cgroup2` mounted with `memory` controller, **not delegated** to user manager: `systemd-run --user --scope -p MemoryMax=64M` did **not** enforce (200 MiB `bytearray` succeeded). Hence the 8 GB-box mmap+cgroup numbers below are the owner-supplied historical reference, not re-measured here. |
+
+**OS page-cache caveat:** `pread`/`pwrite` still pass through the kernel page
+cache (the host had ~9 GiB free RAM). What Option C bounds is the process's
+own resident buffers (`VmHWM`); the kernel may retain file pages independently
+and reclaim them under pressure. Deterministic RSS without an external cgroup
+is the objective; disk I/O numbers are our store's `pread`/`pwrite` byte counts
+(including prefetch reads and dirty writebacks), not block-device counters.
+
+## 2. Prototype architecture (isolated / feature-gated)
+
+- `probes/p06-explicit-paging/blockstore/` — standalone `p06-blockstore` crate:
+  - `Config { ram_budget, block_bytes, prefetch, policy: Clock|Lru, dir }`.
+  - Preallocates `floor(ram_budget / block_bytes)` 64-byte-aligned zeroed
+    buffers (deterministic RSS = budget on first use); `(table_id, block)`
+    hash index; CLOCK (with prefetched-block second chance) or LRU eviction;
+    dirty writeback via `pwrite` before reuse.
+  - `PagedTable<T: Copy>`: `get`, `set`, `load_range`, `store_range`,
+    `fold_in_place_with` (streaming sequential halving); backing files are
+    created in `scratch_dir`, `ftruncate`d sparsely, and **unlinked at open**
+    (fd owns storage, zero leftover files on exit).
+  - Sequential prefetch (depth 2 default) triggered after two consecutive
+    sequential misses; uses only free/disposable prefetch slots so it never
+    evicts demand blocks.
+  - Unit tests: random/sequential roundtrip vs `Vec`, 16-round fold vs
+    in-place `Vec`, bounded-cache/stat assertions (3/3 pass).
+- `engine/crates/zks-memcheck/src/p06_paging.rs` — feature-gated
+  (`p06-paging`) replacement for the address rounds of `rw_sumcheck_sparse`:
+  the three dense `Vec<K>` tables (`hist[0..np]`, `vtab`, 768 MiB at A=24) are
+  replaced by `PagedTable<K>`; transcript, field arithmetic and proof bytes are
+  unchanged. A `#[cfg(feature = "p06-paging")]` early return in
+  `twist_prover.rs` selects it; default `zks` builds compile the original path.
+  Configuration via probe-only env vars `ZKS_P06_RAM`, `ZKS_P06_BLOCK`,
+  `ZKS_P06_PREFETCH`, `ZKS_P06_POLICY`, `ZKS_P06_DIR`, `ZKS_P06_STATS`.
+- `probes/p06-explicit-paging/bench.py` + `show.py` + `extract_vk.py` +
+  `blockstore/src/bin/access_model.rs` — benchmark driver, log inspector and
+  synthetic access-pattern replay; raw logs + `results/matrix.tsv` committed.
+
+## 3. Reference / baseline numbers
+
+| workload (A=24) | source | wall | peak RSS | proof sha256 | verify |
+|---|---|---:|---:|---|---|
+| credit-transfer T=262,144 | 8 GB box in-memory (P-03/F-40 reference, owner-supplied) | 41.17 s | 2,374 MiB | `9d0871ad…0a41ba1c` | OK |
+| credit-transfer T=262,144 | 8 GB box mmap+cgroup 450 MiB (owner-supplied) | 64.41 s | 448 MiB | same | OK |
+| credit-transfer T=262,144 | **this host, in-memory** (`--ram 1536m --scratch 0`) | **53.07 s** | **1,401.8 MiB** | `9d0871ad…0a41ba1c` | OK |
+| batch T=2^20 | 8 GB box in-memory (F-44 reference, owner-supplied) | 141.17 s | 2,002 MiB | `8cc3689c…4ff64d9` | OK |
+| batch T=2^20 | 8 GB box mmap+cgroup 512 MiB (owner-supplied) | 228.13 s | 512 MiB | same | OK |
+| batch T=2^20 | **this host, in-memory** (`--ram 2560m --scratch 0`) | **183.12 s** | **2,010.8 MiB** | `8cc3689c…4ff64d9` | OK |
+
+Local in-memory `ram_peak_live_bytes`: credit-transfer 1,324,816,964 B and
+batch 1,785,702,711 B — exact matches to F-40/F-44, confirming the workload
+and prover state are identical to the declared-host evidence.
+
+## 4. Paged prototype measurements — credit-transfer (T=262,144)
+
+All rows: `p06-paging` binary, proof 471,270 B sha256
+`9d0871ad5263aef7c1ce6d5b709a48e55521419d78cd84c8685b7ea90a41ba1c`,
+`zks verify OK`. `cache` is the bounded `p06-blockstore` RAM budget; `RSS` is
+`VmHWM` (includes the non-paged F-48 anonymous heap, ~1,040–1,047 MiB here).
+`read` / `write` are paged-table `pread` / `pwrite` bytes (two twisted
+instances: register twist + RAM twist).
+
+| cache | block | prefetch | policy | wall (s) | VmHWM (MiB) | read (MB) | written (MB) | hit rate | proof / verify |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---|
+| in-mem | — | — | — | 53.07 | 1,401.8 | 0 | 0 | — | `9d0871ad…` / OK |
+| 16 MiB | 256 KiB | 2 | CLOCK | 54.96 | 1,111.2 | 4,096.0 | 1,054.6 | 34.4% | identical / OK |
+| 64 MiB | 256 KiB | 2 | CLOCK | 56.91 | 1,111.2 | 3,672.9 | 978.8 | 41.6% | identical / OK |
+| 256 MiB | 256 KiB | 2 | CLOCK | 57.69 | 1,303.2 | 2,522.1 | 676.6 | 61.7% | identical / OK |
+| 448 MiB | 256 KiB | 2 | CLOCK | 64.03* | 1,495.2 | 2,099.2 | 408.9 | 76.6% | identical / OK |
+| 512 MiB | 256 KiB | 2 | CLOCK | 53.99 | 1,559.5 | 1,919.4 | 439.6 | 78.4% | identical / OK |
+| 256 MiB | 64 KiB | 2 | CLOCK | 54.56 | 1,280.4 | 2,518.1 | 672.5 | 55.7% | identical / OK |
+| 256 MiB | 1 MiB | 2 | CLOCK | 57.21 | 1,368.4 | 2,629.8 | 766.5 | 79.3% | identical / OK |
+| 256 MiB | 256 KiB | 0 | CLOCK | 57.11 | 1,303.0 | 2,553.5 | 676.6 | 59.0% | identical / OK |
+| 256 MiB | 256 KiB | 2 | LRU | 56.90 | 1,302.7 | 2,753.8 | 810.3 | 57.9% | identical / OK |
+
+\* 448 MiB wall 64.03 s is a host-noise outlier; the earlier identical config
+measured 54.72 s. The stable band for all configs is **54–58 s**, i.e.
+**1.02–1.09× local in-memory** and **0.84–0.90× the 8 GB-box cgroup reference
+(64.41 s)**. RSS scales exactly as `fixed non-paged floor (~1,047 MiB) +
+cache budget + ~1.5 * block_bytes` scratch buffers, confirming bounded buffers.
+
+**Prefetch effect** (256 MiB / 256 KiB): depth 2 vs 0 reduces read I/O
+2,553.5 → 2,522.1 MB, raises hit rate 59.0% → 61.7%, wall 57.11 → 57.69 s
+(within noise; earlier paired run 58.17 → 55.61 s). Prefetch is a small
+positive for sequential streams, not a dominant factor.
+
+**Policy / block size:** CLOCK beats LRU on I/O (2,522 vs 2,754 MB read).
+64 KiB and 256 KiB blocks give nearly identical I/O; 1 MiB blocks raise hit
+rate (79.3%) but also fixed scratch-buffer overhead and wall. **256 KiB is the
+sweet spot** (1024 slots at 256 MiB; 4 KiB page multiple; syscalls amortized).
+
+## 5. Paged prototype measurements — batch (T=2^20)
+
+Paired A/B (three runs back-to-back, no concurrent jobs on the host), all with
+`--ram 2560m --scratch 0`, `p06-paging` binary for the two paged rows:
+
+| cache | block | prefetch | policy | wall (s) | VmHWM (MiB) | read (MB) | written (MB) | hit rate | proof / verify |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|---|
+| in-mem | — | — | — | 193.11 | 2,011.1 | 0 | 0 | — | `8cc3689c…` / OK |
+| 256 MiB | 256 KiB | 2 | CLOCK | 194.02 | 2,011.4 | 2,522.1 | 676.6 | 65.5% | identical / OK |
+| 512 MiB | 256 KiB | 2 | CLOCK | 194.57 | 2,265.6 | 1,919.4 | 439.6 | 80.5% | identical / OK |
+
+The two paged rows are **1.005× / 1.008× local in-memory wall** and **0.85× the
+8 GB-box mmap+cgroup reference (228.13 s)**; I/O and hit rates are identical to
+the credit-transfer RAM twist (same 768 MiB dense address tables, two
+invocations per proof). `ram_peak_live_bytes = 1,785,702,711` for all three rows
+(exact F-44 match). Note that VmHWM at 256 MiB cache does not rise above the
+in-memory peak (the cache buffers fall within the non-paged peak RSS envelope);
+at 512 MiB it rises by ~254 MiB, consistent with the bound `non-paged floor +
+cache budget`.
+
+**Host-noise disclosure:** additional unpaired runs of the *same* batch configs
+gave 178.09 / 172.39 / 245.71 s (in-mem / 256 / 512) and 327.94 s for a second
+512 MiB run, with byte-identical `pread`/`pwrite` counters and proof hashes.
+This is shared-WSL2 host jitter, not cache-size sensitivity; the paired A/B
+above is the defensible comparison. No configuration approaches 2× the cgroup
+reference.
+
+## 6. Proof identity evidence
+
+- credit-transfer (`T=262,144`): 10/10 paged configurations + local baseline
+  produce 471,270 B proof sha256
+  `9d0871ad5263aef7c1ce6d5b709a48e55521419d78cd84c8685b7ea90a41ba1c`,
+  byte-identical to the 8 GB-box P-03/F-40/F-48 baseline; `zks verify OK`.
+- credit-transfer-batch (`T=2^20`): local baseline + 256 MiB and 512 MiB paged
+  runs all produce 569,142 B proof sha256
+  `8cc3689cc1609f34dbbd47fa669a223be2473f1144dd624665f85c8e04ff64d9`,
+  byte-identical to the 8 GB-box F-44/F-48 baseline; `zks verify OK` on every
+  run.
+- Backing files are unlinked immediately at creation; `~/.zksandbox/tmp/p06`
+  is empty after each run; `[host-memory] live_bytes=0`, `failures=0` on all
+  runs. Feature-gated code does not alter any transcript message, challenge,
+  commitment or proof field; the sequential pair scan uses exact `K` field
+  arithmetic (order-independent), matching the parallel in-memory fold.
+
+## 7. Access-pattern characterisation
+
+### 7.1 Real paged-table statistics (credit-transfer, 256 MiB / 256 KiB)
+
+Two `rw_sumcheck_address_rounds` invocations per proof:
+- register twist (`a=6`, nk=64, 4 small tables): 4 blocks, ~1,048,576 B read,
+  hit rate 99.1%, zero evictions — too small to page in production (skip).
+- RAM twist (`a=24`, nk=2^24, `hist[0..1]` + `vtab`, 768 MiB): ~2.52 GB read,
+  ~0.68 GB written, 9,111 misses / 14,650 hits, 510 prefetch hits, 2,581
+  dirty writebacks. Access is **strictly sequential** in the pair scan
+  (`2i, 2i+1`) and in the 24 streaming `bind_low_in_place` folds; sparse
+  initialization writes are ascending-key order (counting sort / `WriteLog`
+  active list), so even the "random address" phase is sequential in memory.
+
+### 7.2 Synthetic replay of the other large tables (A=24, T=262,144)
+
+`access_model` replays exact loop shapes from `prove.rs`/`twist_prover.rs`
+with `p06-blockstore` (u64 elements, same byte volumes). Raw TSVs in
+`probes/p06-explicit-paging/results/access_model_{64,256,512}_256.tsv`.
+
+| loop shape (byte volume) | cache | read (MB) | written (MB) | hit rate | wall (s) | verdict |
+|---|---:|---:|---:|---:|---:|---|
+| trace 2-pass sequential (16 MiB) | 64/256/512 | 16.8 | 0 | 97.9% | ~0.00 | pure stream; tiny cache suffices |
+| `m0_list` seq build + T random reads (128 MiB) | 64 | **34,450** | 134 | **50.3%** | **7.53** | **thrashes — pin or chunk** |
+| `m0_list` (128 MiB) | 256 / 512 | 134 | 0 | 99.9% | 0.06 | needs ≥128 MiB pinned window |
+| component witness `bind_low` 18 rounds (64 MiB) | 64/256/512 | 67 | 0 | 93.8% | 0.02 | pure stream |
+| 3 × 128 MiB twist address rounds, 24 rounds | 64 | 1,904 | 723 | 98.7% | 1.26 | sequential; works at 64 MiB |
+| same | 256 | 872 | 470 | 99.4% | 1.06 | fewer writebacks |
+| same | 512 | 403 | 0 | 99.8% | 0.69 | full working set fits |
+
+### 7.3 Per-table classification and ideal block size
+
+| table / phase | footprint (A=24) | access | ideal block | paging risk |
+|---|---:|---|---|---|
+| execution trace `Vec<TraceRecord>` | 64 B × T = 16 MiB @2^18, 64 MiB @2^20 | sequential write, 2–3 sequential reads | 64–256 KiB | low |
+| dense `m0_list` / `state` | 128 MiB + 8 B × T | sequential build, T pseudo-random reads, sequential `vtab` build | 256 KiB, **pinned ≥128 MiB** | **high if cache <128 MiB** |
+| twist `hist` / `vtab` (F-40 compacted) | 3 × 256 MiB = 768 MiB | ascending-key sparse init, sequential pair scan + 24 streaming folds | **256 KiB** | low (measured) |
+| `w` component witness + `g` commit | ~64 MiB @2^18; `g` = 2 MiB (`ell=24`) | sequential / halving sumcheck folds | 64–256 KiB | low |
+| Shout plan columns | ~496 MiB @2^20 | sequential build & read; dropped after shout | 256 KiB | low (needs exact capacity reservation) |
+| PCS open tables | 64 MiB transient | strided / queried-column reads | 64–256 KiB | low–medium |
+
+**No table in the paged path exceeds 2× the cgroup reference**; the only
+algorithmic-chunking requirement is `m0_list` random access when the cache is
+below 128 MiB (either pin the 128 MiB window or pre-sort/reorder accesses by
+address as in `WriteLog`, which makes them sequential).
+
+## 8. Risks and limitations
+
+1. **OS page cache:** `pread`/`pwrite` still fill kernel page cache; our bounded
+   buffers control process RSS, not total host memory. On a real constrained
+   box, file-backed pages are reclaimable (unlike `MAP_SHARED` dirty anon-like
+   spill), but writeback latency under memory pressure is unmeasured here.
+2. **No cgroup enforcement on this host:** user cgroup delegation is absent, so
+   the mmap+cgroup reference numbers are the owner-supplied 8 GB-box values;
+   direct Option-C vs cgroup A/B on the same box remains to be done in F-48e.
+3. **Partial migration:** only the dense twist address tables are paged
+   (768 MiB); ~1,047 MiB non-paged floor remains on the F-48 anonymous RAM
+   budget. Thus `VmHWM` here is ~1,111–1,560 MiB, **not** ≤256/448/512 MiB
+   total. Achieving a true `[memory] ram` = 256–512 MiB total requires
+   migrating the remaining tables in F-48e.
+4. **Single-thread probe:** `RAYON_NUM_THREADS=1`; the paged path replaces the
+   parallel fold with a sequential scan (exact field arithmetic, so proofs are
+   identical). Multi-threaded block-store contention/prefetch interaction is
+   untested.
+5. **Random-access thrashing:** shown quantitatively for `m0_list` below a
+   128 MiB cache; naive global paging of all tables at small budgets would
+   violate the 2× wall rule.
+6. **Portability:** `p06-blockstore` uses `std::os::unix::fs::FileExt`;
+   Windows (F-42) needs `std::os::windows::fs::FileExt` or equivalent.
+7. **Crash / concurrency semantics:** unlinked backing files are process-local
+   and ephemeral; no persistence/restart or multi-process sharing is claimed.
+
+## 9. Recommendation and F-48e migration plan
+
+**Recommendation:** adopt Option C with a **256 MiB baseline bounded cache**
+(448–512 MiB for T=2^20 / headroom), **256 KiB blocks**, **CLOCK with
+prefetch depth 2**. Partition the budget by access class rather than one global
+LRU: **128 MiB pinned random window** (`m0_list` at A=24), **64–96 MiB
+streaming twist**, **32–48 MiB witness/commit/PCS streams**, plus ~16 MiB
+fixed scratch overhead. Skip paging small twist instances (`a=6`); share one
+bounded store across tables/phases so peaks do not stack.
+
+| slice | work | effort |
+|---|---|---:|
+| F-48e.1 | Promote `p06-blockstore` to a maintained crate (`zks-paged`): typed `PagedTable<T>`, error handling, Windows `FileExt`, stats/telemetry, unit + crash tests | 2–3 d |
+| F-48e.2 | Wire `[memory] ram` to cache capacity; replace F-48 `MAP_SHARED` scratch spill with explicit paged tables; recalibrate `prover_budget` admission + `doctor` stats | 2 d |
+| F-48e.3 | Migrate dense twist `hist`/`vtab` (probe code already proven, ~150 LOC) and `m0_list` with pinned window / address-sorted access | 2–3 d |
+| F-48e.4 | Migrate trace, component witness `w`, `g` commit, Shout plan columns, PCS open tables; phase-aware budget partition | 2–3 d |
+| F-48e.5 | A/B on 8 GB box under `MemoryMax` (256/448/512 MiB), proof identity + `zks verify`, docs/spec/changelog | 2 d |
+| **total** | | **10–13 engineer-days (~2.5–3 weeks)** |
+
+A minimal F-48e (only twist address tables + config wiring, leaving the
+~1 GiB floor on anonymous RAM) is ~5–6 days and already delivers byte-identical
+proofs with deterministic cache bounds; full `[memory] ram` enforcement needs
+the complete migration.
+
+## 10. Housekeeping
+
+- **Box:** no external 8 GB box was reachable or woken in this session; all
+  measurements ran on the local WSL2 12 GiB host. If the 8 GB box is awake,
+  suspend it on the owner side (`sleep box`); no box was left running by this
+  probe.
+- **Commits:** probe-only commit on `develop` (default `zks` binary untouched).

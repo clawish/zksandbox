@@ -1,0 +1,5 @@
+tag	bytes_read	bytes_written	hits	hit_rate	prefetch_hits	evictions	dirty_writebacks	wall_s
+trace_seq_2pass	16777216	0	1504	0.9792	32	0	0	0.00
+m0_random_T_reads	34449915904	134217728	132904	0.5031	128	131160	512	7.53
+witness_bind_low_18r	67108864	0	1936	0.9380	128	0	0	0.02
+twist_3x128m_24r	1904214016	723255296	539791	0.9870	128	7008	2759	1.26

@@ -1,0 +1,32 @@
+source: /tmp/f25-fresh/ct.zks (bundle)
+image_id: b80a86d719d913899891819977d481f7e809ab6bc1d7b81c152755a63562bab74165aed5f6917728f749f0d0cbb723f5
+T: 262144
+exit_code: 0
+input_len: 1468787
+output_len: 156
+proof_bytes: 471270
+proof_out: /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/ct-inmem.proof
+[host-memory] ram_bytes=1610612736 scratch_bytes=0 scratch_dir=/home/tauora/.zksandbox/tmp scratch_free_bytes=unknown pool_capacity_bytes=1610612736 ram_allocs=390 ram_bytes_total=3809390296 ram_live_bytes=0 ram_peak_live_bytes=1324816964 file_allocs=0 file_bytes=0 scratch_live_bytes=0 scratch_peak_live_bytes=0 live_bytes=0 peak_live_bytes=1324816964 failures=0 cap_refusals=0 system_fallbacks=0
+	Command being timed: "/home/tauora/zksandbox-wsl/engine/target/release/zks prove /tmp/f25-fresh/ct.zks --input-file /home/tauora/zksandbox-wsl/examples/credit-transfer/input.json --seed-hex 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f --ram 1536m --scratch 0 --out /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/ct-inmem.proof --instance /home/tauora/zksandbox-wsl/probes/p06-explicit-paging/results/ct-inmem.instance --memory-stats"
+	User time (seconds): 47.83
+	System time (seconds): 4.88
+	Percent of CPU this job got: 99%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:53.07
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1435424
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 0
+	Minor (reclaiming a frame) page faults: 965448
+	Voluntary context switches: 1845
+	Involuntary context switches: 199
+	Swaps: 0
+	File system inputs: 0
+	File system outputs: 3800
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

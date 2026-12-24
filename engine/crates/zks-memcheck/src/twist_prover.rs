@@ -529,12 +529,12 @@ fn inc_claims(
 /// cell right after that group's last cycle. Bound in-place after each cycle
 /// sum-check round so `v_group` is always a single binary search with zero
 /// inner loops over writes.
-struct WriteLog {
+pub(super) struct WriteLog {
     /// CSR prefix offsets per cell (`off[k]..off[k+1]`), `u32` because
     /// `T <= 2^26` and `2^a <= 2^28`.
     off: Vec<u32>,
     /// Cells with at least one write, in ascending order.
-    active: Vec<u32>,
+    pub(super) active: Vec<u32>,
     /// `M_0` field value for each active cell (same order as `active`).
     base: Vec<K>,
     /// Current number of groups for each active cell.
@@ -631,7 +631,7 @@ impl WriteLog {
 
     /// `V~(k)` of group `g` for an active cell index.
     #[inline]
-    fn v_group_active(&self, ai: usize, g: usize) -> K {
+    pub(super) fn v_group_active(&self, ai: usize, g: usize) -> K {
         let k = self.active[ai] as usize;
         let lo = self.off[k] as usize;
         let hi = lo + self.len[ai] as usize;
@@ -701,7 +701,7 @@ impl WriteLog {
 }
 
 /// The remaining cycle groups of the rw sum-check.
-enum RwView<'a> {
+pub(super) enum RwView<'a> {
     /// Before the first binding: one group per cycle, read from the
     /// per-cycle data.
     Cycles {
@@ -732,7 +732,7 @@ impl RwView<'_> {
     }
 
     #[inline]
-    fn eq(&self, g: usize) -> K {
+    pub(super) fn eq(&self, g: usize) -> K {
         match self {
             RwView::Cycles { eqc, .. } => eqc.at(g),
             RwView::Csr { eq, .. } => eq[g],
@@ -740,7 +740,7 @@ impl RwView<'_> {
     }
 
     #[inline]
-    fn inc(&self, g: usize) -> K {
+    pub(super) fn inc(&self, g: usize) -> K {
         match self {
             RwView::Cycles { inc_val, .. } => inc_val[g],
             RwView::Csr { inc, .. } => inc[g],
@@ -758,7 +758,7 @@ impl RwView<'_> {
     /// Support of group `g`, access `x`: keys and values (`None`: all
     /// values are one).
     #[inline]
-    fn entries(&self, g: usize, x: usize) -> (&[u32], Option<&[K]>) {
+    pub(super) fn entries(&self, g: usize, x: usize) -> (&[u32], Option<&[K]>) {
         match self {
             RwView::Cycles { addrs, .. } => (&addrs[x][g..g + 1], None),
             RwView::Csr {
@@ -772,7 +772,7 @@ impl RwView<'_> {
 }
 
 #[inline]
-fn entry_val(vals: Option<&[K]>, i: usize) -> K {
+pub(super) fn entry_val(vals: Option<&[K]>, i: usize) -> K {
     vals.map_or(K::ONE, |v| v[i])
 }
 
@@ -924,14 +924,14 @@ fn rw_bind(view: &RwView<'_>, crosses: &[K], np: usize, chal: K) -> RwView<'stat
 #[allow(clippy::too_many_arguments)]
 /// Evaluation of an affine Boolean-cube function
 /// `base + Σ_t coefs[t] · bit_t(k)`, using one 256-entry table per byte.
-struct PhiEval {
+pub(super) struct PhiEval {
     base: K,
     tabs: Vec<[K; 256]>,
     nbytes: usize,
 }
 
 impl PhiEval {
-    fn new(base: K, coefs: &[K]) -> Self {
+    pub(super) fn new(base: K, coefs: &[K]) -> Self {
         let nbytes = coefs.len().div_ceil(8);
         let mut tabs = vec![[K::ZERO; 256]; nbytes];
         for (b, tab) in tabs.iter_mut().enumerate() {
@@ -950,7 +950,7 @@ impl PhiEval {
     }
 
     #[inline]
-    fn eval(&self, k: usize) -> K {
+    pub(super) fn eval(&self, k: usize) -> K {
         let mut v = self.base;
         for b in 0..self.nbytes {
             v += self.tabs[b][(k >> (8 * b)) & 0xff];
@@ -1134,6 +1134,16 @@ fn rw_sumcheck_sparse(
         log.bind(chal);
     }
 
+    // P-06 probe: explicit bounded paging of the three dense address tables.
+    // Feature-gated; default production build uses the in-memory path below.
+    #[cfg(feature = "p06-paging")]
+    return crate::p06_paging::rw_sumcheck_address_rounds(
+        a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript, &msg_label,
+        &chal_label, &mut msgs, &mut rs, cur,
+    );
+
+    #[cfg(not(feature = "p06-paging"))]
+    {
     // Address rounds: materialize only the two sparse-derived tables
     // (address histograms and the bound write-value table); constants and
     // affine `phi` tables are evaluated directly during each round.
@@ -1266,6 +1276,7 @@ fn rw_sumcheck_sparse(
     mles.push(inc0);
     mles.extend(hist_mles);
     (SumcheckProof { round_msgs: msgs }, rs, mles)
+    }
 }
 
 /// Prove one BinaryTwist instance (spec 07 §7.5), with the optional

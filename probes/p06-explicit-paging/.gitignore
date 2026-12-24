@@ -1,0 +1,5 @@
+/target/
+/blockstore/target/
+/results/*.proof
+/results/*.instance
+!/results/*.log

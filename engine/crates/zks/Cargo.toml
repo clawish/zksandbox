@@ -15,3 +15,7 @@ zks-sdk = { path = "../zks-sdk" }
 zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
 sha2 = "0.10"
 serde_json = "1"
+
+[features]
+# P-06 probe only: not enabled in production builds.
+p06-paging = ["zks-sdk/p06-paging"]

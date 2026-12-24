@@ -1,6 +1,9 @@
 # P-06 — explicit bounded paging/cache probe (Option C for host memory)
 
-**Status:** OPEN (owner 2026-12-24). **Type:** probe / benchmark report only;
+**Status:** DONE 2026-12-24 — verdict `GO_WITH_CONDITIONS` for F-48e migration.
+Report: [`../../spec/notes/p06-explicit-paging.md`](../../spec/notes/p06-explicit-paging.md);
+probe: [`../../probes/p06-explicit-paging/`](../../probes/p06-explicit-paging/).
+**Type:** probe / benchmark report only;
 no production behaviour change, no proof/receipt/image/wire change.
 
 ## Job

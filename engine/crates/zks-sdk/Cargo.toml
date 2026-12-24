@@ -13,3 +13,7 @@ zks-prover = { path = "../zks-prover" }
 zks-transcript = { path = "../zks-transcript" }
 zks-verifier = { path = "../zks-verifier" }
 zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
+
+[features]
+# P-06 probe only: not enabled in production builds.
+p06-paging = ["zks-prover/p06-paging"]

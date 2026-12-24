@@ -45,6 +45,8 @@ pub mod twist;
 #[cfg(feature = "prover")]
 #[path = "twist_prover.rs"]
 pub mod twist;
+#[cfg(feature = "p06-paging")]
+mod p06_paging;
 
 /// Concatenate a transcript label suffix, as Python's
 /// `label + b"/…"`.
