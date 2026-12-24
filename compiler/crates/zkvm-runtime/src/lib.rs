@@ -22,6 +22,7 @@ use core::cmp::Ordering;
 
 pub mod case_tables;
 pub mod faults;
+pub mod gc;
 pub mod math;
 pub mod sha256;
 pub mod softfloat;

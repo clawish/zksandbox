@@ -141,6 +141,14 @@ pub struct ImageLimits {
     pub max_input_bytes: u64,
 }
 
+/// Pinned deterministic collector declaration on a `gc`-active 2.0.0
+/// manifest (`spec/zksandbox.md` §9.2.1/§9.2.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GcProfile {
+    pub id: String,
+    pub threshold_bytes: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageManifest {
     pub v: u64,
@@ -150,6 +158,8 @@ pub struct ImageManifest {
     pub slots: Vec<String>,
     pub precompiles: Vec<String>,
     pub allocator_id: String,
+    /// Present iff the `gc` language extension is active (`IO-B11`).
+    pub gc: Option<GcProfile>,
     pub softfloat_id: String,
     pub softfloat_hash: String,
     pub case_mapping: String,
@@ -428,7 +438,7 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
     let allocator_json = field(&json, "manifest", "allocator")?;
     let allocator_obj = obj(allocator_json, "manifest.allocator")?;
     let gc_active = extensions.iter().any(|e| e == "gc");
-    if gc_active {
+    let gc = if gc_active {
         if allocator_obj.len() != 3
             || allocator_obj.iter().any(|(k, _)| !["id", "gc", "gc_threshold_bytes"].contains(&k.as_str()))
         {
@@ -442,9 +452,13 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         if threshold == 0 || threshold > limits.max_image_memory_bytes {
             return Err(io_b11("allocator.gc_threshold_bytes must satisfy 0 < n <= max_image_memory_bytes"));
         }
-    } else if allocator_obj.len() != 1 || allocator_obj.iter().any(|(k, _)| k != "id") {
-        return Err(io_b11("allocator.gc/gc_threshold_bytes are forbidden without the gc extension"));
-    }
+        Some(GcProfile { id: gc_id, threshold_bytes: threshold })
+    } else {
+        if allocator_obj.len() != 1 || allocator_obj.iter().any(|(k, _)| k != "id") {
+            return Err(io_b11("allocator.gc/gc_threshold_bytes are forbidden without the gc extension"));
+        }
+        None
+    };
     let allocator_id = str_field(allocator_json, "manifest.allocator", "id")?;
     let softfloat_json = field(&json, "manifest", "softfloat")?;
     let _ = obj(softfloat_json, "manifest.softfloat")?;
@@ -478,6 +492,7 @@ pub fn parse_and_validate_manifest(manifest_bytes: &[u8]) -> Result<ImageManifes
         slots,
         precompiles,
         allocator_id,
+        gc,
         softfloat_id,
         softfloat_hash,
         case_mapping,
