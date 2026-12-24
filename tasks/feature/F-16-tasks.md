@@ -1,6 +1,6 @@
 # F-16 — deterministic GC (0.3.0)
 
-**Status:** **OPEN 0.3.0 — PARTIAL** (F-16a/b/c landed 2026-12-24; **F-16d residual next**).
+**Status:** **DONE 2026-12-24** (F-16a `b060b09`, F-16b `87cfa24`, F-16c `b5c0b91`, F-16d `902ffd2`; proof/verify explicitly unclaimed; see `spec/notes/f16-gc.md`).
 **Type:** feature.
 
 ## Job
@@ -62,28 +62,27 @@ existing gates byte-identically across repeated runs.
 
 ## F-16d — AOT script-heap → collector integration (NEXT; closes F-16)
 
-**Status:** OPEN. The collector exists only in `zkvm-runtime::gc` and is
-exercised by Rust unit tests; the AOT-lowered script heap in
-`compiler/tools/lower/lower.mjs` is still a linear-memory bump allocator and
-never spills lowered roots into the collector. The `images/js-v1-gc` script
-therefore does not trigger a collection. Close this gap.
+**Status:** DONE 2026-12-24 (`902ffd2`; evidence `spec/notes/f16-gc.md`). The
+collector is integrated into the gc lowering and the raw `zkvm-gc` bridge; the
+ceiling vector passes through the real gc image via `zks run --elf` while no-GC
+returns pinned `MEMORY_LIMIT`. Proof/verify remains explicitly unclaimed.
 
-- [ ] Route AOT script-heap allocations (arrays/strings/records/closure envs)
+- [x] Route AOT script-heap allocations (arrays/strings/records/closure envs)
       through the pinned `zkvm-runtime-ms-v1` collector; preserve v1/no-gc
       behavior byte-identically.
-- [ ] Spill roots at collection safepoints exactly per §9.2.2 roots contract
+- [x] Spill roots at collection safepoints exactly per §9.2.2 roots contract
       (frame slots → operand stack → globals → live temporaries → in-flight
       builtin args); no stale/uninitialized roots; deterministic traversal.
-- [ ] Add an acceptance vector where **cumulative allocation exceeds
+- [x] Add an acceptance vector where **cumulative allocation exceeds
       `run_memory_limit` while live set stays small** (genuine collection
       pressure): succeeds under `gc` with deterministic output, repeated runs
       byte-identical; the same script under no-GC hits `MEMORY_LIMIT`.
       No `memory_used` in receipt/outcome.
-- [ ] Rebuild `images/js-v1-gc` (official recipe; reproducible image_id/vk/
+- [x] Rebuild `images/js-v1-gc` (official recipe; reproducible image_id/vk/
       artifact hash across two output paths) and emit default-script
       output_hash evidence; add the vector to `f16-gc-gate.mjs`.
-- [ ] Run the gc script through the real runtime (`om run` / proof+verify) when
+- [x] Run the gc script through the real runtime (`om run` / proof+verify) when
       a matching backend binary is available; otherwise mark that evidence
       explicitly unclaimed. No receipt/claim/wire format change.
-- [ ] Measure RSS/wall vs no-GC, update `spec/notes/f16-gc.md`, TASKS/PLAN,
+- [x] Measure RSS/wall vs no-GC, update `spec/notes/f16-gc.md`, TASKS/PLAN,
       and close F-16 only when the above vector passes through the gc image.
