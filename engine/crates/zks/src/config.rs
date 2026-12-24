@@ -56,6 +56,8 @@ pub struct ResolvedMemoryConfig {
     pub scratch_source: Source,
     pub scratch_dir: PathBuf,
     pub scratch_dir_source: Source,
+    /// `[image] default` from the selected config file (None = bundled default).
+    pub image_default: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -70,6 +72,12 @@ pub struct FileMemory {
     ram: Option<u64>,
     scratch: Option<u64>,
     scratch_dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParsedConfig {
+    pub memory: FileMemory,
+    pub image_default: Option<String>,
 }
 
 /// Parse a size accepted by config/flags: decimal bytes or an integer with a
@@ -207,12 +215,14 @@ fn parse_toml_string(value: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Parse one config file's `[memory]` subset. Unknown sections/keys, malformed
-/// values, and duplicate keys are errors (typos must not be silently ignored).
-pub fn parse_config_file(text: &str) -> Result<FileMemory, String> {
-    let mut out = FileMemory::default();
+/// Parse one config file's `[memory]` and optional `[image] default` subset.
+/// Unknown sections/keys, malformed values, and duplicate keys are errors
+/// (typos must not be silently ignored).
+pub fn parse_config_file(text: &str) -> Result<ParsedConfig, String> {
+    let mut out = ParsedConfig::default();
     let mut section: Option<String> = None;
     let mut seen_memory = false;
+    let mut seen_image = false;
     for (idx, raw_line) in text.lines().enumerate() {
         let lineno = idx + 1;
         let line = strip_comment(raw_line).trim();
@@ -224,65 +234,96 @@ pub fn parse_config_file(text: &str) -> Result<FileMemory, String> {
                 return Err(format!("line {lineno}: malformed section header {line:?}"));
             }
             let name = line[1..line.len() - 1].trim();
-            if name != "memory" {
-                return Err(format!(
-                    "line {lineno}: unsupported section [{name}] (only [memory] is supported)"
-                ));
+            match name {
+                "memory" => {
+                    if seen_memory {
+                        return Err(format!("line {lineno}: duplicate [memory] section"));
+                    }
+                    seen_memory = true;
+                    section = Some("memory".to_string());
+                }
+                "image" => {
+                    if seen_image {
+                        return Err(format!("line {lineno}: duplicate [image] section"));
+                    }
+                    seen_image = true;
+                    section = Some("image".to_string());
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unsupported section [{other}] (only [memory] and [image] are supported)"
+                    ));
+                }
             }
-            if seen_memory {
-                return Err(format!("line {lineno}: duplicate [memory] section"));
-            }
-            seen_memory = true;
-            section = Some("memory".to_string());
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             return Err(format!("line {lineno}: expected key = \"value\""));
         };
-        if section.as_deref() != Some("memory") {
-            return Err(format!(
-                "line {lineno}: key {:?} appears before [memory]",
-                key.trim()
-            ));
-        }
         let key = key.trim();
         let value = value.trim();
         let parsed = parse_toml_string(value)
             .map_err(|e| format!("line {lineno}: {key}: {e}"))?;
-        match key {
-            "ram" => {
-                if out.ram.is_some() {
-                    return Err(format!("line {lineno}: duplicate key ram"));
+        match section.as_deref() {
+            Some("memory") => match key {
+                "ram" => {
+                    if out.memory.ram.is_some() {
+                        return Err(format!("line {lineno}: duplicate key ram"));
+                    }
+                    out.memory.ram = Some(
+                        parse_size(&parsed)
+                            .map_err(|e| format!("line {lineno}: ram: {e}"))?,
+                    );
                 }
-                out.ram = Some(
-                    parse_size(&parsed)
-                        .map_err(|e| format!("line {lineno}: ram: {e}"))?,
-                );
+                "scratch" => {
+                    if out.memory.scratch.is_some() {
+                        return Err(format!("line {lineno}: duplicate key scratch"));
+                    }
+                    out.memory.scratch = Some(
+                        parse_size(&parsed)
+                            .map_err(|e| format!("line {lineno}: scratch: {e}"))?,
+                    );
+                }
+                "scratch_dir" => {
+                    if out.memory.scratch_dir.is_some() {
+                        return Err(format!("line {lineno}: duplicate key scratch_dir"));
+                    }
+                    if parsed.is_empty() {
+                        return Err(format!("line {lineno}: scratch_dir must not be empty"));
+                    }
+                    out.memory.scratch_dir = Some(
+                        expand_tilde(&parsed)
+                            .map_err(|e| format!("line {lineno}: scratch_dir: {e}"))?,
+                    );
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unknown key {other:?} in [memory] (expected ram, scratch, scratch_dir)"
+                    ));
+                }
+            },
+            Some("image") => match key {
+                "default" => {
+                    if out.image_default.is_some() {
+                        return Err(format!("line {lineno}: duplicate key default"));
+                    }
+                    if parsed.is_empty() {
+                        return Err(format!("line {lineno}: image.default must not be empty"));
+                    }
+                    out.image_default = Some(parsed);
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unknown key {other:?} in [image] (expected default)"
+                    ));
+                }
+            },
+            Some(other) => {
+                return Err(format!("line {lineno}: key {key:?} in unsupported section [{other}]"));
             }
-            "scratch" => {
-                if out.scratch.is_some() {
-                    return Err(format!("line {lineno}: duplicate key scratch"));
-                }
-                out.scratch = Some(
-                    parse_size(&parsed)
-                        .map_err(|e| format!("line {lineno}: scratch: {e}"))?,
-                );
-            }
-            "scratch_dir" => {
-                if out.scratch_dir.is_some() {
-                    return Err(format!("line {lineno}: duplicate key scratch_dir"));
-                }
-                if parsed.is_empty() {
-                    return Err(format!("line {lineno}: scratch_dir must not be empty"));
-                }
-                out.scratch_dir = Some(
-                    expand_tilde(&parsed)
-                        .map_err(|e| format!("line {lineno}: scratch_dir: {e}"))?,
-                );
-            }
-            other => {
+            None => {
                 return Err(format!(
-                    "line {lineno}: unknown key {other:?} in [memory] (expected ram, scratch, scratch_dir)"
+                    "line {lineno}: key {key:?} appears before a section header"
                 ));
             }
         }
@@ -302,7 +343,7 @@ fn nearest_project_config() -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
-fn read_config(path: &Path) -> Result<FileMemory, String> {
+fn read_config(path: &Path) -> Result<ParsedConfig, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read config {}: {e}", path.display()))?;
     parse_config_file(&text)
@@ -332,20 +373,21 @@ pub fn resolve(overrides: &Overrides) -> Result<ResolvedMemoryConfig, String> {
 
     let file = match selected_file.as_deref() {
         Some(path) => read_config(path)?,
-        None => FileMemory::default(),
+        None => ParsedConfig::default(),
     };
+    let image_default = file.image_default.clone();
 
     let default_dir = home_dir()?.join(".zksandbox").join("tmp");
 
-    let (mut ram_bytes, mut ram_source) = match file.ram {
+    let (mut ram_bytes, mut ram_source) = match file.memory.ram {
         Some(v) => (v, Source::File(selected_file.clone().unwrap())),
         None => (DEFAULT_RAM_BYTES, Source::Default),
     };
-    let (mut scratch_bytes, mut scratch_source) = match file.scratch {
+    let (mut scratch_bytes, mut scratch_source) = match file.memory.scratch {
         Some(v) => (v, Source::File(selected_file.clone().unwrap())),
         None => (DEFAULT_SCRATCH_BYTES, Source::Default),
     };
-    let (scratch_dir, scratch_dir_source) = match file.scratch_dir {
+    let (scratch_dir, scratch_dir_source) = match file.memory.scratch_dir {
         Some(v) => (v, Source::File(selected_file.clone().unwrap())),
         None => (default_dir, Source::Default),
     };
@@ -371,7 +413,108 @@ pub fn resolve(overrides: &Overrides) -> Result<ResolvedMemoryConfig, String> {
         scratch_source,
         scratch_dir,
         scratch_dir_source,
+        image_default,
     })
+}
+
+#[allow(dead_code)]
+fn user_config_path() -> Result<PathBuf, String> {
+    Ok(home_dir()?.join(".zksandbox").join("config.toml"))
+}
+
+#[allow(dead_code)]
+fn validate_image_default(spec: &str) -> Result<(), String> {
+    if spec.is_empty() || spec.contains(['"', '\n', '\r', '=']) {
+        return Err(format!("invalid image default {spec:?}"));
+    }
+    Ok(())
+}
+
+/// Set or clear `[image] default` in the user config file (`~/.zksandbox/config.toml`),
+/// preserving all other lines/comments and validating the result before writing.
+#[allow(dead_code)]
+pub fn set_user_image_default(spec: Option<&str>) -> Result<PathBuf, String> {
+    let path = user_config_path()?;
+    let existing = if path.is_file() {
+        std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read config {}: {e}", path.display()))?
+    } else {
+        String::new()
+    };
+    let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
+    let image_start = lines.iter().position(|l| strip_comment(l).trim() == "[image]");
+    let new_line = spec.map(|s| format!("default = \"{s}\""));
+    match image_start {
+        Some(start) => {
+            let end = lines
+                .iter()
+                .enumerate()
+                .skip(start + 1)
+                .find(|(_, l)| strip_comment(l).trim().starts_with('['))
+                .map(|(i, _)| i)
+                .unwrap_or(lines.len());
+            let key_pos = (start + 1..end).find(|&i| {
+                strip_comment(&lines[i])
+                    .trim()
+                    .split_once('=')
+                    .is_some_and(|(k, _)| k.trim() == "default")
+            });
+            match (key_pos, new_line) {
+                (Some(i), Some(line)) => lines[i] = line,
+                (Some(i), None) => {
+                    lines.remove(i);
+                }
+                (None, Some(line)) => lines.insert(end, line),
+                (None, None) => {}
+            }
+        }
+        None => {
+            if let Some(line) = new_line {
+                if !lines.is_empty() && lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                    lines.push(String::new());
+                }
+                lines.push("[image]".to_string());
+                lines.push(line);
+            }
+        }
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    if let Some(spec) = spec {
+        validate_image_default(spec)?;
+        parse_config_file(&text).map_err(|e| format!("refusing to write invalid config: {e}"))?;
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create config directory {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, &text)
+        .map_err(|e| format!("cannot write config {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| format!("cannot update config {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Clear the user `[image] default` only when it equals `spec`.
+#[allow(dead_code)]
+pub fn clear_user_image_default_if(spec: &str) -> Result<bool, String> {
+    let path = user_config_path()?;
+    if !path.is_file() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read config {}: {e}", path.display()))?;
+    let parsed = parse_config_file(&text)
+        .map_err(|e| format!("invalid config {}: {e}", path.display()))?;
+    if parsed.image_default.as_deref() == Some(spec) {
+        set_user_image_default(None)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 #[cfg(test)]
@@ -397,10 +540,12 @@ mod tests {
             "# comment\n[memory]\nram = \"512m\" # low memory\nscratch = '0'\nscratch_dir = \"/tmp/zks scratch\"\n",
         )
         .unwrap();
-        assert_eq!(f.ram, Some(512 << 20));
-        assert_eq!(f.scratch, Some(0));
-        assert_eq!(f.scratch_dir, Some(PathBuf::from("/tmp/zks scratch")));
-        assert_eq!(parse_config_file("").unwrap(), FileMemory::default());
+        assert_eq!(f.memory.ram, Some(512 << 20));
+        assert_eq!(f.memory.scratch, Some(0));
+        assert_eq!(f.memory.scratch_dir, Some(PathBuf::from("/tmp/zks scratch")));
+        assert_eq!(parse_config_file("").unwrap(), ParsedConfig::default());
+        let fi = parse_config_file("[image]\ndefault = \"js-v1@0.1.0\"\n").unwrap();
+        assert_eq!(fi.image_default.as_deref(), Some("js-v1@0.1.0"));
 
         for bad in [
             "ram = \"1g\"\n",

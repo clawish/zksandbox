@@ -658,7 +658,7 @@ fn memory_config_precedence_init_sizes_and_malformed() {
         ("bad-key", "[memory]\nrams = \"1g\"\n", "unknown key"),
         ("bad-ram0", "[memory]\nram = \"0\"\n", "ram must be greater than 0"),
         ("bad-syntax", "[memory]\nram = 1g\n", "expected a quoted string"),
-        ("bad-section", "[image]\nram = \"1g\"\n", "unsupported section"),
+        ("bad-section", "[bogus]\nram = \"1g\"\n", "unsupported section"),
     ] {
         let p = base.join(format!("{name}.toml"));
         std::fs::write(&p, body).unwrap();

@@ -30,6 +30,10 @@ cp "$ROOT/compiler/tools/lower/lower.mjs" "$ASSETS/compiler/tools/lower/lower.mj
 cp "$ROOT/compiler/tools/parser/package.json" "$ROOT/compiler/tools/parser/package-lock.json" "$ASSETS/compiler/tools/parser/"
 cp -R "$ROOT/compiler/tools/parser/node_modules/acorn" "$ASSETS/compiler/tools/parser/node_modules/acorn"
 
+# Official image index + record (F-47 image manager defaults; local/offline).
+cp "$ROOT/images/official-images.json" "$ASSETS/images/"
+cp "$ROOT/images/OFFICIAL_IMAGES.md" "$ASSETS/images/"
+
 # All runtime-image recipes/assets (source only; no build output/tests/READMEs).
 for img in "$ROOT"/images/*; do
   [ -f "$img/build.sh" ] || continue

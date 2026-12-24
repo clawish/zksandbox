@@ -7,6 +7,7 @@
 
 mod bundle;
 mod config;
+mod image;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -508,7 +509,7 @@ fn manifest_u64(
 /// execution/proving. This mirrors the host registry validation for the
 /// fields the CLI relies on and enforces the §3.5 boundary limits (positive
 /// `run_memory_limit`, `max_input_bytes`, `max_artifact_bytes`).
-fn validate_manifest_for_bundle(
+pub(crate) fn validate_manifest_for_bundle(
     manifest: &zkvm_receipt::canonical::Json,
     vk: &zks_sdk::VerifyingKey,
 ) -> CliResult<(u64, u64, u64)> {

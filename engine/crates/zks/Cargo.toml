@@ -14,3 +14,4 @@ path = "src/main.rs"
 zks-sdk = { path = "../zks-sdk" }
 zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
 sha2 = "0.10"
+serde_json = "1"
