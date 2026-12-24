@@ -1,0 +1,11 @@
+{
+  "name": "gc-default-image-pressure",
+  "class": "gc",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "892ecbfdd64429f0236a7b5dafafac56e561fc202b64d2f9fc0622036676e254793e34208a25b16bc886886e607b5513",
+  "oracle": true,
+  "oracle_output": "179700",
+  "gc_threshold_bytes": 262144,
+  "require_collections": true
+}

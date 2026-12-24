@@ -1,0 +1,18 @@
+[package]
+name = "zkvm-gc-abi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+zkvm-gc = { path = "../../../compiler/crates/zkvm-gc" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

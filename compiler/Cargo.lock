@@ -427,6 +427,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "zkvm-gc"
+version = "0.1.0"
+dependencies = [
+ "zkvm-runtime",
+]
+
+[[package]]
 name = "zkvm-libm"
 version = "0.1.0"
 

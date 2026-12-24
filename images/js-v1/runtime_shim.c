@@ -41,6 +41,9 @@ extern unsigned long zkrt_run_memory_limit(void);
 extern const unsigned char *zkrt_outbound_json_ptr(void);
 extern unsigned long zkrt_outbound_json_len(void);
 extern unsigned long zf_mem_pages;
+#ifdef MANIFEST_GC_THRESHOLD_BYTES
+extern void zkrt_gc_init(unsigned long threshold_bytes, unsigned long max_image_memory_bytes, unsigned long run_memory_limit);
+#endif
 
 #ifndef MANIFEST_MAX_OUTPUT_BYTES
 #define MANIFEST_MAX_OUTPUT_BYTES 16777216ULL
@@ -55,6 +58,9 @@ int main(void) {
     if (!zkrt_init(reg, input_region_len, MANIFEST_MAX_OUTPUT_BYTES, MANIFEST_MAX_CALL_DEPTH)) {
         return 9;
     }
+#ifdef MANIFEST_GC_THRESHOLD_BYTES
+    zkrt_gc_init(MANIFEST_GC_THRESHOLD_BYTES, MANIFEST_MAX_IMAGE_MEMORY_BYTES, zkrt_run_memory_limit());
+#endif
     /* Bridge linear-memory bounds use the same run_memory_limit ceiling so
      * script heap growth past the limit halts cleanly with MEMORY_LIMIT. */
     zf_mem_pages = zkrt_run_memory_limit() >> 16;

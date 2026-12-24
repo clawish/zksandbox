@@ -20,9 +20,9 @@ V-01 fixture/evidence hashes below are the refreshed post-F-26.6 values.
 - `backend.ram_log_words = 20` (8 MiB RAM), `backend.pcs = ligerito`,
   `pcs_profile = provable-120`, `hash_profile = sha384`.
 - `compiler_image`:
-  `573e6a9a455dd0d626fbf2be90e6a998e483d5b034a8611f46a71195aded92edf4893146c0faf647fd32113a023e40d1`.
+  `282307712f5e8bb69cb68de82c1e08d59225e9f472ddc65d4d3d8c3265740f8427f5a82108b3aefd72784c5f16a688ee`.
 - `artifact_hash`:
-  `7a63632289b6de7231c49bd3e6952911316fe42c74df679944cbbd5187323f88adc38d7df75cbc3681fd4a5af89b03ac`.
+  `8bd1ece99b8cfe8f04961b80ab1523da91bc7757e1cf61886716cfe4605d4d41fb17516052466fa1c977af9cbd786049`.
 - `payload_len = 8176`, `payload_sha384 =
   c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38`.
 - Package defaults (`package.py`): `run_memory_limit = 4_194_304` (receipt-v2

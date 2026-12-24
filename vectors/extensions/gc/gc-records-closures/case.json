@@ -1,0 +1,9 @@
+{
+  "name": "gc-records-closures",
+  "class": "gc",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "b600ab1d2c96ba7739e5f27e5a4320fae15c5025c4372d5b51dd24fdd7e572e89d3bf3ebad3c31f3dd8441a1cd40d061",
+  "oracle": true,
+  "oracle_output": "15|HELLO|hi|abab"
+}

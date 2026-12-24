@@ -1,0 +1,14 @@
+{
+  "name": "gc-live-fits-pressure",
+  "class": "gc",
+  "script": "script.js",
+  "expected_status": "OK",
+  "expected_output_hash": "af16789179549c816db2daf926f9ce1a752eaa88d61df0d242b46713bb6d2ca878e6ef6b5088df8be7774c3a87854150",
+  "oracle": true,
+  "oracle_output": "48",
+  "gc_threshold_bytes": 262144,
+  "run_memory_limit": 16842752,
+  "no_gc_status": "MEMORY_LIMIT",
+  "no_gc_output_hash": "2c6b9a80e5c017a51187be931f951cbb1ea365f75e53f1d03fa4a4e68ecf31533ad716c8944b97663fcf1c3312ea0deb",
+  "require_collections": true
+}

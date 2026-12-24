@@ -17,6 +17,7 @@ const LANGUAGE_EXTENSIONS = (process.env.ZKVM_LANGUAGE_EXTENSIONS || '').split('
 const ENABLE_NUMBER_FORMATS = LANGUAGE_EXTENSIONS.includes('number-formats');
 const ENABLE_LIBM = LANGUAGE_EXTENSIONS.includes('libm');
 const ENABLE_BIGINT = LANGUAGE_EXTENSIONS.includes('bigint');
+const ENABLE_GC = LANGUAGE_EXTENSIONS.includes('gc');
 const ENABLE_JSON_RUNTIME_NUMBER = ENABLE_RUNTIME_ABI && LANGUAGE_EXTENSIONS.length === 0;
 const SLOT_IMPORTS = [
   { name: 'zkrt_read_input', params: [], results: ['i64'] },
@@ -60,6 +61,9 @@ const JSON_RUNTIME_NUMBER_IMPORTS = [
   { name: 'zkrt_number_to_string', params: ['i64'], results: ['i64'] },
 ];
 const FAULT_IMPORT = { name: 'zkrt_fault', params: ['i64', 'i64'], results: ['i32'] };
+const GC_IMPORTS = [
+  { name: 'zkrt_gc_alloc', params: ['i64', 'i64', 'i64', 'i64'], results: ['i64'] },
+];
 const OUTPUT_REGION_OFFSET = 0x180000; // reserved capture region in 16-page arena
 function fail(msg) { console.error(`lower error: line ${currentLine}: ${msg}`); process.exit(1); }
 const src = fs.readFileSync(entry, 'utf8');
@@ -123,8 +127,9 @@ const RUNTIME_IMPORTS = ENABLE_RUNTIME_ABI
      ...(ENABLE_LIBM ? LIBM_IMPORTS : []),
      ...(ENABLE_BIGINT ? BIGINT_IMPORTS : []),
      ...(needsJsonRuntimeNumber ? JSON_RUNTIME_NUMBER_IMPORTS : []),
+     ...(ENABLE_GC ? GC_IMPORTS : []),
      FAULT_IMPORT]
-  : [];
+  : [...(ENABLE_GC ? GC_IMPORTS : [])];
 const IMPORT_COUNT = RUNTIME_IMPORTS.length;
 const importIndex = new Map(RUNTIME_IMPORTS.map((x, i) => [x.name, i]));
 const wasmFuncIndex = (localIdx) => localIdx + IMPORT_COUNT;
@@ -484,6 +489,11 @@ class FnCtx {
       }
     }
     this.localCount = isStart ? 0 : node.params.length;
+    if (ENABLE_GC) {
+      // reserved root-frame base + zero-loop scratch (not JS-visible)
+      this.gcRootBase = this.localCount++; this.localTypes.push('i64');
+      this.gcTmp = this.localCount++; this.localTypes.push('i64');
+    }
     this.nest = 0;       // WASM label depth inside function body
     this.loops = [];     // { breakIdx, continueIdx } label indices
     this.cbReturns = []; // callback return targets { resultLocal, exitIdx }
@@ -582,6 +592,92 @@ function boundsCheck(baseCode, idxLocal, ctx) {
 
 
 
+// F-16d — AOT script-heap -> pinned collector bridge.
+// Roots live in a reserved linear-memory root stack; every active call frame
+// gets a zeroed frame of 8-byte slots (slot i = local i), and safepoints
+// (allocation helper calls / user calls) spill all 64-bit locals. Frames are
+// popped on function return, block-scope locals and statement temporaries are
+// zeroed when they leave scope, so stale/uninitialized slots are never roots.
+const GC_ROOT_STACK_BASE = 0x400000n;
+const GC_ROOT_STACK_TOP_WORD = 0x3FFFF8n;
+function gcSpillCode(ctx) {
+  if (!ENABLE_GC) return [];
+  const code = [];
+  const base = uleb(ctx.gcRootBase);
+  for (let i = 0; i < ctx.localTypes.length; i++) {
+    const lt = ctx.localTypes[i];
+    if (!lt) continue; // type not yet known at this emission point (not live yet)
+    const vt = wasmValtype(lt);
+    if (vt === 0x7f) continue; // i32 never a pointer
+    code.push(0x20, ...base, ...I64(i * 8), I64_ADD, 0x20, ...uleb(i));
+    if (vt === 0x7c) code.push(0xbd); // f64 bits -> i64 slot
+    code.push(0x37, 0x03, 0x00);
+  }
+  return code;
+}
+function gcAllocFailCode(ctx) {
+  const code = [];
+  if (ENABLE_RUNTIME_ABI) {
+    // The runtime import already halted with MEMORY_LIMIT; unwind cleanly.
+    if (ctx.isStart) code.push(0x0f);
+    else code.push(0x44, ...f64bytes(0), 0x0f);
+    return code;
+  }
+  code.push(...emitOutcomeCapture(ctx, 'MEMORY_LIMIT', 'memory limit exceeded'));
+  code.push(...I64(CFG_HALTED), ...I64(1), 0x37, 0x03, 0x00);
+  if (ctx.isStart) code.push(0x0f);
+  else code.push(0x44, ...f64bytes(0), 0x0f);
+  return code;
+}
+// Spill roots, call the pinned collector allocation import for `sizeCode`
+// (leaves i64 size), store the returned pointer in `target`, and unwind with
+// pinned MEMORY_LIMIT if the import refused.
+function gcAllocToLocal(ctx, target, sizeCode, dataOff, slotsCode) {
+  const idx = importIndex.get('zkrt_gc_alloc');
+  if (idx === undefined) fail('gc alloc import missing');
+  const code = [];
+  code.push(...gcSpillCode(ctx));
+  code.push(...sizeCode);
+  code.push(...I64(dataOff), ...slotsCode);
+  code.push(...I64(GC_ROOT_STACK_TOP_WORD), 0x29, 0x03, 0x00);
+  code.push(0x10, ...uleb(idx));
+  code.push(0x21, ...uleb(target));
+  // if (ptr == 0) { failure outcome/return }
+  code.push(0x20, ...uleb(target), 0x50, 0x04, 0x40);
+  code.push(...gcAllocFailCode(ctx));
+  code.push(0x0b);
+  return code;
+}
+function gcFrameEnterCode(ctx, frameBytes) {
+  if (!ENABLE_GC) return [];
+  const base = uleb(ctx.gcRootBase), tmp = uleb(ctx.gcTmp);
+  const code = [];
+  if (ctx.isStart) {
+    code.push(...I64(GC_ROOT_STACK_BASE), 0x21, ...base);
+  } else {
+    code.push(...I64(GC_ROOT_STACK_TOP_WORD), 0x29, 0x03, 0x00, 0x21, ...base);
+  }
+  // root_top = base + frameBytes
+  code.push(...I64(GC_ROOT_STACK_TOP_WORD), 0x20, ...base, ...I64(frameBytes), I64_ADD, 0x37, 0x03, 0x00);
+  // zero the frame deterministically (loop)
+  code.push(...I64(0), 0x21, ...tmp);
+  code.push(0x02, 0x40, 0x03, 0x40);
+  code.push(0x20, ...tmp, ...I64(frameBytes), 0x5a, 0x0d, 0x01);
+  code.push(0x20, ...base, 0x20, ...tmp, I64_ADD, ...I64(0), 0x37, 0x03, 0x00);
+  code.push(0x20, ...tmp, ...I64(8), I64_ADD, 0x21, ...tmp);
+  code.push(0x0c, 0x00, 0x0b, 0x0b);
+  return code;
+}
+function gcFrameExitCode(ctx) {
+  if (!ENABLE_GC || ctx.isStart) return [];
+  return [...I64(GC_ROOT_STACK_TOP_WORD), 0x20, ...uleb(ctx.gcRootBase), 0x37, 0x03, 0x00];
+}
+function gcZeroLocal(ctx, i) {
+  return wasmValtype(ctx.localTypes[i]) === 0x7c
+    ? [0x44, ...f64bytes(0), 0x21, ...uleb(i)]
+    : [...I64(0), 0x21, ...uleb(i)];
+}
+
 // F-03.2g1: string values are i64 pointers to [i32 byte length][UTF-8 bytes].
 function compileStringLiteral(value, ctx) {
   const bytes = Buffer.from(value, 'utf8');
@@ -589,12 +685,14 @@ function compileStringLiteral(value, ctx) {
   const pidx = uleb(ptr);
   const lgP = [0x20, ...pidx];
   const alloc = (4 + bytes.length + 7) & ~7;
-  let code = [0x23, 0x00, 0x21, ...pidx];
+  let code = ENABLE_GC
+    ? gcAllocToLocal(ctx, ptr, I64(alloc), 0, I64(0))
+    : [0x23, 0x00, 0x21, ...pidx];
   code.push(...lgP, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
   for (let i = 0; i < bytes.length; i++) {
     code.push(...lgP, ...I64(4 + i), I64_ADD, 0x41, ...sleb(bytes[i]), 0x3a, 0x00, 0x00);
   }
-  code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
   code.push(...lgP);
   return { code, ty: 'str' };
 }
@@ -637,7 +735,7 @@ function emitRuntimeFaultReturn(ctx, status, message) {
   if (sc === undefined) fail(`unknown runtime fault status ${status}`);
   code.push(...I64(sc), ...lit.code, 0x10, ...uleb(idx), 0x1a);
   if (ctx.isStart) code.push(0x0f);
-  else { code.push(0x44, ...f64bytes(0), 0x0f); }
+  else { code.push(0x44, ...f64bytes(0), ...gcFrameExitCode(ctx), 0x0f); }
   return code;
 }
 function emitOutcomeAndReturn(ctx, status, message) {
@@ -654,7 +752,7 @@ function emitTerminalOutcome(ctx, status, message) {
   // Set halted=1 so later output.write calls (and function entries) stop.
   code.push(...I64(CFG_HALTED), ...I64(1), 0x37, 0x03, 0x00);
   if (ctx.isStart) code.push(0x0f);
-  else { code.push(0x44, ...f64bytes(0), 0x0f); }
+  else { code.push(0x44, ...f64bytes(0), ...gcFrameExitCode(ctx), 0x0f); }
   return code;
 }
 
@@ -731,8 +829,14 @@ function compileStringConcat(acode, bcode, ctx) {
   code.push(...bcode, ...ls(tB));
   code.push(...lg(tA), 0x28, 0x02, 0x00, ...ls(tLA));
   code.push(...lg(tB), 0x28, 0x02, 0x00, ...ls(tLB));
-  code.push(0x23, 0x00, ...ls(tP));
   // new length = lenA + lenB (i32)
+  code.push(0x41, 0x04, ...lg(tLA), 0x6a, ...lg(tLB), 0x6a, 0x41, 0x07, 0x6a,
+            0x41, 0x78, 0x71, ...ls(tSz));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+  }
   code.push(...lg(tP), ...lg(tLA), ...lg(tLB), 0x6a, 0x36, 0x02, 0x00);
   // copy A loop
   code.push(0x41, 0x00, ...ls(tI));
@@ -748,10 +852,10 @@ function compileStringConcat(acode, bcode, ctx) {
   code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tLA), I64_EXT, I64_ADD, ...lg(tI), I64_EXT, I64_ADD);
   code.push(...lg(tB), ...I64(4), I64_ADD, ...lg(tI), I64_EXT, I64_ADD, 0x2d, 0x00, 0x00, 0x3a, 0x00, 0x00);
   code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
-  // heap += align8(4 + lenA + lenB)
-  code.push(0x41, 0x04, ...lg(tLA), 0x6a, ...lg(tLB), 0x6a, 0x41, 0x07, 0x6a,
-            0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) {
+    // heap += align8(4 + lenA + lenB)
+    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tP));
   return { code, ty: 'str' };
 }
@@ -868,7 +972,12 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   code.push(...lg(tLen), 0x41, ...sleb(0x7fffffff), ...lg(tN), 0x6d, 0x4a, 0x04, 0x40, 0x00, 0x0b);
   code.push(0x0b);
   code.push(...lg(tLen), ...lg(tN), 0x6c, ...ls(tNL)); // new length (i32)
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP,
+      [ ...I64(4), ...lg(tNL), I64_EXT, I64_ADD, ...I64(7), I64_ADD, ...I64(-8), 0x83 ], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+  }
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
   // outer k = 0; while k < n
   code.push(0x41, 0x00, ...ls(tK));
@@ -886,9 +995,11 @@ function compileStrRepeat(baseLidx, arg, ctx) {
   code.push(0x0b, 0x0b); // end inner
   code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK), 0x0c, 0x00);
   code.push(0x0b, 0x0b); // end outer
-  // heap += align8(4 + newLen)
-  code.push(0x41, 0x08, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) {
+    // heap += align8(4 + newLen)
+    code.push(0x41, 0x08, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
+    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tP));
   return { code, ty: 'str' };
 }
@@ -954,9 +1065,13 @@ function compileStrTrim(baseLidx, mode, ctx) {
   code.push(...lg(tNE), ...lg(tNS), 0x6b, ...ls(tNL));
   // allocate new string [len][bytes]
   code.push(0x41, 0x04, ...lg(tNL), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+  }
   code.push(...lg(tP), ...lg(tNL), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tNL), 0x48, 0x45, 0x0d, 0x01);
@@ -973,7 +1088,9 @@ function compileArrayElements(elements, ctx) {
   const ptr = ctx.temp('i64');
   const pidx = uleb(ptr);
   const lgP = [0x20, ...pidx];
-  let code = [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
+  let code = ENABLE_GC
+    ? gcAllocToLocal(ctx, ptr, I64(ARRAY_HEADER + ARRAY_CAP * 8), ARRAY_HEADER, I64(ARRAY_CAP))
+    : [0x23, 0x00, 0x21, ...pidx]; // global.get heap; local.set ptr
   // length at +0, capacity at +4 (F-03.2e3)
   code.push(...lgP, 0x41, ...sleb(elements.length), 0x36, 0x02, 0x00);
   code.push(...lgP, ...I64(4), I64_ADD, 0x41, ...sleb(ARRAY_CAP), 0x36, 0x02, 0x00);
@@ -985,8 +1102,8 @@ function compileArrayElements(elements, ctx) {
     code.push(...lgP, ...I64(ARRAY_HEADER + i * 8), I64_ADD);
     code.push(...v.code, 0x39, 0x03, 0x00); // f64.store align=3 offset=0
   }
-  // bump heap by header + capacity*8
-  code.push(...lgP, ...I64(ARRAY_HEADER + ARRAY_CAP * 8), I64_ADD, 0x24, 0x00);
+  // bump heap by header + capacity*8 (v1 only; gc uses the pinned collector)
+  if (!ENABLE_GC) code.push(...lgP, ...I64(ARRAY_HEADER + ARRAY_CAP * 8), I64_ADD, 0x24, 0x00);
   code.push(...lgP);
   return { code, ty: 'array' };
 }
@@ -1007,9 +1124,13 @@ function emitStringCopyRange(code, srcLocal, startLocal, endLocal, ctx) {
   const tP = ctx.temp('i64'), tI = ctx.temp('i32'), tLen = ctx.temp('i32'), tSz = ctx.temp('i32');
   code.push(...lg(endLocal), ...lg(startLocal), 0x6b, ...ls(tLen));
   code.push(0x41, 0x04, ...lg(tLen), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+  }
   code.push(...lg(tP), ...lg(tLen), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tLen), 0x48, 0x45, 0x0d, 0x01);
@@ -1124,9 +1245,15 @@ function compileStrSplit(baseLidx, arg, ctx) {
   code.push(0x0b); // dynamic empty sep -> catchable STRING_BOUNDARY
   // cap = lenA + 1
   code.push(...lg(tLA), 0x41, 0x01, 0x6a, ...ls(tCap));
-  code.push(0x23, 0x00, ...ls(tDst));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tDst,
+      [ ...I64(8), ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], 8,
+      [ ...lg(tCap), I64_EXT ]));
+  } else {
+    code.push(0x23, 0x00, ...ls(tDst));
+    code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tDst), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
-  code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tCount));
   code.push(0x41, 0x00, ...ls(tStart));
   code.push(0x41, 0x00, ...ls(tI));
@@ -1189,8 +1316,12 @@ function compileMathCall(method, args, ctx) {
     if (idx === undefined) fail('Math.hypot runtime import missing');
     const tPtr = ctx.temp('i64');
     const code = [];
-    code.push(0x23, 0x00, ...I64(7), I64_ADD, ...I64(-8), 0x83, ...ls(tPtr));
-    code.push(...lg(tPtr), ...I64(args.length * 8), I64_ADD, 0x24, 0x00);
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tPtr, I64(args.length * 8), 0, I64(0)));
+    } else {
+      code.push(0x23, 0x00, ...I64(7), I64_ADD, ...I64(-8), 0x83, ...ls(tPtr));
+      code.push(...lg(tPtr), ...I64(args.length * 8), I64_ADD, 0x24, 0x00);
+    }
     for (let i = 0; i < args.length; i++) {
       const a = compileExpr(args[i], ctx);
       if (a.ty !== 'f64') fail('Math.hypot needs numbers');
@@ -1399,8 +1530,13 @@ function compileClosureValue(node, ctx) {
   const ls = (i) => [0x21, ...uleb(i)];
   const tP = ctx.temp('i64');
   const code = [];
-  code.push(0x23, 0x00, ...ls(tP));
-  code.push(...lg(tP), ...I64(8 + desc.captures.length * 8), I64_ADD, 0x24, 0x00);
+  const clSize = 8 + desc.captures.length * 8;
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, I64(clSize), 8, I64(desc.captures.length)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...I64(clSize), I64_ADD, 0x24, 0x00);
+  }
   // function id at offset 0 (i32)
   code.push(...lg(tP), 0x41, ...sleb(desc.id), 0x36, 0x02, 0x00);
   desc.captures.forEach((c, i) => {
@@ -1457,7 +1593,7 @@ function compileClosureCallTemps(ptrCode, argTemps, ctx) {
       else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
       else code.push(0x29, 0x03, 0x00);
     }
-    code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))));
+    code.push(...gcSpillCode(ctx), 0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))));
     code.push(...ls(tRes));
     code.push(0x41, 0x01, ...ls(tMatched));
     code.push(0x0b);
@@ -1580,7 +1716,7 @@ function compileArrayCallbackMethod(method, lidx, args, ctx) {
           else code.push(...F64_ZERO);
         } else fail(`internal callback arg ${kind}`);
       }
-      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(cbEntry.name))));
+      code.push(...gcSpillCode(ctx), 0x10, ...uleb(wasmFuncIndex(funcIndex.get(cbEntry.name))));
       code.push(...ls(tRes));
     }
   };
@@ -1593,12 +1729,18 @@ function compileArrayCallbackMethod(method, lidx, args, ctx) {
   code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
 
   const allocResult = () => {
-    code.push(0x23, 0x00, ...ls(tDst));
-    code.push(...lg(tDst), 0x41, 0x00, 0x36, 0x02, 0x00); // len = 0 initially
     code.push(...lg(tLen), ...ls(tCap));
     code.push(...lg(tCap), 0x41, 0x01, 0x48, 0x04, 0x40, 0x41, 0x01, ...ls(tCap), 0x0b);
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tDst,
+        [ ...I64(8), ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], 8,
+        [ ...lg(tCap), I64_EXT ]));
+    } else {
+      code.push(0x23, 0x00, ...ls(tDst));
+      code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    }
+    code.push(...lg(tDst), 0x41, 0x00, 0x36, 0x02, 0x00); // len = 0 initially
     code.push(...lg(tDst), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
-    code.push(...lg(tDst), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
   };
   const emitLoopOpen = () => {
     code.push(0x41, 0x00, ...ls(tI));
@@ -1703,19 +1845,30 @@ function compileFlattenArgsArray(argNodes, ctx) {
   const tVal = ctx.temp('f64');
   // initial cap 4
   code.push(0x41, ...sleb(4), ...ls(tCap));
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, I64(8 + 4 * 8), 8, I64(4)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...I64(8 + 4 * 8), I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tP), 0x41, 0x00, 0x36, 0x02, 0x00);
   code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...I64(8 + 4 * 8), I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tLen));
   const emitAppendFromVal = () => {
     // value is in tVal
     const tNP = ctx.temp('i64'), tNewCap = ctx.temp('i32'), tI = ctx.temp('i32');
     // if len == cap grow
     code.push(...lg(tLen), ...lg(tCap), 0x46, 0x04, 0x40);
-    code.push(0x23, 0x00, ...ls(tNP));
-    code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00);
     code.push(...lg(tCap), 0x41, 0x01, 0x74, ...ls(tNewCap));
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tNP,
+        [ ...I64(8), ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], 8,
+        [ ...lg(tNewCap), I64_EXT ]));
+    } else {
+      code.push(0x23, 0x00, ...ls(tNP));
+      code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    }
+    code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00);
     code.push(...lg(tNP), ...I64(4), I64_ADD, ...lg(tNewCap), 0x36, 0x02, 0x00);
     code.push(0x41, 0x00, ...ls(tI));
     code.push(0x02, 0x40, 0x03, 0x40);
@@ -1724,7 +1877,7 @@ function compileFlattenArgsArray(argNodes, ctx) {
     code.push(...lg(tP), ...I64(8), I64_ADD, ...lg(tI), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x2b, 0x03, 0x00);
     code.push(0x39, 0x03, 0x00);
     code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
-    code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    if (!ENABLE_GC) code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
     code.push(...lg(tNP), ...ls(tP));
     code.push(...lg(tNewCap), ...ls(tCap));
     code.push(0x0b);
@@ -1774,10 +1927,16 @@ function compileDirectCallWithSpread(fn, name, argNodes, ctx) {
     const tI = ctx.temp('i32'), tJ = ctx.temp('i32');
     code.push(...lg(flat.tLen), 0x41, ...sleb(fixedCount), 0x6b, ...ls(tRestLen));
     code.push(...lg(tRestLen), 0x41, 0x01, 0x4a, 0x04, 0x40, ...lg(tRestLen), ...ls(tCap), 0x05, 0x41, 0x01, ...ls(tCap), 0x0b);
-    code.push(0x23, 0x00, ...ls(tRest));
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tRest,
+        [ ...I64(8), ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], 8,
+        [ ...lg(tCap), I64_EXT ]));
+    } else {
+      code.push(0x23, 0x00, ...ls(tRest));
+      code.push(...lg(tRest), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    }
     code.push(...lg(tRest), ...lg(tRestLen), 0x36, 0x02, 0x00);
     code.push(...lg(tRest), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00);
-    code.push(...lg(tRest), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
     code.push(0x41, 0x00, ...ls(tI));
     code.push(0x02, 0x40, 0x03, 0x40);
     code.push(...lg(tI), ...lg(tRestLen), 0x48, 0x45, 0x0d, 0x01);
@@ -1787,7 +1946,7 @@ function compileDirectCallWithSpread(fn, name, argNodes, ctx) {
     code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI), 0x0c, 0x00, 0x0b, 0x0b);
     code.push(...lg(tRest));
   }
-  code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
+  code.push(...gcSpillCode(ctx), 0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
   return { code, ty: 'f64' };
 }
 
@@ -1804,8 +1963,12 @@ function compileArraySort(lidx, args, ctx) {
   code.push(...lg(lidx), ...ls(tP));
   code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
   // allocate scratch buffer len*8
-  code.push(0x23, 0x00, ...ls(tBuf));
-  code.push(...lg(tBuf), ...lg(tLen), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tBuf, [...lg(tLen), I64_EXT, ...I64(3), I64_SHL], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tBuf));
+    code.push(...lg(tBuf), ...lg(tLen), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+  }
   let tCmp = null;
   if (args.length === 1) {
     const cmp = compileExpr(args[0], ctx);
@@ -1865,7 +2028,7 @@ function compileArraySort(lidx, args, ctx) {
         else if (c.type === 'i32') code.push(0x28, 0x02, 0x00);
         else code.push(0x29, 0x03, 0x00);
       }
-      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))), ...ls(tRes));
+      code.push(...gcSpillCode(ctx), 0x10, ...uleb(wasmFuncIndex(funcIndex.get(d.name))), ...ls(tRes));
       code.push(0x41, 0x01, ...ls(tMatched));
       code.push(0x0b);
     }
@@ -1960,8 +2123,12 @@ function compileStrCase(mode, baseLidx, ctx) {
   // allocate 4*len + 8 payload bytes (plus 4-byte length header)
   code.push(...lg(tLen), 0x41, 0x02, 0x74, 0x41, 0x08, 0x6a, ...ls(tCap));
   code.push(0x41, 0x04, ...lg(tCap), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSp));
-  code.push(0x23, 0x00, ...ls(tP));
-  code.push(...lg(tP), ...lg(tSp), I64_EXT, I64_ADD, 0x24, 0x00);
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSp), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...lg(tSp), I64_EXT, I64_ADD, 0x24, 0x00);
+  }
   code.push(0x41, 0x00, ...ls(tOut));
   code.push(0x41, 0x00, ...ls(tPos));
   // append cp from tCP: if tSp>0 special handled by branches; normal encode
@@ -2112,9 +2279,13 @@ function compileStrPad(mode, baseLidx, args, ctx) {
             ...lg(tPadLen), 0x41, 0x00, 0x4a, 0x71, 0x04, 0x40);
   code.push(...lg(tTarget), ...lg(tLen), 0x6b, ...ls(tNeed));
   code.push(0x41, 0x04, ...lg(tTarget), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tP), ...lg(tTarget), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   code.push(0x41, 0x00, ...ls(tI));
   code.push(0x02, 0x40, 0x03, 0x40);
   code.push(...lg(tI), ...lg(tTarget), 0x48, 0x45, 0x0d, 0x01);
@@ -2370,9 +2541,13 @@ function compileStrReplace(mode, baseLidx, args, ctx) {
   emitPass(false);
   code.push(...lg(tOut), ...ls(tTotal));
   code.push(0x41, 0x04, ...lg(tTotal), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-  code.push(0x23, 0x00, ...ls(tP));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+  }
   code.push(...lg(tP), ...lg(tTotal), 0x36, 0x02, 0x00);
-  code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
   emitPass(true);
   code.push(...lg(tP));
   return { code, ty: 'str' };
@@ -2385,8 +2560,12 @@ function compileFromCodePoint(args, ctx) {
   const tP = ctx.temp('i64'), tCP = ctx.temp('i32'), tLen = ctx.temp('i32');
   const code = [];
   code.push(...compileToI32(args[0], ctx), ...ls(tCP));
-  code.push(0x23, 0x00, ...ls(tP));
-  code.push(...lg(tP), ...I64(4 + 8), I64_ADD, 0x24, 0x00);
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, I64(4 + 8), 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...I64(4 + 8), I64_ADD, 0x24, 0x00);
+  }
   code.push(0x41, 0x00, ...ls(tLen));
   const appendByte = (val, off) => {
     code.push(...lg(tP), ...I64(4 + off), I64_ADD, ...val, 0x3a, 0x00, 0x00);
@@ -2487,8 +2666,12 @@ function compileNumberToString(valueCode, ctx) {
   const code = [];
   code.push(...valueCode, ...ls(tX));
   // allocate 4 + 96 bytes payload
-  code.push(0x23, 0x00, ...ls(tP));
-  code.push(...lg(tP), ...I64(4 + 96), I64_ADD, 0x24, 0x00);
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, I64(4 + 96), 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...I64(4 + 96), I64_ADD, 0x24, 0x00);
+  }
   code.push(0x41, 0x00, ...ls(tOut));
   const appendCh = (chCode) => {
     code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tOut), I64_EXT, I64_ADD, ...chCode, 0x3a, 0x00, 0x00);
@@ -2742,7 +2925,11 @@ function compileObjectAssign(args, ctx) {
   const resShape = { kind: 'record', fields: resultFields };
   const resLty = registerRecordShape(resShape);
   const tNew = ctx.temp('i64');
-  code.push(0x23, 0x00, ...ls(tNew));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tNew, I64(resultFields.length * 8), 0, I64(resultFields.length)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tNew));
+  }
   // initialize all slots null sentinel
   for (let i = 0; i < resultFields.length; i++) {
     code.push(...lg(tNew), ...nullSentinelCode(), 0x39, 0x03, ...uleb(i * 8));
@@ -2761,7 +2948,7 @@ function compileObjectAssign(args, ctx) {
       code.push(...lg(src.ptr), 0x2b, 0x03, ...uleb(i * 8), 0x39, 0x03, 0x00);
     });
   }
-  code.push(...lg(tNew), ...I64(resultFields.length * 8), I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) code.push(...lg(tNew), ...I64(resultFields.length * 8), I64_ADD, 0x24, 0x00);
   if (args[0].type === 'Identifier') {
     const lidx = ctx.lookup(args[0].name);
     if (lidx !== undefined) {
@@ -2880,8 +3067,12 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
     const tP = ctx.temp('i64'), tOut = ctx.temp('i32'), tCap = ctx.temp('i32'), tSz = ctx.temp('i32');
     code.push(...lg(tLen), ...lg(tPos), 0x6b, 0x41, 0x04, 0x6a, ...ls(tCap));
     code.push(0x41, 0x04, ...lg(tCap), 0x6a, 0x41, 0x07, 0x6a, 0x41, 0x78, 0x71, ...ls(tSz));
-    code.push(0x23, 0x00, ...ls(tP));
-    code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tP, [...lg(tSz), I64_EXT], 0, I64(0)));
+    } else {
+      code.push(0x23, 0x00, ...ls(tP));
+      code.push(...lg(tP), ...lg(tSz), I64_EXT, I64_ADD, 0x24, 0x00);
+    }
     code.push(0x41, 0x00, ...ls(tOut));
     const emitAppend = (byteCode) => {
       code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tOut), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
@@ -3137,20 +3328,28 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       openIf(); trap(); closeIf();
       // allocate record after parsing (strings allocated meanwhile)
       const tP = ctx.temp('i64');
-      code.push(0x23, 0x00, ...ls(tP));
+      if (ENABLE_GC) {
+        code.push(...gcAllocToLocal(ctx, tP, I64(sh.fields.length * 8), 0, I64(sh.fields.length)));
+      } else {
+        code.push(0x23, 0x00, ...ls(tP));
+      }
       for (let fi = 0; fi < sh.fields.length; fi++) {
         code.push(...lg(tP), ...lg(tFieldTemps[fi]), 0x39, 0x03, ...uleb(fi * 8));
       }
-      code.push(...lg(tP), ...I64(sh.fields.length * 8), I64_ADD, 0x24, 0x00);
+      if (!ENABLE_GC) code.push(...lg(tP), ...I64(sh.fields.length * 8), I64_ADD, 0x24, 0x00);
       code.push(...lg(tP));
     } else if (sh.kind === 'array') {
       const elem = sh.elem;
       // Dynamic dense array: [i32 len][i32 cap][i64/f64 slots at +8].
       const tArr = ctx.temp('i64'), tCap = ctx.temp('i32'), tCount = ctx.temp('i32'), tVal = ctx.temp('f64');
-      code.push(0x23, 0x00, ...ls(tArr));
+      if (ENABLE_GC) {
+        code.push(...gcAllocToLocal(ctx, tArr, I64(ARRAY_HEADER + 4 * 8), 8, I64(4)));
+      } else {
+        code.push(0x23, 0x00, ...ls(tArr));
+        code.push(...lg(tArr), ...I64(ARRAY_HEADER + 4 * 8), I64_ADD, 0x24, 0x00);
+      }
       code.push(...lg(tArr), 0x41, 0x00, 0x36, 0x02, 0x00);
       code.push(...lg(tArr), ...I64(4), I64_ADD, 0x41, 0x04, 0x36, 0x02, 0x00);
-      code.push(...lg(tArr), ...I64(ARRAY_HEADER + 4 * 8), I64_ADD, 0x24, 0x00);
       code.push(0x41, 0x00, ...ls(tCount));
       code.push(0x41, 0x04, ...ls(tCap));
       expectChar(0x5b);
@@ -3168,9 +3367,16 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       // grow when count == cap
       code.push(...lg(tCount), ...lg(tCap), 0x46, 0x04, 0x40); n++;
       const tNew = ctx.temp('i64'), tNewCap = ctx.temp('i32'), tK = ctx.temp('i32');
-      code.push(0x23, 0x00, ...ls(tNew));
-      code.push(...lg(tNew), ...lg(tCount), 0x36, 0x02, 0x00);
       code.push(...lg(tCap), 0x41, 0x01, 0x74, ...ls(tNewCap));
+      if (ENABLE_GC) {
+        code.push(...gcAllocToLocal(ctx, tNew,
+          [ ...I64(ARRAY_HEADER), ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], ARRAY_HEADER,
+          [ ...lg(tNewCap), I64_EXT ]));
+      } else {
+        code.push(0x23, 0x00, ...ls(tNew));
+        code.push(...lg(tNew), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+      }
+      code.push(...lg(tNew), ...lg(tCount), 0x36, 0x02, 0x00);
       code.push(...lg(tNew), ...I64(4), I64_ADD, ...lg(tNewCap), 0x36, 0x02, 0x00);
       code.push(0x41, 0x00, ...ls(tK));
       const copyExit = openBlock(); const copyLoop = openLoop();
@@ -3181,7 +3387,7 @@ function compileJsonParse(inputExpr, shape, ctx, faultMsg = 'shape mismatch: val
       code.push(...lg(tK), 0x41, 0x01, 0x6a, ...ls(tK));
       brTo(copyLoop);
       closeCtrl(); closeCtrl();
-      code.push(...lg(tNew), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+      if (!ENABLE_GC) code.push(...lg(tNew), ...I64(ARRAY_HEADER), I64_ADD, ...lg(tNewCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
       code.push(...lg(tNew), ...ls(tArr));
       code.push(...lg(tNewCap), ...ls(tCap));
       closeIf();
@@ -3325,8 +3531,12 @@ function compileJsonStringify(arg, ctx) {
   const ls = (i) => [0x21, ...uleb(i)];
   const tP = ctx.temp('i64'), tOut = ctx.temp('i32');
   const code = [];
-  code.push(0x23, 0x00, ...ls(tP));
-  code.push(...lg(tP), ...I64(4 + 4096), I64_ADD, 0x24, 0x00);
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tP, I64(4 + 4096), 0, I64(0)));
+  } else {
+    code.push(0x23, 0x00, ...ls(tP));
+    code.push(...lg(tP), ...I64(4 + 4096), I64_ADD, 0x24, 0x00);
+  }
   code.push(0x41, 0x00, ...ls(tOut));
   const appendExpr = (byteCode) => {
     code.push(...lg(tP), ...I64(4), I64_ADD, ...lg(tOut), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
@@ -3391,8 +3601,12 @@ function compileJsonStringify(arg, ctx) {
     code.push(0x71);
     code.push(0x04, 0x40);
     code.push(...lg(tVal), 0xb0, ...ls(tI64)); // i64.trunc_f64_s
-    code.push(0x23, 0x00, ...ls(tTmp));
-    code.push(...lg(tTmp), ...I64(32), I64_ADD, 0x24, 0x00);
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tTmp, I64(32), 0, I64(0)));
+    } else {
+      code.push(0x23, 0x00, ...ls(tTmp));
+      code.push(...lg(tTmp), ...I64(32), I64_ADD, 0x24, 0x00);
+    }
     code.push(0x41, 0x00, ...ls(tPos));
     const storeAtPos = (byteCode) => {
       code.push(...lg(tTmp), ...I64(4), I64_ADD, ...lg(tPos), I64_EXT, I64_ADD, ...byteCode, 0x3a, 0x00, 0x00);
@@ -3908,10 +4122,14 @@ const wS = (i) => [0x21, ...uleb(i)];
 
 function emitAllocDynBox(code, ctx, tTag, tPayload) {
   const box = ctx.temp('i64');
-  code.push(0x23, 0x00, ...wS(box));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, box, I64(16), 8, I64(1)));
+  } else {
+    code.push(0x23, 0x00, ...wS(box));
+    code.push(...wL(box), ...I64(16), I64_ADD, 0x24, 0x00);
+  }
   code.push(...wL(box), ...wL(tTag), 0x37, 0x03, 0x00);
   code.push(...wL(box), ...I64(8), I64_ADD, ...wL(tPayload), 0x37, 0x03, 0x00);
-  code.push(...wL(box), ...I64(16), I64_ADD, 0x24, 0x00);
   return box;
 }
 
@@ -4238,10 +4456,14 @@ function emitSetInsert(code, ctx, tSet, tBlob, tTag, tPay) {
 
 function emitAllocMapHeader(code, ctx) {
   const tMap = ctx.temp('i64');
-  code.push(0x23, 0x00, ...wS(tMap));
+  if (ENABLE_GC) {
+    code.push(...gcAllocToLocal(ctx, tMap, I64(MAP_HEADER + MAP_CAP * MAP_ENTRY), MAP_HEADER, I64(MAP_CAP * 4)));
+  } else {
+    code.push(0x23, 0x00, ...wS(tMap));
+    code.push(...wL(tMap), ...I64(MAP_HEADER + MAP_CAP * MAP_ENTRY), I64_ADD, 0x24, 0x00);
+  }
   code.push(...wL(tMap), 0x41, 0x00, 0x36, 0x02, 0x00);
   code.push(...wL(tMap), ...I64(4), I64_ADD, 0x41, ...sleb(MAP_CAP), 0x36, 0x02, 0x00);
-  code.push(...wL(tMap), ...I64(MAP_HEADER + MAP_CAP * MAP_ENTRY), I64_ADD, 0x24, 0x00);
   return tMap;
 }
 
@@ -4558,10 +4780,16 @@ function compileMapSetMethod(kind, tMap, method, args, ctx) {
     const tEntry = ctx.temp('i64'), tBox = ctx.temp('i64');
     const tKTag = ctx.temp('i64'), tKPay = ctx.temp('i64'), tVPay = ctx.temp('i64');
     code.push(...wL(tMap), 0x28, 0x02, 0x00, ...wS(tCount));
-    code.push(0x23, 0x00, ...wS(tArr));
+    if (ENABLE_GC) {
+      code.push(...gcAllocToLocal(ctx, tArr,
+        [ ...I64(8), ...wL(tCount), I64_EXT, ...I64(3), I64_SHL, I64_ADD ], 8,
+        [ ...wL(tCount), I64_EXT ]));
+    } else {
+      code.push(0x23, 0x00, ...wS(tArr));
+      code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tCount), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+    }
     code.push(...wL(tArr), ...wL(tCount), 0x36, 0x02, 0x00);
     code.push(...wL(tArr), ...I64(4), I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
-    code.push(...wL(tArr), ...I64(8), I64_ADD, ...wL(tCount), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
     code.push(0x41, 0x00, ...wS(tI));
     const exit = wBlock(code, ctx);
     const loop = wLoop(code, ctx);
@@ -4577,12 +4805,16 @@ function compileMapSetMethod(kind, tMap, method, args, ctx) {
       code.push(...wL(tEntry), ...I64(24), I64_ADD, 0x29, 0x03, 0x00, ...wS(tVPay));
       // pair dynarr
       const tPair = ctx.temp('i64');
-      code.push(0x23, 0x00, ...wS(tPair));
+      if (ENABLE_GC) {
+        code.push(...gcAllocToLocal(ctx, tPair, I64(24), 8, I64(2)));
+      } else {
+        code.push(0x23, 0x00, ...wS(tPair));
+        code.push(...wL(tPair), ...I64(24), I64_ADD, 0x24, 0x00);
+      }
       code.push(...wL(tPair), 0x41, 0x02, 0x36, 0x02, 0x00);
       code.push(...wL(tPair), ...I64(4), I64_ADD, 0x41, 0x00, 0x36, 0x02, 0x00);
       code.push(...wL(tPair), ...I64(8), I64_ADD, ...wL(keyBox), 0x37, 0x03, 0x00);
       code.push(...wL(tPair), ...I64(16), I64_ADD, ...wL(tVPay), 0x37, 0x03, 0x00);
-      code.push(...wL(tPair), ...I64(24), I64_ADD, 0x24, 0x00);
       code.push(...I64(DYN_DYNARR), ...wS(tKTag), ...wL(tPair), ...wS(tKPay));
       const pairBox = emitAllocDynBox(code, ctx, tKTag, tKPay);
       code.push(...wL(pairBox), ...wS(tBox));
@@ -4720,7 +4952,9 @@ function compileBytesLiteral(bytes, ty, ctx) {
   const pidx = uleb(ptr);
   const lgP = [0x20, ...pidx];
   const alloc = (4 + bytes.length + 7) & ~7;
-  const code = [0x23, 0x00, 0x21, ...pidx];
+  const code = ENABLE_GC
+    ? gcAllocToLocal(ctx, ptr, I64(alloc), 0, I64(0))
+    : [0x23, 0x00, 0x21, ...pidx];
   code.push(...lgP, 0x41, ...sleb(bytes.length), 0x36, 0x02, 0x00);
   let off = 0;
   while (off + 8 <= bytes.length) {
@@ -4734,7 +4968,7 @@ function compileBytesLiteral(bytes, ty, ctx) {
     code.push(...lgP, ...I64(4 + off), I64_ADD, 0x41, ...sleb(bytes[off]), 0x3a, 0x00, 0x00);
     off += 1;
   }
-  code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
+  if (!ENABLE_GC) code.push(...lgP, ...I64(alloc), I64_ADD, 0x24, 0x00);
   code.push(...lgP);
   return { code, ty };
 }
@@ -5036,7 +5270,11 @@ function compileExpr(e, ctx) {
       const ptr = ctx.temp('i64');
       const pidx = uleb(ptr);
       const lgP = [0x20, ...pidx];
-      code.push(0x23, 0x00, 0x21, ...pidx);
+      if (ENABLE_GC) {
+        code.push(...gcAllocToLocal(ctx, ptr, I64(shape.fields.length * 8), 0, I64(shape.fields.length)));
+      } else {
+        code.push(0x23, 0x00, 0x21, ...pidx);
+      }
       const filled = new Map(fieldTemps.map(ft => [ft.fi, ft.temp]));
       for (let fi = 0; fi < shape.fields.length; fi++) {
         if (filled.has(fi)) {
@@ -5045,7 +5283,7 @@ function compileExpr(e, ctx) {
           code.push(...lgP, ...nullSentinelCode(), 0x39, 0x03, ...uleb(fi * 8));
         }
       }
-      code.push(...lgP, ...I64(shape.fields.length * 8), I64_ADD, 0x24, 0x00);
+      if (!ENABLE_GC) code.push(...lgP, ...I64(shape.fields.length * 8), I64_ADD, 0x24, 0x00);
       code.push(...lgP);
       return { code, ty: lty };
     }
@@ -5668,11 +5906,18 @@ function compileExpr(e, ctx) {
           code.push(...lg(tP), 0x28, 0x02, 0x00, ...ls(tLen));
           // if (len == cap) grow: copy to new bp, double cap, update heap and local
           code.push(...lg(tLen), ...lg(tP), ...I64(4), I64_ADD, 0x28, 0x02, 0x00, 0x46, 0x04, 0x40);
-          code.push(0x23, 0x00, ...ls(tNP));
-          code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00); // new.len
           code.push(...lg(tP), ...I64(4), I64_ADD, 0x28, 0x02, 0x00, 0x41, 0x01, 0x74, ...ls(tCap)); // cap = oldcap*2
+          if (ENABLE_GC) {
+            // size = 8 + cap*8; data slots = cap
+            code.push(...gcAllocToLocal(ctx, tNP,
+              [ ...I64(8), ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD ],
+              ARRAY_HEADER, [ ...lg(tCap), I64_EXT ]));
+          } else {
+            code.push(0x23, 0x00, ...ls(tNP));
+          }
+          code.push(...lg(tNP), ...lg(tLen), 0x36, 0x02, 0x00); // new.len
           code.push(...lg(tNP), ...I64(4), I64_ADD, ...lg(tCap), 0x36, 0x02, 0x00); // new.cap
-          if (ENABLE_RUNTIME_LIMITS) {
+          if (ENABLE_RUNTIME_LIMITS && !ENABLE_GC) {
             const tML = ctx.temp('i64'), tEnd = ctx.temp('i64');
             code.push(...I64(CFG_MEM_LIMIT), 0x29, 0x03, 0x00, ...ls(tML));
             code.push(...lg(tML), 0x50, 0x45);
@@ -5689,8 +5934,8 @@ function compileExpr(e, ctx) {
           code.push(0x39, 0x03, 0x00);
           code.push(...lg(tI), 0x41, 0x01, 0x6a, ...ls(tI));
           code.push(0x0c, 0x00, 0x0b, 0x0b); // br loop; end loop; end block
-          // heap = np + 8 + cap*8
-          code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
+          // heap = np + 8 + cap*8 (v1 only)
+          if (!ENABLE_GC) code.push(...lg(tNP), ...I64(8), I64_ADD, ...lg(tCap), I64_EXT, ...I64(3), I64_SHL, I64_ADD, 0x24, 0x00);
           code.push(...lg(tNP), 0x21, ...ldo); // array local = np
           code.push(...lg(tNP), ...ls(tP));
           code.push(0x0b); // end if
@@ -5752,7 +5997,7 @@ function compileExpr(e, ctx) {
         const rest = compileArrayElements(e.arguments.slice(fixedCount), ctx);
         code.push(...rest.code);
       }
-      code.push(0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
+      code.push(...gcSpillCode(ctx), 0x10, ...uleb(wasmFuncIndex(funcIndex.get(name))));
       return { code, ty: 'f64' };
     }
     case 'FunctionExpression':
@@ -5906,6 +6151,18 @@ function compileExpr(e, ctx) {
 }
 
 function compileStmt(st, ctx, out) {
+  if (!ENABLE_GC) return compileStmtInner(st, ctx, out);
+  const tempStart = ctx.localCount;
+  compileStmtInner(st, ctx, out);
+  // Clear statement temporaries/block-scoped bindings from the root frame:
+  // stale slots must never act as roots on later safepoints.
+  for (let i = tempStart; i < ctx.localCount; i++) {
+    if (wasmValtype(ctx.localTypes[i]) === 0x7f) continue;
+    out.push(...gcZeroLocal(ctx, i));
+  }
+}
+
+function compileStmtInner(st, ctx, out) {
   if (st && st.loc && st.loc.start && st.loc.start.line) currentLine = st.loc.start.line;
   switch (st.type) {
     case 'VariableDeclaration': {
@@ -5999,11 +6256,11 @@ function compileStmt(st, ctx, out) {
       } else {
         if (!st.argument) {
           if (!ctx.coerceResultF64) fail('return needs a value in numeric core');
-          out.push(0x44, ...f64bytes(0), ...emitFunctionExitCharge(), 0x0f);
+          out.push(0x44, ...f64bytes(0), ...emitFunctionExitCharge(), ...gcFrameExitCode(ctx), 0x0f);
         } else {
           const v = compileExpr(st.argument, ctx);
-          if (v.ty === 'f64') out.push(...v.code, ...emitFunctionExitCharge(), 0x0f);
-          else if (v.ty === 'i32') out.push(...v.code, 0xb7, ...emitFunctionExitCharge(), 0x0f);
+          if (v.ty === 'f64') out.push(...v.code, ...emitFunctionExitCharge(), ...gcFrameExitCode(ctx), 0x0f);
+          else if (v.ty === 'i32') out.push(...v.code, 0xb7, ...emitFunctionExitCharge(), ...gcFrameExitCode(ctx), 0x0f);
           else fail('only numeric return supported');
         }
       }
@@ -6312,10 +6569,16 @@ function compileFunction(node, isStart, meta) {
     const last = stmts[stmts.length - 1];
     if (!last || last.type !== 'ReturnStatement') body.push(0x44, ...f64bytes(0));
   }
+  if (ENABLE_GC) body.push(...gcFrameExitCode(ctx));
   body.push(0x0b);
+  if (ENABLE_GC) {
+    const frameBytes = ctx.localTypes.length * 8;
+    body.unshift(...gcFrameEnterCode(ctx, frameBytes));
+  }
   // locals declaration: all locals are f64
   const localDecl = encodeLocalDecls(ctx, isStart ? 0 : node.params.length);
   const fnBody = [...localDecl, ...body];
+  if (process.env.DEBUG_GC) console.error('FUNC', isStart, ctx.localTypes);
   return [...uleb(fnBody.length), ...fnBody];
 }
 
@@ -6327,9 +6590,14 @@ function compileStart() {
   ctx.predeclareBlock(startStmts);
   const body = [];
   for (const st of startStmts) compileStmt(st, ctx, body);
+  if (ENABLE_GC) {
+    const frameBytes = ctx.localTypes.length * 8;
+    body.unshift(...gcFrameEnterCode(ctx, frameBytes));
+  }
   body.push(0x0b);
   const localDecl = encodeLocalDecls(ctx, 0);
   const fnBody = [...localDecl, ...body];
+  if (process.env.DEBUG_GC) console.error('START', ctx.localTypes);
   return [...uleb(fnBody.length), ...fnBody];
 }
 
@@ -6371,7 +6639,7 @@ for (let i = 0; i < funcs.length; i++) codeSec.push(...codeBodies[i]);
 codeSec.push(...startBody);
 
 // memory section: memory64-only (flag 0x04), 16 pages min (fixed arena; memory.grow is F-04.2c3)
-const memSec = [...uleb(1), 0x04, ...uleb64(ENABLE_RUNTIME_ABI ? 1024 : ((usesOutputSlot || ENABLE_RUNTIME_LIMITS) ? 32 : 16))];
+const memSec = [...uleb(1), 0x04, ...uleb64((ENABLE_RUNTIME_ABI || ENABLE_GC) ? 1024 : ((usesOutputSlot || ENABLE_RUNTIME_LIMITS) ? 32 : 16))];
 // global section: one mutable i64 heap pointer. The runtime ABI image keeps the
 // runtime's own logical heap (external Memory64 starting at HEAP_START=1024) in
 // the low region and starts lowered-script allocations above it at 16 MiB.

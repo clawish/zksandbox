@@ -23,13 +23,13 @@ supplied bytes and proof instance/seal, and verifies with `om verify`,
 `zkvm-backend::verify`, and shipping F-08 `verifier.wasm`. It also supplies
 changed result bytes inside the attested output and asserts `VR-B6`.
 
-## Captured result (local 12 GiB WSL host; F-33 refresh 2026-12-21)
+## Captured result (local 12 GiB WSL host; F-16d refresh 2026-12-24)
 
 ```json
 {
   "image_id": "54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4",
-  "compiler_image": "573e6a9a455dd0d626fbf2be90e6a998e483d5b034a8611f46a71195aded92edf4893146c0faf647fd32113a023e40d1",
-  "artifact_hash": "7a63632289b6de7231c49bd3e6952911316fe42c74df679944cbbd5187323f88adc38d7df75cbc3681fd4a5af89b03ac",
+  "compiler_image": "282307712f5e8bb69cb68de82c1e08d59225e9f472ddc65d4d3d8c3265740f8427f5a82108b3aefd72784c5f16a688ee",
+  "artifact_hash": "8bd1ece99b8cfe8f04961b80ab1523da91bc7757e1cf61886716cfe4605d4d41fb17516052466fa1c977af9cbd786049",
   "input_hash": "eee2d140adcda91f5e31ca9615398bbb88d77b04f846efb703f91caeb2799a46e4450c868f14dc8a697f558d9d1d7b5c",
   "output_hash": "f7b380da03a6bcf88bdd66d442589bc535224dd61004f8c598e48ab3722beb9d065063a533301ad8b46345c28970282b",
   "program_output_hex": "68656c6c6f",
@@ -38,21 +38,21 @@ changed result bytes inside the attested output and asserts `VR-B6`.
   "run_memory_limit": 4194304,
   "backend_T": 2048,
   "exit_code": 0,
-  "proof_bytes": 192902,
+  "proof_bytes": 194470,
   "prove_peak_rss_kib": 275848,
   "prove_peak_rss_mib": 269.4,
   "prove_wall_seconds": 3.086,
-  "proof_sha384": "aeaa963a090ce169d46299f63b2fdf5d29a3ed3bd3a595c18265958fed069282a65849e76eab8e22cb638be9fcc389b9",
-  "instance_sha384": "2f66f641134deeb49781e9a19e10e36d2cb250db8da7ded17509476c345b61dd9e19b3b5e76c4bdb818d728fca8c134a",
-  "receipt_bytes": 386431,
-  "receipt_sha384": "caa211df33ac7117d062e168e63f06c789ea160733e6b46e70b32e50b72e381c0d9545c43f0ba175a52885fb65d8bdd5",
+  "proof_sha384": "1e356e99b51747a9a3bc5187ce35f516206d4d8fc3698e9c87a8228c1f73df451e1b7e127069fe2d03dc6b703751bf5f",
+  "instance_sha384": "458bc2fe1e7e947ee16601dfda7980e1d70294c082cf98c45963f08a6f2e896a715022123fea39477f05f8c8dad7aa67",
+  "receipt_bytes": 389567,
+  "receipt_sha384": "2e226fad6d309d874c0669a7c13b58e19ef84f8e115a7519a16432e6ee08ad54828bfcb5304789cdd0d1fb958909173d",
   "zks_verify": "OK",
   "zkvm_backend_verify": "OK input_len=8651 output_len=15 exit_code=0",
   "f08_verifier": "OK seal verified",
   "tamper_output_reject": "VR-B6 VR-B6: supplied output bytes do not hash to output_hash",
   "pack_output": [
     "image_id: 54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4",
-    "artifact_hash: 7a63632289b6de7231c49bd3e6952911316fe42c74df679944cbbd5187323f88adc38d7df75cbc3681fd4a5af89b03ac",
+    "artifact_hash: 8bd1ece99b8cfe8f04961b80ab1523da91bc7757e1cf61886716cfe4605d4d41fb17516052466fa1c977af9cbd786049",
     "artifact_bytes: 8585",
     "region_bytes: 8651"
   ],
@@ -61,7 +61,7 @@ changed result bytes inside the attested output and asserts `VR-B6`.
     "exit_code: 0",
     "input_len: 8651",
     "output_len: 15",
-    "proof_bytes: 192902"
+    "proof_bytes: 194470"
   ]
 }
 ```

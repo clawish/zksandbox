@@ -50,7 +50,7 @@ OUT_WORD=$(( IN_WORD + (1 << M) ))
 WASM="$OUT/hello.wasm"
 ASM="$OUT/hello.s"
 ELF="$OUT/runtime.elf"
-ZKVM_RUNTIME_ABI=1 node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
+ZKVM_RUNTIME_ABI=1 ZKVM_LANGUAGE_EXTENSIONS=gc node "$ROOT/compiler/tools/lower/lower.mjs" "$SCRIPT" "$WASM"
 (cd "$ROOT/compiler" && cargo run -q -p zkvm-bridge --example emit_asm -- "$WASM" "$ASM")
 
 # Resolve the lowered _start export's bridge symbol (zf_f<idx>).
@@ -121,10 +121,21 @@ ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix
 (cd "$ABI_DIR" && RUSTFLAGS="$ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --quiet --locked --release --target "$ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
 ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
 
+# F-16d: separate GC bridge staticlib (linked only into the gc image) so v1
+# runtime-abi/ELF/vk bytes remain unchanged.
+GC_ABI_DIR="$IMG/gc-abi"
+GC_ABI_RUSTFLAGS="--remap-path-prefix=$ROOT=$CANONICAL_SRC_PATH --remap-path-prefix=$RUST_SYSROOT=$CANONICAL_RUST_SYSROOT -C opt-level=z -C lto=fat -C embed-bitcode=yes -C codegen-units=1 -C panic=abort"
+(cd "$GC_ABI_DIR" && F45_REMAP_FROM="$ROOT" F45_REMAP_TO="$CANONICAL_SRC_PATH" \
+  F45_REMAP_SYSROOT="$RUST_SYSROOT" F45_REMAP_SYSROOT_TO="$CANONICAL_RUST_SYSROOT" \
+  RUSTC_WRAPPER="$ROOT/images/rustc-remap-wrapper.sh" \
+  RUSTFLAGS="$GC_ABI_RUSTFLAGS" RUSTC_BOOTSTRAP=1 cargo build --offline --quiet --locked --release --target "$GC_ABI_DIR/riscv64-none.json" -Z json-target-spec -Z build-std=core,alloc)
+GC_ABI_LIB="$GC_ABI_DIR/target/riscv64-none/release/libzkvm_gc_abi.a"
+
 "$IMAGE_CLANG" --target=riscv64 -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax -Os \
   -nostdlib -ffreestanding -fno-pic -fno-builtin -I"$ROOT/engine/guest/rt" \
   -DZKVM_ENTRY="$ENTRY_SYM" \
   -DMANIFEST_MAX_OUTPUT_BYTES="${MAX_OUTPUT_BYTES}ULL" -DMANIFEST_MAX_CALL_DEPTH="${MAX_CALL_DEPTH}ULL" \
+  -DMANIFEST_GC_THRESHOLD_BYTES=262144ULL -DMANIFEST_MAX_IMAGE_MEMORY_BYTES=100663296ULL \
   -fuse-ld=lld -static -Wl,--gc-sections -Wl,-s -Wl,--build-id=none -Wl,-z,max-page-size=8 \
   -Wl,-T,"$ASSETS/link-a24.ld" -Wl,-e,_start \
   -Wl,--defsym=__stack_top=$((RAM_BASE + 8*IN_WORD)) \
@@ -137,7 +148,7 @@ ABI_LIB="$ABI_DIR/target/riscv64-none/release/libzkvm_runtime_abi.a"
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_wrappers.c" \
   "$ROOT/compiler/crates/zkvm-bridge/runtime/softfloat_symbols.S" \
   "$IMG/softfloat_symbols.S" \
-  "$ASM" "$ABI_LIB" -o "$ELF"
+  -Wl,--allow-multiple-definition "$ASM" "$GC_ABI_LIB" "$ABI_LIB" -o "$ELF"
 
 ZKS="${ZKS:-$ROOT/engine/target/release/zks}"
 VK="$OUT/vk.bin"
@@ -185,7 +196,7 @@ manifest = {
   },
   "slots": ["output.write", "crypto.sha256", "outbound.request"],
   "precompiles": [],
-  "allocator": {"id": "zkvm-runtime-memory64-bump-v1", "gc": "zkvm-runtime-ms-v1", "gc_threshold_bytes": 1048576},
+  "allocator": {"id": "zkvm-runtime-memory64-bump-v1", "gc": "zkvm-runtime-ms-v1", "gc_threshold_bytes": 262144},
   "softfloat": {"id": sf["softfloat"]["id"], "hash": sf["softfloat"]["hash"]},
   "tables": {"case_mapping": un["tables"]["case_mapping"]}
 }

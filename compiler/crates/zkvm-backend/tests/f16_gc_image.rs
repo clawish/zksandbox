@@ -43,9 +43,9 @@ fn gc_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
     assert_eq!(exts, vec!["gc".to_string()]);
     let allocator = manifest_json.get("allocator").unwrap();
     assert_eq!(allocator.get("gc").unwrap().as_str(), Some(GC_COLLECTOR_ID));
-    assert_eq!(allocator.get("gc_threshold_bytes").unwrap().as_u64(), Some(1_048_576));
+    assert_eq!(allocator.get("gc_threshold_bytes").unwrap().as_u64(), Some(262_144));
     let v2_id = hash::hex_encode(&hash::image_id(&v2_manifest));
-    assert_eq!(v2_id, "b24ab2f796fcaa654156dbed0ca2231ba156fb97c8b47edcfe8eb8b4730a219a9a50a45ca5f0f3829d5d42a5081a10b3");
+    assert_eq!(v2_id, "4cf190cf6765e7973675c63511ac08259cd41de16d3d30c1d30d4794d9ed0ef348d96461168de60c60d00dc230ecbe00");
     let v2_template = make_template(&v2_manifest);
 
     let v01_dir = repo_root().join("verifier/fixtures/v01");
@@ -74,7 +74,7 @@ fn gc_2_0_manifest_registers_and_dispatches_alongside_v1_image() {
     assert_eq!(e2.language.extensions, vec!["gc".to_string()]);
     let gc = e2.manifest.gc.clone().expect("gc profile parsed");
     assert_eq!(gc.id, GC_COLLECTOR_ID);
-    assert_eq!(gc.threshold_bytes, 1_048_576);
+    assert_eq!(gc.threshold_bytes, 262_144);
     assert!(e1.manifest.gc.is_none());
 
     let ct = reg.resolve_compile(&v2_id, 128).unwrap();
