@@ -1,4 +1,4 @@
-# P-06 (2026-12-24) — explicit bounded paging / cache probe (Option C for host memory)
+# P-11 (2026-12-24) — explicit bounded paging / cache probe (Option C for host memory)
 
 **Status:** DONE 2026-12-24. **Verdict: `GO_WITH_CONDITIONS`** for F-48e.
 **Type:** probe (feasibility/measurement → report/gate). No production
@@ -7,7 +7,7 @@ binary is unchanged and the new `p06-paging` cargo feature is off by default.
 Brief: [`../../tasks/probe/P-06-tasks.md`](../../tasks/probe/P-06-tasks.md)
 (the historical c=6 multiply-fit probe remains DONE in
 [`p06-c6-mul-fit.md`](./p06-c6-mul-fit.md)).
-Probe code & raw results: [`../../probes/p06-explicit-paging/`](../../probes/p06-explicit-paging/).
+Probe code & raw results: [`../../probes/p11-explicit-paging/`](../../probes/p11-explicit-paging/) (probe-only crate/feature identifiers keep their draft `p06-*` names until F-48e.1 promotes the crate).
 
 ## 0. Summary
 
@@ -53,7 +53,7 @@ is the objective; disk I/O numbers are our store's `pread`/`pwrite` byte counts
 
 ## 2. Prototype architecture (isolated / feature-gated)
 
-- `probes/p06-explicit-paging/blockstore/` — standalone `p06-blockstore` crate:
+- `probes/p11-explicit-paging/blockstore/` — standalone `p06-blockstore` crate:
   - `Config { ram_budget, block_bytes, prefetch, policy: Clock|Lru, dir }`.
   - Preallocates `floor(ram_budget / block_bytes)` 64-byte-aligned zeroed
     buffers (deterministic RSS = budget on first use); `(table_id, block)`
@@ -76,7 +76,7 @@ is the objective; disk I/O numbers are our store's `pread`/`pwrite` byte counts
   `twist_prover.rs` selects it; default `zks` builds compile the original path.
   Configuration via probe-only env vars `ZKS_P06_RAM`, `ZKS_P06_BLOCK`,
   `ZKS_P06_PREFETCH`, `ZKS_P06_POLICY`, `ZKS_P06_DIR`, `ZKS_P06_STATS`.
-- `probes/p06-explicit-paging/bench.py` + `show.py` + `extract_vk.py` +
+- `probes/p11-explicit-paging/bench.py` + `show.py` + `extract_vk.py` +
   `blockstore/src/bin/access_model.rs` — benchmark driver, log inspector and
   synthetic access-pattern replay; raw logs + `results/matrix.tsv` committed.
 
@@ -195,7 +195,7 @@ Two `rw_sumcheck_address_rounds` invocations per proof:
 
 `access_model` replays exact loop shapes from `prove.rs`/`twist_prover.rs`
 with `p06-blockstore` (u64 elements, same byte volumes). Raw TSVs in
-`probes/p06-explicit-paging/results/access_model_{64,256,512}_256.tsv`.
+`probes/p11-explicit-paging/results/access_model_{64,256,512}_256.tsv`.
 
 | loop shape (byte volume) | cache | read (MB) | written (MB) | hit rate | wall (s) | verdict |
 |---|---:|---:|---:|---:|---:|---|

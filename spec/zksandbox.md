@@ -88,6 +88,16 @@ Placement between RAM and scratch is invisible and never changes proof bytes or
 `T`. The guest's `run_memory_limit` remains a separate attested semantic limit
 inside the computation: host capacity never raises it.
 
+**Transitional note (F-48e, 2026-12-25).** Owner ruling: the target contract is
+`ram` = a hard resident-RAM budget enforced by explicit paged prover tables /
+bounded cache over ordinary file I/O (Option C; feasibility P-11
+`GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup optional rather than the
+enforcement mechanism. The current F-48 manager (mmap file-backed scratch) is
+**interim**: only its >=1 MiB anonymous-RAM tier is budgeted; mmap scratch page
+cache and <1 MiB allocations are not bounded by `ram`, so without an external
+cgroup limit it is not a total RSS cap. Do not present `ram` as a hard resident
+cap until F-48e.4/.5 lands.
+
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
 
@@ -1609,6 +1619,7 @@ placement.
 | 2026-12-24 (j) | **F-51 queued — `zks doctor` pool warning (not failure):** doctor checks pool availability only and currently PASSes even for pools below any real run's need. F-51 adds a derived recommended minimum pool for the active/default image (A=24, smallest T; from `prover_budget`), prints **WARN** when `ram+scratch` is below it, and leaves the pre-proof admission refusal as the hard gate. Owner 2026-12-24: warning only, future smaller images may legitimately use smaller pools. |
 | 2026-12-24 (k) | **Memory-scope clarifications + gate rule:** host manager pool is process-wide (all managed allocations >= threshold: trace, guest runtime on host, witness, prover tables; not prover-only), phases share it and peaks stack (trace retained into proving, no reset), RAM/scratch placement invisible, guest `run_memory_limit` separate and attested. §9.2.2: conformance gates MUST exercise production `RawGc` (no JS reimplementation standing in). §4.4: `zks doctor` MUST warn non-fatally when pool is below a derived recommended minimum for active/default image; admission refusal stays hard gate. |
 | 2026-12-25 (a) | **F-53 host run timeout decided (owner: default 300s):** `[run] timeout = "300s"` host config (0 disables) + `--timeout` override on run/prove/prerun; expiry is an out-of-model host failure with no proof/instance/receipt; verify unaffected; `--max-t` remains deterministic cost cap; doctor/init show it. No wire/guest semantics. |
+| 2026-12-25 (b) | **P-11 explicit paging probe (GO_WITH_CONDITIONS) + F-48e split:** dense A=24 twist `hist`/`vtab` (768 MiB) paged through a bounded blockstore (256 KiB blocks, CLOCK+prefetch, bounded cache) gives 1.02–1.09× local in-memory wall (CT 53.07→54.7–57.7 s), faster than the 8 GB cgroup reference, byte-identical proofs (`9d0871ad…`, `8cc3689c…`), `zks verify OK`; only partial (≈1 GiB non-paged floor remains; `m0_list` random access needs pinned 128 MiB or address sorting). Owner chose Option C for F-48e; target contract `ram` = hard resident cap; current mmap manager is interim (not a total RSS cap). F-48e split into .1 `zks-paged` crate, .2 budget/config/admission/doctor, .3 twist+m0_list migration, .4 remaining tables + retire mmap spill, .5 8 GB-box A/B validation; do not claim hard cap before .5. No production change from the probe. |
 | 2026-12-24 (l) | **F-51 implemented (`zks doctor` minimum-pool warning):** doctor derives the recommended minimum host pool for the active/default image from `zkvm-receipt::prover_budget` at baseline T=65,536 (js-v1 A=24: 1,392,508,928 B ≈1.30 GiB), shows it beside pool capacity, and prints non-fatal `memory fit: WARN` below it (exit 0; admission refusal remains hard gate). CLI tests + docs/F-48 note; no admission/proof/receipt/runtime/image change. Note: `512m+1g` =1.50 GiB is above the derived ~1.30 GiB minimum and prints PASS; `512m+0` warns. |
 | 2026-12-24 (m) | **F-16f done (real RawGc gate):** removed JS `makeJsGc` mirror; `f16-gc-gate.mjs` builds real gc/v1 ELFs via the image recipes and runs `zks run --elf` for conformance/pressure vectors (oracle hash, repeated-run identity, no-GC identity/MEMORY_LIMIT, tightened 64 KiB-arena collection evidence, reject/activation, v1 corpus). Gate wall 4:00.99 / RSS 861,472 KiB on 12 GiB host; production runtime/lowering/image unchanged; verifier.wasm unchanged. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |

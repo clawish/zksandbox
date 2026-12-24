@@ -1,63 +1,99 @@
-# F-48e — hard `[memory] ram` cap with bounded paging workspace
+# F-48e — hard `[memory] ram` cap via explicit managed paging (Option C)
 
-**Status:** OPEN (owner 2026-12-24): `ram` must mean a real maximum resident-RAM
-budget for a run, not just an anonymous-tier counter; scratch paging workspace
-must be bounded, slower is acceptable, and refusal happens only when the logical
-footprint exceeds total available capacity. **Owner chose Option C: explicit
-managed paging / bounded cache + disk I/O in our own code** — not cgroup
-dependence (A) and not madvise-as-contract (B); cgroup may remain optional.
-**Type:** host memory manager + prover table storage + admission + docs/tests;
-no proof/receipt/image/wire change.
+**Status:** OPEN (owner 2026-12-25). Owner ruling: `ram` must be a real maximum
+resident-RAM budget a user can trust; use **Option C — explicit managed paging /
+bounded cache + ordinary file I/O in our own code** (not cgroup dependence, not
+madvise as the contract). cgroup stays optional hardening. **Type:** host memory
+manager + prover table storage + admission + docs/tests; no proof/receipt/image/
+wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
+(`spec/notes/p11-explicit-paging.md`, `probes/p11-explicit-paging/`).
 
-## Problem
+## Contract (target)
 
-Current manager: allocations >=1 MiB get anonymous RAM up to `ram`, overflow is
-file-backed `MAP_SHARED` scratch. But accessed scratch pages stay in Linux page
-cache/RAM, not counted against `ram`; small (<1 MiB) allocations bypass the
-manager; the manager does not enforce total RSS. The F-25/F-48 cgroup probes
-worked because an external cgroup `MemoryMax` reclaimed page cache. On an
-unconstrained 8 GB box, `ram=5g scratch=15g` for the default gc image
-(T=8,388,608, ~7.78 GB logical) ran ~1.5 min then exited 137 (OOM/supervisor
-kill); a user setting `ram` cannot predict or trust the limit.
+- `[memory] ram = X` → hard cap on the run's **total resident process RAM**:
+  bounded paging buffers + non-paged live data + small documented fixed overhead.
+  A run admitted under `ram=X` must stay near X (say ≤ X + fixed allowance),
+  never OOM/exit 137; slower is acceptable.
+- `scratch = Y` → disk capacity only (paging/backing files; no unbounded mmap
+  page-cache working set). Working set is our bounded cache; eviction policy
+  ours (CLOCK/LRU, block-aligned, sequential prefetch).
+- Admission refuses **only** when logical footprint needs more than `ram+scratch` /
+  free disk (or a required random-access working set cannot fit the budget) —
+  clear out-of-model message; otherwise completes with byte-identical proofs.
+- Guest `run_memory_limit` unchanged; placement still invisible; timeout F-53
+  independent.
+- **Do not advertise `ram` as a total hard cap in docs/doctor until F-48e.5
+  closes** — current mmap manager is interim (flagged limitation).
 
-## Required semantics (owner)
+## Slices (one commit each; report per slice)
 
-- `[memory] ram` = hard upper bound on the RAM a run may actually occupy
-  (resident managed allocations + scratch paging/cache working set + process
-  overhead under a small documented allowance). A run admitted with `ram=X`
-  must stay near X and never be OOM-killed for lack of RAM.
-- `scratch` = disk capacity for spilled data. Transfer/paging working memory
-  must be bounded (fixed size or a fraction of `ram`; e.g. a `paging_workspace`
-  allowance derived from `ram`) and must spill/evict rather than grow RAM.
-- Admission refuses **only** when logical footprint exceeds `ram + scratch` /
-  available disk (or host total capacity), with a clear message. Otherwise the
-  run completes (slower is acceptable).
-- No proof/receipt/T change; placement stays invisible; `run_memory_limit` is
-  still the separate guest semantic limit.
+### F-48e.1 — promote probe blockstore to maintained crate `zks-paged`
+- Move/rewrite `probes/p11-explicit-paging/blockstore` (`p06-blockstore`) into a
+  maintained engine workspace crate (e.g. `engine/crates/zks-paged`): typed
+  `PagedTable<T>`, fixed-size blocks (default 256 KiB), CLOCK + sequential
+  prefetch depth 2, LRU optional, LRU/CLOCK deterministic, unlink-at-open
+  backing files in `scratch_dir`, clear error types (`EIO`/space/`ram`/cache),
+  stats/telemetry (reads, writes, hits/misses, evictions, writebacks, bytes),
+  platform file-ext abstraction (Unix now, Windows hook for F-42), unit tests
+  (roundtrip/fold/bounds/reopen/no leftovers/crash-safe temp files).
+- No production prover wiring yet; feature-gated consumers only.
 
-## Work (Option C: explicit managed paging; prototype + benchmark first)
+### F-48e.2 — `ram` budget model, config, admission, doctor
+- Define budget partition for a given `ram` X: non-paged fixed/metadata floor
+  (target ≤ small overhead) + pinned random-access window (needed for `m0_list`
+  at A=24: 128 MiB if raw random access; or 0 if address-sorted/chunked) +
+  streaming caches for twist/witness/commit/PCS; publish formulas + defaults
+  (P-11 suggests 256 MiB baseline: ~128 pinned + 64–96 twist + 32–48 other +
+  ~16 overhead; 448–512 MiB for T=2^20; scale or fixed minimums for X).
+- `[memory] ram` semantics = total resident budget; `scratch` = disk backing;
+  admission checks logical footprint vs `ram+scratch`, and checks the budget can
+  hold required pinned window + minimum streams (fail cleanly if not).
+- `doctor` shows effective budget/partition + whether current build satisfies
+  hard cap; add warning while interim F-48 manager remains.
+- Tests: budget partition formulas, refusal paths, config precedence, no change
+  to run_memory_limit/guest semantics.
 
-- Measure first: default gc (`T=8,388,608`) and pressure vector with
-  `ram=512m/2g/3g`, `scratch=15g`, with and without an external cgroup cap;
-  record RSS (`/proc/self/smaps_rollup`/`status`), VmHWM, cgroup peak, exit.
-- Candidate mechanism (owner choice C): replace transparent mmap scratch for the
-  large prover tables with an explicit paged store over ordinary file I/O
-  (fixed-size blocks, bounded buffer cache whose size is the `ram` budget/derived
-  paging allowance, pread/pwrite/seek, sequential/block streaming where phases
-  allow). Prototype on the largest tables/passes first (trace, dense 2^A RAM/ROM
-  witness/twist, component witness/commit/PCS tables; use P-03/P-04 profiles and
-  F-40 compacted layouts), benchmark wall/RSS vs the cgroup reference
-  (credit-transfer A=24/T=262,144: 41.17 s/2,374 MiB in-memory vs 64.41 s/448 MiB
-  cgroup) and prove proof bytes stay identical before migrating all tables.
-  cgroup remains optional hardening, not the enforcement mechanism; madvise
-  trimming (Option B) is not the contract.
-- Add a clear pre-proof admission/refusal rule and `doctor` reporting of
-  `ram` as hard budget + paging workspace allowance; document honestly.
-- Tests/acceptance:
-  - bounded-RSS test (no external cgroup): pressure or default gc with
-    `ram=512m scratch=15g` completes (proof verifies) with observed RSS near
-    the `ram` budget (+small allowance), no exit 137; proof bytes identical to
-    an unconstrained run.
-  - logical > ram+scratch/disk refuses cleanly before proving.
-  - unit tests for paging/eviction budget + existing hostmem tests green;
-    CLI tests, vector runner 102/102, V-05 gate; update spec/notes/TASKS/PLAN.
+### F-48e.3 — migrate dense twist tables + `m0_list`
+- Replace dense A=24 `hist`/`vtab` twist tables (768 MiB) with `PagedTable<K>`
+  per P-11 gated code; prove byte-identical proofs and verify OK for
+  credit-transfer T=262,144 and batch T=2^20.
+- Handle `m0_list` (128 MiB) random access: pinned window when cache budget
+  allows, else address-sorted / reordered access (choose with measurements);
+  no 34 GB read thrash; document chosen policy.
+- Gates: vector runner 102/102, V-05 10/10, extension gates, proof hashes
+  unchanged; add a bounded-RSS regression test (RSS ≤ budget + allowance).
+- At this slice the remaining non-paged floor still exists (~1 GiB in P-11 probe
+  before further migration) — do not claim total cap yet.
+
+### F-48e.4 — migrate remaining large tables; retire mmap spill
+- Migrate execution trace, component witness `w`, `g` commit, Shout plan
+  columns, PCS open tables (P-11 per-table classification; trace 64 B/cycle,
+  press). Share one bounded store across phases (do not stack separate caches);
+  phase-aware budget; free/drop after phase.
+- Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
+  opt-in legacy only if needed for non-paged small allocs — must not be the
+  bound); all large prover data under explicit paging; ensure <1 MiB allocations
+  are accounted/under budget via smaps/watch or documented allowance.
+- Achieve real `VmHWM/peak RSS <= ram + small fixed allowance` on
+  `ram=256/448/512 MiB` for A=24 CT & batch, **without cgroup**; proof bytes
+  identical; remove cgroup from requirements (keep optional).
+- Update `prover_budget` admission to the new model; update `doctor` to state
+  hard resident cap; update spec §1.2/§9.3 + docs/cli + f48/p11 notes.
+
+### F-48e.5 — 8 GB-box A/B validation + release gate + close
+- Same-box A/B on the 8 GB box: in-memory vs current mmap+cgroup reference vs
+  Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch T=2^20
+  (and a gc pressure/default case if feasible): wall, peak RSS/VmHWM, IO,
+  proof sha256 identical, `zks verify OK`; no cgroup needed for Option C.
+- Acceptance: Option C wall within ~2× in-memory/cgroup reference; peak RSS ≤
+  `ram` + documented fixed allowance; no OOM; proofs byte-identical.
+- Final docs/spec/changelog/doctor/README; mark F-48e DONE only here. Report
+  honest residuals (OS page cache still used by pread/pwrite for file pages, but
+  process RSS bounded; small allocations; Windows file-ext path left to F-42).
+
+## Constraints
+- No proof/receipt/wire/T/image changes; all proofs byte-identical to current
+  baselines (`9d0871ad…` CT, `8cc3689c…` batch).
+- Deterministic paging/cache choices (CLOCK order, block layout) must not leak
+  into proofs; only host time/RSS may vary.
+- Box/8GB runs; sleep box after; avoid OOM with bounded caches.

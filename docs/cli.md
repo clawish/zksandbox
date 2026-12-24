@@ -282,6 +282,15 @@ timeout = "300s"    # wall-clock limit for run/prove/prerun (default 300s; 0 = o
 - **Admission:** a run is admitted when it fits `ram + scratch`; a genuinely
   too-small pool refuses cleanly as an out-of-model host failure (no proof,
   instance or receipt).
+- **Current limitation (until F-48e):** the manager's `ram` budget currently
+  bounds only its ≥1 MiB anonymous-RAM tier; mmap file-backed scratch pages
+  (OS page cache) and <1 MiB allocations are not counted. Without an external
+  cgroup `MemoryMax`, `ram` is therefore **not yet a hard total resident-RAM
+  cap** and a large proof can still be OOM-killed. Owner chose explicit managed
+  paging (Option C; P-11 `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a
+  true resident cap; docs/doctor will advertise it as such only when F-48e.5
+  closes. `zks doctor` currently warns when the pool is below the derived
+  admission minimum.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

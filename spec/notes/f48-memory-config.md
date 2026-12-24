@@ -192,3 +192,20 @@ never enter the receipt.
     recommended minimum shown; `--ram 512m --scratch 0` (`512 MiB`) is the
     sub-minimum case and prints `WARN`. No rule change was made to force a
     warning for a pool above the derived minimum.
+
+
+## 2026-12-25 — P-11 outcome and F-48e Option C plan
+
+- Probe P-11 (`spec/notes/p11-explicit-paging.md`, `probes/p11-explicit-paging/`)
+  verdict **GO_WITH_CONDITIONS**: explicit bounded blockstore over ordinary file
+  I/O pages the dense A=24 twist `hist`/`vtab` (768 MiB) at 1.02–1.09× local
+  in-memory wall (CT 53.07→54.7–57.7 s; batch paired 1.005–1.008×), faster than
+  the 8 GB cgroup reference, byte-identical proofs (`9d0871ad…`, `8cc3689c…`),
+  `zks verify OK`; RSS = non-paged floor (~1,047 MiB) + bounded cache.
+- Conditions: only twist tables paged; ~1 GiB non-paged floor remains;
+  `m0_list` (128 MiB) random access thrashes below a 128 MiB cache → pinned
+  window or address-sorted/chunked access; final A/B on the 8 GB box pending.
+- Owner chose **Option C** for F-48e: `ram` = hard resident-RAM cap enforced by
+  explicit paged prover tables/bounded cache, scratch = disk capacity, cgroup
+  optional. Slices F-48e.1–.5 in `tasks/feature/F-48e-tasks.md`; current mmap
+  manager is interim and must not be documented as a total RSS cap until .5.
