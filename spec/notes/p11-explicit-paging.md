@@ -296,9 +296,12 @@ workspace builds resolve.
 
 ### API
 
-- `Config { ram_budget, block_bytes, prefetch, policy, scratch_dir, tag }` with
-  defaults `ram_budget = 256 MiB`, `block_bytes = 256 KiB`, `prefetch = 2`,
-  `policy = Policy::Clock`, `scratch_dir = <temp>/zks-paged`.
+- `Config { cache_bytes, block_bytes, prefetch, policy, scratch_dir, tag }` with
+  defaults `cache_bytes = 256 MiB`, `block_bytes = 256 KiB`, `prefetch = 2`,
+  `policy = Policy::Clock`, `scratch_dir = <temp>/zks-paged`. `cache_bytes` is
+  the cache-only resident-buffer budget (`[zks-paged] ... cache_bytes=...` in
+  stats), not total `[memory] ram`; the retained `p06-blockstore` probe still
+  uses its draft `ram_budget`/`cache_budget_bytes` names for reproducibility.
 - `Policy::{Clock, Lru}`; CLOCK hand and LRU `stamp` tick are deterministic
   functions of access order and slot layout (no wall clock, address-dependent
   policy, or HashMap iteration order).
@@ -323,7 +326,8 @@ workspace builds resolve.
 
 ### Verification (12 GiB WSL2 host)
 
-- `cargo test --offline -p zks-paged` — **13 passed** (2 unit + 11 integration):
+- `cargo test --offline -p zks-paged` — **14 passed** after F-48e.1b (2 unit +
+  12 integration; was 13 = 2 + 11 at F-48e.1):
   random/sequential roundtrip vs `Vec`, CLOCK+LRU fold equivalence (16 rounds),
   bounded-cache/stat assertions, budget/alignment/range refusals, unlinked
   files/no leftovers after drop, reopen/cleanup, crash-safe temp naming,
@@ -346,15 +350,28 @@ workspace builds resolve.
 3. **Non-paged floor / small allocations:** F-48's mmap manager and <1 MiB
    allocations remain interim until F-48e.4; no hard total-RSS claim yet.
 4. **Windows:** F-42 hook only; no Windows support claimed.
-5. **Concurrency:** single-thread deterministic cache; multi-thread contention
-   untested.
+5. **Concurrency:** one `Arc<Mutex<Inner>>` serializes all `BlockStore` and
+   `PagedTable` operations; parallel folds contend on the global lock. Accepted
+   until F-48e.3 measures the effect and decides on partitioned stores.
 
 
 ## F-48e.1b — review cleanups / contract clarifications (2026-12-25)
 
-- `zks-paged` `Config.ram_budget` is the **cache budget only**; renamed
-  `cache_bytes` so total `[memory] ram` = cache + non-paged live + pinned window
-  + fixed overhead. OS page cache for `pread`/`pwrite` is kernel-managed,
-  reclaimable, outside `ram`; F-48e.5 measures with/without cgroup.
-- Safety comments added on unsafe blocks; `T` requirements documented; global
-  mutex serialization noted for F-48e.3 timing.
+- `zks-paged` `Config.ram_budget` → `cache_bytes` (stats key
+  `cache_budget_bytes` → `cache_bytes`) so the cache portion is never confused
+  with total `[memory] ram` = cache + non-paged live + pinned window + fixed
+  overhead. OS page cache for `pread`/`pwrite` is kernel-managed, reclaimable,
+  outside `ram`; F-48e.5 measures with/without cgroup. Defaults unchanged (256 MiB
+  cache, 256 KiB blocks, prefetch 2, CLOCK). Probe `p06-*` names/logs retained.
+- `// SAFETY:` comments added on every `unsafe` block (`AlignedBuf` alloc/slice/
+  dealloc and `Send`/`Sync`, unaligned `read_unaligned`/`write_unaligned`,
+  range byte-view casts, `zero_vec` `set_len`); `PagedTable<T>` bounds
+  (`Copy + Send + Sync + 'static`, `align_of::<T>() <= 64`, all-zero-bit valid,
+  `block_bytes` a multiple of `size_of::<T>()`) documented in crate and type
+  docs; `Arc<Mutex<Inner>>` serialization and expected parallel-fold contention
+  documented as accepted pending F-48e.3 measurement.
+- Verification: `cargo test --offline -p zks-paged` 14 passed (new
+  `config_and_stats_name_cache_bytes_not_total_ram` coverage);
+  `cargo build --offline --release -p zks` unchanged; `vector-runner` 102/102;
+  V-05 mandatory 10/10 (F-05b/P-02 gated/not counted). No production wiring,
+  behavior change, or proof/receipt/image/wire change.

@@ -13,7 +13,7 @@ fn test_config(tag: &str, cache_blocks: usize, block_bytes: usize, prefetch: usi
         DIR_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     Config {
-        ram_budget: cache_blocks * block_bytes,
+        cache_bytes: cache_blocks * block_bytes,
         block_bytes,
         prefetch,
         policy,
@@ -39,7 +39,7 @@ fn defaults_match_p11_baseline() {
     assert_eq!(cfg.block_bytes, 256 << 10);
     assert_eq!(cfg.prefetch, 2);
     assert_eq!(cfg.policy, Policy::Clock);
-    assert_eq!(cfg.ram_budget, 256 << 20);
+    assert_eq!(cfg.cache_bytes, 256 << 20);
     assert!(cfg.scratch_dir.ends_with("zks-paged"));
 }
 
@@ -115,7 +115,7 @@ fn cache_budget_is_bounded_and_stats_populated() {
     assert!(store.cached_blocks() <= 4);
     let line = store.try_stats_line().unwrap();
     assert!(line.starts_with("[zks-paged] "));
-    assert!(line.contains("cache_budget_bytes=16384"));
+    assert!(line.contains("cache_bytes=16384"));
     assert!(line.contains("capacity_blocks=4"));
     cleanup(&cfg);
 }
@@ -123,7 +123,7 @@ fn cache_budget_is_bounded_and_stats_populated() {
 #[test]
 fn budget_alignment_and_range_refusals_are_clean_errors() {
     let cfg = test_config("refusal", 4, 4096, 2, Policy::Clock);
-    let bad_budget = Config { ram_budget: 4096, ..cfg.clone() };
+    let bad_budget = Config { cache_bytes: 4096, ..cfg.clone() };
     assert!(matches!(BlockStore::new(bad_budget), Err(PagedError::Budget { .. })));
     let bad_block = Config { block_bytes: 3000, ..cfg.clone() };
     assert!(matches!(BlockStore::new(bad_block), Err(PagedError::Refusal { .. })));
@@ -275,4 +275,16 @@ fn stats_type_is_copy_plain_and_reproducible() {
     assert_eq!(s.hit_rate(), 0.0);
     let c = s;
     assert_eq!(c, s);
+}
+
+#[test]
+fn config_and_stats_name_cache_bytes_not_total_ram() {
+    let cfg = test_config("cache-name", 4, 4096, 2, Policy::Clock);
+    let dbg = format!("{cfg:?}");
+    assert!(dbg.contains("cache_bytes:") && !dbg.contains("ram_budget"), "{dbg}");
+    let store = BlockStore::new(cfg.clone()).unwrap();
+    let line = store.try_stats_line().unwrap();
+    assert!(line.contains("cache_bytes=16384") && !line.contains("ram_budget"), "{line}");
+    assert!(store.capacity_blocks() * cfg.block_bytes <= cfg.cache_bytes);
+    cleanup(&cfg);
 }

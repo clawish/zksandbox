@@ -41,7 +41,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   (roundtrip/fold/bounds/reopen/no leftovers/crash-safe temp files).
 - No production prover wiring yet; feature-gated consumers only.
 
-### F-48e.1b — zks-paged API cleanup from F-48e.1 review
+### F-48e.1b — zks-paged API cleanup from F-48e.1 review — **DONE 2026-12-25**
 - Rename `Config.ram_budget` → `cache_bytes` (or `cache_budget`) so the cache
   portion is never confused with total `[memory] ram`; update call sites, tests,
   README/notes, stats line. Keep defaults (256 MiB cache, 256 KiB blocks,
@@ -52,6 +52,12 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 - Document single-thread/global-mutex serialization and its expected effect on
   parallel folds (F-48e.3 measures; note as accepted until then).
 - Keep tests green; no production wiring; no behavior change.
+- **Evidence:** `Config.cache_bytes` + `[zks-paged] cache_bytes=` stats (defaults
+  unchanged); `// SAFETY:` on every unsafe block; `T` requirements and
+  `Arc<Mutex<Inner>>` serialization/parallel-fold contention documented;
+  `cargo test --offline -p zks-paged` 14 passed (2 unit + 12 integration);
+  `cargo build --offline --release -p zks` unchanged; vector-runner 102/102;
+  V-05 mandatory 10/10.
 
 ### F-48e.2 — `ram` budget model, config, admission, doctor
 - Define budget partition for a given `ram` X: non-paged fixed/metadata floor

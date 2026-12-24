@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 fn config(cache_mib: usize, block_kib: usize, prefetch: usize, tag: &str) -> Config {
     Config {
-        ram_budget: cache_mib << 20,
+        cache_bytes: cache_mib << 20,
         block_bytes: block_kib << 10,
         prefetch,
         policy: Policy::Clock,

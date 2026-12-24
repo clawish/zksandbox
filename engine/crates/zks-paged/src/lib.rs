@@ -3,7 +3,11 @@
 //! Option C for `[memory] ram` (P-11 `GO_WITH_CONDITIONS`, promoted from the
 //! probe `p06-blockstore`). Fixed-size blocks live in unlinked backing files
 //! and are read/written with positional `FileExt` I/O; only a bounded set of
-//! 64-byte-aligned resident buffers is held by this process. CLOCK eviction
+//! 64-byte-aligned resident buffers is held by this process. `Config.cache_bytes`
+//! is the **cache-only** budget, not total `[memory] ram`: process RSS also
+//! includes non-paged live data, pinned random windows and fixed overhead, while
+//! OS page cache for `pread`/`pwrite` is kernel-managed/reclaimable and outside
+//! the `ram` contract (cgroup remains optional for total-host limits). CLOCK eviction
 //! (with optional LRU), sequential prefetch, and dirty writeback before reuse
 //! are deterministic functions of the cache layout and access order: no wall
 //! clock, address-dependent ordering, or hash iteration order participates.
@@ -14,8 +18,16 @@
 //! Caveats (see `spec/notes/p11-explicit-paging.md`):
 //! - `pread`/`pwrite` still pass through the OS page cache. This bounds the
 //!   process's own resident buffers (`VmHWM`), not kernel file-page cache.
-//! - `T: Copy` with an all-zero-bit valid representation (e.g. `K(u128)` or
-//!   integers) is required for zero-initialized tables and fold scratch.
+//! - `PagedTable<T>` requires `T: Copy + Send + Sync + 'static`,
+//!   `align_of::<T>() <= 64`, `block_bytes` a multiple of `size_of::<T>()`,
+//!   and an all-zero-bit valid representation (e.g. `K(u128)` or integers) for
+//!   zero-initialized tables and fold scratch. `Copy` ensures no Drop/finalizer
+//!   side effects; no non-zero-invariant pointer/reference types are allowed.
+//! - **Concurrency:** one `Arc<Mutex<Inner>>` serializes all `BlockStore` and
+//!   `PagedTable` accesses. CLOCK/LRU order stays deterministic, but parallel
+//!   folds contend on the global lock; F-48e.3 will measure the effect and
+//!   decide whether partitioned stores are needed. This single-lock behavior
+//!   is accepted until that measurement.
 //! - Random-access tables (e.g. `m0_list` at A=24, 128 MiB) thrash unless
 //!   given a pinned window at least the table's size or address-sorted access;
 //!   see the `m0_random_access_needs_pinned_window` test and `src/bin/access_model.rs`.
@@ -91,8 +103,10 @@ pub enum Policy {
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Total resident buffer budget in bytes (rounded down to whole blocks).
-    pub ram_budget: usize,
+    /// Cache-only resident buffer budget in bytes (rounded down to whole
+    /// blocks); not total `[memory] ram` (which also includes non-paged live
+    /// data, pinned windows and fixed overhead).
+    pub cache_bytes: usize,
     /// Fixed block size in bytes (power of two, >= 4096; default 256 KiB).
     pub block_bytes: usize,
     /// Sequential prefetch depth in blocks (default 2; 0 disables prefetch).
@@ -108,7 +122,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            ram_budget: 256 << 20,
+            cache_bytes: 256 << 20,
             block_bytes: 256 << 10,
             prefetch: 2,
             policy: Policy::Clock,
@@ -195,6 +209,9 @@ impl AlignedBuf {
     fn new(len: usize) -> Result<Self, PagedError> {
         let layout = Layout::from_size_align(len, 64)
             .map_err(|_| PagedError::refusal("invalid aligned block layout"))?;
+        // SAFETY: `layout` is non-zero-sized (block_bytes >= 4096) with a
+        // power-of-two alignment; `alloc_zeroed` returns null on failure,
+        // checked immediately below.
         let ptr = unsafe { alloc_zeroed(layout) };
         if ptr.is_null() {
             return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
@@ -202,17 +219,25 @@ impl AlignedBuf {
         Ok(Self { ptr, len })
     }
     fn as_slice(&self) -> &[u8] {
+        // SAFETY: `ptr` is a live, 64-byte-aligned allocation of `len`
+        // initialized bytes owned by this Slot, and `&self` excludes writers.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
     fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: `ptr` is a live, 64-byte-aligned allocation of `len`
+        // initialized bytes uniquely borrowed by `&mut self`.
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
     }
 }
-// SAFETY: uniquely owned by its Slot; all access is mediated by Inner's Mutex.
+// SAFETY: `AlignedBuf` owns its raw allocation exclusively; every access goes
+// through `&self`/`&mut self` while the owning `Inner` Mutex is held, so it can
+// be moved/shared across threads only under that serialization.
 unsafe impl Send for AlignedBuf {}
 unsafe impl Sync for AlignedBuf {}
 impl Drop for AlignedBuf {
     fn drop(&mut self) {
+        // SAFETY: `self.ptr` came from `alloc_zeroed` with this exact layout
+        // and is never deallocated elsewhere; Drop runs once.
         if let Ok(layout) = Layout::from_size_align(self.len, 64) {
             unsafe { dealloc(self.ptr, layout); }
         }
@@ -437,7 +462,10 @@ fn safe_tag(tag: &str) -> String {
     if s.is_empty() { "t".to_string() } else { s }
 }
 
-/// Shared bounded block store. Cloning is cheap (Arc).
+/// Shared bounded block store. Cloning is cheap (`Arc<Mutex<Inner>>`).
+///
+/// A single global mutex serializes tables, eviction and I/O for deterministic
+/// cache order; parallel callers (e.g. F-48e.3 parallel folds) contend on it.
 #[derive(Clone)]
 pub struct BlockStore {
     inner: Arc<Mutex<Inner>>,
@@ -450,10 +478,10 @@ impl BlockStore {
                 "block_bytes must be a power of two >= 4096",
             ));
         }
-        let cap = cfg.ram_budget / cfg.block_bytes;
+        let cap = cfg.cache_bytes / cfg.block_bytes;
         if cap < 2 {
             return Err(PagedError::budget(
-                "ram_budget must hold at least two whole blocks",
+                "cache_bytes must hold at least two whole blocks",
             ));
         }
         std::fs::create_dir_all(&cfg.scratch_dir)
@@ -504,7 +532,7 @@ impl BlockStore {
         let cap = g.slots.len();
         let cached = g.index.len();
         Ok(format!(
-            "[zks-paged] tag={} block_bytes={} cache_budget_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={}",
+            "[zks-paged] tag={} block_bytes={} cache_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={}",
             g.cfg.tag,
             g.cfg.block_bytes,
             cap * g.cfg.block_bytes,
@@ -601,6 +629,11 @@ impl BlockStore {
 }
 
 /// One typed logical table sharing its `BlockStore`'s bounded cache.
+///
+/// `T` must be `Copy + Send + Sync + 'static`, have `align_of::<T>() <= 64`,
+/// an all-zero-bit valid representation, and `block_bytes` must be a multiple
+/// of `size_of::<T>()` (checked in `BlockStore::table`). All operations take
+/// the store's global mutex, so concurrent folds serialize deterministically.
 pub struct PagedTable<T: Copy + Send + Sync + 'static> {
     store: BlockStore,
     tid: u32,
@@ -635,13 +668,20 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
     }
 
     pub fn get(&self, idx: usize) -> Result<T, PagedError> {
-        self.with_access(idx, false, |bytes| unsafe {
-            std::ptr::read_unaligned(bytes.as_ptr() as *const T)
+        self.with_access(idx, false, |bytes| {
+            // SAFETY: `with_access` slices exactly `size_of::<T>()` bytes at an
+            // element-aligned offset; unaligned read tolerates host alignment of
+            // T beyond the 64-byte buffer alignment; T: Copy and all-zero-bit
+            // valid, so any initialized bytes form a valid T.
+            unsafe { std::ptr::read_unaligned(bytes.as_ptr() as *const T) }
         })
     }
     pub fn set(&self, idx: usize, val: T) -> Result<(), PagedError> {
-        self.with_access(idx, true, |bytes| unsafe {
-            std::ptr::write_unaligned(bytes.as_mut_ptr() as *mut T, val)
+        self.with_access(idx, true, |bytes| {
+            // SAFETY: `with_access` provides a mutable slice of exactly
+            // `size_of::<T>()` bytes; T: Copy has no Drop, so overwriting the
+            // previous bits cannot leak or run a destructor.
+            unsafe { std::ptr::write_unaligned(bytes.as_mut_ptr() as *mut T, val) }
         })
     }
 
@@ -664,6 +704,9 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
             let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
             let slot = g.access(self.tid, block, false)?;
             let src = &g.slots[slot].buf.as_slice()[block_off..block_off + take_bytes];
+            // SAFETY: `out[done..done + take]` holds `take * size_of::<T>() ==
+            // take_bytes` initialized bytes of T; reinterpreting as u8 with the
+            // same length is valid and the mutable borrow ends after this copy.
             let dst = unsafe {
                 std::slice::from_raw_parts_mut(out[done..done + take].as_mut_ptr() as *mut u8, take_bytes)
             };
@@ -693,6 +736,9 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
             let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
             let slot = g.access(self.tid, block, true)?;
             let dst = &mut g.slots[slot].buf.as_mut_slice()[block_off..block_off + take_bytes];
+            // SAFETY: `src[done..done + take]` holds `take * size_of::<T>() ==
+            // take_bytes` initialized bytes of T; reinterpreting as u8 with the
+            // same length is valid for the duration of this copy.
             let s = unsafe {
                 std::slice::from_raw_parts(src[done..done + take].as_ptr() as *const u8, take_bytes)
             };
@@ -736,10 +782,15 @@ fn zero_vec<T: Copy>(n: usize) -> Result<Vec<T>, PagedError> {
     let bytes = n.checked_mul(std::mem::size_of::<T>())
         .ok_or_else(|| PagedError::refusal("scratch buffer size overflow"))?;
     let mut v = Vec::<T>::with_capacity(n);
+    // SAFETY: `Vec::with_capacity(n)` allocates `n * size_of::<T>() == bytes`
+    // bytes; the u8 view covers exactly that capacity and zeroes every byte,
+    // which is a valid bit pattern for T by contract.
     let raw = unsafe {
         std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, bytes)
     };
     raw.fill(0);
+    // SAFETY: all `n` elements were zero-initialized above and T requires an
+    // all-zero-bit valid representation.
     unsafe { v.set_len(n) };
     Ok(v)
 }
