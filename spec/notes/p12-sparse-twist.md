@@ -399,6 +399,10 @@ rounds from ~10 s to ~0.2 s, giving a **5.5× `ram twist` speedup at CT** and a
    address rounds, CT still spends ~2.4–2.9 s and batch ~8.9–11 s inside
    `ram twist` on `WriteLog` and cycle rounds. Further large Twist gains
    require optimising cycle-round CSR merge/bind, not address rounds.
+   Attribution should be profiled first in F-55: an independent box timing
+   probe measured dense CT cycle rounds at only ~141 ms, so some of this
+   remainder may be other non-address work (Val/fin/virt/onehot, WriteLog) or
+   host/toolchain differences rather than cycle rounds alone.
 3. **Setup still scans all of `M_0` once.** `build_initial_vtab` streams
    `2^24` words (~0.17–0.28 s, ~0.26 s in AddressSorted through the block
    cache). Correct and cache-friendly, but avoidable: `make_m0_storage`
