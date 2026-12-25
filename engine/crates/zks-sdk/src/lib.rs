@@ -429,6 +429,16 @@ pub fn preflight_memory_pool(a: u32, t: u64) -> Result<(), SdkError> {
             info.ram_bytes, info.scratch_bytes
         )));
     }
+    // F-48e.2: the RAM portion alone must hold the target partition (fixed
+    // floor + pinned random-access window + minimum streaming caches). Disk
+    // scratch cannot back a resident pinned window or streaming cache.
+    zkvm_receipt::prover_budget::RamBudgetPartition::new(
+        info.ram_bytes,
+        a,
+        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
+    )
+    .check_admission(t)
+    .map_err(|e| SdkError::Resource(e.failure_log()))?;
     Ok(())
 }
 

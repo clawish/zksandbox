@@ -88,11 +88,14 @@ Placement between RAM and scratch is invisible and never changes proof bytes or
 `T`. The guest's `run_memory_limit` remains a separate attested semantic limit
 inside the computation: host capacity never raises it.
 
-**Transitional note (F-48e, 2026-12-25).** Owner ruling: the target contract is
-`ram` = a hard **process resident-memory** budget enforced by explicit paged
-prover tables / bounded cache over ordinary file I/O (Option C; feasibility
-P-11 `GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup optional rather than
-the enforcement mechanism. `ram` budgets the process's own resident memory:
+**Transitional note (F-48e, 2026-12-25; partition published by F-48e.2).** Owner
+ruling: the target contract is `ram` = a hard **process resident-memory** budget
+enforced by explicit paged prover tables / bounded cache over ordinary file I/O
+(Option C; feasibility P-11 `GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup
+optional rather than the enforcement mechanism. F-48e.2 publishes the target
+partition as code constants in `zkvm_receipt::prover_budget` (§9.3), uses it in
+pre-proof RAM-partition admission and `zks doctor`, and keeps the legacy
+`ram + scratch` footprint admission in force. `ram` budgets the process's own resident memory:
 bounded paging cache + non-paged live data + small fixed overhead (and pinned
 random-access windows); **OS page cache for file-backed paging I/O is
 kernel-managed, reclaimable memory outside `ram`** (a host-level cgroup may
@@ -1572,7 +1575,35 @@ placement.
   still refuse cleanly as an out-of-model host failure when the pool is too
   small. `scratch=0` disables spilling and is byte-identical to pure RAM.
   `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
-  free space and live/peak accounting. **Implemented (0.2.0, F-48):** the
+  free space and live/peak accounting.
+
+  **F-48e.2 target `ram` partition (2026-12-25, Option C; interim until
+  F-48e.4/.5).** `ram = X` is the target **total process resident** budget,
+  partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
+  `X = fixed_floor + pinned_random_window + cache_streams`:
+  `fixed_floor = 16 MiB` (non-paged fixed/metadata overhead target);
+  `pinned_random_window = 128 MiB` for A=24 raw random `m0_list` access (32 MiB
+  for A=22–23, 0 for A<=20 or address-sorted/chunked access);
+  `cache_streams = X - fixed_floor - pinned_random_window >= 112 MiB`
+  (`twist >= 64 MiB`, `other witness/commit/PCS streams >= 48 MiB`, with
+  `twist = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)`).
+  Minimum `ram` is therefore 256 MiB (raw random A=24 baseline: 16 + 128 +
+  64 + 48) or 128 MiB (address-sorted). Recommended `ram` for padded trace
+  length `T` is `256 MiB + 48 MiB * max(0, log2(T) - 16)` under pinned random
+  access, giving 256 MiB at T=2^16 and 448 MiB at T=2^20 (P-11 range; 320 MiB
+  at T=2^20 with address-sorted access). `zks-paged::Config.cache_bytes`
+  corresponds to `cache_streams`, **not** total `ram`; disk `scratch` is paging
+  backing and cannot satisfy a resident pinned window or streaming cache.
+  Pre-proof admission still checks the calibrated `ram + scratch` logical
+  footprint and additionally refuses cleanly when `ram` cannot hold the
+  partition (out-of-model failure, no proof/receipt). `zks doctor` prints the
+  effective partition and an explicit interim `hard resident cap: WARN` while
+  the F-48 mmap manager remains; **do not advertise `ram` as a hard total RSS
+  cap before F-48e.4/.5**. OS page cache for `pread`/`pwrite` is
+  kernel-managed/reclaimable and outside `ram`. Evidence:
+  `spec/notes/p11-explicit-paging.md` (§9, F-48e.2 entry).
+
+  **Implemented (0.2.0, F-48):** the
   footprint model is recalibrated to post-F-40 measurements (base 256 MiB +
   64 B/RAM word + 768 B/padded cycle; A=24/T=2^20 estimates 2 GiB), so the
   default `1g+2g` pool admits the T=2^20 batch while a smaller pool refuses
@@ -1626,6 +1657,7 @@ placement.
 | 2026-12-25 (b) | **P-11 explicit paging probe (GO_WITH_CONDITIONS) + F-48e split:** dense A=24 twist `hist`/`vtab` (768 MiB) paged through a bounded blockstore (256 KiB blocks, CLOCK+prefetch, bounded cache) gives 1.02–1.09× local in-memory wall (CT 53.07→54.7–57.7 s), faster than the 8 GB cgroup reference, byte-identical proofs (`9d0871ad…`, `8cc3689c…`), `zks verify OK`; only partial (≈1 GiB non-paged floor remains; `m0_list` random access needs pinned 128 MiB or address sorting). Owner chose Option C for F-48e; target contract `ram` = hard resident cap; current mmap manager is interim (not a total RSS cap). F-48e split into .1 `zks-paged` crate, .2 budget/config/admission/doctor, .3 twist+m0_list migration, .4 remaining tables + retire mmap spill, .5 8 GB-box A/B validation; do not claim hard cap before .5. No production change from the probe. |
 | 2026-12-25 (c) | **F-48e.1 done (`zks-paged` crate):** promoted the P-11 probe blockstore to maintained engine crate `zks-paged` (typed `PagedTable<T>`, `Config` 256 KiB blocks/prefetch 2/CLOCK+LRU, `PagedError::{Budget,Io,Space,Refusal}`, stats/telemetry, unlinked `create_new` backing files, Unix `FileExt` with Windows F-42 hook, deterministic ordering). 13 tests + `access_model` bench (m0 random thrash / pinned window), probe internal `p06-*` names preserved, optional `zks-memcheck` dependency path refreshed; no production wiring or proof/image/wire change. |
 | 2026-12-25 (d) | **Review sweep (owner ruling "fix them"):** roadmap order aligned across TASKS/PLAN/README/docs (next = F-48e .2–.5 + F-53, then the 0.3.0 cut F-54, then F-49d/F-49e); `docs/cli.md` F-53 timeout marked planned — the shipped parser accepts only `[memory]`/`[image]`, so `[run]` must not be written yet; F-05b claimed DONE (gate condition F-49 met 2026-12-24; the V-05 release gate no longer reports it gated — only the P-02 A/T sweep remains pending); F-54 0.3.0 release-cut brief queued; default gc-script proof (T=8,388,608) converted from a dangling "pending" into an explicit F-48e.5 decision point. Docs/tasks/gate-reporting only; no proof/receipt/wire/image change. |
+| 2026-12-25 (e) | **F-48e.2 — `[memory] ram` target budget partition, admission and doctor:** published P-11 partition formulas as constants in `zkvm_receipt::prover_budget` (`16 MiB fixed floor + 128 MiB A=24 pinned random window (0 if address-sorted) + cache/streams >= 64 MiB twist + 48 MiB other`, 256 MiB baseline, 448 MiB recommended at T=2^20); pre-proof RAM-partition refusal added alongside the existing `ram+scratch` footprint gate (disk cannot host a resident pinned window); `zks doctor` prints the effective partition and an explicit interim `hard resident cap: WARN` (F-48 manager still interim, no hard total RSS claim until F-48e.4/.5). No prover-table migration, proof/receipt/image/wire change, or guest `run_memory_limit` change. |
 | 2026-12-24 (l) | **F-51 implemented (`zks doctor` minimum-pool warning):** doctor derives the recommended minimum host pool for the active/default image from `zkvm-receipt::prover_budget` at baseline T=65,536 (js-v1 A=24: 1,392,508,928 B ≈1.30 GiB), shows it beside pool capacity, and prints non-fatal `memory fit: WARN` below it (exit 0; admission refusal remains hard gate). CLI tests + docs/F-48 note; no admission/proof/receipt/runtime/image change. Note: `512m+1g` =1.50 GiB is above the derived ~1.30 GiB minimum and prints PASS; `512m+0` warns. |
 | 2026-12-24 (m) | **F-16f done (real RawGc gate):** removed JS `makeJsGc` mirror; `f16-gc-gate.mjs` builds real gc/v1 ELFs via the image recipes and runs `zks run --elf` for conformance/pressure vectors (oracle hash, repeated-run identity, no-GC identity/MEMORY_LIMIT, tightened 64 KiB-arena collection evidence, reject/activation, v1 corpus). Gate wall 4:00.99 / RSS 861,472 KiB on 12 GiB host; production runtime/lowering/image unchanged; verifier.wasm unchanged. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |

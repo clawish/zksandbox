@@ -69,3 +69,65 @@ fn footprint_monotonic_and_trace_budget_selection() {
     let max_cycles_self = cfg.max_padded_trace(28);
     assert_eq!(max_cycles_self, None, "A=28 does not fit 1 GiB");
 }
+
+#[test]
+fn f48e2_ram_budget_partition_formulas_and_refusals() {
+    use zkvm_receipt::prover_budget::RandomAccessMode;
+    use zkvm_receipt::prover_budget::{
+        BASELINE_RAM_BYTES, FIXED_FLOOR_BYTES, M0_PINNED_WINDOW_A24_BYTES, MIN_OTHER_STREAMS_BYTES,
+        MIN_STREAM_BYTES, MIN_TWIST_STREAM_BYTES,
+    };
+    assert_eq!(BASELINE_RAM_BYTES, 256 * MIB);
+    assert_eq!(FIXED_FLOOR_BYTES, 16 * MIB);
+    assert_eq!(M0_PINNED_WINDOW_A24_BYTES, 128 * MIB);
+    assert_eq!(MIN_TWIST_STREAM_BYTES, 64 * MIB);
+    assert_eq!(MIN_OTHER_STREAMS_BYTES, 48 * MIB);
+    assert_eq!(MIN_STREAM_BYTES, 112 * MIB);
+
+    // P-11 baseline A=24 raw random: 16 + 128 + 64 twist + 48 other = 256 MiB.
+    let base = RamBudgetPartition::new(BASELINE_RAM_BYTES, 24, RandomAccessMode::Pinned);
+    assert!(base.fits);
+    assert_eq!(base.min_ram_bytes, BASELINE_RAM_BYTES);
+    assert_eq!(base.fixed_floor_bytes, 16 * MIB);
+    assert_eq!(base.pinned_window_bytes, 128 * MIB);
+    assert_eq!(base.cache_streams_bytes, 112 * MIB);
+    assert_eq!(base.twist_streams_bytes, 64 * MIB);
+    assert_eq!(base.other_streams_bytes, 48 * MIB);
+    assert_eq!(base.fixed_floor_bytes + base.pinned_window_bytes + base.cache_streams_bytes, base.ram_bytes);
+    assert_eq!(base.twist_streams_bytes + base.other_streams_bytes, base.cache_streams_bytes);
+    assert!(base.check_admission(1 << 16).is_ok());
+
+    // Address-sorted access removes the 128 MiB pinned window; minimum 128 MiB.
+    let sorted = RamBudgetPartition::new(128 * MIB, 24, RandomAccessMode::AddressSorted);
+    assert!(sorted.fits);
+    assert_eq!(sorted.pinned_window_bytes, 0);
+    assert_eq!(sorted.min_ram_bytes, 128 * MIB);
+    assert_eq!(sorted.cache_streams_bytes, 112 * MIB);
+
+    // Recommended ram: 256 MiB at T=2^16 and 448 MiB at T=2^20 (P-11 range).
+    assert_eq!(recommended_ram_bytes(1 << 16, 24, RandomAccessMode::Pinned), 256 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::Pinned), 448 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::AddressSorted), 320 * MIB);
+
+    // Scaling at 448 MiB / 1 GiB stays within twist/other minimums and sums exactly.
+    for ram in [448 * MIB, 512 * MIB, 1 << 30] {
+        let p = RamBudgetPartition::new(ram, 24, RandomAccessMode::Pinned);
+        assert!(p.fits);
+        assert!(p.twist_streams_bytes >= MIN_TWIST_STREAM_BYTES);
+        assert!(p.other_streams_bytes >= MIN_OTHER_STREAMS_BYTES);
+        assert_eq!(p.fixed_floor_bytes + p.pinned_window_bytes + p.cache_streams_bytes, ram);
+        assert_eq!(p.twist_streams_bytes + p.other_streams_bytes, p.cache_streams_bytes);
+    }
+
+    // Too-small RAM refuses cleanly regardless of scratch (disk cannot host a
+    // pinned resident window or streaming cache), with out-of-model log.
+    let bad = RamBudgetPartition::new(128 * MIB, 24, RandomAccessMode::Pinned);
+    assert!(!bad.fits);
+    let err = bad.check_admission(1 << 16).unwrap_err();
+    assert!(err.is_out_of_model_host_failure());
+    let log = err.failure_log();
+    assert!(log.contains("ram partition too small"), "{log}");
+    assert!(log.contains("address-sorted/chunked access"), "{log}");
+    assert!(log.contains("no proof and no receipt produced"), "{log}");
+    assert_eq!(err.receipt(), None);
+}

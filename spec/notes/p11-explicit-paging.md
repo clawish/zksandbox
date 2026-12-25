@@ -375,3 +375,48 @@ workspace builds resolve.
   `cargo build --offline --release -p zks` unchanged; `vector-runner` 102/102;
   V-05 mandatory 10/10 (F-05b/P-02 gated/not counted). No production wiring,
   behavior change, or proof/receipt/image/wire change.
+
+## F-48e.2 — `[memory] ram` partition constants, admission and doctor (2026-12-25)
+
+Target partition published as code constants in
+`compiler/crates/zkvm-receipt/src/prover_budget.rs` (`RamBudgetPartition`,
+`RandomAccessMode`, `recommended_ram_bytes`) and used by both
+`zks_sdk::preflight_memory_pool` and `zks doctor`; `zks-paged` itself is still
+not wired into the production prover (F-48e.3/.4).
+
+```text
+X = [memory] ram = fixed_floor + pinned_random_window + cache_streams
+fixed_floor          = 16 MiB
+pinned_random_window = 128 MiB at A=24 raw random m0_list access
+                       (32 MiB at A=22..23; 0 for A<=20 or address-sorted/chunked)
+cache_streams        = X - fixed_floor - pinned_random_window >= 112 MiB
+                     = zks-paged::Config.cache_bytes (cache portion only)
+twist_streams        = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)
+other_streams        = cache_streams - twist_streams >= 48 MiB
+minimum ram          = 256 MiB (pinned random A=24) / 128 MiB (address-sorted)
+recommended ram(T)   = 256 MiB + 48 MiB * max(0, log2(T) - 16)
+                       -> 256 MiB at T=2^16, 448 MiB at T=2^20 (320 MiB sorted)
+```
+
+At the 256 MiB baseline: 16 + 128 + 64 twist + 48 other. OS page cache for
+`pread`/`pwrite` is kernel-managed/reclaimable and outside `ram`; `scratch` is
+disk backing and cannot host the pinned window or streaming caches.
+
+- **Admission:** the legacy calibrated `ram + scratch` logical footprint gate
+  stays in force; additionally pre-proof admission refuses cleanly when `ram`
+  cannot hold `fixed_floor + pinned_window + 112 MiB` (out-of-model failure,
+  "ram partition too small", no proof/receipt). Example: `ram=128m,
+  scratch=2g` passes the old 2.12 GiB pool check for small scripts but is
+  refused by the new RAM-partition gate.
+- **`zks doctor`:** prints `budget partition: PASS` (or `WARN`) with the concrete
+  split and minimum/recommended `ram`, plus an explicit non-fatal
+  `hard resident cap: WARN (interim F-48 manager ...)`; the F-51
+  `memory fit` minimum-pool WARN is retained. Do not advertise `ram` as a hard
+  total RSS cap until F-48e.4/.5.
+- **Verification:** `cargo test --offline -p zkvm-receipt` (partition formulas +
+  refusal), `cargo test --offline -p zks-sdk` (pool admission),
+  `cargo test --offline -p zks --test cli` (doctor partition/precedence/refusal,
+  proof identity), `cargo test --offline -p zks-paged` 14/14; vector-runner
+  102/102, f16-gc-gate PASS, V-05 mandatory 11/11; `verifier.wasm` sha256
+  `3e1f19c3…` unchanged. No proof/receipt/image/wire or guest
+  `run_memory_limit` change.

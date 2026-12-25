@@ -1364,3 +1364,74 @@ fn doctor_recommended_min_pool_warns_without_failing() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
+    let base = std::env::temp_dir().join(format!("zks-cli-f48e2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let cwd = base.join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let home_s = base.join("home").to_str().unwrap().to_string();
+    let repo_s = repo_root().to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+
+    // Default 1g RAM: target partition PASS, interim hard-cap WARN (non-fatal).
+    let out = zks_in(&cwd, &["doctor"], &envs);
+    assert!(out.status.success(), "doctor default: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("budget partition: PASS ram=1.00 GiB"), "{so}");
+    assert!(so.contains("fixed floor 16.00 MiB + pinned m0_list window 128.00 MiB + cache/streams 880.00 MiB"), "{so}");
+    assert!(so.contains("twist 586.67 MiB + other 293.33 MiB"), "{so}");
+    assert!(so.contains("minimum ram 256.00 MiB"), "{so}");
+    assert!(so.contains("hard resident cap: WARN (interim F-48 manager"), "{so}");
+    assert!(so.contains("result: PASS"), "{so}");
+
+    // 128 MiB RAM with raw random access cannot hold the pinned window +
+    // minimum streams: doctor warns non-fatally.
+    let out = zks_in(&cwd, &["doctor", "--ram", "128m", "--scratch", "2g"], &envs);
+    assert!(out.status.success(), "doctor 128m must not fail: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("budget partition: WARN"), "{so}");
+    assert!(so.contains("below minimum 256.00 MiB"), "{so}");
+    assert!(so.contains("address-sorted/chunked access"), "{so}");
+    assert!(so.contains("hard resident cap: WARN"), "{so}");
+
+    // Config precedence: project config 768m, exact --config 256m, --ram 384m
+    // wins over all of them (partition reflects the effective RAM).
+    std::fs::create_dir_all(cwd.join(".zksandbox")).unwrap();
+    std::fs::write(cwd.join(".zksandbox/config.toml"), "[memory]\nram = \"768m\"\n").unwrap();
+    let explicit = base.join("explicit.toml");
+    std::fs::write(&explicit, "[memory]\nram = \"256m\"\n").unwrap();
+    let out = zks_in(&cwd, &["doctor", "--config", explicit.to_str().unwrap()], &envs);
+    assert!(out.status.success(), "doctor --config: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout(&out).contains("budget partition: PASS ram=256.00 MiB"), "{}", stdout(&out));
+    let out = zks_in(
+        &cwd,
+        &["doctor", "--config", explicit.to_str().unwrap(), "--ram", "384m"],
+        &envs,
+    );
+    assert!(out.status.success(), "doctor --ram override: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout(&out).contains("budget partition: PASS ram=384.00 MiB"), "{}", stdout(&out));
+
+    // Admission refusal: tiny RAM but enough disk scratch for the legacy
+    // footprint estimate; the F-48e.2 RAM partition gate refuses cleanly
+    // before proving with no receipt.
+    let receipt = cwd.join("refused-receipt.json");
+    let out = zks_in(
+        &cwd,
+        &[
+            "run",
+            repo_root().join("examples/echo/script.js").to_str().unwrap(),
+            "--ram", "128m", "--scratch", "2g",
+            "--out", receipt.to_str().unwrap(),
+        ],
+        &envs,
+    );
+    assert!(!out.status.success(), "tiny RAM partition must refuse");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ram partition too small"), "{err}");
+    assert!(err.contains("no proof and no receipt produced"), "{err}");
+    assert!(!receipt.exists(), "refused run must not write a receipt");
+
+    let _ = std::fs::remove_dir_all(&base);
+}

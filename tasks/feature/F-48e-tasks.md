@@ -59,7 +59,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `cargo build --offline --release -p zks` unchanged; vector-runner 102/102;
   V-05 mandatory 10/10.
 
-### F-48e.2 — `ram` budget model, config, admission, doctor
+### F-48e.2 — `ram` budget model, config, admission, doctor — **DONE 2026-12-25**
 - Define budget partition for a given `ram` X: non-paged fixed/metadata floor
   (target ≤ small overhead) + pinned random-access window (needed for `m0_list`
   at A=24: 128 MiB if raw random access; or 0 if address-sorted/chunked) +
@@ -73,6 +73,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   hard cap; add warning while interim F-48 manager remains.
 - Tests: budget partition formulas, refusal paths, config precedence, no change
   to run_memory_limit/guest semantics.
+- **Evidence:** partition constants + `RamBudgetPartition` in
+  `compiler/crates/zkvm-receipt/src/prover_budget.rs` (16 MiB floor + 128 MiB
+  A=24 pinned window / 0 sorted + >=112 MiB streams = 64 twist + 48 other;
+  256 MiB baseline; 448 MiB recommended at T=2^20);
+  `zks_sdk::preflight_memory_pool` adds RAM-partition admission alongside the
+  existing `ram+scratch` footprint gate; `zks doctor` prints `budget partition`
+  + interim `hard resident cap: WARN` while retaining F-51 minimum-pool WARN.
+  Verified: `zkvm-receipt`, `zks-sdk`, `zks-paged`, `cargo test -p zks --test cli`
+  (13 passed incl. partition/precedence/refusal + proof identity),
+  vector-runner 102/102, f16-gc-gate PASS, V-05 mandatory 11/11;
+  `verifier.wasm` `3e1f19c3…` unchanged; no proof/receipt/image/wire change.
 
 ### F-48e.3 — migrate dense twist tables + `m0_list`
 - Replace dense A=24 `hist`/`vtab` twist tables (768 MiB) with `PagedTable<K>`

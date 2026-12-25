@@ -2039,6 +2039,46 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             gib(mx.saturating_sub(ccur.unwrap_or(0)))
         );
     }
+    // F-48e.2: target `[memory] ram` partition (Option C). F-48e.3 may switch
+    // m0_list access to address-sorted/chunked, removing the pinned window.
+    let budget = zkvm_receipt::prover_budget::RamBudgetPartition::new(
+        resolved.ram_bytes,
+        24,
+        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
+    );
+    let rec_ram = zkvm_receipt::prover_budget::recommended_ram_bytes(
+        DOCTOR_MIN_PADDED_T,
+        24,
+        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
+    );
+    if budget.fits {
+        println!(
+            "budget partition: PASS ram={} (A=24, access=raw-random) = fixed floor {} + pinned m0_list window {} + cache/streams {} (twist {} + other {}; minimum ram {}; recommended ram for padded T={} ~{})",
+            human_size(budget.ram_bytes),
+            human_size(budget.fixed_floor_bytes),
+            human_size(budget.pinned_window_bytes),
+            human_size(budget.cache_streams_bytes),
+            human_size(budget.twist_streams_bytes),
+            human_size(budget.other_streams_bytes),
+            human_size(budget.min_ram_bytes),
+            DOCTOR_MIN_PADDED_T,
+            human_size(rec_ram)
+        );
+    } else {
+        println!(
+            "budget partition: WARN (ram {} below minimum {} for fixed floor {} + pinned m0_list window {} + minimum streams {}; use address-sorted/chunked access or increase [memory] ram; runs may refuse before proving)",
+            human_size(budget.ram_bytes),
+            human_size(budget.min_ram_bytes),
+            human_size(budget.fixed_floor_bytes),
+            human_size(budget.pinned_window_bytes),
+            human_size(zkvm_receipt::prover_budget::MIN_STREAM_BYTES)
+        );
+        warnings += 1;
+    }
+    println!(
+        "hard resident cap: WARN (interim F-48 manager: [memory] ram bounds only its >=1 MiB anonymous tier; mmap page cache and <1 MiB allocations are not bounded, so ram is not yet a total process resident cap; target Option C partition lands in F-48e.4/.5; use cgroup MemoryMax if a total-host cap is needed)"
+    );
+    warnings += 1;
     let recommended = find_repo_root()
         .ok()
         .and_then(|root| doctor_recommended_min_pool(&root, resolved.image_default.as_deref()));

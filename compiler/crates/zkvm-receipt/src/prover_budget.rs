@@ -180,3 +180,133 @@ impl std::error::Error for ProverGateError {}
 pub fn gate_prover(a: u32, t: u64, max_memory_bytes: u64) -> Result<ProverAdmission, ProverGateError> {
     HostProverConfig::new(max_memory_bytes).admit(a, t)
 }
+
+// ---- F-48e.2: `[memory] ram` budget partition (Option C) ------------------
+//
+// `ram` is the target **total process resident** budget of a future fully
+// paged prover (F-48e.4/.5), not just the `zks-paged::Config.cache_bytes`
+// portion. Partition of `ram = X`:
+//
+//   X = fixed_floor + pinned_random_window + cache_streams
+//   fixed_floor          = 16 MiB  (non-paged fixed/metadata overhead target)
+//   pinned_random_window = 128 MiB for A=24 raw random `m0_list` access,
+//                          0        with address-sorted/chunked access
+//   cache_streams        = X - fixed_floor - pinned_random_window
+//                        >= 64 MiB twist + 48 MiB witness/commit/PCS streams
+//   twist_streams        = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)
+//   other_streams        = cache_streams - twist_streams
+//
+// At A=24 raw random access this gives a 256 MiB baseline
+// (16 + 128 + 64 twist + 48 other), matching P-11; the recommended `ram` for
+// larger padded traces grows 48 MiB per trace-log2 step above 2^16, so
+// T=2^20 recommends 448 MiB. Until F-48e.4/.5 the current F-48 manager is
+// interim and `ram` is NOT advertised as a hard total RSS cap; these constants
+// define the target partition used by admission checks and `zks doctor`.
+
+pub const MIB: u64 = 1 << 20;
+pub const FIXED_FLOOR_BYTES: u64 = 16 * MIB;
+pub const M0_PINNED_WINDOW_A24_BYTES: u64 = 128 * MIB;
+pub const MIN_TWIST_STREAM_BYTES: u64 = 64 * MIB;
+pub const MIN_OTHER_STREAMS_BYTES: u64 = 48 * MIB;
+pub const MIN_STREAM_BYTES: u64 = MIN_TWIST_STREAM_BYTES + MIN_OTHER_STREAMS_BYTES;
+pub const BASELINE_RAM_BYTES: u64 = FIXED_FLOOR_BYTES + M0_PINNED_WINDOW_A24_BYTES + MIN_STREAM_BYTES;
+pub const RECOMMENDED_T_LOG2_BASE: u32 = 16;
+pub const RECOMMENDED_BYTES_PER_T_LOG2: u64 = 48 * MIB;
+
+/// How the `m0_list` random-access working set is served.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RandomAccessMode {
+    /// Raw random access to the A=24 `m0_list` (needs a pinned 128 MiB window).
+    Pinned,
+    /// Address-sorted/chunked access (no pinned window required).
+    AddressSorted,
+}
+
+/// Pinned random-access window required for image profile `a` under `mode`.
+/// The P-11 128 MiB window is specific to A=24; smaller profiles need less
+/// (A=22: 32 MiB, <=A=20: 0) and address-sorted access needs none.
+pub fn pinned_window_bytes(a: u32, mode: RandomAccessMode) -> u64 {
+    if mode == RandomAccessMode::AddressSorted {
+        return 0;
+    }
+    match a {
+        24.. => M0_PINNED_WINDOW_A24_BYTES,
+        22..=23 => 32 * MIB,
+        _ => 0,
+    }
+}
+
+/// Recommended target `ram` for padded trace length `t` and access `mode`.
+/// `t` must be a power of two (>= 64). At A=24 pinned, T=2^16 -> 256 MiB and
+/// T=2^20 -> 448 MiB (P-11 baseline and large-trace headroom).
+pub fn recommended_ram_bytes(t: u64, a: u32, mode: RandomAccessMode) -> u64 {
+    let log2 = t.trailing_zeros().max(RECOMMENDED_T_LOG2_BASE);
+    let extra = (log2 - RECOMMENDED_T_LOG2_BASE) as u64 * RECOMMENDED_BYTES_PER_T_LOG2;
+    FIXED_FLOOR_BYTES + pinned_window_bytes(a, mode) + MIN_STREAM_BYTES + extra
+}
+
+/// Concrete partition of a `[memory] ram = X` budget under `mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RamBudgetPartition {
+    pub ram_bytes: u64,
+    pub a: u32,
+    pub mode: RandomAccessMode,
+    pub fixed_floor_bytes: u64,
+    pub pinned_window_bytes: u64,
+    /// Total bounded `zks-paged::Config.cache_bytes` available for streams.
+    pub cache_streams_bytes: u64,
+    pub twist_streams_bytes: u64,
+    pub other_streams_bytes: u64,
+    pub min_ram_bytes: u64,
+    pub fits: bool,
+}
+
+impl RamBudgetPartition {
+    pub fn new(ram_bytes: u64, a: u32, mode: RandomAccessMode) -> Self {
+        let pinned = pinned_window_bytes(a, mode);
+        let min_ram = FIXED_FLOOR_BYTES.saturating_add(pinned).saturating_add(MIN_STREAM_BYTES);
+        let cache_streams = ram_bytes.saturating_sub(FIXED_FLOOR_BYTES + pinned);
+        let fits = ram_bytes >= min_ram;
+        let twist = if fits {
+            let proportional = (cache_streams / 3).saturating_mul(2);
+            proportional
+                .max(MIN_TWIST_STREAM_BYTES)
+                .min(cache_streams.saturating_sub(MIN_OTHER_STREAMS_BYTES))
+        } else {
+            0
+        };
+        RamBudgetPartition {
+            ram_bytes,
+            a,
+            mode,
+            fixed_floor_bytes: FIXED_FLOOR_BYTES,
+            pinned_window_bytes: pinned,
+            cache_streams_bytes: cache_streams,
+            twist_streams_bytes: twist,
+            other_streams_bytes: cache_streams.saturating_sub(twist),
+            min_ram_bytes: min_ram,
+            fits,
+        }
+    }
+
+    /// Pre-proof RAM-partition check. Refusal is an out-of-model host failure
+    /// with no proof/receipt; `scratch` is disk backing and cannot satisfy a
+    /// pinned resident window or streaming cache.
+    pub fn check_admission(&self, t: u64) -> Result<(), ProverGateError> {
+        if self.fits && t.is_power_of_two() {
+            return Ok(());
+        }
+        let message = format!(
+            "out-of-model host failure: [memory] ram partition too small before proving: ram={} bytes (A={}, padded T={}) < required {} bytes (fixed floor {} + pinned m0_list window {} + minimum streams {}); use address-sorted/chunked access or increase [memory] ram; no proof and no receipt produced",
+            self.ram_bytes, self.a, t, self.min_ram_bytes, self.fixed_floor_bytes,
+            self.pinned_window_bytes, MIN_STREAM_BYTES,
+        );
+        Err(ProverGateError::OutOfModelHostFailure {
+            a: self.a,
+            t,
+            estimated_bytes: self.min_ram_bytes,
+            max_memory_bytes: self.ram_bytes,
+            log: message,
+        })
+    }
+}

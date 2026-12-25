@@ -142,7 +142,7 @@
 
 ## Phase 4 — 0.2.x (memory + release hardening)
 
-Active: none in 0.2 bucket — F-25/F-40/F-44/F-45/F-46/F-48/F-39 done; F-05b done (F-45/F-46); F-06b closed (memory manager supersedes); F-13 parked. **0.3.0 feature scope DONE 2026-12-24: F-16 (+F-16e single-GC cleanup) + F-47; NEXT: F-48e (.1/.1b `zks-paged` DONE, .2–.5 OPEN) + F-53 run timeout, then 0.3.0 cut (F-54), then F-49d/F-49e before F-50; 0.4.0: WASM image (F-41); F-49 internal backend hardening DONE 2026-12-24 (not an audit); F-50 independent audit ON HOLD; Rust image + private mode on hold.**
+Active: none in 0.2 bucket — F-25/F-40/F-44/F-45/F-46/F-48/F-39 done; F-05b done (F-45/F-46); F-06b closed (memory manager supersedes); F-13 parked. **0.3.0 feature scope DONE 2026-12-24: F-16 (+F-16e single-GC cleanup) + F-47; NEXT: F-48e (.1/.1b/.2 budget partition/config/admission/doctor DONE, .3–.5 OPEN) + F-53 run timeout, then 0.3.0 cut (F-54), then F-49d/F-49e before F-50; 0.4.0: WASM image (F-41); F-49 internal backend hardening DONE 2026-12-24 (not an audit); F-50 independent audit ON HOLD; Rust image + private mode on hold.**
 
 - [ ] **F-36** — private mode: zero-knowledge masking + hiding input/output statement — **PARKED / future roadmap** (owner 2026-12-22; name stays `zksandbox`). Same interpreter/framework; private input (witness) hidden from verifier, result bool or chosen public/committed output. Work: mask Spartan + Ligerito PCS openings (new proof format/vk/verifier, randomized proofs, prover cost re-measure), hiding commitments in statement/receipt, private-input CLI mode, spec §13.8 + audit, feasibility spike first. Brief in `tasks/feature/F-36-tasks.md`. Not scheduled.
 

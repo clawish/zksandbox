@@ -25,7 +25,10 @@ use zkvm_runtime::{Outcome, Runtime, Status};
 
 pub use hash::{Digest, is_digest_hex};
 pub use region::{InputRegion, RegionError};
-pub use prover_budget::{gate_prover, FootprintModel, HostProverConfig, ProverAdmission, ProverGateError};
+pub use prover_budget::{
+    gate_prover, recommended_ram_bytes, FootprintModel, HostProverConfig, ProverAdmission,
+    ProverGateError, RamBudgetPartition, RandomAccessMode,
+};
 
 // ---------------------------------------------------------------------------
 // Errors
