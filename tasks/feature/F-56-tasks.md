@@ -1,0 +1,47 @@
+# F-56 — prover speed follow-ups (CPU parallelism, field math, phase targets)
+
+**Status:** OPEN backlog (owner 2026-12-26; queue after F-55/F-54 cut unless
+owner reprioritizes). **Type:** feature/optimization; no proof, receipt, T,
+image, wire or verifier change. Working note:
+[`../../spec/notes/prover-speed-levers-2026-12-26.md`](../../spec/notes/prover-speed-levers-2026-12-26.md).
+
+## Context
+
+The ram-twist timing probe and P-12 sparse probe found the address-round
+scan/eval dominated `ram twist` (round 0 ~5.2–5.4 s) and P-12's sparse path
+removes most of it (not yet production; F-55 queued). The remaining proof-speed
+discussion produced several candidate levers that are not yet all captured in
+task instructions — this task tracks them. Do not start before F-48e.5 and
+F-55 unless the owner prioritizes it.
+
+## Candidate work (slice/probe each before productionizing)
+
+1. **Sparse fallback/paged scan parallelism** — chunk-load paged table ranges
+   sequentially then evaluate pairs in parallel (rayon); verify proof hashes
+   across `RAYON_NUM_THREADS=1` vs default. Dense path already parallel.
+2. **128-bit field arithmetic** — benchmark Montgomery/Barrett `K(u128)`
+   multiplication, `mulx`/ADX or portable limb path, AVX2/NEON lane evaluation,
+   fused loads/eval; apply only after isolated + in-prover measurement.
+   Keep field values/proof bytes unchanged.
+3. **Phase targets after ram twist** — profile and optimize PCS open/commit
+   (`commit_stripped`, `open_inner_repack`, `ring_switch`, Merkle hashing),
+   Shout `phi` streaming, Spartan sumcheck, witness/trace build, commit tree;
+   reuse F-48e.4 paged/streaming tables where useful (do not duplicate caches).
+4. **Remaining `ram twist` after sparse** — attribute the non-address time
+   (WriteLog, cycle rounds, Val/fin/virt/onehot) with the box timers; optimize
+   cycle-round CSR merge/bind and any hot setup (`sparse m0` seeding) before
+   assuming cycle rounds are the only remainder.
+5. **Thread-scaling benchmark harness** — reusable echo/CT/batch timing with
+   wall p50/p95, peak RSS, proof hash across thread counts; hardware/host
+   stated honestly. GPU (F-43) stays separate and optional.
+
+## Acceptance
+
+Each optimization/probe: measured before/after on the same box/host for echo,
+CT T=262,144 and batch T=2^20 where feasible; p50/p95 wall + peak RSS;
+byte-identical proofs (`0e70358d…fe9985` CT, `6dab3860…38ea` batch, echo
+baseline) and `zks verify`/`run`; vector 102/102, GC gate, V-05 11/11,
+verifier unchanged; no wire/image/receipt change. Feature-gate prototypes until
+verified; keep fallbacks/density guards; no plain release env kill switch; no
+speed claim without numbers. Update spec/changelog/docs/notes/TASKS/PLAN; sleep
+box after runs; bound memory.
