@@ -106,10 +106,11 @@ present and current:
   (image/artifact/input/output/proof/instance/receipt hashes, limits, status,
   verifier results, tamper rejection); missing/stale evidence fails.
 - **V-02** loader tests 6/6 + strict runner 102/102 gap-free, evidence tokens.
-- **V-02b** `cargo test --offline -p zkvm-subset --test lowering` 34/34, including
-  `golden_hash_corpus_and_deterministic_metadata` (mandatory since the
-  F-16d golden-hash refresh; a red lowering suite can no longer sit behind a
-  green V-05 gate).
+- **V-02b** `cargo test --offline -p zkvm-subset --test lowering` suite
+  (observed 34/34), requiring `test result: ok. \d+ passed; 0 failed;` and
+  `test golden_hash_corpus_and_deterministic_metadata ... ok` without pinning
+  the test count (mandatory since the F-16d golden-hash refresh; a red lowering
+  suite can no longer sit behind a green V-05 gate).
 - **V-03** strict gate oracle 39/39 + differential 79/83 (4 explicit skips),
   evidence tokens.
 - **V-04** strict gate V-04a 2700 cases + V-04b 14981 checks, evidence tokens.

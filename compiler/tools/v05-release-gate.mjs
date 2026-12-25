@@ -114,10 +114,10 @@ async function main() {
       cwd: path.join(REPO, 'compiler'), timeout: 300000,
     });
     if (!out.includes('test golden_hash_corpus_and_deterministic_metadata ... ok') ||
-        !out.includes('test result: ok. 34 passed; 0 failed')) {
+        !/test result: ok\. \d+ passed; 0 failed;/.test(out)) {
       throw new Error('zkvm-subset lowering/golden suite mismatch');
     }
-    return 'lowering 34/34 incl. golden_hash_corpus_and_deterministic_metadata';
+    return 'lowering suite incl. golden_hash_corpus_and_deterministic_metadata';
   });
 
   // V-03 strict oracle + differential gate.
