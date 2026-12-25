@@ -814,9 +814,17 @@ pub struct ProverPagingConfig {
 
 static PROVER_PAGING_CONFIG: std::sync::OnceLock<ProverPagingConfig> = std::sync::OnceLock::new();
 
-/// Install the process-wide prover paging configuration (first call wins).
-pub fn configure_prover(config: ProverPagingConfig) {
-    let _ = PROVER_PAGING_CONFIG.set(config);
+/// Install the process-wide prover paging configuration.
+///
+/// Process-global and **first-call-wins**: the first call (normally from
+/// `hostmem::init` at host startup) installs the config for the lifetime of
+/// the process; later calls with a different config are ignored, so a
+/// long-lived process that wants different `[memory] ram`/`scratch_dir` must
+/// start a new process (or use the prover's explicit `--ram`/`--scratch`
+/// config resolution before init). Returns `true` if this call installed the
+/// config, `false` if an earlier call had already won.
+pub fn configure_prover(config: ProverPagingConfig) -> bool {
+    PROVER_PAGING_CONFIG.set(config).is_ok()
 }
 
 /// Process-wide prover paging configuration, if installed.

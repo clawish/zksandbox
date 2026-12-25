@@ -4,9 +4,11 @@
 // Proves the migrated A=24 dense twist (`hist`/`vtab`, 768 MiB) and `m0_list`
 // path at the F-48e.2 partition budgets, checks `[zks-paged]` cache stats and
 // m0 policy (Pinned vs AddressSorted), enforces peak RSS <= ram + documented
-// non-paged allowance, and verifies proof bytes are identical to the
-// same-binary in-memory baseline (`ZKS_PAGED_DISABLE=1`). No OOM on a 12 GiB
-// CI host (largest peak ~2.3 GiB).
+// non-paged residual allowance with a small margin plus a peak-RSS regression
+// guard, and verifies proof bytes are identical to the same-binary in-memory
+// baseline. The A/B baseline uses the test/A-B-only `test-policy-switch`
+// feature build + `ZKS_PAGED_TEST_DISABLE=1` (default release builds compile
+// the switch out). No OOM on a 12 GiB CI host (largest peak ~2.3 GiB).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,9 +22,22 @@ const ZKS = process.env.ZKS || path.join(REPO_ROOT, 'engine/target/release/zks')
 const TIME = '/usr/bin/time';
 const MIB = 1 << 20;
 function fail(msg) { console.error(`F48E3 PAGING FAIL: ${msg}`); process.exit(1); }
+if (!process.env.ZKS && process.env.ZKS_SKIP_BUILD !== '1') {
+  // The A/B baseline uses the test/A-B-only `test-policy-switch` feature
+  // (off in default release builds) plus `ZKS_PAGED_TEST_DISABLE=1`; build a
+  // same-binary switch-enabled release here, never a plain env kill switch.
+  const b = spawnSync('cargo', ['build', '--offline', '--release', '-p', 'zks', '--features', 'test-policy-switch'], {
+    cwd: path.join(REPO_ROOT, 'engine'), encoding: 'utf8', maxBuffer: 64 << 20, timeout: 600_000,
+  });
+  if (b.status !== 0) fail(`gated A/B build failed:\n${(b.stderr || b.stdout || '').slice(-2000)}`);
+}
 if (!fs.existsSync(ZKS)) fail(`release zks binary missing at ${ZKS}`);
 if (!fs.existsSync(TIME)) fail(`/usr/bin/time missing (needed for peak RSS)`);
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'f48e3-paging-'));
+
+// Test/A-B-only switch: default release builds compile the check out, so this
+// env var is only honored by a binary built with `test-policy-switch`.
+const TEST_DISABLE = { ZKS_PAGED_TEST_DISABLE: '1' };
 
 function run(label, cmd, args, env = {}) {
   const r = spawnSync(cmd, args, {
@@ -57,7 +72,11 @@ function prove(label, bundle, input, ram, extraEnv = {}) {
     '--input-file', input, '--out', proof, '--ram', ram, '--scratch', '2g',
   ], { ZKS_PAGED_STATS: '1', ...extraEnv });
   if (r.status !== 0) fail(`${label} failed:\n${r.out.slice(-2000)}`);
-  return { proof, hash: sha256(proof), ...parseTime(r.out, label), stats: r.out };
+  const parsed = parseTime(r.out, label);
+  if (extraEnv.ZKS_PAGED_TEST_DISABLE && r.out.includes('[zks-paged] mode=')) {
+    fail(`${label}: ZKS_PAGED_TEST_DISABLE did not disable paging (binary built with test-policy-switch?)`);
+  }
+  return { proof, hash: sha256(proof), ...parsed, stats: r.out };
 }
 function requireToken(text, token, label) {
   if (!text.includes(token)) fail(`${label}: missing ${JSON.stringify(token)} in stats\n${text.slice(-3000)}`);
@@ -77,13 +96,24 @@ const BATCH = compile('examples/credit-transfer-batch/script.js', 'batch');
 const CT_IN = 'examples/credit-transfer/input.json';
 const BATCH_IN = 'examples/credit-transfer-batch/input.json';
 
-// In-memory baselines from the same binary (no paged tables / m0 paging).
-const ctBase = prove('ct-inmem', CT, CT_IN, '1g', { ZKS_PAGED_DISABLE: '1' });
-const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', { ZKS_PAGED_DISABLE: '1' });
+// In-memory baselines from the same binary with the test/A-B-only switch.
+const ctBase = prove('ct-inmem', CT, CT_IN, '1g', TEST_DISABLE);
+const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 
-// Documented non-paged floor allowances (F-48e.3; trace/w/g/commit/Shout/PCS
-// remain in memory until F-48e.4): CT ~1.0 GiB, batch (T=2^20) ~1.9 GiB.
-const allowances = { ct: 1280 * MIB, batch: 2048 * MIB };
+// Measured non-paged residuals from the accepted F-48e.3 run (peak RSS - ram):
+//   credit-transfer pinned: ~989-992 MiB; address-sorted @128 MiB: ~1131 MiB
+//   batch: ~1944-1948 MiB (overlaps the legacy F-48 mmap spill; F-48e.4)
+// Gate allowance = measured residual + 64 MiB fixed margin. Each row is also
+// guarded against its previous accepted peak RSS + 128 MiB regression margin.
+const CT_RESIDUAL_ALLOWANCE = (992 + 64) * MIB;
+const CT_SORTED_RESIDUAL_ALLOWANCE = (1131 + 64) * MIB;
+const BATCH_RESIDUAL_ALLOWANCE = (1948 + 64) * MIB;
+const RSS_REGRESSION_MARGIN = 128 * MIB;
+const PREV_RSS_MIB = {
+  'ct-p256': 1244.5, 'ct-p448': 1439.2, 'ct-p512': 1497.4,
+  'ct-sorted128': 1258.9,
+  'batch-p256': 2204.1, 'batch-p448': 2392.1, 'batch-p512': 2456.8,
+};
 const rows = [];
 function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0Sorted) {
   if (res.hash !== baseline.hash) fail(`${label}: proof hash ${res.hash} != in-memory ${baseline.hash}`);
@@ -106,13 +136,22 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
     }
     if (!m0Sorted) fail(`${label}: expected m0-sorted telemetry`);
   }
-  const ceiling = ram_bytes + allowances[label.startsWith('ct') ? 'ct' : 'batch'];
+  const allowance = expectMode === 'AddressSorted'
+    ? CT_SORTED_RESIDUAL_ALLOWANCE
+    : (label.startsWith('ct') ? CT_RESIDUAL_ALLOWANCE : BATCH_RESIDUAL_ALLOWANCE);
+  const ceiling = ram_bytes + allowance;
   const rss_bytes = res.rss_kb * 1024;
+  const rss_mib = rss_bytes / MIB;
   if (rss_bytes > ceiling) {
-    fail(`${label}: peak RSS ${rss_bytes} bytes > ram+allowance ${ceiling}`);
+    fail(`${label}: peak RSS ${rss_mib.toFixed(1)} MiB > ram+residual allowance ${(ceiling / MIB).toFixed(0)} MiB (residual ${(rss_mib - ram_bytes / MIB).toFixed(1)} MiB)`);
+  }
+  const prev = PREV_RSS_MIB[label];
+  if (prev !== undefined && rss_mib > prev + RSS_REGRESSION_MARGIN / MIB) {
+    fail(`${label}: peak RSS ${rss_mib.toFixed(1)} MiB regressed > previous ${prev} MiB + ${RSS_REGRESSION_MARGIN / MIB} MiB`);
   }
   rows.push({ label, mode: expectMode, ram_mib: ram_bytes / MIB,
-    twist_cache_mib: expectTwistCache / MIB, rss_mib: (rss_bytes / MIB).toFixed(1),
+    twist_cache_mib: expectTwistCache / MIB, rss_mib: rss_mib.toFixed(1),
+    residual_mib: (rss_mib - ram_bytes / MIB).toFixed(1),
     wall: res.wall.toFixed(2), proof: res.hash.slice(0, 16) });
 }
 
@@ -138,6 +177,6 @@ verifyRun('ct-sorted128-verify', CT, CT_IN, '128m');
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {}
 console.log('F48E3 PAGING PASS:');
 for (const r of rows) {
-  console.log(`  ${r.label}: mode=${r.mode} ram=${r.ram_mib}MiB twist_cache=${r.twist_cache_mib}MiB peak_rss=${r.rss_mib}MiB wall=${r.wall}s proof=${r.proof}…`);
+  console.log(`  ${r.label}: mode=${r.mode} ram=${r.ram_mib}MiB twist_cache=${r.twist_cache_mib}MiB peak_rss=${r.rss_mib}MiB residual=${r.residual_mib}MiB wall=${r.wall}s proof=${r.proof}…`);
 }
 console.log(`  in-memory baselines: ct=${ctBase.hash.slice(0, 16)}… batch=${batchBase.hash.slice(0, 16)}… full_verify=OK`);

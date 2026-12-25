@@ -300,7 +300,10 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   MiB`; otherwise it is paged and read address-sorted (no 34 GB random-read
   thrash). `ZKS_PAGED_STATS=1` prints the `[zks-paged]` mode/cache/stats
   lines. Remaining trace/w/g/commit/Shout/PCS tables and the F-48 mmap spill
-  are still non-paged (F-48e.4), so `ram` is **not yet a hard total RSS cap**.
+  are still non-paged (F-48e.4), so `ram` is **not yet a hard total RSS cap**
+  (measured residual above `ram`: ~989–1,131 MiB credit-transfer, ~1,944–1,948
+  MiB batch; batch overlaps the legacy mmap spill and will be reduced in
+  F-48e.4/.5).
 - **Current limitation (until F-48e.4/.5):** the manager's `ram` budget still
   bounds only its ≥1 MiB anonymous-RAM tier for non-migrated tables; mmap
   file-backed scratch pages (OS page cache) and <1 MiB allocations are not

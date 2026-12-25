@@ -96,8 +96,10 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   no 34 GB read thrash; document chosen policy.
 - Gates: vector runner 102/102, V-05 10/10, extension gates, proof hashes
   unchanged; add a bounded-RSS regression test (RSS ≤ budget + allowance).
-- At this slice the remaining non-paged floor still exists (~1 GiB in P-11 probe
-  before further migration) — do not claim total cap yet.
+- At this slice the remaining non-paged floor still exists (measured residual
+  ~989–992 MiB CT pinned / ~1,131 MiB CT address-sorted / ~1,944–1,948 MiB
+  batch, the latter overlapping the legacy F-48 mmap spill) — do not claim
+  total cap yet.
 - **Evidence:** `zks_paged::configure_prover` wired from `hostmem::init` with
   resolved `[memory] ram` + `scratch_dir`; `zks-memcheck::paged` pages the
   dense `hist`/`vtab` tables as `PagedTable<K>` (256 KiB blocks, CLOCK,
@@ -116,8 +118,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   512 MiB peak RSS 1244.5/1439.2/1497.4 MiB, wall 31.25/29.38/30.65 s; batch
   @256/448/512 MiB 2204.1/2392.1/2456.8 MiB, 69.92/72.85/68.80 s; CT @128 MiB
   AddressSorted 1258.9 MiB, 32.99 s; in-memory 1424.0 MiB/21.40 s and
-  2047.8 MiB/56.85 s). Remaining ~1 GiB non-paged floor + F-48 mmap spill stays
-  for F-48e.4; no hard total RSS cap claimed before F-48e.5.
+  2047.8 MiB/56.85 s). Residuals above `ram`: CT pinned ~985–993 MiB, CT
+  address-sorted ~1,131–1,135 MiB, batch ~1,914–1,948 MiB (batch paging peak is
+  slightly above in-memory 2047.8 MiB because it overlaps the legacy F-48 mmap
+  spill; to be reduced in F-48e.4/.5). Gate allowances = measured residual +
+  64 MiB (CT pinned 1,056 MiB, CT sorted 1,195 MiB, batch 2,012 MiB) plus
+  previous-RSS + 128 MiB regression guard; A/B switch is test-feature-only
+  (`test-policy-switch` + `ZKS_PAGED_TEST_DISABLE`, compiled out of default
+  release); `plan()` cache is per-A (A<24 does not poison A>=24); first-call-wins
+  `configure_prover` documented. `paged::checked` panic-to-structured-error
+  refactor recorded as F-48e.4/.5 residual. No hard total RSS cap claimed
+  before F-48e.5.
 
 ### F-48e.4 — migrate remaining large tables; retire mmap spill
 - Migrate execution trace, component witness `w`, `g` commit, Shout plan
@@ -150,8 +161,12 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   process RSS bounded; small allocations; Windows file-ext path left to F-42).
 
 ## Constraints
-- No proof/receipt/wire/T/image changes; all proofs byte-identical to current
-  baselines (`9d0871ad…` CT, `8cc3689c…` batch).
+- No proof/receipt/wire/T/image changes; all proofs byte-identical to the
+  current baselines (`0e70358d…` CT, 467,670 B; `6dab3860…` batch, 569,414 B —
+  measured in the F-48e.3 slice at bundle/current `compiler_image`). Older
+  `9d0871ad…`/`8cc3689c…` pins predate compiler_image-changing commits (F-16d)
+  and stay only in historical notes; F-48e.4/.5 must compare against the
+  current hashes, not the stale ones.
 - Deterministic paging/cache choices (CLOCK order, block layout) must not leak
   into proofs; only host time/RSS may vary.
 - Box/8GB runs; sleep box after; avoid OOM with bounded caches.

@@ -10,7 +10,7 @@
 //! hard RSS cap until F-48e.4/.5.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use rayon::prelude::*;
 use zks_field::K;
@@ -35,8 +35,13 @@ static LAST_STATS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Checked `zks-paged` operation: errors here mean misconfiguration/disk
 /// failure before any claim/wire value is produced, so fail fast cleanly.
+/// F-48e.3 residual: this is still a panic (process abort before the proof/
+/// receipt is written), not a structured `SdkError`; threading `Result`
+/// through `twist_prove` is deferred to F-48e.4/.5.
 fn checked<T>(r: Result<T, PagedError>, what: &str) -> T {
-    r.unwrap_or_else(|e| panic!("zks-paged {what} failed: {e}"))
+    r.unwrap_or_else(|e| {
+        panic!("out-of-model host failure: zks-paged {what} failed: {e}; no proof and no receipt produced")
+    })
 }
 
 /// Where `m0_list` (2^A u64 words) lives for the twist prover.
@@ -115,14 +120,25 @@ pub struct PagingPlan {
     pub m0_cache_bytes: u64,
 }
 
+/// Test/A-B-only kill switch, available only in binaries built with the
+/// non-default `test-policy-switch` Cargo feature (the F-48e.3 gate builds
+/// one for its same-binary in-memory baseline). Default release builds compile
+/// this to `false`, so an environment variable can never disable paging there.
+#[cfg(feature = "test-policy-switch")]
+fn test_disable_requested() -> bool {
+    std::env::var_os("ZKS_PAGED_TEST_DISABLE").is_some()
+}
+#[cfg(not(feature = "test-policy-switch"))]
+fn test_disable_requested() -> bool {
+    false
+}
+
 /// True when production bounded paging applies for image profile `a`.
 pub fn should_page(a: u32) -> bool {
-    // Test-only A/B switch for proof-identity regression against the same
-    // binary's in-memory path (F-48e.3 gate).
-    if std::env::var_os("ZKS_PAGED_DISABLE").is_some() {
-        return false;
-    }
-    a >= PAGED_MIN_A && a <= MAX_MODELLED_A && zks_paged::prover_config().is_some()
+    !test_disable_requested()
+        && a >= PAGED_MIN_A
+        && a <= MAX_MODELLED_A
+        && zks_paged::prover_config().is_some()
 }
 
 fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> BlockStore {
@@ -148,9 +164,23 @@ fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> Blo
 ///   `PagedTable<u64>` read in address-sorted order and twist tables share the
 ///   remaining `cache_streams`.
 pub fn plan(a: u32) -> Option<&'static PagingPlan> {
-    static PLAN: OnceLock<(u32, Option<PagingPlan>)> = OnceLock::new();
-    let (cached_a, plan) = PLAN.get_or_init(|| (a, build_plan(a)));
-    if *cached_a == a { plan.as_ref() } else { None }
+    // Per-A cache: an A<24 (or A>28) call must never poison a later A>=24
+    // proof in the same long-lived process (e.g. SDK serving multiple images).
+    if a < PAGED_MIN_A || a > MAX_MODELLED_A {
+        return None;
+    }
+    static PLANS: Mutex<Vec<Option<&'static PagingPlan>>> = Mutex::new(Vec::new());
+    let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
+    let idx = a as usize;
+    if plans.len() <= idx {
+        plans.resize(idx + 1, None);
+    }
+    if plans[idx].is_none() {
+        if let Some(built) = build_plan(a) {
+            plans[idx] = Some(Box::leak(Box::new(built)));
+        }
+    }
+    plans[idx]
 }
 
 fn build_plan(a: u32) -> Option<PagingPlan> {
@@ -469,6 +499,39 @@ mod tests {
         // A<=20 folded into fixed floor; A>28 refused (sorted mode, pinned=0).
         assert_eq!(m0_policy(20, 128 * mib), (RandomAccessMode::Pinned, 0));
         assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
+    }
+
+    #[test]
+    fn f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a() {
+        let dir = std::env::temp_dir().join(format!("zks-memcheck-paged-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // First-call-wins process-global config (A=24 pinned needs 256 MiB).
+        zks_paged::configure_prover(zks_paged::ProverPagingConfig {
+            ram_bytes: 256 << 20,
+            scratch_dir: dir.clone(),
+        });
+        // A=20 proof first: no plan, and it must not cache a poisoned slot.
+        assert!(plan(20).is_none());
+        let p24 = plan(24).expect("A=24 plan after A=20");
+        assert_eq!(p24.mode, RandomAccessMode::Pinned);
+        assert_eq!(p24.twist_cache_bytes, 112 << 20);
+        assert_eq!(p24.m0_cache_bytes, 128 << 20);
+        // Repeated A=24 calls reuse the same cached plan.
+        let p24_again = plan(24).expect("A=24 cached");
+        assert!(std::ptr::eq(p24, p24_again));
+        // A=25 at 256 MiB cannot pin 256 MiB -> address-sorted plan, distinct.
+        let p25 = plan(25).expect("A=25 plan");
+        assert_eq!(p25.mode, RandomAccessMode::AddressSorted);
+        assert_eq!(p25.twist_cache_bytes, (240 << 20) - (16 << 20));
+        assert!(!std::ptr::eq(p24, p25));
+        assert!(std::ptr::eq(p25, plan(25).expect("A=25 cached")));
+        // A<24 after A>=24 still returns None without disturbing the cache.
+        assert!(plan(23).is_none());
+        assert!(std::ptr::eq(p24, plan(24).expect("A=24 still cached")));
+        // A>28 is outside the model and has no plan.
+        assert!(plan(29).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

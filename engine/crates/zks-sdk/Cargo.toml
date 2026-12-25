@@ -17,3 +17,5 @@ zkvm-receipt = { path = "../../../compiler/crates/zkvm-receipt" }
 [features]
 # P-06 probe only: not enabled in production builds.
 p06-paging = ["zks-prover/p06-paging"]
+# Test/A-B only (see zks-memcheck); off by default.
+test-policy-switch = ["zks-prover/test-policy-switch"]

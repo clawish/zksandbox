@@ -31,3 +31,5 @@ serde_json = "1"
 [features]
 # P-06 probe only: not enabled in production builds.
 p06-paging = ["zks-memcheck/p06-paging"]
+# Test/A-B only (see zks-memcheck); off by default.
+test-policy-switch = ["zks-memcheck/test-policy-switch"]

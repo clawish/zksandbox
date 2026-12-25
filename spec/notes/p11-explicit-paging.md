@@ -413,9 +413,10 @@ disk backing and cannot host the pinned window or streaming caches.
   "ram partition too small", hint "increase [memory] ram or reduce RAM needs",
   no proof/receipt). Example: `ram=128m,
   scratch=2g` passes the old 2.12 GiB pool check for small scripts but is
-  refused by the new RAM-partition gate. Address-sorted/chunked access is only
-  a future F-48e.3 option, not an available mode; invalid padded `T` and
-  A>28 are reported as input-validation errors, not budget refusals.
+  refused by the new RAM-partition gate. (At F-48e.2 address-sorted/chunked
+  access was only a future option; F-48e.3 implements it — see the next
+  section.) Invalid padded `T` and A>28 are reported as input-validation
+  errors, not budget refusals.
 - **`zks doctor`:** prints `budget partition: PASS` (or `WARN`) with the concrete
   split and minimum/recommended `ram`, plus an explicit non-fatal
   `hard resident cap: WARN (interim F-48 manager ...)`; the F-51
@@ -465,8 +466,19 @@ Production bounded paging for A>=24 (A in 24..=28) in `zks-prover` /
   arithmetic/transcript; the rest of `twist_prove` (cycle rounds, Val, Inc,
   final memory) is unchanged and operates on the same sparse data.
 - `[zks-paged]` stats lines (`tag=twist`, and `tag=m0-sorted` when paged) are
-  printed with `ZKS_PAGED_STATS=1`; `ZKS_PAGED_DISABLE=1` is a test-only A/B
-  switch to force the in-memory path in the same binary.
+  printed with `ZKS_PAGED_STATS=1`. The in-memory A/B switch is
+  `ZKS_PAGED_TEST_DISABLE=1`, honored **only** in binaries built with the
+  non-default `test-policy-switch` Cargo feature (on `zks-memcheck`, passed
+  through `zks-prover`/`zks-sdk`/`zks`); default release builds compile the
+  check to `false`, so no environment variable can silently disable paging in
+  a release path. `f48e3-paging-gate.mjs` builds its own switch-enabled
+  release binary and asserts the baseline emits no `[zks-paged] mode=` line.
+- `zks_paged::configure_prover` is process-global and **first-call-wins** (the
+  `hostmem::init` call at startup installs the resolved `ram`/`scratch_dir`);
+  later calls are ignored, so a long-lived process needing different memory
+  config must start fresh. `paged::plan(a)` caches plans **per A** (not the
+  first A): A<24 returns `None` without poisoning a later A>=24 proof in the
+  same process (regression test `f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a`).
 - `zks doctor` now shows the effective access mode (`raw-random` vs
   `address-sorted`) and partition split (m0 sorted stream 16 MiB when sorted),
   keeps the interim `hard resident cap: WARN`, and warns below 128 MiB
@@ -480,7 +492,7 @@ sha256 `0e70358d43a15e77786b6b6a8e209e89bd5de8c46c8ac616922ed134fcbe9985`)
 and credit-transfer-batch (`T=1,048,576`, bundle `image_id 57998dfb…`, proof
 569,414 B sha256 `6dab38600420dd16766d9eb59fce3f5ccd91aacd24b81f0da3fbb998844f38ea`),
 comparing each paged run's proof sha256 against the same-binary in-memory
-proof (`ZKS_PAGED_DISABLE=1`, `--ram 1g`); all rows are byte-identical
+proof (`ZKS_PAGED_TEST_DISABLE=1` test-feature build, `--ram 1g`); all rows are byte-identical
 (credit-transfer and batch base proofs were also confirmed identical to
 commit 8d9ccae before this slice).
 
@@ -500,23 +512,47 @@ commit 8d9ccae before this slice).
 dirty_writebacks=3538 evictions=12386 bytes_read=3,364,356,096`; @512 MiB:
 `evictions=6651 bytes_read=2,129,395,712`; address-sorted 128 MiB m0-sorted
 `bytes_read=268,959,744 block_reads=1026 dirty_writebacks=512` — no thrash.
-RSS is still well above `ram`: the ~1 GiB non-paged floor (trace, w, g commit,
-Shout plan columns, PCS open tables) plus the F-48 mmap spill are not yet
-migrated, as P-11 predicted. `ram` is therefore **not** a total hard RSS cap
-yet; that claim remains blocked on F-48e.4/.5.)
+RSS is still well above `ram`: measured residual above `ram` is
+**~985–993 MiB** for credit-transfer pinned (1,244.5−256, 1,439.2−448,
+1,497.4−512; second accepted gate run 988.0/992.7/987.3), **~1,131–1,135 MiB**
+for credit-transfer at 128 MiB address-sorted (second run 1,134.4), and
+**~1,914–1,948 MiB** for batch (2,204.1−256, 2,392.1−448, 2,456.8−512; second
+run 1,948.4/1,926.5/1,914.4).
+The residual is the non-paged trace/w/g commit/Shout/PCS tables plus the
+legacy F-48 mmap spill (not yet migrated, as P-11 predicted). Batch paged
+peak (2,204.1 MiB) is slightly **above** its in-memory baseline (2,047.8 MiB)
+because the non-paged tables spill through the F-48 mmap manager with a
+smaller RAM tier while the paging cache holds its bounded buffers; retiring
+that overlap and tightening the residual is F-48e.4/.5 work. `ram` is
+therefore **not** a total hard RSS cap yet; that claim remains blocked on
+F-48e.4/.5.)
 
 ### Gate and verification
 
 - `node compiler/tools/f48e3-paging-gate.mjs`: **F48E3 PAGING PASS** (7 paged
   prove runs + 2 in-memory prove baselines + 1 full `zks run` prove+verify on
   the address-sorted 128 MiB path; proof identity, `[zks-paged]` stats/eviction
-  tokens, mode/cache thresholds, m0-sorted read bound, peak RSS <= ram +
-  documented non-paged allowance (CT 1280 MiB, batch 2048 MiB)).
-- `cargo test --offline -p zks-memcheck --features prover`: 51 passed (adds
-  `f48e3_m0_policy_matches_f48e2_partition_thresholds` and
+  tokens, mode/cache thresholds, m0-sorted read bound, peak RSS <= `ram` +
+  measured-residual allowance with 64 MiB margin: CT pinned **1,056 MiB**, CT
+  address-sorted **1,195 MiB**, batch **2,012 MiB**; plus a per-row regression
+  guard against the previous accepted peak RSS + 128 MiB). The gate builds a
+  `test-policy-switch` release binary for its A/B baseline and asserts no
+  `[zks-paged] mode=` line on the in-memory baseline. Second accepted gate run
+  (tightened thresholds, post-review): `ct-p256 1244.0 MiB (residual 988.0)/
+  33.44 s; ct-p448 1440.7 (992.7)/31.02 s; ct-p512 1499.3 (987.3)/29.60 s;
+  ct-sorted128 1262.4 (1134.4)/32.20 s; batch-p256 2204.4 (1948.4)/66.00 s;
+  batch-p448 2374.5 (1926.5)/69.91 s; batch-p512 2426.4 (1914.4)/70.45 s` —
+  all proof hashes identical, verify OK.
+- `cargo test --offline -p zks-memcheck --features prover`: 52 passed (adds the
+  per-A plan-cache regression `f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a`,
+  `f48e3_m0_policy_matches_f48e2_partition_thresholds`,
   `f48e3_sorted_key_loader_handles_sparse_gaps`); `zks-paged` 14 passed;
   `zkvm-receipt` 3+8+1; `zks-sdk` 9; `zks` CLI 13; `zks-prover` unchanged
   proof bytes.
+- **Known residual (F-48e.4/.5):** `paged::checked` still panics on a
+  `PagedError` (disk-full/I/O mid-prove) with an `out-of-model host failure`
+  message and no proof/receipt written; returning a structured host error
+  requires threading `Result` through `twist_prove`, deferred to F-48e.4/.5.
 - `vector-runner` 102/102; `f16-gc-gate` PASS; V-05 release gate PASS
   mandatory 11/11 (only P-02 pending); `verifier.wasm` sha256
   `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`

@@ -21,6 +21,9 @@ serde_json = "1"
 
 [features]
 prover = ["dep:zks-paged", "dep:zkvm-receipt"]
+# Test/A-B only: allows `ZKS_PAGED_TEST_DISABLE` to force the in-memory path
+# in a binary built with this feature. Off by default; never in release builds.
+test-policy-switch = []
 # P-06 probe only: explicit bounded paging of dense address-round tables.
 # Not enabled in any production build or release artifact.
 p06-paging = ["prover", "p06-blockstore"]
