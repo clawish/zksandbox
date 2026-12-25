@@ -2039,8 +2039,9 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             gib(mx.saturating_sub(ccur.unwrap_or(0)))
         );
     }
-    // F-48e.2: target `[memory] ram` partition (Option C). F-48e.3 may switch
-    // m0_list access to address-sorted/chunked, removing the pinned window.
+    // F-48e.2: target `[memory] ram` partition (Option C, A=24 pinned random
+    // m0_list = 8*2^24 = 128 MiB). F-48e.3 may measure and choose
+    // address-sorted/chunked access later; no such mode is available yet.
     let budget = zkvm_receipt::prover_budget::RamBudgetPartition::new(
         resolved.ram_bytes,
         24,
@@ -2066,7 +2067,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         );
     } else {
         println!(
-            "budget partition: WARN (ram {} below minimum {} for fixed floor {} + pinned m0_list window {} + minimum streams {}; use address-sorted/chunked access or increase [memory] ram; runs may refuse before proving)",
+            "budget partition: WARN (ram {} below minimum {} for fixed floor {} + pinned m0_list window {} + minimum streams {}; increase [memory] ram or reduce RAM needs; runs may refuse before proving)",
             human_size(budget.ram_bytes),
             human_size(budget.min_ram_bytes),
             human_size(budget.fixed_floor_bytes),

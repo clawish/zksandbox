@@ -1393,7 +1393,7 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     let so = stdout(&out);
     assert!(so.contains("budget partition: WARN"), "{so}");
     assert!(so.contains("below minimum 256.00 MiB"), "{so}");
-    assert!(so.contains("address-sorted/chunked access"), "{so}");
+    assert!(so.contains("increase [memory] ram or reduce RAM needs"), "{so}");
     assert!(so.contains("hard resident cap: WARN"), "{so}");
 
     // Config precedence: project config 768m, exact --config 256m, --ram 384m

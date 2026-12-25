@@ -74,9 +74,11 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 - Tests: budget partition formulas, refusal paths, config precedence, no change
   to run_memory_limit/guest semantics.
 - **Evidence:** partition constants + `RamBudgetPartition` in
-  `compiler/crates/zkvm-receipt/src/prover_budget.rs` (16 MiB floor + 128 MiB
-  A=24 pinned window / 0 sorted + >=112 MiB streams = 64 twist + 48 other;
-  256 MiB baseline; 448 MiB recommended at T=2^20);
+  `compiler/crates/zkvm-receipt/src/prover_budget.rs` (16 MiB floor + pinned
+  m0_list window `8*2^A` for A in 21..=28: 32/64/128/256 MiB at A=22/23/24/25,
+  2 GiB at A=28, A<=20 folded into floor, A>28 refused; >=112 MiB streams =
+  64 twist + 48 other; 256 MiB baseline at A=24; 448 MiB recommended at
+  A=24/T=2^20; invalid padded T reported as input error);
   `zks_sdk::preflight_memory_pool` adds RAM-partition admission alongside the
   existing `ram+scratch` footprint gate; `zks doctor` prints `budget partition`
   + interim `hard resident cap: WARN` while retaining F-51 minimum-pool WARN.

@@ -188,9 +188,12 @@ pub fn gate_prover(a: u32, t: u64, max_memory_bytes: u64) -> Result<ProverAdmiss
 // portion. Partition of `ram = X`:
 //
 //   X = fixed_floor + pinned_random_window + cache_streams
-//   fixed_floor          = 16 MiB  (non-paged fixed/metadata overhead target)
-//   pinned_random_window = 128 MiB for A=24 raw random `m0_list` access,
-//                          0        with address-sorted/chunked access
+//   fixed_floor          = 16 MiB  (non-paged fixed/metadata overhead target;
+//                                   also covers m0_list for A<=20)
+//   pinned_random_window = 8 * 2^A bytes for A in 21..=28 under raw random
+//                          access (m0_list is Vec<u64> of 2^A entries,
+//                          engine/crates/zks-prover/src/prove.rs), 0 for A<=20
+//                          or planned address-sorted/chunked access
 //   cache_streams        = X - fixed_floor - pinned_random_window
 //                        >= 64 MiB twist + 48 MiB witness/commit/PCS streams
 //   twist_streams        = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)
@@ -199,13 +202,21 @@ pub fn gate_prover(a: u32, t: u64, max_memory_bytes: u64) -> Result<ProverAdmiss
 // At A=24 raw random access this gives a 256 MiB baseline
 // (16 + 128 + 64 twist + 48 other), matching P-11; the recommended `ram` for
 // larger padded traces grows 48 MiB per trace-log2 step above 2^16, so
-// T=2^20 recommends 448 MiB. Until F-48e.4/.5 the current F-48 manager is
-// interim and `ram` is NOT advertised as a hard total RSS cap; these constants
-// define the target partition used by admission checks and `zks doctor`.
+// T=2^20 recommends 448 MiB. Profiles A>28 are outside the F-48e.2 model
+// (refused explicitly rather than understated). Until F-48e.4/.5 the current
+// F-48 manager is interim and `ram` is NOT advertised as a hard total RSS cap;
+// these constants define the target partition used by admission checks and
+// `zks doctor`.
 
 pub const MIB: u64 = 1 << 20;
 pub const FIXED_FLOOR_BYTES: u64 = 16 * MIB;
-pub const M0_PINNED_WINDOW_A24_BYTES: u64 = 128 * MIB;
+pub const M0_ELEM_BYTES: u64 = 8;
+/// m0_list for A<=20 is <=8 MiB and folded into the fixed floor.
+pub const M0_PINNED_MIN_A: u32 = 21;
+/// Highest image profile modelled by the F-48e.2 partition (matches
+/// `HostProverConfig::estimate_footprint_bytes`). A>28 is refused, not clamped.
+pub const MAX_MODELLED_A: u32 = 28;
+pub const M0_PINNED_WINDOW_A24_BYTES: u64 = (1u64 << 24) * M0_ELEM_BYTES; // 128 MiB
 pub const MIN_TWIST_STREAM_BYTES: u64 = 64 * MIB;
 pub const MIN_OTHER_STREAMS_BYTES: u64 = 48 * MIB;
 pub const MIN_STREAM_BYTES: u64 = MIN_TWIST_STREAM_BYTES + MIN_OTHER_STREAMS_BYTES;
@@ -216,33 +227,52 @@ pub const RECOMMENDED_BYTES_PER_T_LOG2: u64 = 48 * MIB;
 /// How the `m0_list` random-access working set is served.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RandomAccessMode {
-    /// Raw random access to the A=24 `m0_list` (needs a pinned 128 MiB window).
+    /// Raw random access to `m0_list` (needs a pinned `8 * 2^A` window; 128 MiB at A=24).
     Pinned,
-    /// Address-sorted/chunked access (no pinned window required).
+    /// Planned address-sorted/chunked access (no pinned window required).
+    /// Not available yet: F-48e.3 will choose it with measurements.
     AddressSorted,
 }
 
-/// Pinned random-access window required for image profile `a` under `mode`.
-/// The P-11 128 MiB window is specific to A=24; smaller profiles need less
-/// (A=22: 32 MiB, <=A=20: 0) and address-sorted access needs none.
+/// Pinned random-access window required for image profile `a` under `mode`:
+/// `8 * 2^A` bytes (`m0_list: Vec<u64>` of `2^A` entries) for A in 21..=28,
+/// folded into `FIXED_FLOOR_BYTES` for A<=20, 0 for planned address-sorted
+/// access. Returns `u64::MAX` for unsupported A>28 so callers refuse rather
+/// than silently understate the window; `check_admission` reports an explicit
+/// invalid-profile error for that case.
 pub fn pinned_window_bytes(a: u32, mode: RandomAccessMode) -> u64 {
     if mode == RandomAccessMode::AddressSorted {
         return 0;
     }
-    match a {
-        24.. => M0_PINNED_WINDOW_A24_BYTES,
-        22..=23 => 32 * MIB,
-        _ => 0,
+    if a <= M0_PINNED_MIN_A.saturating_sub(1) {
+        return 0;
     }
+    if a > MAX_MODELLED_A {
+        return u64::MAX;
+    }
+    // a in 21..=28: 8 * 2^A <= 2 GiB, fits u64 without overflow.
+    (1u64 << a) * M0_ELEM_BYTES
 }
 
-/// Recommended target `ram` for padded trace length `t` and access `mode`.
-/// `t` must be a power of two (>= 64). At A=24 pinned, T=2^16 -> 256 MiB and
-/// T=2^20 -> 448 MiB (P-11 baseline and large-trace headroom).
+/// Recommended target `ram` for padded trace length `t` (power of two) and
+/// access `mode`. `a` must be <= `MAX_MODELLED_A`; unsupported profiles yield
+/// `u64::MAX`. At A=24 pinned, T=2^16 -> 256 MiB and T=2^20 -> 448 MiB
+/// (P-11 baseline and large-trace headroom); at A=28 pinned, T=2^16 -> 2176 MiB.
+/// All additions saturate; a non-power-of-two `t` is a caller precondition
+/// violation (debug-asserted) and deterministically treated as T=2^64.
 pub fn recommended_ram_bytes(t: u64, a: u32, mode: RandomAccessMode) -> u64 {
-    let log2 = t.trailing_zeros().max(RECOMMENDED_T_LOG2_BASE);
-    let extra = (log2 - RECOMMENDED_T_LOG2_BASE) as u64 * RECOMMENDED_BYTES_PER_T_LOG2;
-    FIXED_FLOOR_BYTES + pinned_window_bytes(a, mode) + MIN_STREAM_BYTES + extra
+    debug_assert!(t.is_power_of_two(), "recommended_ram_bytes requires power-of-two t");
+    let pinned = pinned_window_bytes(a, mode);
+    if pinned == u64::MAX {
+        return u64::MAX;
+    }
+    let log2 = if t.is_power_of_two() { t.trailing_zeros() } else { 64 };
+    let extra = (log2.saturating_sub(RECOMMENDED_T_LOG2_BASE) as u64)
+        .saturating_mul(RECOMMENDED_BYTES_PER_T_LOG2);
+    FIXED_FLOOR_BYTES
+        .saturating_add(pinned)
+        .saturating_add(MIN_STREAM_BYTES)
+        .saturating_add(extra)
 }
 
 /// Concrete partition of a `[memory] ram = X` budget under `mode`.
@@ -264,9 +294,10 @@ pub struct RamBudgetPartition {
 impl RamBudgetPartition {
     pub fn new(ram_bytes: u64, a: u32, mode: RandomAccessMode) -> Self {
         let pinned = pinned_window_bytes(a, mode);
+        let unsupported = pinned == u64::MAX;
         let min_ram = FIXED_FLOOR_BYTES.saturating_add(pinned).saturating_add(MIN_STREAM_BYTES);
-        let cache_streams = ram_bytes.saturating_sub(FIXED_FLOOR_BYTES + pinned);
-        let fits = ram_bytes >= min_ram;
+        let cache_streams = ram_bytes.saturating_sub(FIXED_FLOOR_BYTES.saturating_add(pinned));
+        let fits = !unsupported && ram_bytes >= min_ram;
         let twist = if fits {
             let proportional = (cache_streams / 3).saturating_mul(2);
             proportional
@@ -291,13 +322,29 @@ impl RamBudgetPartition {
 
     /// Pre-proof RAM-partition check. Refusal is an out-of-model host failure
     /// with no proof/receipt; `scratch` is disk backing and cannot satisfy a
-    /// pinned resident window or streaming cache.
+    /// pinned resident window or streaming cache. Invalid `t` or an
+    /// unsupported profile is reported as an input-validation error, not a
+    /// budget refusal. Address-sorted/chunked access is planned (F-48e.3) and
+    /// not available yet.
     pub fn check_admission(&self, t: u64) -> Result<(), ProverGateError> {
-        if self.fits && t.is_power_of_two() {
+        if t == 0 || !t.is_power_of_two() {
+            return Err(ProverGateError::InvalidTrace(format!(
+                "F-48e.2 ram budget partition admission requires a positive power-of-two padded T, got T={t}"
+            )));
+        }
+        if self.a > MAX_MODELLED_A {
+            return Err(ProverGateError::InvalidProfile {
+                message: format!(
+                    "image A={} is above the F-48e.2 ram budget model (A<= {}); use a smaller image profile",
+                    self.a, MAX_MODELLED_A
+                ),
+            });
+        }
+        if self.fits {
             return Ok(());
         }
         let message = format!(
-            "out-of-model host failure: [memory] ram partition too small before proving: ram={} bytes (A={}, padded T={}) < required {} bytes (fixed floor {} + pinned m0_list window {} + minimum streams {}); use address-sorted/chunked access or increase [memory] ram; no proof and no receipt produced",
+            "out-of-model host failure: [memory] ram partition too small before proving: ram={} bytes (A={}, padded T={}) < required {} bytes (fixed floor {} + pinned m0_list window {} + minimum streams {}); increase [memory] ram or reduce RAM needs; no proof and no receipt produced",
             self.ram_bytes, self.a, t, self.min_ram_bytes, self.fixed_floor_bytes,
             self.pinned_window_bytes, MIN_STREAM_BYTES,
         );

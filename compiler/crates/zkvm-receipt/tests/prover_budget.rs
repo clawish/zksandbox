@@ -74,11 +74,13 @@ fn footprint_monotonic_and_trace_budget_selection() {
 fn f48e2_ram_budget_partition_formulas_and_refusals() {
     use zkvm_receipt::prover_budget::RandomAccessMode;
     use zkvm_receipt::prover_budget::{
-        BASELINE_RAM_BYTES, FIXED_FLOOR_BYTES, M0_PINNED_WINDOW_A24_BYTES, MIN_OTHER_STREAMS_BYTES,
-        MIN_STREAM_BYTES, MIN_TWIST_STREAM_BYTES,
+        BASELINE_RAM_BYTES, FIXED_FLOOR_BYTES, MAX_MODELLED_A, M0_ELEM_BYTES,
+        M0_PINNED_WINDOW_A24_BYTES, MIN_OTHER_STREAMS_BYTES, MIN_STREAM_BYTES,
+        MIN_TWIST_STREAM_BYTES,
     };
     assert_eq!(BASELINE_RAM_BYTES, 256 * MIB);
     assert_eq!(FIXED_FLOOR_BYTES, 16 * MIB);
+    assert_eq!(M0_ELEM_BYTES, 8);
     assert_eq!(M0_PINNED_WINDOW_A24_BYTES, 128 * MIB);
     assert_eq!(MIN_TWIST_STREAM_BYTES, 64 * MIB);
     assert_eq!(MIN_OTHER_STREAMS_BYTES, 48 * MIB);
@@ -97,19 +99,44 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
     assert_eq!(base.twist_streams_bytes + base.other_streams_bytes, base.cache_streams_bytes);
     assert!(base.check_admission(1 << 16).is_ok());
 
-    // Address-sorted access removes the 128 MiB pinned window; minimum 128 MiB.
+    // Pinned window = 8 * 2^A for A in 21..=28; A<=20 folded into fixed floor.
+    let rows: &[(u32, u64)] = &[
+        (20, 0),
+        (22, 32 * MIB),
+        (23, 64 * MIB),
+        (24, 128 * MIB),
+        (25, 256 * MIB),
+        (28, 2 * 1024 * MIB),
+    ];
+    for &(a, want_pinned) in rows {
+        assert_eq!(pinned_window_bytes(a, RandomAccessMode::Pinned), want_pinned, "A={a}");
+        assert_eq!(pinned_window_bytes(a, RandomAccessMode::AddressSorted), 0, "A={a}");
+        let min_ram = FIXED_FLOOR_BYTES + want_pinned + MIN_STREAM_BYTES;
+        let p = RamBudgetPartition::new(min_ram, a, RandomAccessMode::Pinned);
+        assert!(p.fits, "A={a}");
+        assert_eq!(p.min_ram_bytes, min_ram, "A={a}");
+        assert!(p.check_admission(1 << 16).is_ok(), "A={a}");
+        assert_eq!(
+            recommended_ram_bytes(1 << 16, a, RandomAccessMode::Pinned),
+            min_ram,
+            "A={a} T=2^16"
+        );
+        assert!(RamBudgetPartition::new(min_ram - 1, a, RandomAccessMode::Pinned)
+            .check_admission(1 << 16)
+            .is_err(), "A={a} one byte short must refuse");
+    }
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::Pinned), 448 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::AddressSorted), 320 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 28, RandomAccessMode::Pinned), 2368 * MIB);
+
+    // Address-sorted access removes the pinned window; minimum 128 MiB.
     let sorted = RamBudgetPartition::new(128 * MIB, 24, RandomAccessMode::AddressSorted);
     assert!(sorted.fits);
     assert_eq!(sorted.pinned_window_bytes, 0);
     assert_eq!(sorted.min_ram_bytes, 128 * MIB);
     assert_eq!(sorted.cache_streams_bytes, 112 * MIB);
 
-    // Recommended ram: 256 MiB at T=2^16 and 448 MiB at T=2^20 (P-11 range).
-    assert_eq!(recommended_ram_bytes(1 << 16, 24, RandomAccessMode::Pinned), 256 * MIB);
-    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::Pinned), 448 * MIB);
-    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::AddressSorted), 320 * MIB);
-
-    // Scaling at 448 MiB / 1 GiB stays within twist/other minimums and sums exactly.
+    // Scaling stays within twist/other minimums and sums exactly.
     for ram in [448 * MIB, 512 * MIB, 1 << 30] {
         let p = RamBudgetPartition::new(ram, 24, RandomAccessMode::Pinned);
         assert!(p.fits);
@@ -127,7 +154,20 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
     assert!(err.is_out_of_model_host_failure());
     let log = err.failure_log();
     assert!(log.contains("ram partition too small"), "{log}");
-    assert!(log.contains("address-sorted/chunked access"), "{log}");
+    assert!(log.contains("increase [memory] ram or reduce RAM needs"), "{log}");
+    assert!(!log.contains("address-sorted/chunked access"), "{log}");
     assert!(log.contains("no proof and no receipt produced"), "{log}");
     assert_eq!(err.receipt(), None);
+
+    // Non-power-of-two T and unsupported A>28 are input-validation errors,
+    // not RAM-partition budget refusals.
+    let invalid_t = bad.check_admission(100).unwrap_err();
+    assert!(!invalid_t.is_out_of_model_host_failure());
+    assert!(invalid_t.failure_log().contains("power-of-two padded T"), "{}", invalid_t.failure_log());
+    let high_a = RamBudgetPartition::new(8 << 30, MAX_MODELLED_A + 1, RandomAccessMode::Pinned);
+    assert!(!high_a.fits);
+    let invalid_a = high_a.check_admission(1 << 16).unwrap_err();
+    assert!(!invalid_a.is_out_of_model_host_failure());
+    assert!(invalid_a.failure_log().contains("above the F-48e.2 ram budget model"), "{}", invalid_a.failure_log());
+    assert_eq!(recommended_ram_bytes(1 << 16, MAX_MODELLED_A + 1, RandomAccessMode::Pinned), u64::MAX);
 }

@@ -386,28 +386,36 @@ not wired into the production prover (F-48e.3/.4).
 
 ```text
 X = [memory] ram = fixed_floor + pinned_random_window + cache_streams
-fixed_floor          = 16 MiB
-pinned_random_window = 128 MiB at A=24 raw random m0_list access
-                       (32 MiB at A=22..23; 0 for A<=20 or address-sorted/chunked)
+fixed_floor          = 16 MiB (also covers m0_list for A<=20)
+pinned_random_window = 8 * 2^A bytes for A in 21..=28 under raw random access
+                       (m0_list: Vec<u64> of 2^A entries):
+                       A=22 32 MiB, A=23 64 MiB, A=24 128 MiB,
+                       A=25 256 MiB, A=28 2 GiB; 0 for A<=20 or planned
+                       address-sorted/chunked access (F-48e.3, not yet available);
+                       A>28 is refused as outside the model
 cache_streams        = X - fixed_floor - pinned_random_window >= 112 MiB
                      = zks-paged::Config.cache_bytes (cache portion only)
 twist_streams        = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)
 other_streams        = cache_streams - twist_streams >= 48 MiB
-minimum ram          = 256 MiB (pinned random A=24) / 128 MiB (address-sorted)
-recommended ram(T)   = 256 MiB + 48 MiB * max(0, log2(T) - 16)
-                       -> 256 MiB at T=2^16, 448 MiB at T=2^20 (320 MiB sorted)
+minimum ram          = 128 MiB + 8 * 2^A (256 MiB at A=24, 2176 MiB at A=28)
+recommended ram(T)   = 128 MiB + 8 * 2^A + 48 MiB * max(0, log2(T) - 16)
+                       -> A=24: 256 MiB at T=2^16, 448 MiB at T=2^20
+                          A=28: 2176 MiB at T=2^16, 2368 MiB at T=2^20
 ```
 
-At the 256 MiB baseline: 16 + 128 + 64 twist + 48 other. OS page cache for
+At the A=24 256 MiB baseline: 16 + 128 + 64 twist + 48 other. OS page cache for
 `pread`/`pwrite` is kernel-managed/reclaimable and outside `ram`; `scratch` is
 disk backing and cannot host the pinned window or streaming caches.
 
 - **Admission:** the legacy calibrated `ram + scratch` logical footprint gate
   stays in force; additionally pre-proof admission refuses cleanly when `ram`
   cannot hold `fixed_floor + pinned_window + 112 MiB` (out-of-model failure,
-  "ram partition too small", no proof/receipt). Example: `ram=128m,
+  "ram partition too small", hint "increase [memory] ram or reduce RAM needs",
+  no proof/receipt). Example: `ram=128m,
   scratch=2g` passes the old 2.12 GiB pool check for small scripts but is
-  refused by the new RAM-partition gate.
+  refused by the new RAM-partition gate. Address-sorted/chunked access is only
+  a future F-48e.3 option, not an available mode; invalid padded `T` and
+  A>28 are reported as input-validation errors, not budget refusals.
 - **`zks doctor`:** prints `budget partition: PASS` (or `WARN`) with the concrete
   split and minimum/recommended `ram`, plus an explicit non-fatal
   `hard resident cap: WARN (interim F-48 manager ...)`; the F-51

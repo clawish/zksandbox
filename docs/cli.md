@@ -270,16 +270,17 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
   source (flag/file/default), scratch free space, pool capacity, the target
   F-48e.2 `ram` budget partition (`fixed floor 16 MiB + pinned m0_list window
-  128 MiB + cache/streams >= 64 MiB twist + 48 MiB other`; 256 MiB minimum at
-  A=24 raw random access, 128 MiB with address-sorted access), an explicit
-  interim `hard resident cap: WARN`, a derived recommended minimum pool for
-  the active/default image (footprint model at the smallest padded `T`), and
+  8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor; A>28
+  refused) + cache/streams >= 64 MiB twist + 48 MiB other`; 256 MiB minimum at
+  A=24 raw random access, 128 MiB under the planned but not yet available
+  address-sorted/chunked access option in F-48e.3), an explicit interim
+  `hard resident cap: WARN`, a derived recommended minimum pool for the
+  active/default image (footprint model at the smallest padded `T`), and
   live/peak bytes. If `ram + scratch` is below the recommended minimum, or
   `ram` is below the partition minimum, it prints a non-fatal WARN (sizes +
-  hint to increase `[memory] ram` or use address-sorted access); runs may
-  refuse before proving, and that admission refusal remains the hard gate (a
-  warning only, since future smaller images may legitimately use smaller
-  pools).
+  hint to increase `[memory] ram` or reduce RAM needs); runs may refuse before
+  proving, and that admission refusal remains the hard gate (a warning only,
+  since future smaller images may legitimately use smaller pools).
 - **No manager env flags:** the legacy environment variables are removed; the
   manager is always part of the host. `scratch=0` disables spilling and is
   pure RAM (byte-identical proofs).
@@ -287,7 +288,9 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   can hold the target partition (fixed floor + pinned random window + minimum
   streams); disk `scratch` cannot back a resident pinned window. A genuinely
   too-small pool or RAM partition refuses cleanly as an out-of-model host
-  failure (no proof, instance or receipt).
+  failure (no proof, instance or receipt). Address-sorted/chunked access that
+  could remove the pinned window is planned for F-48e.3 and is not available
+  yet.
 - **Current limitation (until F-48e):** the manager's `ram` budget currently
   bounds only its ≥1 MiB anonymous-RAM tier; mmap file-backed scratch pages
   (OS page cache) and <1 MiB allocations are not counted. Without an external
