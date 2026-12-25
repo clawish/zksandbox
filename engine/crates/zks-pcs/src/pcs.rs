@@ -155,7 +155,17 @@ pub type BitState = (LevelData, Vec<bool>);
 /// level-0 Merkle tree only ([`LevelData::strip`]ped). The bits are
 /// passed again to [`BitPCS::open_packed`], which re-packs the level
 /// table and re-encodes the queried columns.
+#[cfg(not(feature = "paged"))]
 pub type BitStatePacked = LevelData;
+/// F-48e.4: with the `paged` feature the committed level-0 state is either
+/// the original dense stripped [`LevelData`] or the bounded paged state in
+/// the shared `zks-paged` store.
+#[cfg(feature = "paged")]
+#[derive(Debug)]
+pub enum BitStatePacked {
+    Dense(LevelData),
+    Paged(crate::paged::PagedLevel0),
+}
 /// Proof of [`BitPCS`]: ring-switching proof and Ligerito proof.
 pub type BitProof = (RingSwitchProof, LigeritoProof);
 
@@ -205,12 +215,46 @@ impl BitPCS {
     ///
     /// # Panics
     /// As [`BitPCS::commit`].
+    #[cfg(not(feature = "paged"))]
     pub fn commit_packed(
         &self,
         bits: &PackedBits,
         tr: &mut Transcript,
     ) -> (Commitment, BitStatePacked) {
         let (root, st) = lg::commit_stripped(&self.pcs.p, self.pcs.h, rsw::pack_packed(bits));
+        lg::absorb_setup(&self.pcs.p, &root, tr);
+        (
+            Commitment {
+                root,
+                n: self.pcs.p.n,
+            },
+            st,
+        )
+    }
+
+    /// F-48e.4 `paged` feature: commit level 0 into the single shared bounded
+    /// `zks-paged` store when one is registered (A>=24 paging active);
+    /// otherwise the unchanged dense path. Same root/transcript.
+    #[cfg(feature = "paged")]
+    pub fn commit_packed(
+        &self,
+        bits: &PackedBits,
+        tr: &mut Transcript,
+    ) -> (Commitment, BitStatePacked) {
+        let (root, st) = if let Some(store) = zks_paged::shared_store() {
+            let (root, st) = crate::paged::commit_packed_paged(store, &self.pcs.p, self.pcs.h, bits);
+            lg::absorb_setup(&self.pcs.p, &root, tr);
+            return (
+                Commitment {
+                    root,
+                    n: self.pcs.p.n,
+                },
+                BitStatePacked::Paged(st),
+            );
+        } else {
+            let (root, st) = lg::commit_stripped(&self.pcs.p, self.pcs.h, rsw::pack_packed(bits));
+            (root, BitStatePacked::Dense(st))
+        };
         lg::absorb_setup(&self.pcs.p, &root, tr);
         (
             Commitment {
@@ -231,6 +275,7 @@ impl BitPCS {
     /// As [`BitPCS::open`] (a packed value inconsistent with ring
     /// switching fails the first Ligerito round's check), plus if
     /// `bits` has the wrong size for the tree.
+    #[cfg(not(feature = "paged"))]
     pub fn open_packed(
         &self,
         state: BitStatePacked,
@@ -246,6 +291,43 @@ impl BitPCS {
             rsw::pack_packed(bits)
         });
         (y, (rs_proof, pf))
+    }
+
+    /// F-48e.4 `paged` feature: open a paged level-0 state through the shared
+    /// store; a dense state keeps the unchanged dense path. Same proof bytes.
+    #[cfg(feature = "paged")]
+    pub fn open_packed(
+        &self,
+        state: BitStatePacked,
+        bits: &PackedBits,
+        r: &[K],
+        tr: &mut Transcript,
+    ) -> (K, BitProof) {
+        match state {
+            BitStatePacked::Paged(st) => {
+                let store = st.store.clone();
+                let (rs_proof, r_s, v, y) =
+                    crate::paged::rs_prove_packed_value_paged(&store, bits, r, tr);
+                let pf = crate::paged::open_paged(
+                    &self.pcs.p,
+                    self.pcs.h,
+                    &store,
+                    st,
+                    &r_s,
+                    v,
+                    tr,
+                    bits,
+                );
+                (y, (rs_proof, pf))
+            }
+            BitStatePacked::Dense(st) => {
+                let (rs_proof, r_s, v, y) = rsw::rs_prove_packed_value(bits, r, tr);
+                let pf = lg::open_owned_repack(&self.pcs.p, self.pcs.h, st, &r_s, v, tr, &|| {
+                    rsw::pack_packed(bits)
+                });
+                (y, (rs_proof, pf))
+            }
+        }
     }
 
     pub fn open(&self, state: &BitState, r: &[K], tr: &mut Transcript) -> (K, BitProof) {

@@ -316,6 +316,14 @@ fn bitpcs_packed_matches_bool_multilevel() {
 
         let mut tr2 = Transcript::new_default(b"t");
         let (cm2, st2) = b.commit_packed(&packed, &mut tr2);
+        #[cfg(feature = "paged")]
+        match &st2 {
+            zks_pcs::BitStatePacked::Dense(ld) => {
+                assert!(ld.f.is_empty() && ld.cw.is_empty());
+            }
+            zks_pcs::BitStatePacked::Paged(_) => {}
+        }
+        #[cfg(not(feature = "paged"))]
         assert!(st2.f.is_empty() && st2.cw.is_empty());
         let (y2, pf2) = b.open_packed(st2, &packed, &r, &mut tr2);
 

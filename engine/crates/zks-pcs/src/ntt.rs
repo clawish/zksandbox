@@ -301,3 +301,8 @@ pub fn encode_coset_col_major(
             });
     }
 }
+
+#[cfg(feature = "paged")]
+pub(crate) fn wh_table_paged(m: usize) -> Vec<Vec<K>> {
+    wh_table(m)
+}

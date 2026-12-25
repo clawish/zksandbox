@@ -301,6 +301,7 @@ version = "0.1.0"
 dependencies = [
  "rayon",
  "zks-field",
+ "zks-paged",
  "zks-sumcheck",
  "zks-transcript",
 ]

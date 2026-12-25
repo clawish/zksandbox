@@ -586,8 +586,9 @@ impl BlockStore {
         let s = g.stats;
         let cap = g.slots.len();
         let cached = g.index.len();
+        let active = g.tables.iter().filter(|t| t.is_some()).count();
         Ok(format!(
-            "[zks-paged] tag={} block_bytes={} cache_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={}",
+            "[zks-paged] tag={} block_bytes={} cache_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={} active_tables={}",
             g.cfg.tag,
             g.cfg.block_bytes,
             cap * g.cfg.block_bytes,
@@ -610,6 +611,7 @@ impl BlockStore {
             s.prefetch_issues,
             s.prefetch_dropped,
             s.tables_created,
+            active,
         ))
     }
 
@@ -937,6 +939,21 @@ pub fn configure_prover(config: ProverPagingConfig) -> bool {
 /// Process-wide prover paging configuration, if installed.
 pub fn prover_config() -> Option<&'static ProverPagingConfig> {
     PROVER_PAGING_CONFIG.get()
+}
+
+static SHARED_STORE: std::sync::OnceLock<BlockStore> = std::sync::OnceLock::new();
+
+/// F-48e.4: register the single process-wide shared bounded store (the one
+/// `zks-memcheck::paged::PagingPlan` uses for twist, sorted `m0_list`, Shout
+/// and PCS tables). First call wins; later calls are ignored. Returns true if
+/// this call installed the store.
+pub fn register_shared_store(store: BlockStore) -> bool {
+    SHARED_STORE.set(store).is_ok()
+}
+
+/// The registered process-wide shared bounded store, if any.
+pub fn shared_store() -> Option<&'static BlockStore> {
+    SHARED_STORE.get()
 }
 
 #[cfg(test)]

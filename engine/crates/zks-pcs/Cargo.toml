@@ -11,6 +11,13 @@ rayon.workspace = true
 zks-field = { path = "../zks-field" }
 zks-sumcheck = { path = "../zks-sumcheck" }
 zks-transcript = { path = "../zks-transcript" }
+zks-paged = { path = "../zks-paged", optional = true }
+
+[features]
+# F-48e.4: paged prover PCS tables in the shared zks-paged store. Enabled by
+# zks-prover; never enabled in the verifier build (so verifier.wasm is
+# byte-identical).
+paged = ["dep:zks-paged"]
 
 [dev-dependencies]
 serde_json = "1"

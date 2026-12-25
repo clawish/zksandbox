@@ -29,6 +29,8 @@
 pub mod ligerito;
 pub mod merkle;
 pub mod ntt;
+#[cfg(feature = "paged")]
+mod paged;
 pub mod pcs;
 pub mod ring_switch;
 

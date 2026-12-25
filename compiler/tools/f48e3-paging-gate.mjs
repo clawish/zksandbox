@@ -100,16 +100,19 @@ const BATCH_IN = 'examples/credit-transfer-batch/input.json';
 const ctBase = prove('ct-inmem', CT, CT_IN, '1g', TEST_DISABLE);
 const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 
-// Measured non-paged residuals from the accepted F-48e.4 partial run (Shout
-// plan columns paged into the shared store; peak RSS - ram):
-//   credit-transfer pinned: ~607-610 MiB; address-sorted @128 MiB: ~748 MiB
-//   batch: ~1914-1949 MiB (still dominated by PCS open/commit/witness tables
-//   not yet paged; overlaps the legacy F-48 mmap spill)
-// Gate allowance = measured residual + 64 MiB fixed margin. Each row is also
+// Measured non-paged residuals from the F-48e.4 PCS-paging slice (level-0
+// Ligerito commit/open tables + Merkle layers paged into the shared store;
+// peak RSS - ram):
+//   credit-transfer pinned: ~397 MiB; address-sorted @128 MiB: allowance kept
+//   conservative for the sorted-m0 policy until the final .4 gate run
+//   batch: ~929-935 MiB at 448/512 MiB and ~1016 MiB at 256 MiB (witness
+//   w/g, Derived/ROM, components and twist/mosaic temporaries remain
+//   non-paged; legacy F-48 mmap spill still present)
+// Gate allowance = measured residual + ~64 MiB fixed margin. Each row is also
 // guarded against its previous accepted peak RSS + 128 MiB regression margin.
-const CT_RESIDUAL_ALLOWANCE = (610 + 64) * MIB;
-const CT_SORTED_RESIDUAL_ALLOWANCE = (748 + 64) * MIB;
-const BATCH_RESIDUAL_ALLOWANCE = (1950 + 64) * MIB;
+const CT_RESIDUAL_ALLOWANCE = (400 + 64) * MIB;
+const CT_SORTED_RESIDUAL_ALLOWANCE = (536 + 64) * MIB;
+const BATCH_RESIDUAL_ALLOWANCE = (1020 + 64) * MIB;
 const RSS_REGRESSION_MARGIN = 128 * MIB;
 const PREV_RSS_MIB = {
   'ct-p256': 865.7, 'ct-p448': 1055.1, 'ct-p512': 1121.4,
@@ -131,22 +134,42 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   requireToken(s, 'dirty_writebacks=', label);
   const ev = /evictions=(\d+)/.exec(s);
   if (!ev || Number(ev[1]) === 0) fail(`${label}: expected nonzero store evictions`);
-  const tc = /tables_created=(\d+)/.exec(s);
-  // `log_stats` emits store telemetry twice: after the RAM twist (twist tables
-  // + sorted m0) and after Shout (all + 31 Shout plan columns in the SAME
-  // shared store). The second count proves Shout columns were paged there.
-  const shoutTables = expectMode === 'Pinned' ? 34 : 35;
-  if (!s.includes(`tables_created=${shoutTables}`)) {
-    fail(`${label}: missing post-Shout shared-store telemetry tables_created=${shoutTables}`);
+  // `log_stats` emits store telemetry twice: inside the RAM twist rw sumcheck
+  // (3 twist tables + sorted m0 if AddressSorted + the live paged level-0 PCS
+  // tree from commit) and after Shout (twist + sorted m0 released; Shout plan's
+  // 31 columns created and dropped; PCS tree still live until PCS open).
+  // Compare the two lines: Shout must create exactly 31 more tables in the
+  // same shared store, the twist/sorted-m0 tables must be released, and the
+  // PCS tree layers must remain live at both points.
+  const statLines = s.split('\n').filter((l) => l.includes('[zks-paged] tag=twist'));
+  if (statLines.length < 2) fail(`${label}: missing two shared-store telemetry lines`);
+  const parseStats = (line) => ({
+    created: Number(/tables_created=(\d+)/.exec(line)?.[1]),
+    active: Number(/active_tables=(\d+)/.exec(line)?.[1]),
+  });
+  const first = parseStats(statLines[0]);
+  const last = parseStats(statLines[statLines.length - 1]);
+  if (!Number.isFinite(first.created) || !Number.isFinite(first.active) ||
+      !Number.isFinite(last.created) || !Number.isFinite(last.active)) {
+    fail(`${label}: malformed shared-store table telemetry: ${statLines.join(' | ')}`);
+  }
+  if (last.created - first.created !== 31) {
+    fail(`${label}: Shout did not create 31 tables in the shared store (created ${first.created}->${last.created})`);
+  }
+  const released = expectMode === 'Pinned' ? 3 : 4; // twist (+ sorted m0)
+  if (first.active - last.active !== released) {
+    fail(`${label}: expected ${released} twist/sorted-m0 tables released after twist (active ${first.active}->${last.active})`);
+  }
+  if (last.active < 2) {
+    fail(`${label}: paged PCS tree layers not live in shared store after Shout (active=${last.active})`);
   }
   if (expectMode === 'Pinned') {
     requireToken(s, 'pinned_window_bytes=134217728', label);
-    if (!tc || Number(tc[1]) !== 3) fail(`${label}: pinned store tables_created=${tc ? tc[1] : '?'} (want 3 twist tables)`);
+    if (first.active < 3 + 2) fail(`${label}: pinned active tables at twist=${first.active} (want >=5: 3 twist + PCS tree layers)`);
   } else {
     requireToken(s, 'pinned_window_bytes=0', label);
     if (m0Sorted !== true) fail(`${label}: expected sorted-m0 coverage`);
-    // 4 tables at twist end = 3 twist + 1 sorted m0_list in the same store.
-    if (!tc || Number(tc[1]) !== 4) fail(`${label}: sorted store tables_created=${tc ? tc[1] : '?'} (want 4: twist + m0_list)`);
+    if (first.active < 4 + 2) fail(`${label}: sorted active tables at twist=${first.active} (want >=6: 3 twist + m0 + PCS tree layers)`);
     const br = /tag=twist [^\n]*bytes_read=(\d+)/.exec(s);
     if (!br || Number(br[1]) >= 6 * 1024 * MIB) {
       fail(`${label}: shared-store read thrash guard failed (bytes_read=${br ? br[1] : '?'})`);

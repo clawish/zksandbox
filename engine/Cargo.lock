@@ -323,6 +323,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "zks-field",
+ "zks-paged",
  "zks-sumcheck",
  "zks-transcript",
 ]

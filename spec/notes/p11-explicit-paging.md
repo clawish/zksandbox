@@ -645,11 +645,55 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
   plus the previous-RSS + 128 MiB regression guard; the sorted-mode thrash
   guard is now the shared-store `bytes_read < 6 GiB` / `tables_created` check.
 
+### F-48e.4 PCS paging slice (2026-12-26)
+
+- `zks-pcs` gains a non-default `paged` feature (optional `zks-paged`
+  dependency, enabled only by `zks-prover`; `zks-verifier` and the wasm build
+  graph are unchanged, `verifier.wasm` sha256 `3e1f19c3…`).
+  `zks-paged::register_shared_store` / `shared_store` publishes the single
+  process-wide `BlockStore` created by `PagingPlan`; first store wins.
+- With a registered store (`A>=24` paging active), `BitPCS::commit_packed`
+  streams `pack_packed`, the level-0 coset NTT (`encode_coset_col_major`
+  equivalent stage-by-stage over paged blocks), leaf hashing and every Merkle
+  layer into paged tables (`PagedTree`/`PagedLevel0`). `BitPCS::open_packed`
+  streams the ring-switch `p`/`a` tables and sumcheck binds, the level-0
+  `f`/`eq(r)` sumcheck/folds and `columns_consuming`, then drops every table.
+  Levels >= 1 remain dense (small); no shared store means the unchanged dense
+  path (A<24, test-disable, verifier).
+- `PagedTree::open` produces the identical deduplicated multi-path; all
+  transcript absorbs/challenges and proof fields are unchanged. New
+  `zks-pcs/tests/paged.rs` checks paged vs dense root, ring-switch and
+  Ligerito proof byte equality (multi-level small + `r_hi >= 14` branch) and
+  releases all tables (`active_tables()==0`).
+- Store telemetry now includes `active_tables` (live tables) so the gate can
+  distinguish cumulative `tables_created` from live paged state. The gate
+  expects Shout to create 31 tables in the same store (`created` delta 31),
+  the 3 twist (or 4 twist+sorted-m0) tables to be released before the
+  post-Shout line, and at least the PCS level-0 tree layers to still be live
+  there (`active_tables >= 2`).
+- Proof identity and updated-gate measurements (`f48e3-paging-gate.mjs`
+  **PASS**, same-binary in-memory baselines + `zks run` verify OK; all proof
+  hashes CT `0e70358d…fe9985` 467,670 B / batch `6dab3860…38ea` 569,414 B):
+
+| workload | ram | peak RSS (was stage-1) | residual | wall |
+|---|---:|---:|---:|---:|
+| credit-transfer | 256 MiB | **673.8** (860.6–865.7) | 417.8 | 36.69 s |
+| credit-transfer | 448 MiB | **839.4** (1,055.1–1,056.0) | 391.4 | 34.49 s |
+| credit-transfer | 512 MiB | **910.2** (1,118.8–1,125.6) | 398.2 | 33.84 s |
+| credit-transfer | 128 MiB AddressSorted | **668.9** (875.9–882.9) | 540.9 | 36.68 s |
+| batch | 256 MiB | **1,270.4** (2,195.1–2,209.7) | 1,014.4 | 103.01 s |
+| batch | 448 MiB | **1,377.4** (2,361.9–2,401.9) | 929.4 | 86.04 s |
+| batch | 512 MiB | **1,443.1** (2,452.4–2,464.8) | 931.1 | 83.34 s |
+
+  Gate residual allowances tightened to CT pinned 464 MiB, CT sorted 600 MiB,
+  batch 1,084 MiB (measured maximum + ~64 MiB), with the same prior-RSS +
+  128 MiB regression guard and updated shared-store table-liveness checks.
+
 **Still open for F-48e.4 completion (not done here):**
 
-1. PCS `commit_stripped` / `open_inner_repack` / `ring_switch` big `Vec<K>`
-   tables (`2^(ell-7)` K = 256 MiB each at batch, ~6 live at peak; `pcs open`
-   phase peak 1,880 MiB) and the 192 MiB Merkle tree state.
+1. ~~PCS `commit_stripped` / `open_inner_repack` / `ring_switch` big `Vec<K>`
+   tables and the 192 MiB Merkle tree state.~~ (done in the PCS paging slice
+   above; level 0 is paged/streamed, levels >= 1 are small and dense).
 2. Circuit witness `w` (`Vec<PackedBits>`, 530 MiB at batch; `spartan` needs a
    paged `BitRow`/chunked access path) and `g` (`PackedBits`, 256 MiB batch).
 3. Remaining dense temporaries in twist/twist_prover (reg-ram `WriteLog`,

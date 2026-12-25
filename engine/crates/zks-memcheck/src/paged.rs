@@ -233,6 +233,7 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let dir: PathBuf = cfg.scratch_dir.join("zks-paged");
     if pinned.fits {
         let store = make_store(pinned.cache_streams_bytes, &dir, "twist");
+        let _ = zks_paged::register_shared_store(store.clone());
         return Some(PagingPlan {
             mode: RandomAccessMode::Pinned,
             partition: pinned,
@@ -254,6 +255,7 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
     let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
     let store = make_store(sorted.cache_streams_bytes, &dir, "twist");
+    let _ = zks_paged::register_shared_store(store.clone());
     Some(PagingPlan {
         mode: RandomAccessMode::AddressSorted,
         partition: sorted,

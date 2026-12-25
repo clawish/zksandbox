@@ -167,10 +167,35 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   reused the tid; deterministic regression test with a test-only gap hook);
   pinned/sorted `m0` fills iterate the sparse map over a zero-initialized
   buffer/table instead of 2^A BTreeMap lookups (CT proof hash `0e70358d…`
-  unchanged at 256 MiB pinned and 128 MiB sorted). **Still open:** PCS commit/open
-  `Vec<K>` + Merkle state, witness `w`/spartan, `g`, remaining dense twist
-  temporaries + component witnesses, retire `MAP_SHARED` spill in hostmem,
-  admission/doctor new model, final gate. F-48e remains OPEN (.5).
+  unchanged at 256 MiB pinned and 128 MiB sorted).
+  **PCS paging slice (2026-12-26):** `zks-pcs` has a non-default `paged`
+  feature (optional `zks-paged` dep, enabled only by `zks-prover`;
+  `zks-verifier`/wasm build graph unchanged, `verifier.wasm` sha256
+  `3e1f19c3…` unchanged). `zks-paged` adds
+  `register_shared_store`/`shared_store`, and `PagingPlan` publishes its one
+  shared `BlockStore` there so PCS uses the same cache. When a store is
+  registered (A>=24 paging active), `BitPCS::commit_packed` pages the level-0
+  `pack_packed`, `eq_table`, coset NTT encode, leaf hashes and every Merkle
+  layer as `PagedTable`s (`PagedTree`/`PagedLevel0`); `BitPCS::open_packed`
+  streams paged ring-switch `p`/`a` tables + sumcheck binds, level-0
+  `f`/`b` sumcheck/folds/`columns_consuming`, and releases all tables via
+  `Drop`. Levels >= 1 stay dense (small); with no shared store (A<24,
+  test-disable, verifier build) the dense path is unchanged. New
+  `zks-pcs/tests/paged.rs` compares paged root/ring-switch/Ligerito proofs
+  byte-for-byte against the dense path for multi-level and `r_hi>=14` cases
+  and asserts `active_tables()==0`; `tests/ligerito.rs` is
+  feature-compatible. `[zks-paged]` telemetry adds `active_tables`.
+  Proof hashes byte-identical: CT `0e70358d…fe9985` (467,670 B), batch
+  `6dab3860…38ea` (569,414 B). Updated `f48e3-paging-gate.mjs` PASS:
+  CT @256/448/512 MiB peak RSS **673.8/839.4/910.2 MiB** (residual
+  417.8/391.4/398.2), sorted @128 MiB **668.9 MiB** (residual 540.9);
+  batch @256/448/512 MiB **1270.4/1377.4/1443.1 MiB** (residual
+  1014.4/929.4/931.1); walls 36.7/34.5/33.8/36.7 s and 103.0/86.0/83.3 s;
+  all proofs byte-identical to same-binary in-memory and `zks run` verify OK.
+  **Still open:** witness `w`/spartan, `g`,
+  remaining dense twist temporaries + component witnesses, compact
+  `Derived`/ROM, retire `MAP_SHARED` spill in hostmem, admission/doctor new
+  model, final gate. F-48e remains OPEN (.5).
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations
