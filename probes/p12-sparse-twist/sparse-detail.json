@@ -1,0 +1,2887 @@
+[
+  {
+    "label": "echo-p256",
+    "ram": "256m",
+    "inmem": false,
+    "wall_s": 3.64,
+    "peak_rss_mib": 298.9,
+    "ram_twist_s": 0.57,
+    "ram_twist_rss_mib": 298.9,
+    "tables_created_series": [
+      31
+    ],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.1733,
+      "round0_s": 0.0001,
+      "rest_s": 0.0002,
+      "fold_s_total": 0.0001,
+      "address_total_s": 0.1739,
+      "init_hist_nonzero": [
+        123,
+        123
+      ],
+      "init_vtab_nonzero": 1877,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 65,
+          "hist_before": [
+            123,
+            123
+          ],
+          "hist_after": [
+            65,
+            65
+          ],
+          "vtab_after": 953,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 37,
+          "hist_before": [
+            65,
+            65
+          ],
+          "hist_after": [
+            37,
+            37
+          ],
+          "vtab_after": 483,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 24,
+          "hist_before": [
+            37,
+            37
+          ],
+          "hist_after": [
+            24,
+            24
+          ],
+          "vtab_after": 247,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 16,
+          "hist_before": [
+            24,
+            24
+          ],
+          "hist_after": [
+            16,
+            16
+          ],
+          "vtab_after": 126,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 12,
+          "hist_before": [
+            16,
+            16
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 66,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 11,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            11,
+            11
+          ],
+          "vtab_after": 36,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 9,
+          "hist_before": [
+            11,
+            11
+          ],
+          "hist_after": [
+            9,
+            9
+          ],
+          "vtab_after": 20,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 7,
+          "hist_before": [
+            9,
+            9
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 12,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 7,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 9,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 7,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 6,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 4,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "f02980aaca0952f51a87820eacd479b5face24e34040b136a921a2fc532d3a54"
+  },
+  {
+    "label": "echo-inmem",
+    "ram": "1g",
+    "inmem": true,
+    "wall_s": 3.35,
+    "peak_rss_mib": 187.9,
+    "ram_twist_s": 0.43,
+    "ram_twist_rss_mib": 187.9,
+    "tables_created_series": [],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.1809,
+      "round0_s": 0.0001,
+      "rest_s": 0.0002,
+      "fold_s_total": 0.0001,
+      "address_total_s": 0.1815,
+      "init_hist_nonzero": [
+        123,
+        123
+      ],
+      "init_vtab_nonzero": 1877,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 65,
+          "hist_before": [
+            123,
+            123
+          ],
+          "hist_after": [
+            65,
+            65
+          ],
+          "vtab_after": 953,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 37,
+          "hist_before": [
+            65,
+            65
+          ],
+          "hist_after": [
+            37,
+            37
+          ],
+          "vtab_after": 483,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 24,
+          "hist_before": [
+            37,
+            37
+          ],
+          "hist_after": [
+            24,
+            24
+          ],
+          "vtab_after": 247,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 16,
+          "hist_before": [
+            24,
+            24
+          ],
+          "hist_after": [
+            16,
+            16
+          ],
+          "vtab_after": 126,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 12,
+          "hist_before": [
+            16,
+            16
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 66,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 11,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            11,
+            11
+          ],
+          "vtab_after": 36,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 9,
+          "hist_before": [
+            11,
+            11
+          ],
+          "hist_after": [
+            9,
+            9
+          ],
+          "vtab_after": 20,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 7,
+          "hist_before": [
+            9,
+            9
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 12,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 7,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 9,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 7,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 6,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 6,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            6,
+            6
+          ],
+          "vtab_after": 6,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 4,
+          "hist_before": [
+            6,
+            6
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "f02980aaca0952f51a87820eacd479b5face24e34040b136a921a2fc532d3a54"
+  },
+  {
+    "label": "ct-p256",
+    "ram": "256m",
+    "inmem": false,
+    "wall_s": 47.47,
+    "peak_rss_mib": 841,
+    "ram_twist_s": 3.12,
+    "ram_twist_rss_mib": 752.5,
+    "tables_created_series": [
+      31
+    ],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.2586,
+      "round0_s": 0.0092,
+      "rest_s": 0.0034,
+      "fold_s_total": 0.0119,
+      "address_total_s": 0.2717,
+      "init_hist_nonzero": [
+        748,
+        748
+      ],
+      "init_vtab_nonzero": 186083,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 424,
+          "hist_before": [
+            748,
+            748
+          ],
+          "hist_after": [
+            424,
+            424
+          ],
+          "vtab_after": 93128,
+          "eval_s": 0.0002,
+          "fold_s": 0.0089
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 242,
+          "hist_before": [
+            424,
+            424
+          ],
+          "hist_after": [
+            242,
+            242
+          ],
+          "vtab_after": 46594,
+          "eval_s": 0.0002,
+          "fold_s": 0.0022
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 138,
+          "hist_before": [
+            242,
+            242
+          ],
+          "hist_after": [
+            138,
+            138
+          ],
+          "vtab_after": 23315,
+          "eval_s": 0.0001,
+          "fold_s": 0.0004
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 80,
+          "hist_before": [
+            138,
+            138
+          ],
+          "hist_after": [
+            80,
+            80
+          ],
+          "vtab_after": 11666,
+          "eval_s": 0,
+          "fold_s": 0.0002
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 45,
+          "hist_before": [
+            80,
+            80
+          ],
+          "hist_after": [
+            45,
+            45
+          ],
+          "vtab_after": 5836,
+          "eval_s": 0,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 30,
+          "hist_before": [
+            45,
+            45
+          ],
+          "hist_after": [
+            30,
+            30
+          ],
+          "vtab_after": 2923,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 21,
+          "hist_before": [
+            30,
+            30
+          ],
+          "hist_after": [
+            21,
+            21
+          ],
+          "vtab_after": 1466,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 14,
+          "hist_before": [
+            21,
+            21
+          ],
+          "hist_after": [
+            14,
+            14
+          ],
+          "vtab_after": 736,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 12,
+          "hist_before": [
+            14,
+            14
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 371,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 10,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            10,
+            10
+          ],
+          "vtab_after": 188,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 8,
+          "hist_before": [
+            10,
+            10
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 96,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 51,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 29,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 18,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 12,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 9,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 8,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 7,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 5,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            5,
+            5
+          ],
+          "vtab_after": 5,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 4,
+          "hist_before": [
+            5,
+            5
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "0e70358d43a15e77786b6b6a8e209e89bd5de8c46c8ac616922ed134fcbe9985"
+  },
+  {
+    "label": "ct-s128",
+    "ram": "128m",
+    "inmem": false,
+    "wall_s": 50.22,
+    "peak_rss_mib": 855.7,
+    "ram_twist_s": 3.16,
+    "ram_twist_rss_mib": 708.8,
+    "tables_created_series": [
+      32
+    ],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.2611,
+      "round0_s": 0.0087,
+      "rest_s": 0.0029,
+      "fold_s_total": 0.011,
+      "address_total_s": 0.2732,
+      "init_hist_nonzero": [
+        748,
+        748
+      ],
+      "init_vtab_nonzero": 186083,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 424,
+          "hist_before": [
+            748,
+            748
+          ],
+          "hist_after": [
+            424,
+            424
+          ],
+          "vtab_after": 93128,
+          "eval_s": 0.0002,
+          "fold_s": 0.0084
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 242,
+          "hist_before": [
+            424,
+            424
+          ],
+          "hist_after": [
+            242,
+            242
+          ],
+          "vtab_after": 46594,
+          "eval_s": 0.0001,
+          "fold_s": 0.0018
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 138,
+          "hist_before": [
+            242,
+            242
+          ],
+          "hist_after": [
+            138,
+            138
+          ],
+          "vtab_after": 23315,
+          "eval_s": 0.0001,
+          "fold_s": 0.0004
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 80,
+          "hist_before": [
+            138,
+            138
+          ],
+          "hist_after": [
+            80,
+            80
+          ],
+          "vtab_after": 11666,
+          "eval_s": 0,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 45,
+          "hist_before": [
+            80,
+            80
+          ],
+          "hist_after": [
+            45,
+            45
+          ],
+          "vtab_after": 5836,
+          "eval_s": 0,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 30,
+          "hist_before": [
+            45,
+            45
+          ],
+          "hist_after": [
+            30,
+            30
+          ],
+          "vtab_after": 2923,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 21,
+          "hist_before": [
+            30,
+            30
+          ],
+          "hist_after": [
+            21,
+            21
+          ],
+          "vtab_after": 1466,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 14,
+          "hist_before": [
+            21,
+            21
+          ],
+          "hist_after": [
+            14,
+            14
+          ],
+          "vtab_after": 736,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 12,
+          "hist_before": [
+            14,
+            14
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 371,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 10,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            10,
+            10
+          ],
+          "vtab_after": 188,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 8,
+          "hist_before": [
+            10,
+            10
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 96,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 51,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 29,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 18,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 12,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 9,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 8,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 7,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 5,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            5,
+            5
+          ],
+          "vtab_after": 5,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 4,
+          "hist_before": [
+            5,
+            5
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "0e70358d43a15e77786b6b6a8e209e89bd5de8c46c8ac616922ed134fcbe9985"
+  },
+  {
+    "label": "ct-inmem",
+    "ram": "1g",
+    "inmem": true,
+    "wall_s": 43.22,
+    "peak_rss_mib": 1111.2,
+    "ram_twist_s": 2.59,
+    "ram_twist_rss_mib": 583.5,
+    "tables_created_series": [],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.1736,
+      "round0_s": 0.0044,
+      "rest_s": 0.0024,
+      "fold_s_total": 0.0061,
+      "address_total_s": 0.1808,
+      "init_hist_nonzero": [
+        748,
+        748
+      ],
+      "init_vtab_nonzero": 186083,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 424,
+          "hist_before": [
+            748,
+            748
+          ],
+          "hist_after": [
+            424,
+            424
+          ],
+          "vtab_after": 93128,
+          "eval_s": 0.0003,
+          "fold_s": 0.0041
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 242,
+          "hist_before": [
+            424,
+            424
+          ],
+          "hist_after": [
+            242,
+            242
+          ],
+          "vtab_after": 46594,
+          "eval_s": 0.0002,
+          "fold_s": 0.0013
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 138,
+          "hist_before": [
+            242,
+            242
+          ],
+          "hist_after": [
+            138,
+            138
+          ],
+          "vtab_after": 23315,
+          "eval_s": 0.0001,
+          "fold_s": 0.0004
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 80,
+          "hist_before": [
+            138,
+            138
+          ],
+          "hist_after": [
+            80,
+            80
+          ],
+          "vtab_after": 11666,
+          "eval_s": 0,
+          "fold_s": 0.0002
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 45,
+          "hist_before": [
+            80,
+            80
+          ],
+          "hist_after": [
+            45,
+            45
+          ],
+          "vtab_after": 5836,
+          "eval_s": 0,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 30,
+          "hist_before": [
+            45,
+            45
+          ],
+          "hist_after": [
+            30,
+            30
+          ],
+          "vtab_after": 2923,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 21,
+          "hist_before": [
+            30,
+            30
+          ],
+          "hist_after": [
+            21,
+            21
+          ],
+          "vtab_after": 1466,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 14,
+          "hist_before": [
+            21,
+            21
+          ],
+          "hist_after": [
+            14,
+            14
+          ],
+          "vtab_after": 736,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 12,
+          "hist_before": [
+            14,
+            14
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 371,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 10,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            10,
+            10
+          ],
+          "vtab_after": 188,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 8,
+          "hist_before": [
+            10,
+            10
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 96,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 51,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 29,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 18,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 12,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 9,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 8,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 7,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 5,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            5,
+            5
+          ],
+          "vtab_after": 5,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 4,
+          "hist_before": [
+            5,
+            5
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "0e70358d43a15e77786b6b6a8e209e89bd5de8c46c8ac616922ed134fcbe9985"
+  },
+  {
+    "label": "batch-p256",
+    "ram": "256m",
+    "inmem": false,
+    "wall_s": 173.02,
+    "peak_rss_mib": 2180.9,
+    "ram_twist_s": 11.22,
+    "ram_twist_rss_mib": 1500.1,
+    "tables_created_series": [
+      31
+    ],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.2831,
+      "round0_s": 0.0069,
+      "rest_s": 0.0047,
+      "fold_s_total": 0.0102,
+      "address_total_s": 0.2954,
+      "init_hist_nonzero": [
+        1270,
+        1270
+      ],
+      "init_vtab_nonzero": 232585,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 722,
+          "hist_before": [
+            1270,
+            1270
+          ],
+          "hist_after": [
+            722,
+            722
+          ],
+          "vtab_after": 116415,
+          "eval_s": 0.0005,
+          "fold_s": 0.0063
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 415,
+          "hist_before": [
+            722,
+            722
+          ],
+          "hist_after": [
+            415,
+            415
+          ],
+          "vtab_after": 58263,
+          "eval_s": 0.0003,
+          "fold_s": 0.0024
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 256,
+          "hist_before": [
+            415,
+            415
+          ],
+          "hist_after": [
+            256,
+            256
+          ],
+          "vtab_after": 29182,
+          "eval_s": 0.0002,
+          "fold_s": 0.0007
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 162,
+          "hist_before": [
+            256,
+            256
+          ],
+          "hist_after": [
+            162,
+            162
+          ],
+          "vtab_after": 14622,
+          "eval_s": 0.0001,
+          "fold_s": 0.0003
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 109,
+          "hist_before": [
+            162,
+            162
+          ],
+          "hist_after": [
+            109,
+            109
+          ],
+          "vtab_after": 7337,
+          "eval_s": 0.0001,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 71,
+          "hist_before": [
+            109,
+            109
+          ],
+          "hist_after": [
+            71,
+            71
+          ],
+          "vtab_after": 3683,
+          "eval_s": 0,
+          "fold_s": 0.0002
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 41,
+          "hist_before": [
+            71,
+            71
+          ],
+          "hist_after": [
+            41,
+            41
+          ],
+          "vtab_after": 1845,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 25,
+          "hist_before": [
+            41,
+            41
+          ],
+          "hist_after": [
+            25,
+            25
+          ],
+          "vtab_after": 926,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 16,
+          "hist_before": [
+            25,
+            25
+          ],
+          "hist_after": [
+            16,
+            16
+          ],
+          "vtab_after": 465,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 12,
+          "hist_before": [
+            16,
+            16
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 235,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 9,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            9,
+            9
+          ],
+          "vtab_after": 120,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 8,
+          "hist_before": [
+            9,
+            9
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 63,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 35,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 21,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 14,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 10,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 8,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 7,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 5,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            5,
+            5
+          ],
+          "vtab_after": 5,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 4,
+          "hist_before": [
+            5,
+            5
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "6dab38600420dd16766d9eb59fce3f5ccd91aacd24b81f0da3fbb998844f38ea"
+  },
+  {
+    "label": "batch-inmem",
+    "ram": "1g",
+    "inmem": true,
+    "wall_s": 166.26,
+    "peak_rss_mib": 2011.2,
+    "ram_twist_s": 9.06,
+    "ram_twist_rss_mib": 1330,
+    "tables_created_series": [],
+    "a24": {
+      "a": 24,
+      "np": 2,
+      "setup_s": 0.199,
+      "round0_s": 0.0054,
+      "rest_s": 0.0031,
+      "fold_s_total": 0.0075,
+      "address_total_s": 0.2081,
+      "init_hist_nonzero": [
+        1270,
+        1270
+      ],
+      "init_vtab_nonzero": 232585,
+      "rounds": [
+        {
+          "round": 0,
+          "remaining": 24,
+          "active_pairs": 722,
+          "hist_before": [
+            1270,
+            1270
+          ],
+          "hist_after": [
+            722,
+            722
+          ],
+          "vtab_after": 116415,
+          "eval_s": 0.0005,
+          "fold_s": 0.005
+        },
+        {
+          "round": 1,
+          "remaining": 23,
+          "active_pairs": 415,
+          "hist_before": [
+            722,
+            722
+          ],
+          "hist_after": [
+            415,
+            415
+          ],
+          "vtab_after": 58263,
+          "eval_s": 0.0002,
+          "fold_s": 0.0016
+        },
+        {
+          "round": 2,
+          "remaining": 22,
+          "active_pairs": 256,
+          "hist_before": [
+            415,
+            415
+          ],
+          "hist_after": [
+            256,
+            256
+          ],
+          "vtab_after": 29182,
+          "eval_s": 0.0001,
+          "fold_s": 0.0005
+        },
+        {
+          "round": 3,
+          "remaining": 21,
+          "active_pairs": 162,
+          "hist_before": [
+            256,
+            256
+          ],
+          "hist_after": [
+            162,
+            162
+          ],
+          "vtab_after": 14622,
+          "eval_s": 0.0001,
+          "fold_s": 0.0002
+        },
+        {
+          "round": 4,
+          "remaining": 20,
+          "active_pairs": 109,
+          "hist_before": [
+            162,
+            162
+          ],
+          "hist_after": [
+            109,
+            109
+          ],
+          "vtab_after": 7337,
+          "eval_s": 0.0001,
+          "fold_s": 0.0001
+        },
+        {
+          "round": 5,
+          "remaining": 19,
+          "active_pairs": 71,
+          "hist_before": [
+            109,
+            109
+          ],
+          "hist_after": [
+            71,
+            71
+          ],
+          "vtab_after": 3683,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 6,
+          "remaining": 18,
+          "active_pairs": 41,
+          "hist_before": [
+            71,
+            71
+          ],
+          "hist_after": [
+            41,
+            41
+          ],
+          "vtab_after": 1845,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 7,
+          "remaining": 17,
+          "active_pairs": 25,
+          "hist_before": [
+            41,
+            41
+          ],
+          "hist_after": [
+            25,
+            25
+          ],
+          "vtab_after": 926,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 8,
+          "remaining": 16,
+          "active_pairs": 16,
+          "hist_before": [
+            25,
+            25
+          ],
+          "hist_after": [
+            16,
+            16
+          ],
+          "vtab_after": 465,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 9,
+          "remaining": 15,
+          "active_pairs": 12,
+          "hist_before": [
+            16,
+            16
+          ],
+          "hist_after": [
+            12,
+            12
+          ],
+          "vtab_after": 235,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 10,
+          "remaining": 14,
+          "active_pairs": 9,
+          "hist_before": [
+            12,
+            12
+          ],
+          "hist_after": [
+            9,
+            9
+          ],
+          "vtab_after": 120,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 11,
+          "remaining": 13,
+          "active_pairs": 8,
+          "hist_before": [
+            9,
+            9
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 63,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 12,
+          "remaining": 12,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 35,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 13,
+          "remaining": 11,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 21,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 14,
+          "remaining": 10,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 14,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 15,
+          "remaining": 9,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 10,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 16,
+          "remaining": 8,
+          "active_pairs": 8,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            8,
+            8
+          ],
+          "vtab_after": 8,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 17,
+          "remaining": 7,
+          "active_pairs": 7,
+          "hist_before": [
+            8,
+            8
+          ],
+          "hist_after": [
+            7,
+            7
+          ],
+          "vtab_after": 7,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 18,
+          "remaining": 6,
+          "active_pairs": 5,
+          "hist_before": [
+            7,
+            7
+          ],
+          "hist_after": [
+            5,
+            5
+          ],
+          "vtab_after": 5,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 19,
+          "remaining": 5,
+          "active_pairs": 4,
+          "hist_before": [
+            5,
+            5
+          ],
+          "hist_after": [
+            4,
+            4
+          ],
+          "vtab_after": 4,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 20,
+          "remaining": 4,
+          "active_pairs": 3,
+          "hist_before": [
+            4,
+            4
+          ],
+          "hist_after": [
+            3,
+            3
+          ],
+          "vtab_after": 3,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 21,
+          "remaining": 3,
+          "active_pairs": 2,
+          "hist_before": [
+            3,
+            3
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 22,
+          "remaining": 2,
+          "active_pairs": 2,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            2,
+            2
+          ],
+          "vtab_after": 2,
+          "eval_s": 0,
+          "fold_s": 0
+        },
+        {
+          "round": 23,
+          "remaining": 1,
+          "active_pairs": 1,
+          "hist_before": [
+            2,
+            2
+          ],
+          "hist_after": [
+            1,
+            1
+          ],
+          "vtab_after": 1,
+          "eval_s": 0,
+          "fold_s": 0
+        }
+      ]
+    },
+    "hash": "6dab38600420dd16766d9eb59fce3f5ccd91aacd24b81f0da3fbb998844f38ea"
+  }
+]

@@ -1197,6 +1197,17 @@ fn rw_sumcheck_sparse(
         log.bind(chal);
     }
 
+    // P-12 probe only (feature `p12-sparse-twist` + `ZKS_P12_SPARSE=1`): sparse
+    // address-round evaluation. Compiled out of default builds; never creates
+    // dense/paged `hist`/`vtab` tables. Proof polynomial and messages unchanged.
+    #[cfg(feature = "p12-sparse-twist")]
+    if crate::twist_sparse::requested() {
+        return crate::twist_sparse::rw_sumcheck_address_rounds_sparse(
+            a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log,
+            transcript, &msg_label, &chal_label, &mut msgs, &mut rs, cur,
+        );
+    }
+
     // F-48e.3: production bounded paging of the three dense address tables
     // (`hist[0..np]` and `vtab`, 768 MiB at A=24) when the host configured
     // `[memory] ram` and A>=24; smaller profiles stay in-memory.

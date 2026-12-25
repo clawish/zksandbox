@@ -27,3 +27,6 @@ test-policy-switch = []
 # P-06 probe only: explicit bounded paging of dense address-round tables.
 # Not enabled in any production build or release artifact.
 p06-paging = ["prover", "p06-blockstore"]
+# P-12 probe only: sparse address-round Twist sumcheck. Off by default; even
+# with the feature compiled in, requires ZKS_P12_SPARSE=1 at runtime.
+p12-sparse-twist = ["prover"]

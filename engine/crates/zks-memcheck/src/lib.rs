@@ -49,6 +49,8 @@ pub mod twist;
 pub mod twist;
 #[cfg(feature = "p06-paging")]
 mod p06_paging;
+#[cfg(feature = "p12-sparse-twist")]
+mod twist_sparse;
 
 /// Concatenate a transcript label suffix, as Python's
 /// `label + b"/…"`.

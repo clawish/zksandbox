@@ -19,6 +19,8 @@ serde_json = "1"
 [features]
 # P-06 probe only: not enabled in production builds.
 p06-paging = ["zks-sdk/p06-paging"]
+# P-12 probe only (see zks-memcheck); off by default.
+p12-sparse-twist = ["zks-sdk/p12-sparse-twist"]
 # Test/A-B only: gate builds with this to allow ZKS_PAGED_TEST_DISABLE;
 # default release builds compile the switch out.
 test-policy-switch = ["zks-sdk/test-policy-switch"]
