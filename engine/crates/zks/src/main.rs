@@ -2039,45 +2039,71 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             gib(mx.saturating_sub(ccur.unwrap_or(0)))
         );
     }
-    // F-48e.2: target `[memory] ram` partition (Option C, A=24 pinned random
-    // m0_list = 8*2^24 = 128 MiB). F-48e.3 may measure and choose
-    // address-sorted/chunked access later; no such mode is available yet.
-    let budget = zkvm_receipt::prover_budget::RamBudgetPartition::new(
-        resolved.ram_bytes,
-        24,
-        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
-    );
+    // F-48e.2/.3: target `[memory] ram` partition (Option C) for A=24.
+    // F-48e.3 implements both modes: `Pinned` when the RAM budget holds the
+    // 8*2^24 = 128 MiB pinned m0_list window + floor + 112 MiB streams
+    // (>=256 MiB), else `AddressSorted` (no pinned window; m0_list is a
+    // bounded paged table read in ascending key order; >=128 MiB minimum).
+    use zkvm_receipt::prover_budget::{RandomAccessMode, RamBudgetPartition};
+    let pinned = RamBudgetPartition::new(resolved.ram_bytes, 24, RandomAccessMode::Pinned);
+    let (budget, access) = if pinned.fits {
+        (pinned, "raw-random")
+    } else {
+        (RamBudgetPartition::new(resolved.ram_bytes, 24, RandomAccessMode::AddressSorted), "address-sorted")
+    };
     let rec_ram = zkvm_receipt::prover_budget::recommended_ram_bytes(
         DOCTOR_MIN_PADDED_T,
         24,
-        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
+        if budget.mode == RandomAccessMode::Pinned {
+            RandomAccessMode::Pinned
+        } else {
+            RandomAccessMode::AddressSorted
+        },
     );
     if budget.fits {
+        let m0_stream = if budget.mode == RandomAccessMode::AddressSorted {
+            (16u64 << 20).min(budget.cache_streams_bytes / 4).max(512 << 10)
+        } else {
+            0
+        };
+        let split = if m0_stream > 0 {
+            format!(
+                "twist {} + m0 sorted stream {}",
+                human_size(budget.cache_streams_bytes.saturating_sub(m0_stream)),
+                human_size(m0_stream)
+            )
+        } else {
+            format!(
+                "twist {} + other {}",
+                human_size(budget.twist_streams_bytes),
+                human_size(budget.other_streams_bytes)
+            )
+        };
         println!(
-            "budget partition: PASS ram={} (A=24, access=raw-random) = fixed floor {} + pinned m0_list window {} + cache/streams {} (twist {} + other {}; minimum ram {}; recommended ram for padded T={} ~{})",
+            "budget partition: PASS ram={} (A=24, access={}) = fixed floor {} + pinned m0_list window {} + cache/streams {} ({}; minimum ram {}; recommended ram for padded T={} ~{})",
             human_size(budget.ram_bytes),
+            access,
             human_size(budget.fixed_floor_bytes),
             human_size(budget.pinned_window_bytes),
             human_size(budget.cache_streams_bytes),
-            human_size(budget.twist_streams_bytes),
-            human_size(budget.other_streams_bytes),
+            split,
             human_size(budget.min_ram_bytes),
             DOCTOR_MIN_PADDED_T,
             human_size(rec_ram)
         );
     } else {
         println!(
-            "budget partition: WARN (ram {} below minimum {} for fixed floor {} + pinned m0_list window {} + minimum streams {}; increase [memory] ram or reduce RAM needs; runs may refuse before proving)",
+            "budget partition: WARN (ram {} below minimum {} for A=24: fixed floor {} + minimum streams {} in address-sorted mode (pinned m0_list mode needs {}); increase [memory] ram or reduce RAM needs; runs may refuse before proving)",
             human_size(budget.ram_bytes),
             human_size(budget.min_ram_bytes),
             human_size(budget.fixed_floor_bytes),
-            human_size(budget.pinned_window_bytes),
-            human_size(zkvm_receipt::prover_budget::MIN_STREAM_BYTES)
+            human_size(zkvm_receipt::prover_budget::MIN_STREAM_BYTES),
+            human_size(pinned.min_ram_bytes),
         );
         warnings += 1;
     }
     println!(
-        "hard resident cap: WARN (interim F-48 manager: [memory] ram bounds only its >=1 MiB anonymous tier; mmap page cache and <1 MiB allocations are not bounded, so ram is not yet a total process resident cap; target Option C partition lands in F-48e.4/.5; use cgroup MemoryMax if a total-host cap is needed)"
+        "hard resident cap: WARN (interim: F-48e.3 pages the dense twist hist/vtab and m0_list under the cache/streams budget, but trace/w/g/commit/Shout/PCS and the F-48 mmap spill are still non-paged (F-48e.4), so ram is not yet a total process resident cap; use cgroup MemoryMax if a total-host cap is needed)"
     );
     warnings += 1;
     let recommended = find_repo_root()

@@ -429,16 +429,18 @@ pub fn preflight_memory_pool(a: u32, t: u64) -> Result<(), SdkError> {
             info.ram_bytes, info.scratch_bytes
         )));
     }
-    // F-48e.2: the RAM portion alone must hold the target partition (fixed
-    // floor + pinned random-access window + minimum streaming caches). Disk
+    // F-48e.2/.3: the RAM portion alone must hold the target partition
+    // (fixed floor + pinned random-access window + minimum streaming caches).
+    // When `ram` cannot hold the pinned 8*2^A window, F-48e.3's paged path
+    // switches m0_list to address-sorted/chunked access (RandomAccessMode::
+    // AddressSorted, pinned=0) and admission uses that partition instead. Disk
     // scratch cannot back a resident pinned window or streaming cache.
-    zkvm_receipt::prover_budget::RamBudgetPartition::new(
-        info.ram_bytes,
-        a,
-        zkvm_receipt::prover_budget::RandomAccessMode::Pinned,
-    )
-    .check_admission(t)
-    .map_err(|e| SdkError::Resource(e.failure_log()))?;
+    use zkvm_receipt::prover_budget::{RamBudgetPartition, RandomAccessMode};
+    let pinned = RamBudgetPartition::new(info.ram_bytes, a, RandomAccessMode::Pinned);
+    let mode = if pinned.fits { RandomAccessMode::Pinned } else { RandomAccessMode::AddressSorted };
+    RamBudgetPartition::new(info.ram_bytes, a, mode)
+        .check_admission(t)
+        .map_err(|e| SdkError::Resource(e.failure_log()))?;
     Ok(())
 }
 

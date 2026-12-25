@@ -269,37 +269,50 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   required and never auto-runs.
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
   source (flag/file/default), scratch free space, pool capacity, the target
-  F-48e.2 `ram` budget partition (`fixed floor 16 MiB + pinned m0_list window
-  8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor; A>28
-  refused) + cache/streams >= 64 MiB twist + 48 MiB other`; 256 MiB minimum at
-  A=24 raw random access, 128 MiB under the planned but not yet available
-  address-sorted/chunked access option in F-48e.3), an explicit interim
-  `hard resident cap: WARN`, a derived recommended minimum pool for the
-  active/default image (footprint model at the smallest padded `T`), and
-  live/peak bytes. If `ram + scratch` is below the recommended minimum, or
-  `ram` is below the partition minimum, it prints a non-fatal WARN (sizes +
-  hint to increase `[memory] ram` or reduce RAM needs); runs may refuse before
-  proving, and that admission refusal remains the hard gate (a warning only,
-  since future smaller images may legitimately use smaller pools).
+  F-48e.2/.3 `ram` budget partition (`fixed floor 16 MiB + pinned m0_list
+  window 8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor;
+  A>28 refused) + cache/streams >= 64 MiB twist + 48 MiB other`), the effective
+  access mode, an explicit interim `hard resident cap: WARN`, a derived
+  recommended minimum pool for the active/default image (footprint model at
+  the smallest padded `T`), and live/peak bytes. At A=24 the pinned mode needs
+  `ram >= 256 MiB`; below that (down to 128 MiB) F-48e.3 switches `m0_list` to
+  address-sorted/chunked paging with no pinned window (16 MiB `m0` streaming
+  cache + 96 MiB twist cache at 128 MiB). If `ram + scratch` is below the
+  recommended minimum, or `ram` is below the active partition minimum, it
+  prints a non-fatal WARN (sizes + hint to increase `[memory] ram` or reduce
+  RAM needs); runs may refuse before proving, and that admission refusal
+  remains the hard gate (a warning only, since future smaller images may
+  legitimately use smaller pools).
 - **No manager env flags:** the legacy environment variables are removed; the
   manager is always part of the host. `scratch=0` disables spilling and is
   pure RAM (byte-identical proofs).
 - **Admission:** a run is admitted when it fits `ram + scratch` **and** `ram`
-  can hold the target partition (fixed floor + pinned random window + minimum
-  streams); disk `scratch` cannot back a resident pinned window. A genuinely
-  too-small pool or RAM partition refuses cleanly as an out-of-model host
-  failure (no proof, instance or receipt). Address-sorted/chunked access that
-  could remove the pinned window is planned for F-48e.3 and is not available
-  yet.
-- **Current limitation (until F-48e):** the manager's `ram` budget currently
-  bounds only its ≥1 MiB anonymous-RAM tier; mmap file-backed scratch pages
-  (OS page cache) and <1 MiB allocations are not counted. Without an external
-  cgroup `MemoryMax`, `ram` is therefore **not yet a hard total resident-RAM
-  cap** and a large proof can still be OOM-killed. Owner chose explicit managed
-  paging (Option C; P-11 `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a
-  true resident cap; docs/doctor will advertise it as such only when F-48e.5
-  closes. `zks doctor` currently warns when the pool is below the derived
-  admission minimum. Target semantic (F-48e, Option C): `ram` is the process's
+  can hold the active partition (fixed floor + pinned random window when it
+  fits + minimum streams; otherwise the address-sorted minimum of fixed floor
+  + streams, 128 MiB at A=24); disk `scratch` cannot back a resident pinned
+  window. A genuinely too-small pool or RAM partition refuses cleanly as an
+  out-of-model host failure (no proof, instance or receipt).
+- **F-48e.3 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list`):** the dense
+  A=24 twist tables (768 MiB) are paged through `zks-paged` (`PagedTable<K>`,
+  256 KiB blocks, CLOCK, prefetch 2) with `cache_bytes` derived from the
+  `ram` partition (`ram - 16 MiB floor - pinned window`), never a fixed 256 MiB
+  default. `m0_list` stays resident (128 MiB pinned window) when `ram >= 256
+  MiB`; otherwise it is paged and read address-sorted (no 34 GB random-read
+  thrash). `ZKS_PAGED_STATS=1` prints the `[zks-paged]` mode/cache/stats
+  lines. Remaining trace/w/g/commit/Shout/PCS tables and the F-48 mmap spill
+  are still non-paged (F-48e.4), so `ram` is **not yet a hard total RSS cap**.
+- **Current limitation (until F-48e.4/.5):** the manager's `ram` budget still
+  bounds only its ≥1 MiB anonymous-RAM tier for non-migrated tables; mmap
+  file-backed scratch pages (OS page cache) and <1 MiB allocations are not
+  counted, and the trace/w/g/commit/Shout/PCS tables plus the F-48 mmap spill
+  remain non-paged. Without an external cgroup `MemoryMax`, `ram` is therefore
+  **not yet a hard total resident-RAM cap** and a large proof can still be
+  OOM-killed. Owner chose explicit managed paging (Option C; P-11
+  `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a true resident cap; F-48e.3
+  has migrated the dense twist `hist`/`vtab` and `m0_list`, and docs/doctor
+  will advertise `ram` as a hard cap only when F-48e.5 closes. `zks doctor`
+  currently warns when the pool is below the derived admission minimum and
+  always shows the interim `hard resident cap: WARN`. Target semantic (F-48e, Option C): `ram` is the process's
   resident-memory budget (bounded paging cache + non-paged live data + fixed
   overhead, with a pinned random-access window where required); OS page cache
   for file-backed paging I/O is kernel-managed/reclaimable outside `ram` (use a

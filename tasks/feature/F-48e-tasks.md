@@ -87,7 +87,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   vector-runner 102/102, f16-gc-gate PASS, V-05 mandatory 11/11;
   `verifier.wasm` `3e1f19c3…` unchanged; no proof/receipt/image/wire change.
 
-### F-48e.3 — migrate dense twist tables + `m0_list`
+### F-48e.3 — migrate dense twist tables + `m0_list` — **DONE 2026-12-25**
 - Replace dense A=24 `hist`/`vtab` twist tables (768 MiB) with `PagedTable<K>`
   per P-11 gated code; prove byte-identical proofs and verify OK for
   credit-transfer T=262,144 and batch T=2^20.
@@ -98,6 +98,26 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   unchanged; add a bounded-RSS regression test (RSS ≤ budget + allowance).
 - At this slice the remaining non-paged floor still exists (~1 GiB in P-11 probe
   before further migration) — do not claim total cap yet.
+- **Evidence:** `zks_paged::configure_prover` wired from `hostmem::init` with
+  resolved `[memory] ram` + `scratch_dir`; `zks-memcheck::paged` pages the
+  dense `hist`/`vtab` tables as `PagedTable<K>` (256 KiB blocks, CLOCK,
+  prefetch 2) with `cache_bytes` from the F-48e.2 partition (112/304/368/880
+  MiB at ram=256 MiB/448 MiB/512 MiB/1 GiB; A>=24 only, A<=23 stays in memory).
+  `m0_list` policy: `Pinned` resident dense `Vec<u64>` (128 MiB window) when
+  `ram >= floor + 8*2^A + 112 MiB` (A=24: 256 MiB), else `AddressSorted`
+  `PagedTable<u64>` (16 MiB stream) with sorted-key loads in WriteLog / Inc /
+  `M_0~` and `build_witness_lean_paged` (no thrash). `preflight_memory_pool`
+  admits `Pinned` if it fits else `AddressSorted`; `zks doctor` shows the
+  effective mode/split and keeps an interim hard-cap WARN. Proof bytes
+  byte-identical to same-binary in-memory and pre-slice commit 8d9ccae: CT
+  `T=262,144` 467,670 B sha256 `0e70358d…fe9985`; batch `T=1,048,576` 569,414 B
+  sha256 `6dab3860…f38ea`; `zks run` verify OK. New gate
+  `compiler/tools/f48e3-paging-gate.mjs` → **F48E3 PAGING PASS** (CT @256/448/
+  512 MiB peak RSS 1244.5/1439.2/1497.4 MiB, wall 31.25/29.38/30.65 s; batch
+  @256/448/512 MiB 2204.1/2392.1/2456.8 MiB, 69.92/72.85/68.80 s; CT @128 MiB
+  AddressSorted 1258.9 MiB, 32.99 s; in-memory 1424.0 MiB/21.40 s and
+  2047.8 MiB/56.85 s). Remaining ~1 GiB non-paged floor + F-48 mmap spill stays
+  for F-48e.4; no hard total RSS cap claimed before F-48e.5.
 
 ### F-48e.4 — migrate remaining large tables; retire mmap spill
 - Migrate execution trace, component witness `w`, `g` commit, Shout plan

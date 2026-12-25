@@ -1577,38 +1577,48 @@ placement.
   `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
   free space and live/peak accounting.
 
-  **F-48e.2 target `ram` partition (2026-12-25, Option C; interim until
-  F-48e.4/.5).** `ram = X` is the target **total process resident** budget,
-  partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
+  **F-48e.2/.3 target `ram` partition and migrated paging (2026-12-25, Option C;
+  interim until F-48e.4/.5).** `ram = X` is the target **total process resident**
+  budget, partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
   `X = fixed_floor + pinned_random_window + cache_streams`:
   `fixed_floor = 16 MiB` (non-paged fixed/metadata overhead target; also covers
   `m0_list` for A<=20);
   `pinned_random_window = 8 * 2^A` bytes for A in 21..=28 under raw random
   `m0_list` access (`m0_list` is `Vec<u64>` of `2^A` entries,
   `engine/crates/zks-prover/src/prove.rs`: A=22 32 MiB, A=23 64 MiB, A=24
-  128 MiB, A=25 256 MiB, A=28 2 GiB), 0 for A<=20 or planned
-  address-sorted/chunked access (F-48e.3, not available yet); A>28 is refused
-  explicitly as outside the model;
+  128 MiB, A=25 256 MiB, A=28 2 GiB), 0 for A<=20 or address-sorted/chunked
+  access; A>28 is refused explicitly as outside the model;
   `cache_streams = X - fixed_floor - pinned_random_window >= 112 MiB`
   (`twist >= 64 MiB`, `other witness/commit/PCS streams >= 48 MiB`, with
   `twist = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)`).
   Minimum `ram` is therefore `128 MiB + 8 * 2^A` (256 MiB at A=24, 2176 MiB at
-  A=28) under pinned random access, or 128 MiB under planned address-sorted
-  access. Recommended `ram` for padded trace length `T` is
+  A=28) under pinned random access, or 128 MiB under address-sorted access.
+  Recommended `ram` for padded trace length `T` is
   `128 MiB + 8 * 2^A + 48 MiB * max(0, log2(T) - 16)` under pinned random
   access, giving 256 MiB at A=24/T=2^16 and 448 MiB at A=24/T=2^20 (P-11
-  range; 320 MiB at A=24/T=2^20 and 2368 MiB at A=28/T=2^20 under the planned
-  address-sorted option). `zks-paged::Config.cache_bytes`
-  corresponds to `cache_streams`, **not** total `ram`; disk `scratch` is paging
-  backing and cannot satisfy a resident pinned window or streaming cache.
-  Pre-proof admission still checks the calibrated `ram + scratch` logical
-  footprint and additionally refuses cleanly when `ram` cannot hold the
-  partition (out-of-model failure, no proof/receipt). `zks doctor` prints the
-  effective partition and an explicit interim `hard resident cap: WARN` while
-  the F-48 mmap manager remains; **do not advertise `ram` as a hard total RSS
-  cap before F-48e.4/.5**. OS page cache for `pread`/`pwrite` is
+  range; 320 MiB at A=24/T=2^20 and 2368 MiB at A=28/T=2^20 under
+  address-sorted access). `zks-paged::Config.cache_bytes` corresponds to
+  `cache_streams`, **not** total `ram`; disk `scratch` is paging backing and
+  cannot satisfy a resident pinned window or streaming cache.
+  **F-48e.3 migration (A>=24, bounded production paging):** the dense A=24
+  twist `hist`/`vtab` tables (768 MiB) are `zks-paged::PagedTable<K>` over the
+  shared bounded CLOCK/prefetch-2 store whose `cache_bytes` is derived from the
+  F-48e.2 partition (`cache_streams`, 112 MiB at ram=256 MiB), never a
+  hard-coded 256 MiB; `m0_list` policy is `Pinned` (dense resident `Vec<u64>`,
+  exactly the 128 MiB pinned window) when `ram` holds
+  `floor + 8*2^A + 112 MiB` (A=24: >=256 MiB), else `AddressSorted`: `m0_list`
+  is a bounded `PagedTable<u64>` (16 MiB streaming cache + twist gets the rest
+  of `cache_streams`) and every read is replayed in ascending key order
+  (`WriteLog`, witness Inc replay, sorted M_0 evaluation) so no random-read
+  thrash occurs. Trace/w/g/commit/Shout/PCS and the F-48 mmap spill remain
+  non-paged (F-48e.4), so peak RSS is still well above `ram`; admission still
+  checks the calibrated `ram + scratch` logical footprint and the RAM partition
+  (`Pinned` if it fits, else `AddressSorted`; out-of-model refusal, no
+  proof/receipt). `zks doctor` prints the effective mode/partition and an
+  explicit interim `hard resident cap: WARN`; **do not advertise `ram` as a hard
+  total RSS cap before F-48e.4/.5**. OS page cache for `pread`/`pwrite` is
   kernel-managed/reclaimable and outside `ram`. Evidence:
-  `spec/notes/p11-explicit-paging.md` (§9, F-48e.2 entry).
+  `spec/notes/p11-explicit-paging.md` (§9, F-48e.2/.3 entries).
 
   **Implemented (0.2.0, F-48):** the
   footprint model is recalibrated to post-F-40 measurements (base 256 MiB +
@@ -1665,6 +1675,7 @@ placement.
 | 2026-12-25 (c) | **F-48e.1 done (`zks-paged` crate):** promoted the P-11 probe blockstore to maintained engine crate `zks-paged` (typed `PagedTable<T>`, `Config` 256 KiB blocks/prefetch 2/CLOCK+LRU, `PagedError::{Budget,Io,Space,Refusal}`, stats/telemetry, unlinked `create_new` backing files, Unix `FileExt` with Windows F-42 hook, deterministic ordering). 13 tests + `access_model` bench (m0 random thrash / pinned window), probe internal `p06-*` names preserved, optional `zks-memcheck` dependency path refreshed; no production wiring or proof/image/wire change. |
 | 2026-12-25 (d) | **Review sweep (owner ruling "fix them"):** roadmap order aligned across TASKS/PLAN/README/docs (next = F-48e .2–.5 + F-53, then the 0.3.0 cut F-54, then F-49d/F-49e); `docs/cli.md` F-53 timeout marked planned — the shipped parser accepts only `[memory]`/`[image]`, so `[run]` must not be written yet; F-05b claimed DONE (gate condition F-49 met 2026-12-24; the V-05 release gate no longer reports it gated — only the P-02 A/T sweep remains pending); F-54 0.3.0 release-cut brief queued; default gc-script proof (T=8,388,608) converted from a dangling "pending" into an explicit F-48e.5 decision point. Docs/tasks/gate-reporting only; no proof/receipt/wire/image change. |
 | 2026-12-25 (e) | **F-48e.2 — `[memory] ram` target budget partition, admission and doctor:** published P-11 partition formulas as constants in `zkvm_receipt::prover_budget` (`16 MiB fixed floor + pinned m0_list window 8*2^A for A in 21..=28 (128 MiB at A=24, 2 GiB at A=28; A<=20 folded into floor; A>28 refused) + cache/streams >= 64 MiB twist + 48 MiB other`, 256 MiB baseline at A=24, 448 MiB recommended at A=24/T=2^20); pre-proof RAM-partition refusal added alongside the existing `ram+scratch` footprint gate (disk cannot host a resident pinned window); `zks doctor` prints the effective partition and an explicit interim `hard resident cap: WARN` (F-48 manager still interim, no hard total RSS claim until F-48e.4/.5). No prover-table migration, proof/receipt/image/wire change, or guest `run_memory_limit` change. |
+| 2026-12-25 (f) | **F-48e.3 — dense twist `hist`/`vtab` + `m0_list` migrated to `zks-paged`:** production A>=24 bounded paging now uses `zks-paged` (`PagedTable<K>`, 256 KiB blocks, CLOCK, prefetch 2, unlinked files in scratch) with `cache_bytes` derived from the F-48e.2 `ram` partition (112/304/368/880 MiB at ram=256 MiB/448 MiB/512 MiB/1 GiB; not hard-coded 256 MiB) for the 768 MiB dense twist tables. `m0_list` policy measured and thresholded: `Pinned` dense resident 128 MiB window when `ram >= 256 MiB` at A=24 (`floor + 8*2^A + 112 MiB`), else `AddressSorted` paged table (16 MiB stream) with all reads in ascending key order (no random thrash; 128 MiB minimum); admission and `zks doctor` show the effective mode (address-sorted is now implemented, not planned). Proof bytes verified identical to same-binary in-memory and pre-slice base (`0e70358d…` CT 467,670 B; `6dab3860…` batch 569,414 B) with `zks run` verify OK; new bounded-RSS/stats gate `compiler/tools/f48e3-paging-gate.mjs`. Remaining trace/w/g/commit/Shout/PCS and the F-48 mmap spill stay non-paged (F-48e.4), so `ram` is still NOT a total hard RSS cap (F-48e.5); no receipt/wire/image/verifier change. |
 | 2026-12-24 (l) | **F-51 implemented (`zks doctor` minimum-pool warning):** doctor derives the recommended minimum host pool for the active/default image from `zkvm-receipt::prover_budget` at baseline T=65,536 (js-v1 A=24: 1,392,508,928 B ≈1.30 GiB), shows it beside pool capacity, and prints non-fatal `memory fit: WARN` below it (exit 0; admission refusal remains hard gate). CLI tests + docs/F-48 note; no admission/proof/receipt/runtime/image change. Note: `512m+1g` =1.50 GiB is above the derived ~1.30 GiB minimum and prints PASS; `512m+0` warns. |
 | 2026-12-24 (m) | **F-16f done (real RawGc gate):** removed JS `makeJsGc` mirror; `f16-gc-gate.mjs` builds real gc/v1 ELFs via the image recipes and runs `zks run --elf` for conformance/pressure vectors (oracle hash, repeated-run identity, no-GC identity/MEMORY_LIMIT, tightened 64 KiB-arena collection evidence, reject/activation, v1 corpus). Gate wall 4:00.99 / RSS 861,472 KiB on 12 GiB host; production runtime/lowering/image unchanged; verifier.wasm unchanged. |
 | 2026-12-24 | **Image version axes clarified:** profile id (`js-v1`), manifest format `v` (`v: 1` / `zksandbox/image/v1`), and official release (`js-v1@0.1.0`, tag `image-js-v1-0.1.0`) are independent; only `image_id` is identity, release version is metadata. |

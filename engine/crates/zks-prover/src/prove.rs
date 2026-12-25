@@ -14,6 +14,7 @@ use zks_format::{PcsMode, PcsProof, Proof, PublicInstance, VerifyingKey};
 use zks_isa::bytecode::{TraceRecord, VirtualMachine};
 use zks_isa::riscv::Trap;
 use zks_memcheck::onehot::AddrComps;
+use zks_memcheck::paged::{self, M0Source};
 use zks_memcheck::shout::shout_prove;
 use zks_memcheck::twist::{self as tw, FinalMem, TwistClaims};
 use zks_mosaic::{batch_prove_packed, place_in_g_packed};
@@ -33,6 +34,44 @@ use crate::keygen::{Derived, KeyError, WORD_BITS};
 /// Internal host-side trace storage guard (not a guest meter and not a user
 /// run input). Host-side `(A,T)` memory admission is separate (F-27.3).
 const TRACE_STORAGE_GUARD: usize = 1 << 26;
+
+/// F-48e.3: `m0_list` (2^A u64 words) storage chosen by the F-48e.2 partition.
+/// `Pinned` keeps the dense `Vec<u64>` resident (its size is the pinned random
+/// window); `AddressSorted` stores it in a bounded `PagedTable<u64>` and all
+/// accesses are reordered by ascending key so there is no random-read thrash.
+enum M0Storage {
+    Pinned(Vec<u64>),
+    Paged(&'static zks_paged::PagedTable<u64>),
+}
+
+impl M0Storage {
+    fn as_source(&self) -> M0Source<'_> {
+        match self {
+            M0Storage::Pinned(v) => M0Source::Slice(v),
+            M0Storage::Paged(t) => M0Source::Paged(t),
+        }
+    }
+}
+
+fn make_m0_storage(ram_a: usize, m0: &BTreeMap<usize, u64>) -> M0Storage {
+    if let Some(plan) = paged::plan(ram_a as u32) {
+        if let Some(ref table) = plan.m0_table {
+            let nk = 1usize << ram_a;
+            let mut buf = vec![0u64; 1 << 14];
+            let mut start = 0usize;
+            while start < nk {
+                let n = (nk - start).min(buf.len());
+                for (j, k) in (start..start + n).enumerate() {
+                    buf[j] = m0.get(&k).copied().unwrap_or(0);
+                }
+                table.store_range(start, &buf[..n]).expect("paged m0_list store_range");
+                start += n;
+            }
+            return M0Storage::Paged(table);
+        }
+    }
+    M0Storage::Pinned((0..1usize << ram_a).map(|k| m0.get(&k).copied().unwrap_or(0)).collect())
+}
 
 /// A test-only trace mutator (Python `hooks={"trace": fn}`).
 pub type TraceHook<'a> = dyn FnMut(&mut Vec<TraceRecord>) + 'a;
@@ -249,11 +288,10 @@ pub fn prove_execution(
         &trace.iter().map(|r| r.rd_val).collect::<Vec<_>>(),
     );
     let ram_a = derived.ram_a;
-    let m0_list: Vec<u64> = (0..1usize << ram_a)
-        .map(|k| ex.m0.get(&k).copied().unwrap_or(0))
-        .collect();
+    let m0_storage = make_m0_storage(ram_a, &ex.m0);
+    let m0_list = m0_storage.as_source();
     let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
-    let ram_wit = tw::build_witness_lean(
+    let ram_wit = tw::build_witness_lean_paged(
         &di.ram,
         &m0_list,
         vec![ridx.clone()],
@@ -428,7 +466,7 @@ pub fn prove_execution(
         s_out: derived.mm.output_base >> o,
         words: encode_region(&inst.output, o)?,
     };
-    let (ram_proof, ram_out) = tw::twist_prove(
+    let (ram_proof, ram_out) = tw::twist_prove_m0(
         &di.ram,
         &m0_list,
         &ram_wit,
@@ -438,7 +476,7 @@ pub fn prove_execution(
         Some(&final_mem),
         false,
     );
-    drop((ram_wit, m0_list));
+    drop((ram_wit, m0_storage));
     crate::memtrace::mark("ram twist");
 
     // Step 5: routers.

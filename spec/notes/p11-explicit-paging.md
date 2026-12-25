@@ -428,3 +428,99 @@ disk backing and cannot host the pinned window or streaming caches.
   102/102, f16-gc-gate PASS, V-05 mandatory 11/11; `verifier.wasm` sha256
   `3e1f19c3…` unchanged. No proof/receipt/image/wire or guest
   `run_memory_limit` change.
+
+## F-48e.3 — migrate dense twist tables + `m0_list` (2026-12-25)
+
+Production bounded paging for A>=24 (A in 24..=28) in `zks-prover` /
+`zks-memcheck` using the maintained `zks-paged` crate (`engine/crates/zks-paged`)
+— no probe dependency, default build always on; A<=23 stays in memory.
+
+### Wiring and policy
+
+- `zkvm-receipt`/`zks-paged` are optional dependencies of `zks-memcheck`,
+  enabled only by its `prover` feature; the verifier build (no `prover`)
+  keeps its dependency graph and `verifier.wasm` byte-identical
+  (`3e1f19c3…`).
+- `zks_paged::configure_prover` receives the resolved `[memory] ram` +
+  `scratch_dir` from `hostmem::init`. At A>=24 the twist paging store is
+  created with `cache_bytes = cache_streams` from the F-48e.2 partition
+  (`ram - fixed_floor - pinned_window`; 112 MiB at ram=256 MiB, 304 MiB at
+  448 MiB, 368 MiB at 512 MiB; 880 MiB at default 1 GiB), 256 KiB blocks,
+  CLOCK, prefetch 2, backing files under `<scratch_dir>/zks-paged` (unlinked).
+  Allocation is tied to the partition/config, never a hard-coded 256 MiB.
+- **`m0_list` policy (measured choice):** `m0_list` is `2^A` `u64` words
+  (`8 * 2^A` bytes; 128 MiB at A=24). If `ram >= fixed_floor + 8*2^A + 112 MiB`
+  (A=24: **256 MiB**), mode=`Pinned`: `m0_list` remains the resident dense
+  `Vec<u64>` (the F-48e.2 pinned random window) and twist uses
+  `cache_streams`. Below that threshold (down to 128 MiB at A=24), mode=
+  `AddressSorted`: no pinned window; `m0_list` is a `PagedTable<u64>` with a
+  16 MiB streaming cache (`min(16 MiB, cache_streams/4)`) and twist gets the
+  rest (96 MiB at ram=128 MiB). `WriteLog`, the witness `Inc` replay, and
+  `M_0~` evaluation all read `m0_list` in ascending key order with bounded
+  sequential `load_range` chunks, so there is no 34 GB random-read thrash
+  (P-11 access model). Admission (`preflight_memory_pool`) uses `Pinned` if
+  it fits, else `AddressSorted`; below 128 MiB at A=24 it refuses cleanly.
+- Dense twist address tables `hist[0..p+1]` and `vtab` (`3 * 2^A K` = 768 MiB
+  at A=24) are `PagedTable<K>` using the same `rw_sumcheck_sparse` address-round
+  arithmetic/transcript; the rest of `twist_prove` (cycle rounds, Val, Inc,
+  final memory) is unchanged and operates on the same sparse data.
+- `[zks-paged]` stats lines (`tag=twist`, and `tag=m0-sorted` when paged) are
+  printed with `ZKS_PAGED_STATS=1`; `ZKS_PAGED_DISABLE=1` is a test-only A/B
+  switch to force the in-memory path in the same binary.
+- `zks doctor` now shows the effective access mode (`raw-random` vs
+  `address-sorted`) and partition split (m0 sorted stream 16 MiB when sorted),
+  keeps the interim `hard resident cap: WARN`, and warns below 128 MiB
+  (address-sorted minimum) or below the F-51 pool minimum.
+
+### Measurements (12 GiB WSL2 host; same binary, `--scratch 2g`)
+
+`node compiler/tools/f48e3-paging-gate.mjs` runs compile + prove for
+credit-transfer (`T=262,144`, bundle `image_id 13472f0c…`, proof 467,670 B
+sha256 `0e70358d43a15e77786b6b6a8e209e89bd5de8c46c8ac616922ed134fcbe9985`)
+and credit-transfer-batch (`T=1,048,576`, bundle `image_id 57998dfb…`, proof
+569,414 B sha256 `6dab38600420dd16766d9eb59fce3f5ccd91aacd24b81f0da3fbb998844f38ea`),
+comparing each paged run's proof sha256 against the same-binary in-memory
+proof (`ZKS_PAGED_DISABLE=1`, `--ram 1g`); all rows are byte-identical
+(credit-transfer and batch base proofs were also confirmed identical to
+commit 8d9ccae before this slice).
+
+| workload | ram | m0 mode | twist cache | peak RSS | wall | proof |
+|---|---:|---|---:|---:|---:|---|
+| credit-transfer T=262,144 | in-memory (1g, no paging) | - | - | 1,424.0 MiB | 21.40 s | `0e70358d…` |
+| credit-transfer | 256 MiB | Pinned | 112 MiB | 1,244.5 MiB | 31.25 s | `0e70358d…` |
+| credit-transfer | 448 MiB | Pinned | 304 MiB | 1,439.2 MiB | 29.38 s | `0e70358d…` |
+| credit-transfer | 512 MiB | Pinned | 368 MiB | 1,497.4 MiB | 30.65 s | `0e70358d…` |
+| credit-transfer | 128 MiB | AddressSorted | 96 MiB (+16 MiB m0) | 1,258.9 MiB | 32.99 s | `0e70358d…` |
+| batch T=1,048,576 | in-memory (1g, no paging) | - | - | 2,047.8 MiB | 56.85 s | `6dab3860…` |
+| batch | 256 MiB | Pinned | 112 MiB | 2,204.1 MiB | 69.92 s | `6dab3860…` |
+| batch | 448 MiB | Pinned | 304 MiB | 2,392.1 MiB | 72.85 s | `6dab3860…` |
+| batch | 512 MiB | Pinned | 368 MiB | 2,456.8 MiB | 68.80 s | `6dab3860…` |
+
+(Twist stats e.g. credit-transfer @256 MiB: `block_reads=12834
+dirty_writebacks=3538 evictions=12386 bytes_read=3,364,356,096`; @512 MiB:
+`evictions=6651 bytes_read=2,129,395,712`; address-sorted 128 MiB m0-sorted
+`bytes_read=268,959,744 block_reads=1026 dirty_writebacks=512` — no thrash.
+RSS is still well above `ram`: the ~1 GiB non-paged floor (trace, w, g commit,
+Shout plan columns, PCS open tables) plus the F-48 mmap spill are not yet
+migrated, as P-11 predicted. `ram` is therefore **not** a total hard RSS cap
+yet; that claim remains blocked on F-48e.4/.5.)
+
+### Gate and verification
+
+- `node compiler/tools/f48e3-paging-gate.mjs`: **F48E3 PAGING PASS** (7 paged
+  prove runs + 2 in-memory prove baselines + 1 full `zks run` prove+verify on
+  the address-sorted 128 MiB path; proof identity, `[zks-paged]` stats/eviction
+  tokens, mode/cache thresholds, m0-sorted read bound, peak RSS <= ram +
+  documented non-paged allowance (CT 1280 MiB, batch 2048 MiB)).
+- `cargo test --offline -p zks-memcheck --features prover`: 51 passed (adds
+  `f48e3_m0_policy_matches_f48e2_partition_thresholds` and
+  `f48e3_sorted_key_loader_handles_sparse_gaps`); `zks-paged` 14 passed;
+  `zkvm-receipt` 3+8+1; `zks-sdk` 9; `zks` CLI 13; `zks-prover` unchanged
+  proof bytes.
+- `vector-runner` 102/102; `f16-gc-gate` PASS; V-05 release gate PASS
+  mandatory 11/11 (only P-02 pending); `verifier.wasm` sha256
+  `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`
+  unchanged; pinned `images/js-v1` ELF/vk/image_id and `images/js-v1-gc`
+  unchanged (no lowering/runtime change).
+- Not in this slice: trace/w/g/commit/Shout/PCS migration and retiring the
+  F-48 mmap spill (F-48e.4), same-box 8 GB A/B and hard-cap claim (F-48e.5).

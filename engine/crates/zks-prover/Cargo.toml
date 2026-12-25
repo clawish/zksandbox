@@ -16,6 +16,7 @@ zks-isa = { path = "../zks-isa" }
 zks-memcheck = { path = "../zks-memcheck", features = ["prover"] }
 zks-mosaic = { path = "../zks-mosaic" }
 zks-protocol = { path = "../zks-protocol" }
+zks-paged = { path = "../zks-paged" }
 zks-pcs = { path = "../zks-pcs" }
 zks-router = { path = "../zks-router" }
 zks-spartan = { path = "../zks-spartan" }

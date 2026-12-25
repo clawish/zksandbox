@@ -12,8 +12,10 @@
 //! are deterministic functions of the cache layout and access order: no wall
 //! clock, address-dependent ordering, or hash iteration order participates.
 //!
-//! This crate is maintained infrastructure only; F-48e.1 does not wire it into
-//! the production prover. No receipt/claim/wire/T/image change is made here.
+//! F-48e.3 wires this crate into the production prover for the dense A=24
+//! twist `hist`/`vtab` tables and (when needed) `m0_list`; trace/w/commit/PCS
+//! and retiring the F-48 mmap spill remain for F-48e.4. No receipt/claim/wire/
+//! T/image change is made here.
 //!
 //! Caveats (see `spec/notes/p11-explicit-paging.md`):
 //! - `pread`/`pwrite` still pass through the OS page cache. This bounds the
@@ -798,6 +800,28 @@ fn zero_vec<T: Copy>(n: usize) -> Result<Vec<T>, PagedError> {
 pub fn unique_tag() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     format!("p{}", COUNTER.fetch_add(1, Ordering::Relaxed))
+}
+
+/// F-48e.3 — host-derived paging configuration for the production prover.
+/// Set once from the resolved `[memory] ram` + `scratch_dir` when the host
+/// memory manager initializes; `None` means the caller did not configure
+/// managed paging (small-profile / test paths stay in-memory).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProverPagingConfig {
+    pub ram_bytes: u64,
+    pub scratch_dir: PathBuf,
+}
+
+static PROVER_PAGING_CONFIG: std::sync::OnceLock<ProverPagingConfig> = std::sync::OnceLock::new();
+
+/// Install the process-wide prover paging configuration (first call wins).
+pub fn configure_prover(config: ProverPagingConfig) {
+    let _ = PROVER_PAGING_CONFIG.set(config);
+}
+
+/// Process-wide prover paging configuration, if installed.
+pub fn prover_config() -> Option<&'static ProverPagingConfig> {
+    PROVER_PAGING_CONFIG.get()
 }
 
 #[cfg(test)]

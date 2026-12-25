@@ -1,0 +1,493 @@
+//! F-48e.3 — production bounded paging of the dense A=24 twist `hist`/`vtab`
+//! tables (768 MiB) and address-sorted/chunked `m0_list` access.
+//!
+//! Uses `zks-paged` (`Config.cache_bytes` = `cache_streams` from the F-48e.2
+//! `[memory] ram` partition) with unlinked backing files in the configured
+//! scratch dir, 256 KiB blocks, CLOCK eviction and sequential prefetch depth 2.
+//! All field arithmetic, the transcript, and proof bytes are identical to the
+//! in-memory path. Remaining large tables (trace/w/g/commit/Shout/PCS) and
+//! retiring the F-48 mmap spill stay for F-48e.4; `ram` is still not a total
+//! hard RSS cap until F-48e.4/.5.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use rayon::prelude::*;
+use zks_field::K;
+use zks_paged::{BlockStore, Config, PagedError, PagedTable, Policy};
+use zks_sumcheck::{SumcheckProof, interpolate_eval};
+use zks_transcript::Transcript;
+use zkvm_receipt::prover_budget::{
+    FIXED_FLOOR_BYTES, MIN_STREAM_BYTES, M0_ELEM_BYTES, M0_PINNED_MIN_A, MAX_MODELLED_A,
+    MIN_OTHER_STREAMS_BYTES, MIN_TWIST_STREAM_BYTES, RamBudgetPartition, RandomAccessMode,
+    pinned_window_bytes,
+};
+
+use crate::lazy::WordEval;
+use crate::twist::{PhiEval, RwView, WriteLog, entry_val};
+
+const MIB: u64 = 1 << 20;
+pub const BLOCK_BYTES: usize = 256 << 10;
+pub const PREFETCH: usize = 2;
+/// Minimum A for which the dense twist tables are worth paging (3 * 2^A * 16 B).
+pub const PAGED_MIN_A: u32 = 24;
+static LAST_STATS: Mutex<Option<String>> = Mutex::new(None);
+
+/// Checked `zks-paged` operation: errors here mean misconfiguration/disk
+/// failure before any claim/wire value is produced, so fail fast cleanly.
+fn checked<T>(r: Result<T, PagedError>, what: &str) -> T {
+    r.unwrap_or_else(|e| panic!("zks-paged {what} failed: {e}"))
+}
+
+/// Where `m0_list` (2^A u64 words) lives for the twist prover.
+pub enum M0Source<'a> {
+    /// Pinned resident `Vec<u64>` (the F-48e.2 pinned random window).
+    Slice(&'a [u64]),
+    /// Bounded paged table read in address-sorted/chunked order (no pinned window).
+    Paged(&'a PagedTable<u64>),
+}
+
+impl M0Source<'_> {
+    pub fn len(&self) -> usize {
+        match self {
+            M0Source::Slice(s) => s.len(),
+            M0Source::Paged(t) => t.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    #[inline]
+    pub fn get(&self, idx: usize) -> u64 {
+        match self {
+            M0Source::Slice(s) => s[idx],
+            M0Source::Paged(t) => checked(t.get(idx), "m0 get"),
+        }
+    }
+    pub fn load_range(&self, start: usize, out: &mut [u64]) {
+        match self {
+            M0Source::Slice(s) => out.copy_from_slice(&s[start..start + out.len()]),
+            M0Source::Paged(t) => checked(t.load_range(start, out), "m0 load_range"),
+        }
+    }
+    /// Evaluate `M_0~` for all `2^A` words into `out` (parallel for pinned
+    /// slice, chunked sequential for paged table).
+    pub(crate) fn eval_all(&self, we: &WordEval, out: &mut [K]) {
+        assert_eq!(out.len(), self.len(), "m0 eval_all length");
+        match self {
+            M0Source::Slice(s) => {
+                if s.len() >= crate::onehot::PAR_THRESHOLD {
+                    out.par_iter_mut()
+                        .zip(s.par_iter())
+                        .for_each(|(dst, &w)| *dst = we.eval(w));
+                } else {
+                    for (dst, &w) in out.iter_mut().zip(s.iter()) {
+                        *dst = we.eval(w);
+                    }
+                }
+            }
+            M0Source::Paged(_) => {
+                const CHUNK: usize = 1 << 14;
+                let mut words = vec![0u64; CHUNK];
+                let mut start = 0usize;
+                while start < out.len() {
+                    let n = (out.len() - start).min(CHUNK);
+                    self.load_range(start, &mut words[..n]);
+                    for j in 0..n {
+                        out[start + j] = we.eval(words[j]);
+                    }
+                    start += n;
+                }
+            }
+        }
+    }
+}
+
+/// F-48e.3 policy plan derived from the F-48e.2 partition and `[memory] ram`.
+pub struct PagingPlan {
+    pub mode: RandomAccessMode,
+    pub partition: RamBudgetPartition,
+    pub twist_store: BlockStore,
+    /// Bounded streaming store for `m0_list` in AddressSorted mode only.
+    pub m0_store: Option<BlockStore>,
+    pub m0_table: Option<PagedTable<u64>>,
+    pub twist_cache_bytes: u64,
+    pub m0_cache_bytes: u64,
+}
+
+/// True when production bounded paging applies for image profile `a`.
+pub fn should_page(a: u32) -> bool {
+    // Test-only A/B switch for proof-identity regression against the same
+    // binary's in-memory path (F-48e.3 gate).
+    if std::env::var_os("ZKS_PAGED_DISABLE").is_some() {
+        return false;
+    }
+    a >= PAGED_MIN_A && a <= MAX_MODELLED_A && zks_paged::prover_config().is_some()
+}
+
+fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> BlockStore {
+    let cache_bytes = usize::try_from(cache_bytes).unwrap_or(usize::MAX);
+    checked(
+        BlockStore::new(Config {
+            cache_bytes,
+            block_bytes: BLOCK_BYTES,
+            prefetch: PREFETCH,
+            policy: Policy::Clock,
+            scratch_dir: scratch_dir.to_path_buf(),
+            tag: tag.to_string(),
+        }),
+        "store new",
+    )
+}
+
+/// Build the F-48e.3 paging plan from the process-wide host config.
+/// - `Pinned` (when `ram >= floor + 8*2^A + 112 MiB`): `m0_list` stays a dense
+///   resident `Vec<u64>` of exactly `8*2^A` bytes (the pinned random window);
+///   twist `hist`/`vtab` share `cache_streams`.
+/// - `AddressSorted` (smaller `ram`): no pinned window; `m0_list` is a bounded
+///   `PagedTable<u64>` read in address-sorted order and twist tables share the
+///   remaining `cache_streams`.
+pub fn plan(a: u32) -> Option<&'static PagingPlan> {
+    static PLAN: OnceLock<(u32, Option<PagingPlan>)> = OnceLock::new();
+    let (cached_a, plan) = PLAN.get_or_init(|| (a, build_plan(a)));
+    if *cached_a == a { plan.as_ref() } else { None }
+}
+
+fn build_plan(a: u32) -> Option<PagingPlan> {
+    if !should_page(a) {
+        return None;
+    }
+    let cfg = zks_paged::prover_config()?;
+    let pinned = RamBudgetPartition::new(cfg.ram_bytes, a, RandomAccessMode::Pinned);
+    let dir: PathBuf = cfg.scratch_dir.join("zks-paged");
+    if pinned.fits {
+        let twist_store = make_store(pinned.cache_streams_bytes, &dir, "twist");
+        return Some(PagingPlan {
+            mode: RandomAccessMode::Pinned,
+            partition: pinned,
+            twist_store,
+            m0_store: None,
+            m0_table: None,
+            twist_cache_bytes: pinned.cache_streams_bytes,
+            m0_cache_bytes: (1u64 << a) * M0_ELEM_BYTES,
+        });
+    }
+    let sorted = RamBudgetPartition::new(cfg.ram_bytes, a, RandomAccessMode::AddressSorted);
+    assert!(
+        sorted.fits,
+        "ram={} cannot hold F-48e.2 address-sorted minimum {} (A={})",
+        cfg.ram_bytes, sorted.min_ram_bytes, a
+    );
+    // Small bounded streaming cache for sorted m0 reads; twist gets the rest.
+    let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
+    let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
+    let m0_store = make_store(m0_cache, &dir, "m0-sorted");
+    let m0_table = checked(
+        m0_store.table(1usize << a, "m0_list"),
+        "m0 table",
+    );
+    let twist_store = make_store(twist_cache, &dir, "twist");
+    Some(PagingPlan {
+        mode: RandomAccessMode::AddressSorted,
+        partition: sorted,
+        twist_store,
+        m0_store: Some(m0_store),
+        m0_table: Some(m0_table),
+        twist_cache_bytes: twist_cache,
+        m0_cache_bytes: m0_cache,
+    })
+}
+
+/// Combined `[zks-paged]` telemetry line (printed on stderr when
+/// `ZKS_PAGED_STATS=1`, and captured for regression assertions).
+pub fn stats_summary(plan: &PagingPlan) -> String {
+    let mut out = format!(
+        "[zks-paged] mode={:?} ram_bytes={} floor_bytes={} pinned_window_bytes={} twist_cache_bytes={} m0_cache_bytes={} min_stream_bytes={}",
+        plan.mode,
+        plan.partition.ram_bytes,
+        FIXED_FLOOR_BYTES,
+        if plan.mode == RandomAccessMode::Pinned { (1u64 << plan.partition.a) * M0_ELEM_BYTES } else { 0 },
+        plan.twist_cache_bytes,
+        plan.m0_cache_bytes,
+        MIN_STREAM_BYTES,
+    );
+    if let Ok(line) = plan.twist_store.try_stats_line() {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    if let Some(store) = &plan.m0_store {
+        if let Ok(line) = store.try_stats_line() {
+            out.push('\n');
+            out.push_str(&line);
+        }
+    }
+    out
+}
+
+pub fn log_stats(plan: &PagingPlan) {
+    let line = stats_summary(plan);
+    *LAST_STATS.lock().unwrap_or_else(|e| e.into_inner()) = Some(line.clone());
+    if std::env::var_os("ZKS_PAGED_STATS").is_some() {
+        eprintln!("{line}");
+    }
+}
+
+/// Last emitted stats summary, for in-process regression tests.
+pub fn last_stats_line() -> Option<String> {
+    LAST_STATS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Paged replacement for the address rounds of `rw_sumcheck_sparse`.
+/// Returns the same `(SumcheckProof, challenges, table MLEs)` triple.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn rw_sumcheck_address_rounds(
+    plan: &PagingPlan,
+    a: usize,
+    np: usize,
+    alpha0: &[K],
+    alphas: &[Vec<K>],
+    beta: &[K],
+    m0: &M0Source<'_>,
+    witness_r_o: &[K],
+    view: &RwView<'_>,
+    log: &WriteLog,
+    transcript: &mut Transcript,
+    msg_label: &[u8],
+    chal_label: &[u8],
+    msgs: &mut Vec<Vec<K>>,
+    rs: &mut Vec<K>,
+    mut cur: K,
+) -> (SumcheckProof, Vec<K>, Vec<K>) {
+    let p = np - 1;
+    let nk = 1usize << a;
+    assert_eq!(m0.len(), nk, "paged twist: m0 length");
+
+    let mut tables: Vec<PagedTable<K>> = (0..np)
+        .map(|x| checked(plan.twist_store.table(nk, &format!("hist{x}")), "hist table"))
+        .collect();
+    let mut vtab: PagedTable<K> = checked(plan.twist_store.table(nk, "vtab"), "vtab table");
+
+    // Sequential initialization of vtab from M_0 (one chunk at a time), then
+    // sequential override of active cells in ascending key order.
+    let ie = WordEval::new(witness_r_o);
+    let chunk = (plan.twist_store.config().block_bytes / std::mem::size_of::<K>()).min(1 << 14);
+    let mut buf = vec![K::ZERO; chunk];
+    let mut u64_buf = vec![0u64; chunk];
+    let mut start = 0usize;
+    while start < nk {
+        let n = (nk - start).min(chunk);
+        m0.load_range(start, &mut u64_buf[..n]);
+        for j in 0..n {
+            buf[j] = ie.eval(u64_buf[j]);
+        }
+        checked(vtab.store_range(start, &buf[..n]), "vtab store_range");
+        start += n;
+    }
+    for (ai, &k) in log.active.iter().enumerate() {
+        checked(vtab.set(k as usize, log.v_group_active(ai, 0)), "vtab active set");
+    }
+    // hist starts zero-filled (sparse file); active entries are in ascending
+    // key order from both WriteLog and the per-cycle counting sort.
+    for (x, h) in tables.iter_mut().enumerate() {
+        let (ks, vs) = view.entries(0, x);
+        for (i, &k) in ks.iter().enumerate() {
+            let idx = k as usize;
+            let val = checked(h.get(idx), "hist get") + entry_val(vs, i);
+            checked(h.set(idx, val), "hist set");
+        }
+    }
+    let (eq0, inc0) = (view.eq(0), view.inc(0));
+
+    let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
+    let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
+    let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
+    let scan_chunk = (plan.twist_store.config().block_bytes / std::mem::size_of::<K>())
+        .min(1 << 14)
+        .max(2);
+    let mut h_buf = vec![K::ZERO; np * scan_chunk * 2];
+    let mut v_buf = vec![K::ZERO; scan_chunk * 2];
+    let mut phi_buf = vec![K::ZERO; np];
+
+    for round in 0..a {
+        let remaining = a - round;
+        let half = 1usize << (remaining - 1);
+        let luts: Vec<PhiEval> = (0..np)
+            .map(|x| PhiEval::new(phi_const[x], &phi_coefs[x][1..]))
+            .collect();
+        let alow: Vec<K> = (0..np).map(|x| phi_coefs[x][0]).collect();
+
+        let mut ev = [K::ZERO; 4];
+        let mut i0 = 0usize;
+        while i0 < half {
+            let count = (half - i0).min(scan_chunk);
+            let lo = 2 * i0;
+            checked(vtab.load_range(lo, &mut v_buf[..2 * count]), "vtab load_range");
+            for x in 0..np {
+                checked(
+                    tables[x].load_range(
+                        lo,
+                        &mut h_buf[x * scan_chunk * 2..x * scan_chunk * 2 + 2 * count],
+                    ),
+                    "hist load_range",
+                );
+            }
+            for j in 0..count {
+                let v0 = v_buf[2 * j];
+                let dv = v0 + v_buf[2 * j + 1];
+                for x in 0..np {
+                    phi_buf[x] = luts[x].eval(i0 + j);
+                }
+                let mut vals = [K::ZERO; 4];
+                for (t, &tv) in ts.iter().enumerate() {
+                    let vt = v0 + tv * dv;
+                    let mut acc = K::ZERO;
+                    for x in 0..np {
+                        let hl = h_buf[x * scan_chunk * 2 + 2 * j];
+                        let hh = h_buf[x * scan_chunk * 2 + 2 * j + 1];
+                        let ht = hl + tv * (hl + hh);
+                        let ph = phi_buf[x] + tv * alow[x];
+                        acc += beta[x] * ht * (vt + ph);
+                    }
+                    let hp = h_buf[p * scan_chunk * 2 + 2 * j]
+                        + tv * (h_buf[p * scan_chunk * 2 + 2 * j]
+                            + h_buf[p * scan_chunk * 2 + 2 * j + 1]);
+                    acc += beta[p] * hp * inc0;
+                    vals[t] = eq0 * acc;
+                }
+                for k in 0..4 {
+                    ev[k] += vals[k];
+                }
+            }
+            i0 += count;
+        }
+        assert_eq!(ev[0] + ev[1], cur, "paged twist: claim inconsistent (g(0)+g(1) != claim)");
+        let mut msg = vec![ev[0]];
+        msg.extend_from_slice(&ev[2..]);
+        transcript.absorb_ks(msg_label, &msg);
+        let chal = transcript.challenge_k(chal_label);
+        msgs.push(msg);
+        rs.push(chal);
+        cur = interpolate_eval(&ev, chal);
+
+        let binder = |x: K, y: K| x + chal * (x + y);
+        for tb in &mut tables {
+            checked(tb.fold_in_place_with(binder), "hist fold");
+        }
+        checked(vtab.fold_in_place_with(binder), "vtab fold");
+        for x in 0..np {
+            let low = phi_coefs[x][0];
+            phi_const[x] += chal * low;
+            phi_coefs[x].remove(0);
+        }
+    }
+    let mut mles = Vec::with_capacity(3 + np);
+    mles.push(eq0);
+    mles.push(checked(vtab.get(0), "vtab mle"));
+    mles.push(inc0);
+    for tb in &tables {
+        mles.push(checked(tb.get(0), "hist mle"));
+    }
+    log_stats(plan);
+    (SumcheckProof { round_msgs: std::mem::take(msgs) }, std::mem::take(rs), mles)
+}
+
+/// Address-sorted unique keys from the access sequences (ascending, deduped).
+/// Used by both `build_witness_lean_paged` and `WriteLog::new_paged` so that
+/// all reads from a paged `m0_list` are sequential in key order.
+pub fn sorted_unique_addresses(addrs: &[&[u32]]) -> Vec<u32> {
+    let mut keys: Vec<u32> = addrs.iter().flat_map(|s| s.iter().copied()).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// Visit `m0[k]` for all `keys` in ascending key order with sequential bounded
+/// `load_range` chunks (span <= CHUNK, regardless of gaps between keys).
+pub fn for_each_word_in_key_order(m0: &M0Source<'_>, keys: &[u32], mut visit: impl FnMut(u32, u64)) {
+    const CHUNK: usize = 1 << 14;
+    let mut words = vec![0u64; CHUNK];
+    let mut start = 0usize;
+    while start < keys.len() {
+        let lo = keys[start] as usize;
+        let mut end = start + 1;
+        while end < keys.len() && (keys[end] as usize - lo + 1) <= CHUNK {
+            end += 1;
+        }
+        let span = keys[end - 1] as usize - lo + 1;
+        m0.load_range(lo, &mut words[..span]);
+        for &k in &keys[start..end] {
+            visit(k, words[(k as usize) - lo]);
+        }
+        start = end;
+    }
+}
+
+/// Load `m0[k]` in ascending key order into a sparse evaluated lookup map,
+/// avoiding random reads from the paged `m0_list`.
+pub(crate) fn preload_sorted_m0_eval(
+    m0: &M0Source<'_>,
+    keys: &[u32],
+    we: &WordEval,
+) -> std::collections::HashMap<u32, K> {
+    let mut out = std::collections::HashMap::with_capacity(keys.len());
+    for_each_word_in_key_order(m0, keys, |k, w| {
+        out.insert(k, we.eval(w));
+    });
+    out
+}
+
+/// Check the F-48e.2 partition constants are consistent with the derived A.
+pub fn m0_policy(a: u32, ram_bytes: u64) -> (RandomAccessMode, u64) {
+    let pinned = pinned_window_bytes(a, RandomAccessMode::Pinned);
+    let min_pinned_ram = FIXED_FLOOR_BYTES.saturating_add(pinned).saturating_add(MIN_STREAM_BYTES);
+    let _ = M0_PINNED_MIN_A; // A<=20 folds into the fixed floor (pinned=0).
+    if pinned != u64::MAX && ram_bytes >= min_pinned_ram {
+        (RandomAccessMode::Pinned, pinned)
+    } else {
+        (RandomAccessMode::AddressSorted, 0)
+    }
+}
+
+/// Re-export stream minimums for regression assertions.
+pub const STREAM_MINIMUMS: (u64, u64) = (MIN_TWIST_STREAM_BYTES, MIN_OTHER_STREAMS_BYTES);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn f48e3_m0_policy_matches_f48e2_partition_thresholds() {
+        let mib = MIB;
+        // A=24 pinned window is 128 MiB -> requires 256 MiB total ram.
+        assert_eq!(m0_policy(24, 256 * mib), (RandomAccessMode::Pinned, 128 * mib));
+        assert_eq!(m0_policy(24, 256 * mib - 1), (RandomAccessMode::AddressSorted, 0));
+        // A=22/23/25/28 derived from 8 * 2^A.
+        assert_eq!(m0_policy(22, 160 * mib), (RandomAccessMode::Pinned, 32 * mib));
+        assert_eq!(m0_policy(23, 192 * mib), (RandomAccessMode::Pinned, 64 * mib));
+        assert_eq!(m0_policy(25, 384 * mib), (RandomAccessMode::Pinned, 256 * mib));
+        assert_eq!(m0_policy(28, 2176 * mib), (RandomAccessMode::Pinned, 2 * 1024 * mib));
+        // A<=20 folded into fixed floor; A>28 refused (sorted mode, pinned=0).
+        assert_eq!(m0_policy(20, 128 * mib), (RandomAccessMode::Pinned, 0));
+        assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
+    }
+
+    #[test]
+    fn f48e3_sorted_key_loader_handles_sparse_gaps() {
+        let data: Vec<u64> = (0..(1 << 16)).map(|k| k as u64 + 7).collect();
+        let src = M0Source::Slice(&data);
+        let keys: Vec<u32> = vec![0, 1, 16383, 16384, 65535];
+        let mut got = Vec::new();
+        for_each_word_in_key_order(&src, &keys, |k, w| got.push((k, w)));
+        assert_eq!(
+            got,
+            vec![
+                (0, 7),
+                (1, 8),
+                (16383, 16390),
+                (16384, 16391),
+                (65535, 65542),
+            ]
+        );
+        assert_eq!(sorted_unique_addresses(&[&[3u32, 1, 3, 2], &[2, 5]]), vec![1, 2, 3, 5]);
+    }
+}

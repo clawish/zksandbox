@@ -6,7 +6,11 @@
 //! `o + 2^ell * j`. Memory `M0` table: index `k + 2^a * o` (`k` low, C2).
 //! Words are `u64`s (`2^ell <= 64` bits used, `ell <= 6` in v1).
 
+use std::collections::HashMap;
+
 use zks_field::K;
+#[cfg(feature = "prover")]
+use crate::paged::{self, M0Source};
 use zks_sumcheck::{
     PackedBits, SumcheckProof, VerificationError, bind_low_in_place, eq_eval,
     interpolate_eval, mle_eval_bits, sumcheck_init, sumcheck_verify,
@@ -311,6 +315,52 @@ pub fn build_witness_lean(
     }
 }
 
+/// F-48e.3: address-sorted/chunked `m0_list` witness builder for paged `m0`.
+/// Reads the touched initial words in ascending key order (no random access
+/// into the paged 128 MiB table) and replays writes over that sparse map.
+pub fn build_witness_lean_paged(
+    params: &TwistParams,
+    m0: &M0Source<'_>,
+    reads: Vec<Vec<u32>>,
+    writes: Vec<u32>,
+    new_words: &[u64],
+) -> TwistWitness {
+    if let M0Source::Slice(s) = m0 {
+        return build_witness_lean(params, s, reads, writes, new_words);
+    }
+    let (a, d, p, n) = (params.a, params.d, params.p, params.n);
+    let t = 1usize << n;
+    assert!(
+        reads.len() == p && reads.iter().all(|r| r.len() == t),
+        "build_witness_lean_paged: need p read sequences of 2^n addresses"
+    );
+    assert!(
+        writes.len() == t && new_words.len() == t,
+        "build_witness_lean_paged: need 2^n writes"
+    );
+    let mut keys: Vec<u32> = writes.clone();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut state: HashMap<u32, u64> = HashMap::with_capacity(keys.len());
+    paged::for_each_word_in_key_order(m0, &keys, |k, w| {
+        state.insert(k, w);
+    });
+    let mut inc = vec![0u64; t];
+    for (j, &k) in writes.iter().enumerate() {
+        let old = state.get(&k).copied().expect("paged m0 word loaded");
+        inc[j] = old ^ new_words[j];
+        state.insert(k, new_words[j]);
+    }
+    TwistWitness {
+        ra: reads
+            .into_iter()
+            .map(|r| AddrComps::from_addrs(r, a, d))
+            .collect(),
+        wa: AddrComps::from_addrs(writes, a, d),
+        inc,
+    }
+}
+
 /// `MLE(word_table(words, ell))(r_o ‖ r_c)` (`ell = len(r_o)`), in
 /// `O(T)` without the `2^ell · T` table.
 pub fn word_mle_eval(words: &[u64], r_o: &[K], r_c: &[K]) -> K {
@@ -542,17 +592,35 @@ pub(super) struct WriteLog {
     grp: Vec<u32>,
     v_avg: Vec<K>,
     v_after: Vec<K>,
+    /// Address-sorted preloaded `M_0~` values for paged `m0_list` (F-48e.3);
+    /// `None` for the pinned dense `&[u64]` window.
+    sorted_eval: Option<HashMap<u32, K>>,
 }
 
 impl WriteLog {
     /// Builds the initial (cycle-level) write log along with `(aval0, inc_val)`:
     /// `aval0[j * np + x]` is the `Val~` of cell `addrs[x][j]` just before
     /// cycle `j`, and `inc_val[j] = we.eval(inc[j])`.
-    fn new(m0: &[u64], addrs: &[&[u32]], inc: &[u64], we: &WordEval) -> (Self, Vec<K>, Vec<K>) {
+    fn new(m0: &M0Source<'_>, addrs: &[&[u32]], inc: &[u64], we: &WordEval) -> (Self, Vec<K>, Vec<K>) {
         let nk = m0.len();
         let np = addrs.len();
         let writes = addrs[np - 1];
         let t = writes.len();
+        // F-48e.3: when `m0_list` is paged (no pinned window), read it once in
+        // ascending key order into a sparse evaluated map instead of T random
+        // `m0[a]` reads (which thrashed at 34 GB in the P-11 access model).
+        let sorted_eval = if matches!(m0, M0Source::Paged(_)) {
+            let keys = paged::sorted_unique_addresses(addrs);
+            Some(paged::preload_sorted_m0_eval(m0, &keys, we))
+        } else {
+            None
+        };
+        let m0_eval = |k: usize| -> K {
+            sorted_eval
+                .as_ref()
+                .and_then(|m| m.get(&(k as u32)).copied())
+                .unwrap_or_else(|| we.eval(m0.get(k)))
+        };
         let mut counts = vec![0u32; nk];
         for &k in writes {
             counts[k as usize] += 1;
@@ -568,13 +636,10 @@ impl WriteLog {
         let base: Vec<K> = if t >= PAR_THRESHOLD {
             active
                 .par_iter()
-                .map(|&k| we.eval(m0[k as usize]))
+                .map(|&k| m0_eval(k as usize))
                 .collect()
         } else {
-            active
-                .iter()
-                .map(|&k| we.eval(m0[k as usize]))
-                .collect()
+            active.iter().map(|&k| m0_eval(k as usize)).collect()
         };
         let len: Vec<u32> = active.iter().map(|&k| counts[k as usize]).collect();
         drop(counts);
@@ -591,21 +656,15 @@ impl WriteLog {
         let mut aval0 = vec![K::ZERO; t * np];
         // Only cells actually written need overrides; all other cells keep
         // the initial `M_0` value (computed on demand, not cloned densely).
-        let mut cur: std::collections::HashMap<usize, K> = std::collections::HashMap::new();
+        let mut cur: HashMap<usize, K> = HashMap::new();
         for (j, &k_u32) in writes.iter().enumerate() {
             let base_a = j * np;
             for (x, ad) in addrs.iter().enumerate() {
                 let a = ad[j] as usize;
-                aval0[base_a + x] = cur
-                    .get(&a)
-                    .copied()
-                    .unwrap_or_else(|| we.eval(m0[a]));
+                aval0[base_a + x] = cur.get(&a).copied().unwrap_or_else(|| m0_eval(a));
             }
             let k = k_u32 as usize;
-            let before = cur
-                .get(&k)
-                .copied()
-                .unwrap_or_else(|| we.eval(m0[k]));
+            let before = cur.get(&k).copied().unwrap_or_else(|| m0_eval(k));
             let after = before + inc_val[j];
             cur.insert(k, after);
             let idx = pos[k] as usize;
@@ -623,6 +682,7 @@ impl WriteLog {
                 grp,
                 v_avg,
                 v_after,
+                sorted_eval,
             },
             aval0,
             inc_val,
@@ -648,10 +708,14 @@ impl WriteLog {
 
     /// `V~(k)` of group `g` for any cell `k` (untouched cells use `M_0`).
     #[inline]
-    fn v_group(&self, k: usize, g: usize, m0: &[u64], we: &WordEval) -> K {
+    fn v_group(&self, k: usize, g: usize, m0: &M0Source<'_>, we: &WordEval) -> K {
         match self.active.binary_search(&(k as u32)) {
             Ok(ai) => self.v_group_active(ai, g),
-            Err(_) => we.eval(m0[k]),
+            Err(_) => self
+                .sorted_eval
+                .as_ref()
+                .and_then(|m| m.get(&(k as u32)).copied())
+                .unwrap_or_else(|| we.eval(m0.get(k))),
         }
     }
 
@@ -961,7 +1025,7 @@ impl PhiEval {
 
 fn rw_sumcheck_sparse(
     params: &TwistParams,
-    m0: &[u64],
+    m0: &M0Source<'_>,
     wit: &TwistWitness,
     claims: &TwistClaims,
     alpha0: &[K],
@@ -1134,15 +1198,15 @@ fn rw_sumcheck_sparse(
         log.bind(chal);
     }
 
-    // P-06 probe: explicit bounded paging of the three dense address tables.
-    // Feature-gated; default production build uses the in-memory path below.
-    #[cfg(feature = "p06-paging")]
-    return crate::p06_paging::rw_sumcheck_address_rounds(
-        a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript, &msg_label,
-        &chal_label, &mut msgs, &mut rs, cur,
-    );
-
-    #[cfg(not(feature = "p06-paging"))]
+    // F-48e.3: production bounded paging of the three dense address tables
+    // (`hist[0..np]` and `vtab`, 768 MiB at A=24) when the host configured
+    // `[memory] ram` and A>=24; smaller profiles stay in-memory.
+    if let Some(plan) = paged::plan(a as u32) {
+        return paged::rw_sumcheck_address_rounds(
+            &plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript,
+            &msg_label, &chal_label, &mut msgs, &mut rs, cur,
+        );
+    }
     {
     // Address rounds: materialize only the two sparse-derived tables
     // (address histograms and the bound write-value table); constants and
@@ -1156,11 +1220,8 @@ fn rw_sumcheck_sparse(
     }
     let (eq0, inc0) = (view.eq(0), view.inc(0));
     drop(view);
-    let mut vtab: Vec<K> = if nk >= PAR_THRESHOLD {
-        m0.par_iter().map(|&w| ie.eval(w)).collect()
-    } else {
-        m0.iter().map(|&w| ie.eval(w)).collect()
-    };
+    let mut vtab: Vec<K> = vec![K::ZERO; nk];
+    m0.eval_all(&ie, &mut vtab);
     for (ai, &k) in log.active.iter().enumerate() {
         vtab[k as usize] = log.v_group_active(ai, 0);
     }
@@ -1289,6 +1350,21 @@ fn rw_sumcheck_sparse(
 pub fn twist_prove(
     params: &TwistParams,
     m0: &[u64],
+    wit: &TwistWitness,
+    claims: &TwistClaims,
+    transcript: &mut Transcript,
+    label: &[u8],
+    final_mem: Option<&FinalMem>,
+    inc_extra_flag: bool,
+) -> (TwistProof, TwistOutput) {
+    twist_prove_m0(params, &M0Source::Slice(m0), wit, claims, transcript, label, final_mem, inc_extra_flag)
+}
+
+/// Same as [`twist_prove`] with a paged or pinned `m0_list` source (F-48e.3).
+#[allow(clippy::too_many_arguments)]
+pub fn twist_prove_m0(
+    params: &TwistParams,
+    m0: &M0Source<'_>,
     wit: &TwistWitness,
     claims: &TwistClaims,
     transcript: &mut Transcript,

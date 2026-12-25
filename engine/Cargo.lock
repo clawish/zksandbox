@@ -295,8 +295,10 @@ dependencies = [
  "serde_json",
  "zks-field",
  "zks-mosaic",
+ "zks-paged",
  "zks-sumcheck",
  "zks-transcript",
+ "zkvm-receipt",
 ]
 
 [[package]]
@@ -356,6 +358,7 @@ dependencies = [
  "zks-isa",
  "zks-memcheck",
  "zks-mosaic",
+ "zks-paged",
  "zks-pcs",
  "zks-protocol",
  "zks-router",

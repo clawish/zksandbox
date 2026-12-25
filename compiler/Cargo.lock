@@ -275,8 +275,10 @@ dependencies = [
  "rayon",
  "zks-field",
  "zks-mosaic",
+ "zks-paged",
  "zks-sumcheck",
  "zks-transcript",
+ "zkvm-receipt",
 ]
 
 [[package]]
@@ -288,6 +290,10 @@ dependencies = [
  "zks-sumcheck",
  "zks-transcript",
 ]
+
+[[package]]
+name = "zks-paged"
+version = "0.1.0"
 
 [[package]]
 name = "zks-pcs"
@@ -329,6 +335,7 @@ dependencies = [
  "zks-isa",
  "zks-memcheck",
  "zks-mosaic",
+ "zks-paged",
  "zks-pcs",
  "zks-protocol",
  "zks-router",

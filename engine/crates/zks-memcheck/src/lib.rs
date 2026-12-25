@@ -37,6 +37,8 @@
 //!   positional parameters `final_mem: Option<&FinalMem>` and
 //!   `inc_extra_flag: bool`.
 
+#[cfg(feature = "prover")]
+pub mod paged;
 mod lazy;
 pub mod onehot;
 pub mod shout;

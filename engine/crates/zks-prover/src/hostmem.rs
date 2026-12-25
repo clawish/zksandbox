@@ -731,6 +731,13 @@ static GLOBAL: OnceLock<Manager> = OnceLock::new();
 /// called before the first managed allocation (the CLI resolves config in
 /// every memory-using command; idempotent).
 pub fn init(config: MemoryConfig) {
+    // F-48e.3: host-derived bounded paging config for the migrated twist/m0
+    // tables. `ram_bytes` is the F-48e.2 total resident budget; the partition
+    // constants derive cache_bytes and the pinned window from it.
+    zks_paged::configure_prover(zks_paged::ProverPagingConfig {
+        ram_bytes: config.ram_bytes,
+        scratch_dir: config.scratch_dir.clone(),
+    });
     let _ = GLOBAL.set(Manager::new(config));
 }
 
