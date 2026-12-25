@@ -161,7 +161,13 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   (3 in-process rounds, active tables + `/proc/self/fd` backing fds return to
   baseline) and `drop_table_releases_file_cache_and_reuses_tid`;
   `twist_cache_bytes`/`m0_cache_bytes` clarified as virtual telemetry
-  partitions of the one shared `cache_streams` cache in note/docs/doctor. **Still open:** PCS commit/open
+  partitions of the one shared `cache_streams` cache in note/docs/doctor.
+  **Follow-up:** `PagedTable::release` now clones store+tid, drops once and
+  `mem::forget(self)` (prevents a second `drop_table` disturbing a table that
+  reused the tid; deterministic regression test with a test-only gap hook);
+  pinned/sorted `m0` fills iterate the sparse map over a zero-initialized
+  buffer/table instead of 2^A BTreeMap lookups (CT proof hash `0e70358d…`
+  unchanged at 256 MiB pinned and 128 MiB sorted). **Still open:** PCS commit/open
   `Vec<K>` + Merkle state, witness `w`/spartan, `g`, remaining dense twist
   temporaries + component witnesses, retire `MAP_SHARED` spill in hostmem,
   admission/doctor new model, final gate. F-48e remains OPEN (.5).

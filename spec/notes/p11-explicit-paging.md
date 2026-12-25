@@ -594,6 +594,17 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
   build/drop rounds asserting `active_tables()` and `/proc/self/fd` backing-fd
   counts return to baseline each round; `drop_table_releases_file_cache_and_reuses_tid`
   covers the store API directly.
+- **`release()` double-drop race fix (same slice):** `PagedTable::release(self)`
+  clones the store + tid, calls `drop_table` once, then `std::mem::forget(self)`
+  so `Drop` cannot release the same tid a second time after another thread has
+  reused it for a new live table. Deterministic regression test
+  `release_does_not_drop_twice_or_disturb_reused_tid_table` (test hook allocates
+  a replacement table with the reused tid between release's drop and the old
+  Drop point) asserts the replacement stays live.
+- **Sparse `m0` fill:** pinned `M0Storage` and sorted `build_sorted_m0` now
+  zero-initialize and write only the sparse `m0` map entries instead of 2^A
+  BTreeMap lookups (16.7M at A=24); CT proof hashes unchanged on both pinned
+  256 MiB and sorted 128 MiB runs (`0e70358d…`, 467,670 B).
 - **Shout plan columns paged.** `build_shout_plan` writes the 31 ROM columns
   (`31 * 2^rom_a * 16 B = 496 MiB` at rom_a=20, constant across T) sequentially
   into `PagedShoutTable` columns in the shared store instead of dense

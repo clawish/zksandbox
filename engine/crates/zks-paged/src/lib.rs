@@ -713,7 +713,18 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
     /// its cache slots and frees its table slot for reuse). Equivalent to
     /// dropping the handle; returns any store error.
     pub fn release(self) -> Result<(), PagedError> {
-        self.store.drop_table(self.tid)
+        // Clone the store + tid and release once, then `forget(self)` so the
+        // `Drop` impl cannot call `drop_table` a second time. Another thread
+        // could reuse this `tid` for a new live table in between, and a second
+        // drop would destroy that unrelated table.
+        let store = self.store.clone();
+        let tid = self.tid;
+        let res = store.drop_table(tid);
+        // Test-only hook: lets the regression test allocate a replacement table
+        // with the reused tid in the window before `self` would be dropped.
+        run_release_gap_hook();
+        std::mem::forget(self);
+        res
     }
 
     fn elem_bytes() -> usize { std::mem::size_of::<T>() }
@@ -866,6 +877,25 @@ fn zero_vec<T: Copy>(n: usize) -> Result<Vec<T>, PagedError> {
     Ok(v)
 }
 
+#[cfg(test)]
+thread_local! {
+    static RELEASE_GAP_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_release_gap_hook() {
+    RELEASE_GAP_HOOK.with(|h| {
+        if let Some(f) = h.borrow_mut().take() {
+            f();
+        }
+    });
+}
+
+#[cfg(not(test))]
+#[inline]
+fn run_release_gap_hook() {}
+
 impl<T: Copy + Send + Sync + 'static> Drop for PagedTable<T> {
     fn drop(&mut self) {
         // Release the backing table/file when the handle goes away (phase
@@ -946,6 +976,53 @@ mod tests {
         let t3 = store.table::<u64>(16, "c").unwrap();
         assert_eq!(t3.tid(), tid);
         drop(t3);
+        assert_eq!(store.active_tables(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn release_does_not_drop_twice_or_disturb_reused_tid_table() {
+        let dir = std::env::temp_dir().join(format!("zks-paged-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BlockStore::new(Config {
+            cache_bytes: 8 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "rel".into(),
+        })
+        .unwrap();
+        let t = store.table::<u64>(16, "old").unwrap();
+        let tid = t.tid();
+        // In the gap between `release`'s drop_table and where the old Drop impl
+        // would run, simulate another thread allocating a new table that reuses
+        // `tid` and writing a value into it.
+        let replacement: std::rc::Rc<std::cell::RefCell<Option<PagedTable<u64>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        let store_hook = store.clone();
+        let replacement_hook = replacement.clone();
+        RELEASE_GAP_HOOK.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let t2 = store_hook.table::<u64>(16, "new").unwrap();
+                assert_eq!(t2.tid(), tid, "replacement table must reuse the released tid");
+                t2.set(3, 0xDEAD_BEEF).unwrap();
+                *replacement_hook.borrow_mut() = Some(t2);
+            }));
+        });
+        t.release().unwrap();
+        // If release had run Drop a second time, the replacement table with the
+        // reused tid would have been released here.
+        let t2 = replacement
+            .borrow_mut()
+            .take()
+            .expect("hook must have allocated the replacement table");
+        assert_eq!(t2.tid(), tid);
+        assert_eq!(t2.get(3).unwrap(), 0xDEAD_BEEF, "reused-tid table must remain live");
+        assert_eq!(store.active_tables(), 1);
+        // Ensure the hook was consumed (no stale test hook left for other tests).
+        RELEASE_GAP_HOOK.with(|h| assert!(h.borrow().is_none()));
+        drop(t2);
         assert_eq!(store.active_tables(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }

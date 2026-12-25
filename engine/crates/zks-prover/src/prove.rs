@@ -61,7 +61,15 @@ fn make_m0_storage(ram_a: usize, m0: &BTreeMap<usize, u64>) -> M0Storage {
             return M0Storage::Paged(table);
         }
     }
-    M0Storage::Pinned((0..1usize << ram_a).map(|k| m0.get(&k).copied().unwrap_or(0)).collect())
+    // Zero-initialize the pinned 2^A Vec and write only the sparse `m0`
+    // entries (avoids 2^A BTreeMap lookups; identical values).
+    let mut pinned = vec![0u64; 1usize << ram_a];
+    for (&k, &w) in m0 {
+        if k < pinned.len() {
+            pinned[k] = w;
+        }
+    }
+    M0Storage::Pinned(pinned)
 }
 
 /// A test-only trace mutator (Python `hooks={"trace": fn}`).

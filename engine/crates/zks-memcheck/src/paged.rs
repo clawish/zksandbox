@@ -149,17 +149,14 @@ pub fn build_sorted_m0(
         return None;
     }
     let nk = 1usize << a;
+    // A new paged table is zero-initialized (sparse backing file), so write
+    // only the sparse `m0` entries instead of looking up all 2^A keys in the
+    // BTreeMap (16.7M lookups at A=24).
     let table: PagedTable<u64> = checked(plan.store.table(nk, "m0_list"), "m0 table");
-    let chunk = (plan.store.config().block_bytes / std::mem::size_of::<u64>()).min(1 << 14).max(1);
-    let mut buf = vec![0u64; chunk];
-    let mut start = 0usize;
-    while start < nk {
-        let n = (nk - start).min(chunk);
-        for (j, k) in (start..start + n).enumerate() {
-            buf[j] = m0.get(&k).copied().unwrap_or(0);
+    for (&k, &w) in m0 {
+        if k < nk && w != 0 {
+            checked(table.set(k, w), "m0 set");
         }
-        checked(table.store_range(start, &buf[..n]), "m0 store_range");
-        start += n;
     }
     Some(table)
 }
