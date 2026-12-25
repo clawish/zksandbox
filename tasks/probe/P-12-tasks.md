@@ -1,6 +1,8 @@
 # P-12 — sparse address-round Twist sumcheck probe
 
-**Status:** OPEN (owner 2026-12-25, after the ram-twist timing probe). **Type:**
+**Status:** DONE 2026-12-26 — **GO** (probe commit `ff44121`; report
+`spec/notes/p12-sparse-twist.md`). Originally opened OPEN 2026-12-25 (owner,
+after the ram-twist timing probe). **Type:**
 probe / benchmark (report only); no production behaviour, proof, receipt, T,
 image or wire change. Report: `spec/notes/p12-sparse-twist.md`; probe code
 isolated or feature-gated (not the default prover path).
