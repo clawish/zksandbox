@@ -16,8 +16,22 @@ hotspots and candidate methods; no production change is made by this note.
   PCS open/commit/Merkle (batch peak ~1.9 GiB and next dominant phase), (c)
   Spartan, witness/trace generation and Shout `phi` streaming.
 
+## Status of the quick fixes
+
+- **Already landed (7295b30):** `make_m0_storage` (pinned Vec) and
+  `build_sorted_m0` now zero-initialize and fill only the sparse `m0` map
+  entries instead of 2^A `BTreeMap::get` lookups (previously 0.8–1.9 s/proof).
+- **Still open (F-55 / F-56):** the rest below.
+
 ## Candidate levers (all CPU unless noted)
 
+0. **Parallel address-round pair scan (fallback + dense path)** — the dense
+   in-memory loop already used rayon; the F-48e.3 paged loop is sequential.
+   For pinned slices split each chunk into per-thread slices and reduce the
+   four field sums; for paged tables load a contiguous chunk under the cache
+   lock sequentially, then evaluate that chunk in parallel. Expected
+   near-linear scaling on rounds 0–3 (roughly 2–4× on 4 vCPUs); verify proof
+   hashes with `RAYON_NUM_THREADS=1` vs default.
 1. **Finish sparse Twist (F-55)** — `a>=24`, density guard + dense/paged
    fallback, seed initial `vtab` directly from sparse `m0` (drop ~0.17–0.28 s
    full-`M_0` stream), linear-merge pair lookup instead of per-round
@@ -37,9 +51,17 @@ hotspots and candidate methods; no production change is made by this note.
    `open_inner_repack` / `ring_switch`, Merkle hashing), Shout `phi` streaming,
    Spartan sumcheck, witness/trace build, commit tree. Profile with
    `ZKS_TRACE=1`/timing hooks first; parallelize/chunk/fuse; memory paging
-   (F-48e.4) and speed work can share the same table abstractions.
+   (F-48e.4) and speed work can share the same table abstractions. Fuse the
+   four evaluation points and table loads per chunk; precompute `phi`/`eq`
+   terms once per chunk instead of re-reading `hist`/`vtab`.
 5. **Thread scaling** — measure default rayon vs `RAYON_NUM_THREADS=1` on the
    box (wall, p50/p95, RSS); verify proof hashes match across thread counts.
+7. **Larger redesign — out of scope for F-56:** changing the memory
+   argument/table layout so the fixed 2^24 domain is never dense (e.g. a
+   different Twist/memory-checking scheme or chunked/recursive proving like
+   F-06b) is a research redesign, not a local optimization. F-06b is closed
+   (owner ruling: memory management supersedes chained receipts); any revisit
+   needs its own probe task and owner GO, not F-56.
 6. **GPU (F-43, separate roadmap)** — optional CUDA/Metal/ROCm backend for the
    heavy data-parallel fields (dense twist/PCS), same proof/verifier; larger
    project and only after CPU parallelism/SIMD is saturated.

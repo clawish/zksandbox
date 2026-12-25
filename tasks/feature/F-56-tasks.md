@@ -31,9 +31,17 @@ F-55 unless the owner prioritizes it.
    (WriteLog, cycle rounds, Val/fin/virt/onehot) with the box timers; optimize
    cycle-round CSR merge/bind and any hot setup (`sparse m0` seeding) before
    assuming cycle rounds are the only remainder.
-5. **Thread-scaling benchmark harness** — reusable echo/CT/batch timing with
+5. **Already done, do not re-task:** sparse `m0` fill in `make_m0_storage` /
+   `build_sorted_m0` landed in 7295b30 (zero-init + sparse map entries).
+6. **Thread-scaling benchmark harness** — reusable echo/CT/batch timing with
    wall p50/p95, peak RSS, proof hash across thread counts; hardware/host
    stated honestly. GPU (F-43) stays separate and optional.
+
+## Out of scope
+
+A larger memory-argument/table-layout redesign (different Twist/memory-checking
+scheme or chunked/recursive proving like F-06b) is a research redesign, not
+F-56; F-06b is closed and any revisit needs its own probe + owner GO.
 
 ## Acceptance
 
