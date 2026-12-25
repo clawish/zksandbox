@@ -51,7 +51,8 @@ remove; keep the bundled `js` image as the offline default. Later languages
 - No protocol/receipt/proof/image-byte change; default bundled js works with no
   network. Don't force index checks on custom builds. No compiler provisioning
   decision needed here (language compile toolchains remain separate; image
-  download is for runtime image/vk/manifest assets). F-05b stays gated.
+  download is for runtime image/vk/manifest assets). F-05b stayed gated at
+  F-47 time; closed 2026-12-24 once F-49 met the gate condition.
 
 ## Acceptance
 

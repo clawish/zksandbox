@@ -103,8 +103,12 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 
 ### F-48e.5 — 8 GB-box A/B validation + release gate + close
 - Same-box A/B on the 8 GB box: in-memory vs current mmap+cgroup reference vs
-  Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch T=2^20
-  (and a gc pressure/default case if feasible): wall, peak RSS/VmHWM, IO,
+  Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch T=2^20,
+  plus the gc pressure case and an explicit **default gc-script decision
+  point** (T=8,388,608, ~7.78 GB): attempt it under the hard cap; if it
+  cannot complete within acceptance, record the measured outcome and take an
+  owner ruling to lighten the default script or close with pressure-image
+  evidence as sufficient: wall, peak RSS/VmHWM, IO,
   proof sha256 identical, `zks verify OK`; no cgroup needed for Option C.
 - Acceptance: Option C wall within ~2× in-memory/cgroup reference; peak RSS ≤
   `ram` + documented fixed allowance; no OOM; proofs byte-identical.

@@ -56,8 +56,6 @@ function sha384File(p) { return crypto.createHash('sha384').update(fs.readFileSy
 async function main() {
   const results = [];
   const gated = [
-    { id: 'F-05b', status: 'GATED', counted_as_passed: false,
-      reason: 'CI-reproducible runtime image build remains gated on the backend fork hardening milestone' },
     { id: 'P-02 A/T sweep', status: 'PENDING', counted_as_passed: false,
       reason: 'production A/T memory/wall sweep pending; only low-A A=20 evidence is accepted' },
   ];
@@ -196,7 +194,7 @@ async function main() {
     if (!out.includes('DETERMINISTIC BUILD PASS:')) throw new Error('deterministic build marker missing');
     const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(REPO, 'verifier/verifier.wasm'))).digest('hex');
     requireTokens(path.join(REPO, 'verifier/README.md'), [sha], 'F-08');
-    requireTokens(path.join(REPO, 'TASKS.md'), ['F-05b', 'gated', 'A/T', 'PENDING'], 'gated-items-record');
+    requireTokens(path.join(REPO, 'TASKS.md'), ['F-05b', 'DONE 2026-12-24', 'A/T', 'PENDING'], 'pending-items-record');
     return `sha256=${sha}`;
   });
 

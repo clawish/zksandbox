@@ -127,8 +127,10 @@ present and current:
 Gated/pending items are reported explicitly with `counted_as_passed=false`
 and are never included in mandatory pass counts:
 
-- **F-05b** — CI-reproducible runtime image build: **GATED** on backend-fork
-  hardening milestone.
+- **F-05b** — CI-reproducible runtime image build: **DONE 2026-12-24, claimed
+  2026-12-25** (F-49 met the gate condition; delivered via F-45
+  pinned-toolchain two-checkout repro + F-46 official-image CI build/record
+  check). No longer reported as gated by the release gate.
 - **P-02 A/T sweep** — production memory/wall A/T sweep: **PENDING**; only
   low-A A=20 evidence is accepted here (no A=28 proving).
 
@@ -142,9 +144,8 @@ Final gate result line:
 
 ```text
 GATED/PENDING (explicitly not counted as passed):
-  F-05b: GATED (counted_as_passed=false) — CI-reproducible runtime image build remains gated on the backend fork hardening milestone
   P-02 A/T sweep: PENDING (counted_as_passed=false) — production A/T memory/wall sweep pending; only low-A A=20 evidence is accepted
-RESULT: PASS (mandatory 11/11; gated/pending 2 not counted)
+RESULT: PASS (mandatory 11/11; gated/pending 1 not counted)
 ```
 
 
