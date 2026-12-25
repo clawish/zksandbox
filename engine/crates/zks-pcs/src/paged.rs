@@ -28,6 +28,16 @@ use crate::ring_switch::{KAPPA, RingSwitchProof, partial_evals_packed, transpose
 /// Dense level tables at least this large use rayon (same as ligerito).
 const PAR_THRESHOLD: usize = 1 << 14;
 
+/// Checked-store shim for the infallible PCS prover surface.
+///
+/// Paged I/O, cache-lock, space or budget errors are out-of-model host
+/// failures (documented in `spec/notes/p11-explicit-paging.md` §"Paged I/O
+/// failure policy"): the `BitPCS`/PCS trait methods cannot return a
+/// `PagedError`, so this aborts the prover before any proof or receipt is
+/// emitted, matching `zks-memcheck::paged::checked`. Propagating `Result`
+/// through the top-level prove path is tracked as a follow-up; it cannot
+/// leave a partial proof on disk because the CLI writes only after prove
+/// returns.
 fn ok<T>(r: Result<T, PagedError>) -> T {
     r.unwrap_or_else(|e| {
         panic!(
@@ -221,14 +231,14 @@ pub(crate) fn eq_table_paged(store: &BlockStore, r: &[K], tag: &str) -> PagedTab
 }
 
 /// `pack_packed(bits)` into a paged table (word pairs → `K`, sequential).
-pub(crate) fn pack_packed_paged(store: &BlockStore, bits: &PackedBits, tag: &str) -> PagedTable<K> {
+fn write_packed_into(store: &BlockStore, bits: &PackedBits, tab: &PagedTable<K>) {
     assert!(
         bits.len().is_multiple_of(crate::ring_switch::W),
         "bit vector length must be a multiple of 128"
     );
     let words = bits.words();
     let n = words.len() / 2;
-    let tab: PagedTable<K> = ok(store.table(n, tag));
+    assert_eq!(tab.len(), n, "pack_packed_paged: table length mismatch");
     let chunk = chunk_elems(store).min(n.max(1));
     let mut buf = vec![K::ZERO; chunk];
     let mut idx = 0usize;
@@ -242,6 +252,16 @@ pub(crate) fn pack_packed_paged(store: &BlockStore, bits: &PackedBits, tag: &str
         ok(tab.store_range(idx, &buf[..m]));
         idx += m;
     }
+}
+
+pub(crate) fn pack_packed_paged(store: &BlockStore, bits: &PackedBits, tag: &str) -> PagedTable<K> {
+    assert!(
+        bits.len().is_multiple_of(crate::ring_switch::W),
+        "bit vector length must be a multiple of 128"
+    );
+    let n = bits.words().len() / 2;
+    let tab: PagedTable<K> = ok(store.table(n, tag));
+    write_packed_into(store, bits, &tab);
     tab
 }
 
@@ -679,9 +699,16 @@ fn columns_consuming_paged(
         })
         .collect();
     let mut out = vec![Vec::new(); qs.len()];
+    if active.is_empty() {
+        return out;
+    }
+    // Reuse one paged f table across active cosets: refill it with the packed
+    // bits before each coset encode instead of creating/dropping a fresh table
+    // and backing fd per coset.
+    let f: PagedTable<K> = ok(store.table(f_len, "pcs-cols-f"));
     for coset in active {
         let (q_lo, q_hi) = (coset * cols, (coset + 1) * cols);
-        let f = pack_packed_paged(store, bits, "pcs-cols-f");
+        write_packed_into(store, bits, &f);
         encode_coset_paged(store, &f, rows, cols, r, coset);
         for (slot, &q) in out.iter_mut().zip(qs) {
             if q >= q_lo && q < q_hi {
@@ -691,8 +718,8 @@ fn columns_consuming_paged(
                 *slot = col;
             }
         }
-        drop(f);
     }
+    drop(f);
     out
 }
 
@@ -720,8 +747,10 @@ pub(crate) fn commit_packed_paged(
     let cols_per_chunk = (chunk_elems(store) / rows).max(1);
     let mut cbuf = vec![K::ZERO; cols_per_chunk * rows];
     let mut hbuf = vec![0u8; cols_per_chunk * dsz];
+    // One paged f table refilled per coset (no per-coset table/fd churn).
+    let f: PagedTable<K> = ok(store.table(1usize << p.n, "pcs-f"));
     for coset in 0..num_cosets {
-        let f = pack_packed_paged(store, bits, "pcs-f");
+        write_packed_into(store, bits, &f);
         encode_coset_paged(store, &f, rows, cols, r, coset);
         let mut q0 = 0usize;
         while q0 < cols {
@@ -736,8 +765,8 @@ pub(crate) fn commit_packed_paged(
             ok(leaves.store_range((coset * cols + q0) * dsz, &hbuf[..nq * dsz]));
             q0 += nq;
         }
-        drop(f);
     }
+    drop(f);
     let tree = PagedTree::build(store, h, leaves, n_cw);
     let root = tree.root();
     (

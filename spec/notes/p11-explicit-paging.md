@@ -650,8 +650,16 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
 - `zks-pcs` gains a non-default `paged` feature (optional `zks-paged`
   dependency, enabled only by `zks-prover`; `zks-verifier` and the wasm build
   graph are unchanged, `verifier.wasm` sha256 `3e1f19c3…`).
-  `zks-paged::register_shared_store` / `shared_store` publishes the single
-  process-wide `BlockStore` created by `PagingPlan`; first store wins.
+  `zks-paged` exposes a **replaceable** process-wide shared store:
+  `register_shared_store` replaces the previous store and returns it (the
+  caller explicitly handles/drops it), `shared_store` clones the current
+  handle, and `clear_shared_store` removes the static handle. `PagingPlan`
+  publishes its one `BlockStore` through this API; a later plan (different A
+  or config) replaces the shared store, so PCS and all phases share the new
+  store instead of PCS staying on the first store with a second cache/budget.
+  `clear_shared_store` must run before scratch-dir cleanup so the static
+  handle never retains stale store/tables/fds; backing files are unlinked at
+  open and dropping a store closes its handles.
 - With a registered store (`A>=24` paging active), `BitPCS::commit_packed`
   streams `pack_packed`, the level-0 coset NTT (`encode_coset_col_major`
   equivalent stage-by-stage over paged blocks), leaf hashing and every Merkle
@@ -663,8 +671,24 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
 - `PagedTree::open` produces the identical deduplicated multi-path; all
   transcript absorbs/challenges and proof fields are unchanged. New
   `zks-pcs/tests/paged.rs` checks paged vs dense root, ring-switch and
-  Ligerito proof byte equality (multi-level small + `r_hi >= 14` branch) and
-  releases all tables (`active_tables()==0`).
+  Ligerito proof byte equality (multi-level small + `r_hi >= 14` branch),
+  releases all tables (`active_tables()==0`), registers store A then replaces
+  it with store B and proves PCS uses B (A `tables_created==0`, both
+  `active_tables==0`) before clearing the shared handle; the separate
+  `zks-pcs/tests/paged_dense_fallback.rs` binary has `paged` enabled but no
+  shared store and asserts the dense fallback bytes/verify.
+- **Paged I/O failure policy (documented residual).** `zks-pcs/src/paged.rs`
+  uses `ok()` on every `PagedError` from the store, turning I/O/space/cache/
+  lock failures into an immediate abort with `"out-of-model host failure:
+  zks-paged PCS operation failed: …; no proof and no receipt produced"`. This
+  is deliberate: the `BitPCS`/`Pcs` methods and the sumcheck/mosaic call chain
+  are infallible today, and a paged file/disk failure is an out-of-model host
+  condition (never a guest status); the CLI writes a proof/receipt only after
+  `prove` returns, so no partial proof can be emitted. It matches the
+  `zks-memcheck::paged::checked` policy. Threading `Result` through the PCS
+  trait to `ProverError` remains a tracked follow-up; until then, paged I/O
+  failure terminates the prover process rather than returning a recoverable
+  error.
 - Store telemetry now includes `active_tables` (live tables) so the gate can
   distinguish cumulative `tables_created` from live paged state. The gate
   expects Shout to create 31 tables in the same store (`created` delta 31),
@@ -688,6 +712,23 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
   Gate residual allowances tightened to CT pinned 464 MiB, CT sorted 600 MiB,
   batch 1,084 MiB (measured maximum + ~64 MiB), with the same prior-RSS +
   128 MiB regression guard and updated shared-store table-liveness checks.
+- **Gate vs cap (explicit):** this gate **PASS is a regression gate only**
+  (same-binary A/B proof identity, telemetry, bounded-cache regression
+  allowance), **not** the F-48e hard-cap acceptance. The hard-cap target is
+  **NOT met**: at `ram=512 MiB` batch still peaks at **1,443.1 MiB** (931.1 MiB
+  residual) and CT at ~910.2 MiB (398.2 MiB residual), because witness
+  `w`/spartan, `g`, `Derived`/ROM, component witnesses, dense twist/mosaic
+  temporaries and the legacy F-48 `MAP_SHARED` spill are not yet migrated.
+  F-48e stays OPEN; do not claim `ram` is a hard resident cap from this gate.
+- **Single-`f`-table reuse wall check (review follow-up):** commit and
+  `columns_consuming` now allocate one paged `f` table and refill it per coset
+  (fewer table/fd creates). Re-running `f48e3-paging-gate.mjs` still PASSes
+  with the same proof hashes; CT walls 39.60/37.13/33.75/37.79 s and batch
+  102.17/86.01/85.20 s vs 36.69/34.49/33.84/36.68 s and
+  103.01/86.04/83.34 s before — no material regression (run-to-run host
+  variance ~±3 s). Latest batch @512 MiB peaked 1,419.8 MiB (907.8 MiB
+  residual); still far above the hard-cap target (previous run 1,443.1 MiB /
+  931.1 MiB residual).
 
 **Still open for F-48e.4 completion (not done here):**
 

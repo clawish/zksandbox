@@ -941,19 +941,41 @@ pub fn prover_config() -> Option<&'static ProverPagingConfig> {
     PROVER_PAGING_CONFIG.get()
 }
 
-static SHARED_STORE: std::sync::OnceLock<BlockStore> = std::sync::OnceLock::new();
+static SHARED_STORE: std::sync::Mutex<Option<BlockStore>> =
+    std::sync::Mutex::new(None);
 
-/// F-48e.4: register the single process-wide shared bounded store (the one
-/// `zks-memcheck::paged::PagingPlan` uses for twist, sorted `m0_list`, Shout
-/// and PCS tables). First call wins; later calls are ignored. Returns true if
-/// this call installed the store.
-pub fn register_shared_store(store: BlockStore) -> bool {
-    SHARED_STORE.set(store).is_ok()
+/// F-48e.4: install/replace the single process-wide shared bounded store (the
+/// one `zks-memcheck::paged::PagingPlan` uses for twist, sorted `m0_list`,
+/// Shout and PCS tables). A later call **replaces** the previous store and
+/// returns it (dropped by the caller when no longer referenced), so a new
+/// `PagingPlan` for a different A/config never leaves PCS on the old store
+/// with a second cache/budget. The replacement store must have its own
+/// scratch directory setup; backing files are unlinked at open, so dropping
+/// the old store (after its tables are released) closes any stale fds.
+pub fn register_shared_store(store: BlockStore) -> Option<BlockStore> {
+    SHARED_STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .replace(store)
 }
 
-/// The registered process-wide shared bounded store, if any.
-pub fn shared_store() -> Option<&'static BlockStore> {
-    SHARED_STORE.get()
+/// Remove and return the registered process-wide shared bounded store, if
+/// any. Call before cleaning up a scratch directory; after this call PCS
+/// falls back to its dense path until a store is registered again.
+pub fn clear_shared_store() -> Option<BlockStore> {
+    SHARED_STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
+/// The currently registered process-wide shared bounded store, if any
+/// (cloned cheaply; holds the store alive while a paged state/tables use it).
+pub fn shared_store() -> Option<BlockStore> {
+    SHARED_STORE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[cfg(test)]

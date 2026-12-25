@@ -242,7 +242,7 @@ impl BitPCS {
         tr: &mut Transcript,
     ) -> (Commitment, BitStatePacked) {
         let (root, st) = if let Some(store) = zks_paged::shared_store() {
-            let (root, st) = crate::paged::commit_packed_paged(store, &self.pcs.p, self.pcs.h, bits);
+            let (root, st) = crate::paged::commit_packed_paged(&store, &self.pcs.p, self.pcs.h, bits);
             lg::absorb_setup(&self.pcs.p, &root, tr);
             return (
                 Commitment {

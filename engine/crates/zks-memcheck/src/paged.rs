@@ -197,6 +197,20 @@ fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> Blo
     )
 }
 
+/// Replace the process-wide shared PCS/table store with this plan's store.
+/// A later `PagingPlan` (e.g. a different image profile `A`) must become the
+/// one shared store for all phases; keeping the first store would split PCS
+/// and twist/Shout onto two caches/budgets. If an older store is returned,
+/// dropping it here releases that store handle (its live tables are unlinked
+/// and close when their owning phase/plan releases them).
+fn replace_shared_store(store: &BlockStore, a: u32) {
+    if zks_paged::register_shared_store(store.clone()).is_some() {
+        eprintln!(
+            "[zks-paged] replaced process shared store with new PagingPlan A={a} (PCS and all phases now share this store)"
+        );
+    }
+}
+
 /// Build the F-48e.3 paging plan from the process-wide host config.
 /// - `Pinned` (when `ram >= floor + 8*2^A + 112 MiB`): `m0_list` stays a dense
 ///   resident `Vec<u64>` of exactly `8*2^A` bytes (the pinned random window);
@@ -233,7 +247,7 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let dir: PathBuf = cfg.scratch_dir.join("zks-paged");
     if pinned.fits {
         let store = make_store(pinned.cache_streams_bytes, &dir, "twist");
-        let _ = zks_paged::register_shared_store(store.clone());
+        replace_shared_store(&store, a);
         return Some(PagingPlan {
             mode: RandomAccessMode::Pinned,
             partition: pinned,
@@ -255,7 +269,7 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
     let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
     let store = make_store(sorted.cache_streams_bytes, &dir, "twist");
-    let _ = zks_paged::register_shared_store(store.clone());
+    replace_shared_store(&store, a);
     Some(PagingPlan {
         mode: RandomAccessMode::AddressSorted,
         partition: sorted,

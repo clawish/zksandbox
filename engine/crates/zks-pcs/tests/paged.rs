@@ -1,6 +1,7 @@
 //! F-48e.4 paged PCS equivalence: with a shared `zks-paged` store registered,
 //! `BitPCS::commit_packed` / `open_packed` must produce byte-identical roots
-//! and proofs to the dense path, and release every backing table.
+//! and proofs to the dense path, release every backing table, and follow a
+//! replaced shared store (store A -> store B) instead of staying on the first.
 #![cfg(feature = "paged")]
 
 use zks_field::K;
@@ -33,7 +34,19 @@ impl Rng {
     }
 }
 
-fn run_pair(n: usize, bits: usize, seed: u64) {
+fn store_for(tag: &str, dir: &std::path::Path) -> BlockStore {
+    BlockStore::new(Config {
+        cache_bytes: 1 << 20,
+        block_bytes: 64 << 10,
+        prefetch: 0,
+        policy: Policy::Clock,
+        scratch_dir: dir.to_path_buf(),
+        tag: tag.into(),
+    })
+    .unwrap()
+}
+
+fn run_pair(store: &BlockStore, n: usize, bits: usize, seed: u64) {
     // n = packed variable count (ell = n + 7), λ=2, two levels, reps=2 on
     // level 0 (exercises folds, encoding, padded Merkle layers and paged
     // ring-switch tables).
@@ -51,7 +64,7 @@ fn run_pair(n: usize, bits: usize, seed: u64) {
         rsw::pack_packed(&bits_v)
     });
 
-    // Paged path through the shared store.
+    // Paged path through the currently registered shared store.
     let key = Commitment {
         root: root_d.clone(),
         n,
@@ -70,35 +83,66 @@ fn run_pair(n: usize, bits: usize, seed: u64) {
     pcs.absorb_commitment(&cm_p, &mut tv);
     pcs.verify(&cm_p, &r, y_p, &pf_p, &mut tv)
         .expect("paged proof must verify");
+
+    assert_eq!(store.active_tables(), 0, "all paged PCS tables released");
 }
 
 #[test]
-fn paged_pcs_matches_dense_and_releases_tables() {
-    let dir = std::env::temp_dir().join(format!("zks-pcs-paged-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let store = BlockStore::new(Config {
-        cache_bytes: 1 << 20,
-        block_bytes: 64 << 10,
-        prefetch: 0,
-        policy: Policy::Clock,
-        scratch_dir: dir,
-        tag: "pcs-test".into(),
-    })
-    .unwrap();
-    assert!(zks_paged::register_shared_store(store.clone()));
+fn paged_pcs_uses_replaced_store_and_releases_tables() {
+    let base = std::env::temp_dir().join(format!("zks-pcs-paged-test-{}", std::process::id()));
+    let dir_a = base.join("a");
+    let dir_b = base.join("b");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
 
-    // Small multi-level case.
-    run_pair(8, 15, 7);
-    assert_eq!(store.active_tables(), 0, "all paged PCS tables released");
+    let store_a = store_for("store-a", &dir_a);
+    let store_b = store_for("store-b", &dir_b);
+    assert!(
+        zks_paged::shared_store().is_none(),
+        "fresh process has no shared store"
+    );
+    assert!(
+        zks_paged::register_shared_store(store_a.clone()).is_none(),
+        "first registration must not replace anything"
+    );
+    assert_eq!(
+        zks_paged::shared_store().expect("store A").config().tag,
+        "store-a"
+    );
 
-    // Larger case exercising the `r_hi >= 14` ring-switch LUT branch and more
-    // NTT stages (bits = 2^21 = 2 MiB of packed bits, still fast in tests).
-    run_pair(14, 21, 9);
-    assert_eq!(store.active_tables(), 0, "all paged PCS tables released");
-    assert!(store.stats().tables_created > 0);
+    // Replace store A with store B: the previous store is returned so it can
+    // be dropped/closed explicitly; PCS must now use B, not stay on A.
+    let old = zks_paged::register_shared_store(store_b.clone()).expect("replaced store A");
+    assert_eq!(old.config().tag, "store-a");
+    drop(old);
+    assert_eq!(
+        zks_paged::shared_store().expect("store B").config().tag,
+        "store-b"
+    );
 
-    let dir = store.config().scratch_dir;
-    drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
+    // Small multi-level case, then the larger `r_hi >= 14` ring-switch branch.
+    run_pair(&store_b, 8, 15, 7);
+    run_pair(&store_b, 14, 21, 9);
+    assert!(
+        store_b.stats().tables_created > 0,
+        "PCS must have used store B"
+    );
+    assert_eq!(
+        store_a.stats().tables_created,
+        0,
+        "PCS must not have used the replaced store A"
+    );
+    assert_eq!(store_a.active_tables(), 0);
+    assert_eq!(store_b.active_tables(), 0);
+
+    // Clearing the shared store drops the static handle; PCS then returns to
+    // the dense path and scratch dirs can be cleaned without live backings.
+    let cleared = zks_paged::clear_shared_store().expect("store B cleared");
+    assert_eq!(cleared.config().tag, "store-b");
+    assert!(zks_paged::shared_store().is_none());
+    drop(cleared);
+    drop(store_a);
+    drop(store_b);
+    let _ = std::fs::remove_dir_all(&base);
 }

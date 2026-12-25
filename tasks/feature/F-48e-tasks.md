@@ -171,10 +171,13 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   **PCS paging slice (2026-12-26):** `zks-pcs` has a non-default `paged`
   feature (optional `zks-paged` dep, enabled only by `zks-prover`;
   `zks-verifier`/wasm build graph unchanged, `verifier.wasm` sha256
-  `3e1f19c3…` unchanged). `zks-paged` adds
-  `register_shared_store`/`shared_store`, and `PagingPlan` publishes its one
-  shared `BlockStore` there so PCS uses the same cache. When a store is
-  registered (A>=24 paging active), `BitPCS::commit_packed` pages the level-0
+  `3e1f19c3…` unchanged). `zks-paged` adds a **replaceable** shared store
+  (`register_shared_store` replaces and returns the previous store;
+  `shared_store` clones it; `clear_shared_store` removes it) and `PagingPlan`
+  publishes its one shared `BlockStore` there, replacing any earlier plan's
+  store so PCS and all phases never split across two caches; the old return
+  is handled explicitly (not ignored). When a store is registered (A>=24
+  paging active), `BitPCS::commit_packed` pages the level-0
   `pack_packed`, `eq_table`, coset NTT encode, leaf hashes and every Merkle
   layer as `PagedTable`s (`PagedTree`/`PagedLevel0`); `BitPCS::open_packed`
   streams paged ring-switch `p`/`a` tables + sumcheck binds, level-0
@@ -182,9 +185,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `Drop`. Levels >= 1 stay dense (small); with no shared store (A<24,
   test-disable, verifier build) the dense path is unchanged. New
   `zks-pcs/tests/paged.rs` compares paged root/ring-switch/Ligerito proofs
-  byte-for-byte against the dense path for multi-level and `r_hi>=14` cases
-  and asserts `active_tables()==0`; `tests/ligerito.rs` is
-  feature-compatible. `[zks-paged]` telemetry adds `active_tables`.
+  byte-for-byte against the dense path for multi-level and `r_hi>=14` cases,
+  asserts `active_tables()==0`, and registers store A then replaces it with
+  store B proving PCS uses B (A untouched), releases all tables, and
+  `clear_shared_store` removes the static handle before scratch cleanup; the
+  separate-process `tests/paged_dense_fallback.rs` runs with `paged` enabled
+  and NO shared store, asserting dense fallback bytes and verify. Paged I/O
+  failures remain a documented fatal out-of-model host error (`ok()` panic in
+  `zks-pcs/src/paged.rs`; see p11 note "Paged I/O failure policy"), not a
+  guest status. `tests/ligerito.rs` is feature-compatible. `[zks-paged]`
+  telemetry adds `active_tables`. `pack_packed` reuses one paged `f` table
+  refilled per coset in commit/`columns_consuming`.
   Proof hashes byte-identical: CT `0e70358d…fe9985` (467,670 B), batch
   `6dab3860…38ea` (569,414 B). Updated `f48e3-paging-gate.mjs` PASS:
   CT @256/448/512 MiB peak RSS **673.8/839.4/910.2 MiB** (residual
@@ -192,10 +203,18 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   batch @256/448/512 MiB **1270.4/1377.4/1443.1 MiB** (residual
   1014.4/929.4/931.1); walls 36.7/34.5/33.8/36.7 s and 103.0/86.0/83.3 s;
   all proofs byte-identical to same-binary in-memory and `zks run` verify OK.
-  **Still open:** witness `w`/spartan, `g`,
+  **Gate vs cap:** `f48e3-paging-gate.mjs` PASS is a **regression gate only**;
+  it is NOT the F-48e hard-cap acceptance. The hard-cap target is **not met**
+  — at `ram=512 MiB` batch still peaks at **1,443 MiB (931 MiB residual)** and
+  CT at ~910 MiB (398 MiB residual), far above a small documented allowance.
+  Single-`f`-table reuse re-gate drift: CT walls 39.60/37.13/33.75/37.79 s,
+  batch 102.17/86.01/85.20 s (vs 36.69/34.49/33.84/36.68 s and
+  103.01/86.04/83.34 s; within ~±3 s host variance, no material regression),
+  latest batch @512 MiB 1,419.8 MiB peak / 907.8 MiB residual (same
+  not-a-cap conclusion). **Still open:** witness `w`/spartan, `g`,
   remaining dense twist temporaries + component witnesses, compact
   `Derived`/ROM, retire `MAP_SHARED` spill in hostmem, admission/doctor new
-  model, final gate. F-48e remains OPEN (.5).
+  model, final hard-cap gate. F-48e remains OPEN (.5).
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations
