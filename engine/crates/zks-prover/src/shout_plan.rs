@@ -8,13 +8,87 @@ use std::collections::BTreeMap;
 use zks_circuit::circuit as cpu;
 use zks_field::K;
 use zks_memcheck::onehot::EvalClaim;
-use zks_memcheck::shout::{ShoutClaims, ShoutParams};
+use zks_memcheck::paged::{PagedShoutTable, PagingPlan};
+use zks_memcheck::shout::{ShoutClaims, ShoutParams, ShoutTable};
 use zks_mosaic::Claim;
-use zks_protocol::common::{REG_IDX_COLS, ShoutPlan};
+use zks_protocol::common::REG_IDX_COLS;
 use zks_protocol::keygen::Derived;
 use zks_sumcheck::{VerificationError, eq_table};
 
 use zks_protocol::keygen::REG_A;
+
+/// Prover-side Shout plan: the shared `ShoutParams`/`ShoutClaims` plus the
+/// column table, either dense (small profiles / A<24) or in the shared bounded
+/// `zks-paged` store (F-48e.4).
+pub(crate) struct ProverShoutPlan {
+    pub table: ShoutTableData,
+    pub groups: Vec<ShoutClaims>,
+    pub params: ShoutParams,
+}
+
+pub(crate) enum ShoutTableData {
+    Dense(Vec<Vec<K>>),
+    Paged(PagedShoutTable),
+}
+
+impl ShoutTable for ShoutTableData {
+    fn ncols(&self) -> usize {
+        match self {
+            ShoutTableData::Dense(v) => v.ncols(),
+            ShoutTableData::Paged(p) => p.ncols(),
+        }
+    }
+    fn rows(&self) -> usize {
+        match self {
+            ShoutTableData::Dense(v) => v.rows(),
+            ShoutTableData::Paged(p) => p.rows(),
+        }
+    }
+    fn load_col_range(&self, h: usize, start: usize, out: &mut [K]) {
+        match self {
+            ShoutTableData::Dense(v) => v.load_col_range(h, start, out),
+            ShoutTableData::Paged(p) => p.load_col_range(h, start, out),
+        }
+    }
+}
+
+/// Column sink: dense `Vec<Vec<K>>` or the shared paged Shout table. `add_col`
+/// builds each column sequentially in bounded chunks, so paging never
+/// materializes a dense `2^rom_a` column.
+struct TableBuilder<'a> {
+    paging: Option<&'a PagingPlan>,
+    rows: usize,
+    dense: Vec<Vec<K>>,
+    paged: PagedShoutTable,
+}
+
+impl<'a> TableBuilder<'a> {
+    fn new(rows: usize, paging: Option<&'a PagingPlan>) -> Self {
+        TableBuilder { paging, rows, dense: Vec::new(), paged: PagedShoutTable::new() }
+    }
+    fn ncols(&self) -> usize {
+        if self.paging.is_some() { self.paged.ncols() } else { self.dense.len() }
+    }
+    fn add_col(&mut self, values: impl Fn(usize) -> K) {
+        match self.paging {
+            Some(plan) => self.paged.add_column(plan, self.rows, values),
+            None => {
+                let mut col = Vec::with_capacity(self.rows);
+                for k in 0..self.rows {
+                    col.push(values(k));
+                }
+                self.dense.push(col);
+            }
+        }
+    }
+    fn finish(self) -> ShoutTableData {
+        if self.paging.is_some() {
+            ShoutTableData::Paged(self.paged)
+        } else {
+            ShoutTableData::Dense(self.dense)
+        }
+    }
+}
 
 pub(crate) fn build_shout_plan(
     derived: &Derived,
@@ -23,23 +97,25 @@ pub(crate) fn build_shout_plan(
     reg_bits: &[K],
     sh_claims: &[EvalClaim],
     st_q: &EvalClaim,
-) -> Result<ShoutPlan, VerificationError> {
+    paging: Option<&PagingPlan>,
+) -> Result<ProverShoutPlan, VerificationError> {
         let (n_rom, rows) = (derived.n_rom, 1usize << derived.rom_a);
-        let mut table: Vec<Vec<K>> = Vec::new();
+        let mut table = TableBuilder::new(rows, paging);
         for nm in REG_IDX_COLS {
             for t in 0..REG_A {
-                let mut col: Vec<K> = Vec::with_capacity(rows);
-                col.extend((0..n_rom).map(|k| {
-                    K::from_bit((derived.rom[k].get(nm).expect("index column") >> t) & 1 == 1)
-                }));
-                col.resize(rows, K::ZERO);
-                table.push(col);
+                table.add_col(|k| {
+                    if k < n_rom {
+                        K::from_bit((derived.rom[k].get(nm).expect("index column") >> t) & 1 == 1)
+                    } else {
+                        K::ZERO
+                    }
+                });
             }
         }
         let mut groups: Vec<ShoutClaims> = Vec::new();
 
         // One derived column D_{field,rho}; returns its index.
-        let derived_col = |table: &mut Vec<Vec<K>>,
+        let derived_col = |table: &mut TableBuilder<'_>,
                            field_name: &str,
                            rho: &[K]|
          -> Result<usize, VerificationError> {
@@ -48,8 +124,11 @@ pub(crate) fn build_shout_plan(
             if eq.len() != width {
                 return Err(VerificationError::new("bad selector point length"));
             }
-            let mut col: Vec<K> = Vec::with_capacity(rows);
-            col.extend((0..n_rom).map(|k| {
+            let idx = table.ncols();
+            table.add_col(|k| {
+                if k >= n_rom {
+                    return K::ZERO;
+                }
                 let (mut v, mut acc, mut o) = (
                     derived.rom_fields[k]
                         .get(field_name)
@@ -65,15 +144,13 @@ pub(crate) fn build_shout_plan(
                     o += 1;
                 }
                 K::from_u128(acc)
-            }));
-            col.resize(rows, K::ZERO);
-            table.push(col);
-            Ok(table.len() - 1)
+            });
+            Ok(idx)
         };
 
         // A Spartan-owned group: fields share a width (hence `ol`) and
         // must share their cycle point.
-        let spartan_group = |table: &mut Vec<Vec<K>>,
+        let spartan_group = |table: &mut TableBuilder<'_>,
                              groups: &mut Vec<ShoutClaims>,
                              fields: &[&str],
                              pre_cols: &[usize],
@@ -129,7 +206,7 @@ pub(crate) fn build_shout_plan(
         spartan_group(&mut table, &mut groups, &["st_w"], &[], &[])?;
 
         let (qlo, qhi) = (&sh_claims[1], &sh_claims[2]);
-        let router_group = |table: &mut Vec<Vec<K>>,
+        let router_group = |table: &mut TableBuilder<'_>,
                             groups: &mut Vec<ShoutClaims>,
                             c: &[K],
                             specs: &[(&str, &[K], K)]|
@@ -166,8 +243,8 @@ pub(crate) fn build_shout_plan(
             &[("st_w", &st_q.point[..2], st_q.value)],
         )?;
 
-        Ok(ShoutPlan {
-            table,
+        Ok(ProverShoutPlan {
+            table: table.finish(),
             groups,
             params: ShoutParams {
                 name: "shout/bytecode".to_string(),

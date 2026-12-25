@@ -130,11 +130,31 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   refactor recorded as F-48e.4/.5 residual. No hard total RSS cap claimed
   before F-48e.5.
 
-### F-48e.4 — migrate remaining large tables; retire mmap spill
+### F-48e.4 — migrate remaining large tables; retire mmap spill — **OPEN (partial progress 2026-12-25)**
 - Migrate execution trace, component witness `w`, `g` commit, Shout plan
   columns, PCS open tables (P-11 per-table classification; trace 64 B/cycle,
   press). Share one bounded store across phases (do not stack separate caches);
   phase-aware budget; free/drop after phase.
+- **Partial progress (2026-12-25, stage 1):** one shared `BlockStore`/cache in
+  `PagingPlan.store` across twist, AddressSorted `m0_list` (separate
+  `m0-sorted` store removed) and Shout; 31 Shout ROM columns (496 MiB at
+  `rom_a=20`, constant across T) written as `PagedShoutTable` columns and
+  streamed through the new `ShoutTable` trait in `shout_prove::phi_table`
+  (dense slice path unchanged for A<24 / test-disable); sparse `m0` witness
+  builder used for Pinned too (removes 128 MiB dense clone); post-Shout
+  telemetry emitted (`tables_created=34` pinned / `35` sorted).
+  Measured proof-identical same-binary CT/batch (`0e70358d…` CT 467,670 B /
+  `6dab3860…` batch 569,414 B, verify OK): CT peak RSS @256/448/512 MiB
+  861–866 / 1055–1056 / 1119–1126 MiB (was 1244–1245 / 1439–1441 / 1497–1499),
+  sorted @128 MiB 876–883 (was 1259–1262); batch
+  2195–2210 / 2362–2402 / 2452–2465 MiB (was 2204–2204 / 2375–2392 / 2426–2457;
+  Shout phase heap peak 1456→960 MiB, overall peak still PCS open). Gate
+  tightened: CT pinned allowance 674 MiB, sorted 812 MiB, batch 2,014 MiB
+  (~64 MiB over measured residual) + prior-RSS 128 MiB guard + shared-store
+  post-Shout tables (`tables_created=34`/`35`) / read-thrash checks. **Still open:** PCS commit/open
+  `Vec<K>` + Merkle state, witness `w`/spartan, `g`, remaining dense twist
+  temporaries + component witnesses, retire `MAP_SHARED` spill in hostmem,
+  admission/doctor new model, final gate. F-48e remains OPEN (.5).
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

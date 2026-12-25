@@ -385,3 +385,186 @@ pub fn shout_verify(
     claims.extend(oclaims);
     Ok(claims)
 }
+
+// ---- F-48e.4: prover-only bounded paged Shout table -----------------------
+//
+// Everything below is compiled only with the `prover` feature (zks-prover /
+// zks-memcheck --features prover); the verifier build (without `prover`)
+// keeps the original dense `shout_prove`/`shout_verify` byte-identical.
+
+/// A column-major Shout table: `ncols` columns of `rows` field elements.
+/// The prover uses this to stream dense `Vec<Vec<K>>` columns or `zks-paged`
+/// columns from the shared bounded store.
+#[cfg(feature = "prover")]
+pub trait ShoutTable {
+    /// Number of columns.
+    fn ncols(&self) -> usize;
+    /// Rows per column (`2^a`).
+    fn rows(&self) -> usize;
+    /// Load `out.len()` elements of column `h` starting at row `start`.
+    fn load_col_range(&self, h: usize, start: usize, out: &mut [K]);
+}
+
+#[cfg(feature = "prover")]
+impl ShoutTable for [Vec<K>] {
+    fn ncols(&self) -> usize {
+        self.len()
+    }
+    fn rows(&self) -> usize {
+        self.first().map_or(0, Vec::len)
+    }
+    fn load_col_range(&self, h: usize, start: usize, out: &mut [K]) {
+        out.copy_from_slice(&self[h][start..start + out.len()]);
+    }
+}
+
+#[cfg(feature = "prover")]
+impl ShoutTable for Vec<Vec<K>> {
+    fn ncols(&self) -> usize {
+        self.as_slice().ncols()
+    }
+    fn rows(&self) -> usize {
+        self.as_slice().rows()
+    }
+    fn load_col_range(&self, h: usize, start: usize, out: &mut [K]) {
+        self.as_slice().load_col_range(h, start, out)
+    }
+}
+
+#[cfg(feature = "prover")]
+fn phi_table_with<T: ShoutTable + ?Sized>(
+    alpha0: K,
+    alphas: Option<&[K]>,
+    gammas: &[K],
+    table: &T,
+    cols: &[usize],
+    a: usize,
+) -> Vec<K> {
+    let nk = 1usize << a;
+    assert_eq!(table.rows(), nk, "shout table row count mismatch");
+    for &h in cols {
+        assert!(h < table.ncols(), "shout table column out of range");
+    }
+    let base = |k: usize| {
+        let mut v = alpha0;
+        if let Some(alphas) = alphas {
+            for (t, &al) in alphas.iter().enumerate().take(a) {
+                if (k >> t) & 1 == 1 {
+                    v += al;
+                }
+            }
+        }
+        v
+    };
+    // Stream in bounded chunks so a paged column is read sequentially with a
+    // small working buffer; per-element arithmetic order is identical to the
+    // dense form (base, then `gammas` columns in order).
+    const CHUNK: usize = 1 << 14;
+    let mut out = vec![K::ZERO; nk];
+    let mut buf = vec![K::ZERO; CHUNK.min(nk)];
+    let mut start = 0usize;
+    while start < nk {
+        let n = (nk - start).min(CHUNK);
+        for j in 0..n {
+            out[start + j] = base(start + j);
+        }
+        for (&g, &h) in gammas.iter().zip(cols) {
+            table.load_col_range(h, start, &mut buf[..n]);
+            for j in 0..n {
+                out[start + j] += g * buf[j];
+            }
+        }
+        start += n;
+    }
+    out
+}
+
+/// [`shout_prove`] over any [`ShoutTable`] (dense columns or the shared paged
+/// store). Same transcript and proof bytes as the dense form.
+#[cfg(feature = "prover")]
+pub fn shout_prove_with<T: ShoutTable + ?Sized>(
+    params: &ShoutParams,
+    table: &T,
+    comps: &AddrComps,
+    groups: &[ShoutClaims],
+    transcript: &mut Transcript,
+    label: &[u8],
+) -> (ShoutProof, Vec<EvalClaim>) {
+    let (a, d, n) = (params.a, params.d, params.n);
+    absorb(transcript, label, groups);
+    let (cos, beta) = coeffs(transcript, label, a, groups);
+    let ra_rs: Vec<Vec<K>> = groups
+        .iter()
+        .map(|g| ra_at(params, comps, &g.r_c))
+        .collect();
+    let phis: Vec<Vec<K>> = groups
+        .iter()
+        .zip(&cos)
+        .map(|(g, co)| phi_table_with(co.0, co.1.as_deref(), &co.2, table, &g.cols, a))
+        .collect();
+    let g_count = groups.len();
+    let combine = {
+        let beta = beta.clone();
+        move |v: &[K]| {
+            let mut acc = K::ZERO;
+            for g in 0..g_count {
+                acc += beta[g] * v[g] * v[g_count + g];
+            }
+            acc
+        }
+    };
+    let mut tables = ra_rs;
+    tables.extend(phis);
+    // The honest prover sums its actual tables (not the claimed value).
+    let claim = combine_sum(&tables, &combine);
+    let (sc, r_k, mles) = sumcheck_prove(
+        claim,
+        tables,
+        &combine,
+        2,
+        transcript,
+        &sublabel(label, b"/read"),
+    );
+    let ra_evals = mles[..groups.len()].to_vec();
+    transcript.absorb_ks(&sublabel(label, b"/ra_evals"), &ra_evals);
+    let names = comp_names(params);
+    let grp = VirtGroup {
+        names: names.clone(),
+        r_k,
+        terms: groups
+            .iter()
+            .zip(&ra_evals)
+            .map(|(g, &v)| VirtTerm {
+                cyc: g.r_c.clone(),
+                value: v,
+            })
+            .collect(),
+    };
+    let (vproof, mut claims) = virt_prove(
+        &[grp],
+        &[comps],
+        a,
+        d,
+        n,
+        transcript,
+        &sublabel(label, b"/virt"),
+    );
+    let (oproof, oclaims) = onehot_prove(
+        &[comps],
+        &names,
+        a / d,
+        n,
+        transcript,
+        &sublabel(label, b"/onehot"),
+    );
+    claims.extend(oclaims);
+    (
+        ShoutProof {
+            read: sc,
+            ra_evals,
+            virt: vproof,
+            onehot: oproof,
+        },
+        claims,
+    )
+}

@@ -292,18 +292,22 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   + streams, 128 MiB at A=24); disk `scratch` cannot back a resident pinned
   window. A genuinely too-small pool or RAM partition refuses cleanly as an
   out-of-model host failure (no proof, instance or receipt).
-- **F-48e.3 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list`):** the dense
-  A=24 twist tables (768 MiB) are paged through `zks-paged` (`PagedTable<K>`,
-  256 KiB blocks, CLOCK, prefetch 2) with `cache_bytes` derived from the
-  `ram` partition (`ram - 16 MiB floor - pinned window`), never a fixed 256 MiB
-  default. `m0_list` stays resident (128 MiB pinned window) when `ram >= 256
-  MiB`; otherwise it is paged and read address-sorted (no 34 GB random-read
-  thrash). `ZKS_PAGED_STATS=1` prints the `[zks-paged]` mode/cache/stats
-  lines. Remaining trace/w/g/commit/Shout/PCS tables and the F-48 mmap spill
-  are still non-paged (F-48e.4), so `ram` is **not yet a hard total RSS cap**
-  (measured residual above `ram`: ~989–1,131 MiB credit-transfer, ~1,944–1,948
-  MiB batch; batch overlaps the legacy mmap spill and will be reduced in
-  F-48e.4/.5).
+- **F-48e.3/.4 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list` + Shout
+  plan columns):** the dense A=24 twist tables (768 MiB) are paged through
+  `zks-paged` (`PagedTable<K>`, 256 KiB blocks, CLOCK, prefetch 2) with
+  `cache_bytes` derived from the `ram` partition (`ram - 16 MiB floor - pinned
+  window`), never a fixed 256 MiB default. `m0_list` stays resident (128 MiB
+  pinned window) when `ram >= 256 MiB`; otherwise it is paged and read
+  address-sorted (no 34 GB random-read thrash). All paged tables now share ONE
+  bounded store/cache across phases, including the 31 Shout plan columns
+  (paged instead of a dense 496 MiB table). `ZKS_PAGED_STATS=1` prints the
+  `[zks-paged]` mode/cache/stats lines (after the RAM twist and after Shout).
+  Remaining trace/w/g/commit/PCS tables and the F-48 mmap spill are still
+  non-paged (F-48e.4 part 2), so `ram` is **not yet a hard total RSS cap**
+  (measured residual above `ram`: ~605–614 MiB credit-transfer pinned, ~748–755
+  MiB address-sorted, ~1,914–1,954 MiB batch; batch is dominated by PCS
+  open/commit and overlaps the legacy mmap spill, to be reduced in the rest
+  of F-48e.4/.5).
 - **Current limitation (until F-48e.4/.5):** the manager's `ram` budget still
   bounds only its ≥1 MiB anonymous-RAM tier for non-migrated tables; mmap
   file-backed scratch pages (OS page cache) and <1 MiB allocations are not

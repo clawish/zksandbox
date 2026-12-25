@@ -465,8 +465,10 @@ Production bounded paging for A>=24 (A in 24..=28) in `zks-prover` /
   at A=24) are `PagedTable<K>` using the same `rw_sumcheck_sparse` address-round
   arithmetic/transcript; the rest of `twist_prove` (cycle rounds, Val, Inc,
   final memory) is unchanged and operates on the same sparse data.
-- `[zks-paged]` stats lines (`tag=twist`, and `tag=m0-sorted` when paged) are
-  printed with `ZKS_PAGED_STATS=1`. The in-memory A/B switch is
+- `[zks-paged]` stats lines (from the single shared store, tag `twist`) are
+  printed with `ZKS_PAGED_STATS=1`; sorted `m0_list` and (F-48e.4 partial)
+  Shout plan columns live in that same store, so there is no separate
+  `m0-sorted` store/telemetry line. The in-memory A/B switch is
   `ZKS_PAGED_TEST_DISABLE=1`, honored **only** in binaries built with the
   non-default `test-policy-switch` Cargo feature (on `zks-memcheck`, passed
   through `zks-prover`/`zks-sdk`/`zks`); default release builds compile the
@@ -512,6 +514,8 @@ commit 8d9ccae before this slice).
 dirty_writebacks=3538 evictions=12386 bytes_read=3,364,356,096`; @512 MiB:
 `evictions=6651 bytes_read=2,129,395,712`; address-sorted 128 MiB m0-sorted
 `bytes_read=268,959,744 block_reads=1026 dirty_writebacks=512` — no thrash.
+(This F-48e.3 table predates the F-48e.4 partial single shared store; the
+m0-sorted separate-store telemetry was superseded below.)
 RSS is still well above `ram`: measured residual above `ram` is
 **~985–993 MiB** for credit-transfer pinned (1,244.5−256, 1,439.2−448,
 1,497.4−512; second accepted gate run 988.0/992.7/987.3), **~1,131–1,135 MiB**
@@ -532,10 +536,12 @@ F-48e.4/.5.)
 - `node compiler/tools/f48e3-paging-gate.mjs`: **F48E3 PAGING PASS** (7 paged
   prove runs + 2 in-memory prove baselines + 1 full `zks run` prove+verify on
   the address-sorted 128 MiB path; proof identity, `[zks-paged]` stats/eviction
-  tokens, mode/cache thresholds, m0-sorted read bound, peak RSS <= `ram` +
-  measured-residual allowance with 64 MiB margin: CT pinned **1,056 MiB**, CT
-  address-sorted **1,195 MiB**, batch **2,012 MiB**; plus a per-row regression
-  guard against the previous accepted peak RSS + 128 MiB). The gate builds a
+  tokens, mode/cache thresholds, m0 read bound (after F-48e.4 partial: shared
+  store `bytes_read < 6 GiB` + post-Shout `tables_created` check), peak RSS
+  <= `ram` + measured-residual allowance with 64 MiB margin (F-48e.3 values
+  CT pinned 1,056 / sorted 1,195 / batch 2,012 MiB; F-48e.4 partial tightened
+  to 674 / 812 / 2,014 MiB); plus a per-row regression guard against the
+  previous accepted peak RSS + 128 MiB). The gate builds a
   `test-policy-switch` release binary for its A/B baseline and asserts no
   `[zks-paged] mode=` line on the in-memory baseline. Second accepted gate run
   (tightened thresholds, post-review): `ct-p256 1244.0 MiB (residual 988.0)/
@@ -560,3 +566,62 @@ F-48e.4/.5.)
   unchanged (no lowering/runtime change).
 - Not in this slice: trace/w/g/commit/Shout/PCS migration and retiring the
   F-48 mmap spill (F-48e.4), same-box 8 GB A/B and hard-cap claim (F-48e.5).
+
+## F-48e.4 — partial progress (2026-12-25; slice remains OPEN)
+
+The remaining resident working set is large and spread across several
+subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
+
+- **One shared bounded store.** `PagingPlan` now has a single `BlockStore`
+  (`store`, tag `twist`) shared across phases: twist `hist`/`vtab`, the
+  AddressSorted `m0_list` (previously a separate 16 MiB store/cache), and the
+  Shout plan columns. In AddressSorted mode the m0 share (16 MiB virtual) and
+  twist share (96 MiB at ram=128 MiB) partition the SAME cache; caches never
+  stack.
+- **Shout plan columns paged.** `build_shout_plan` writes the 31 ROM columns
+  (`31 * 2^rom_a * 16 B = 496 MiB` at rom_a=20, constant across T) sequentially
+  into `PagedShoutTable` columns in the shared store instead of dense
+  `Vec<Vec<K>>`; `shout_prove` is generic over a new `ShoutTable` trait and
+  `phi_table` streams columns in 16K-element chunks (the dense slice impl is
+  unchanged for A<24 / no paging / test-disable). Proof arithmetic and order
+  are identical. Store telemetry is emitted after the RAM twist and after
+  Shout (e.g. `tables_created=3` then `34` pinned; `4` then `35` sorted).
+- **Removed the 128 MiB dense `m0` clone.** `build_witness_lean_paged` now uses
+  the sparse ascending-key map for the Pinned `Slice` source too (no
+  `m0.to_vec()` state copy).
+- **Measured (12 GiB host, same-binary proof-identical `0e70358d…` CT /
+  `6dab3860…` batch, `zks run` verify OK):**
+
+| workload | ram | peak RSS before (F-48e.3) | peak RSS now | wall (gate) |
+|---|---:|---:|---:|---:|
+| credit-transfer | 256 MiB | 1,244.0–1,244.5 | **860.6–865.7** | 32.31 s |
+| credit-transfer | 448 MiB | 1,439.2–1,440.7 | **1,055.1–1,056.0** | 30.96 s |
+| credit-transfer | 512 MiB | 1,497.4–1,499.3 | **1,118.8–1,125.6** | 29.66 s |
+| credit-transfer | 128 MiB AddressSorted | 1,258.9–1,262.4 | **875.9–882.9** | 31.35 s |
+| batch | 256 MiB | 2,204.1–2,204.4 | **2,195.1–2,209.7** | 70.18 s |
+| batch | 448 MiB | 2,374.5–2,392.1 | **2,361.9–2,401.9** | 74.11 s |
+| batch | 512 MiB | 2,426.4–2,456.8 | **2,452.4–2,464.8** | 75.57 s |
+
+  CT heap Shout phase peak fell 1,135.8 -> 639.8 MiB; batch Shout 1,456.2 ->
+  960.2 MiB. Batch overall peak is unchanged in substance because the PCS
+  open/commit vectors dominate it.
+- **Gate thresholds tightened** to the measured residuals + ~64 MiB margin:
+  CT pinned **674 MiB** (measured residual ~605–614 MiB), CT AddressSorted
+  **812 MiB** (~748–755 MiB), batch **2,014 MiB** (~1,914–1,954 MiB; still
+  includes the non-paged PCS/witness tables + mmap-spill overlap),
+  plus the previous-RSS + 128 MiB regression guard; the sorted-mode thrash
+  guard is now the shared-store `bytes_read < 6 GiB` / `tables_created` check.
+
+**Still open for F-48e.4 completion (not done here):**
+
+1. PCS `commit_stripped` / `open_inner_repack` / `ring_switch` big `Vec<K>`
+   tables (`2^(ell-7)` K = 256 MiB each at batch, ~6 live at peak; `pcs open`
+   phase peak 1,880 MiB) and the 192 MiB Merkle tree state.
+2. Circuit witness `w` (`Vec<PackedBits>`, 530 MiB at batch; `spartan` needs a
+   paged `BitRow`/chunked access path) and `g` (`PackedBits`, 256 MiB batch).
+3. Remaining dense temporaries in twist/twist_prover (reg-ram `WriteLog`,
+   sumcheck copies) and component-witness vectors; compact `Derived`/ROM
+   (~124 MiB fixed).
+4. Retire the `MAP_SHARED` spill in `hostmem.rs` once all large tables are
+   paged; account the <1 MiB allowance; update admission/doctor to the new
+   model; only then claim the hard cap in F-48e.5.

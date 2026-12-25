@@ -15,7 +15,7 @@ use zks_isa::bytecode::{TraceRecord, VirtualMachine};
 use zks_isa::riscv::Trap;
 use zks_memcheck::onehot::AddrComps;
 use zks_memcheck::paged::{self, M0Source};
-use zks_memcheck::shout::shout_prove;
+use zks_memcheck::shout::shout_prove_with;
 use zks_memcheck::twist::{self as tw, FinalMem, TwistClaims};
 use zks_mosaic::{batch_prove_packed, place_in_g_packed};
 use zks_pcs::pcs::BitPCS;
@@ -513,8 +513,9 @@ pub fn prove_execution(
         &reg_bits,
         &sh_claims,
         &st_claims[1],
+        paged::plan(derived.ram_a as u32),
     )?;
-    let (shout_proof, shout_claims) = shout_prove(
+    let (shout_proof, shout_claims) = shout_prove_with(
         &plan.params,
         &plan.table,
         &sh_comps,
@@ -524,6 +525,9 @@ pub fn prove_execution(
     );
     drop(sh_comps);
     drop(plan);
+    if let Some(p) = paged::plan(derived.ram_a as u32) {
+        paged::log_stats(p);
+    }
     crate::memtrace::mark("shout");
 
     // Step 7: Mosaic, ring switching, PCS.

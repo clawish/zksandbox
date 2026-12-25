@@ -100,19 +100,21 @@ const BATCH_IN = 'examples/credit-transfer-batch/input.json';
 const ctBase = prove('ct-inmem', CT, CT_IN, '1g', TEST_DISABLE);
 const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 
-// Measured non-paged residuals from the accepted F-48e.3 run (peak RSS - ram):
-//   credit-transfer pinned: ~989-992 MiB; address-sorted @128 MiB: ~1131 MiB
-//   batch: ~1944-1948 MiB (overlaps the legacy F-48 mmap spill; F-48e.4)
+// Measured non-paged residuals from the accepted F-48e.4 partial run (Shout
+// plan columns paged into the shared store; peak RSS - ram):
+//   credit-transfer pinned: ~607-610 MiB; address-sorted @128 MiB: ~748 MiB
+//   batch: ~1914-1949 MiB (still dominated by PCS open/commit/witness tables
+//   not yet paged; overlaps the legacy F-48 mmap spill)
 // Gate allowance = measured residual + 64 MiB fixed margin. Each row is also
 // guarded against its previous accepted peak RSS + 128 MiB regression margin.
-const CT_RESIDUAL_ALLOWANCE = (992 + 64) * MIB;
-const CT_SORTED_RESIDUAL_ALLOWANCE = (1131 + 64) * MIB;
-const BATCH_RESIDUAL_ALLOWANCE = (1948 + 64) * MIB;
+const CT_RESIDUAL_ALLOWANCE = (610 + 64) * MIB;
+const CT_SORTED_RESIDUAL_ALLOWANCE = (748 + 64) * MIB;
+const BATCH_RESIDUAL_ALLOWANCE = (1950 + 64) * MIB;
 const RSS_REGRESSION_MARGIN = 128 * MIB;
 const PREV_RSS_MIB = {
-  'ct-p256': 1244.5, 'ct-p448': 1439.2, 'ct-p512': 1497.4,
-  'ct-sorted128': 1258.9,
-  'batch-p256': 2204.1, 'batch-p448': 2392.1, 'batch-p512': 2456.8,
+  'ct-p256': 865.7, 'ct-p448': 1055.1, 'ct-p512': 1121.4,
+  'ct-sorted128': 875.9,
+  'batch-p256': 2195.1, 'batch-p448': 2361.9, 'batch-p512': 2461.1,
 };
 const rows = [];
 function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0Sorted) {
@@ -121,20 +123,34 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   requireToken(s, `[zks-paged] mode=${expectMode} ram_bytes=${ram_bytes}`, label);
   requireToken(s, `twist_cache_bytes=${expectTwistCache}`, label);
   requireToken(s, '[zks-paged] tag=twist block_bytes=262144', label);
-  requireToken(s, `cache_bytes=${expectTwistCache}`, label);
+  // One shared store across twist, sorted m0 and Shout columns: its cache is
+  // `cache_streams` (ram - floor), while `twist_cache_bytes` reports the
+  // virtual split; sorted mode adds the m0 table to the same store.
+  const storeCache = expectMode === 'Pinned' ? expectTwistCache : ram_bytes - 16 * MIB;
+  requireToken(s, `cache_bytes=${storeCache}`, label);
   requireToken(s, 'dirty_writebacks=', label);
   const ev = /evictions=(\d+)/.exec(s);
-  if (!ev || Number(ev[1]) === 0) fail(`${label}: expected nonzero twist evictions`);
+  if (!ev || Number(ev[1]) === 0) fail(`${label}: expected nonzero store evictions`);
+  const tc = /tables_created=(\d+)/.exec(s);
+  // `log_stats` emits store telemetry twice: after the RAM twist (twist tables
+  // + sorted m0) and after Shout (all + 31 Shout plan columns in the SAME
+  // shared store). The second count proves Shout columns were paged there.
+  const shoutTables = expectMode === 'Pinned' ? 34 : 35;
+  if (!s.includes(`tables_created=${shoutTables}`)) {
+    fail(`${label}: missing post-Shout shared-store telemetry tables_created=${shoutTables}`);
+  }
   if (expectMode === 'Pinned') {
     requireToken(s, 'pinned_window_bytes=134217728', label);
+    if (!tc || Number(tc[1]) !== 3) fail(`${label}: pinned store tables_created=${tc ? tc[1] : '?'} (want 3 twist tables)`);
   } else {
     requireToken(s, 'pinned_window_bytes=0', label);
-    requireToken(s, '[zks-paged] tag=m0-sorted', label);
-    const br = /tag=m0-sorted [^\n]*bytes_read=(\d+)/.exec(s);
-    if (!br || Number(br[1]) >= 1 * 1024 * MIB) {
-      fail(`${label}: address-sorted m0 read thrash (bytes_read=${br ? br[1] : '?'})`);
+    if (m0Sorted !== true) fail(`${label}: expected sorted-m0 coverage`);
+    // 4 tables at twist end = 3 twist + 1 sorted m0_list in the same store.
+    if (!tc || Number(tc[1]) !== 4) fail(`${label}: sorted store tables_created=${tc ? tc[1] : '?'} (want 4: twist + m0_list)`);
+    const br = /tag=twist [^\n]*bytes_read=(\d+)/.exec(s);
+    if (!br || Number(br[1]) >= 6 * 1024 * MIB) {
+      fail(`${label}: shared-store read thrash guard failed (bytes_read=${br ? br[1] : '?'})`);
     }
-    if (!m0Sorted) fail(`${label}: expected m0-sorted telemetry`);
   }
   const allowance = expectMode === 'AddressSorted'
     ? CT_SORTED_RESIDUAL_ALLOWANCE

@@ -108,14 +108,18 @@ impl M0Source<'_> {
     }
 }
 
-/// F-48e.3 policy plan derived from the F-48e.2 partition and `[memory] ram`.
+/// F-48e.3/.4 policy plan derived from the F-48e.2 partition and `[memory] ram`.
+///
+/// All paged prover tables (twist `hist`/`vtab`, sorted `m0_list`, Shout
+/// columns) share **one** [`BlockStore`] and its single bounded cache across
+/// phases, so caches never stack.
 pub struct PagingPlan {
     pub mode: RandomAccessMode,
     pub partition: RamBudgetPartition,
-    pub twist_store: BlockStore,
-    /// Bounded streaming store for `m0_list` in AddressSorted mode only.
-    pub m0_store: Option<BlockStore>,
+    /// The single shared bounded store (block cache = `cache_streams`).
+    pub store: BlockStore,
     pub m0_table: Option<PagedTable<u64>>,
+    /// Virtual partition of the cache reported in telemetry.
     pub twist_cache_bytes: u64,
     pub m0_cache_bytes: u64,
 }
@@ -191,12 +195,11 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let pinned = RamBudgetPartition::new(cfg.ram_bytes, a, RandomAccessMode::Pinned);
     let dir: PathBuf = cfg.scratch_dir.join("zks-paged");
     if pinned.fits {
-        let twist_store = make_store(pinned.cache_streams_bytes, &dir, "twist");
+        let store = make_store(pinned.cache_streams_bytes, &dir, "twist");
         return Some(PagingPlan {
             mode: RandomAccessMode::Pinned,
             partition: pinned,
-            twist_store,
-            m0_store: None,
+            store,
             m0_table: None,
             twist_cache_bytes: pinned.cache_streams_bytes,
             m0_cache_bytes: (1u64 << a) * M0_ELEM_BYTES,
@@ -208,20 +211,16 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
         "ram={} cannot hold F-48e.2 address-sorted minimum {} (A={})",
         cfg.ram_bytes, sorted.min_ram_bytes, a
     );
-    // Small bounded streaming cache for sorted m0 reads; twist gets the rest.
+    // One shared bounded store: the sorted stream share is a virtual
+    // partition of the same cache, never a second stacked cache.
     let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
     let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
-    let m0_store = make_store(m0_cache, &dir, "m0-sorted");
-    let m0_table = checked(
-        m0_store.table(1usize << a, "m0_list"),
-        "m0 table",
-    );
-    let twist_store = make_store(twist_cache, &dir, "twist");
+    let store = make_store(sorted.cache_streams_bytes, &dir, "twist");
+    let m0_table = checked(store.table(1usize << a, "m0_list"), "m0 table");
     Some(PagingPlan {
         mode: RandomAccessMode::AddressSorted,
         partition: sorted,
-        twist_store,
-        m0_store: Some(m0_store),
+        store,
         m0_table: Some(m0_table),
         twist_cache_bytes: twist_cache,
         m0_cache_bytes: m0_cache,
@@ -241,15 +240,9 @@ pub fn stats_summary(plan: &PagingPlan) -> String {
         plan.m0_cache_bytes,
         MIN_STREAM_BYTES,
     );
-    if let Ok(line) = plan.twist_store.try_stats_line() {
+    if let Ok(line) = plan.store.try_stats_line() {
         out.push('\n');
         out.push_str(&line);
-    }
-    if let Some(store) = &plan.m0_store {
-        if let Ok(line) = store.try_stats_line() {
-            out.push('\n');
-            out.push_str(&line);
-        }
     }
     out
 }
@@ -265,6 +258,64 @@ pub fn log_stats(plan: &PagingPlan) {
 /// Last emitted stats summary, for in-process regression tests.
 pub fn last_stats_line() -> Option<String> {
     LAST_STATS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Paged Shout plan table: columns stored in the single shared bounded store.
+/// Each column is a `PagedTable<K>` of `rows = 2^rom_a` field elements; the
+/// prover streams them through the shared cache once in `phi_table`.
+pub struct PagedShoutTable {
+    cols: Vec<&'static PagedTable<K>>,
+    rows: usize,
+}
+
+impl PagedShoutTable {
+    pub fn new() -> Self {
+        PagedShoutTable { cols: Vec::new(), rows: 0 }
+    }
+
+    /// Append a column whose values are `values(k)` for `k in 0..rows`.
+    /// Written sequentially in cache-block chunks (no dense column Vec).
+    pub fn add_column(&mut self, plan: &PagingPlan, rows: usize, values: impl Fn(usize) -> K) {
+        if self.rows == 0 {
+            self.rows = rows;
+        }
+        assert_eq!(self.rows, rows, "shout columns must share row count");
+        let tag = format!("shout{}", self.cols.len());
+        let table: &'static PagedTable<K> = Box::leak(Box::new(checked(
+            plan.store.table(rows, &tag),
+            "shout table",
+        )));
+        let chunk = (plan.store.config().block_bytes / std::mem::size_of::<K>()).min(1 << 14).max(1);
+        let mut buf = vec![K::ZERO; chunk];
+        let mut start = 0usize;
+        while start < rows {
+            let n = (rows - start).min(chunk);
+            for j in 0..n {
+                buf[j] = values(start + j);
+            }
+            checked(table.store_range(start, &buf[..n]), "shout column store");
+            start += n;
+        }
+        self.cols.push(table);
+    }
+}
+
+impl Default for PagedShoutTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl crate::shout::ShoutTable for PagedShoutTable {
+    fn ncols(&self) -> usize {
+        self.cols.len()
+    }
+    fn rows(&self) -> usize {
+        self.rows
+    }
+    fn load_col_range(&self, h: usize, start: usize, out: &mut [K]) {
+        checked(self.cols[h].load_range(start, out), "shout column load");
+    }
 }
 
 /// Paged replacement for the address rounds of `rw_sumcheck_sparse`.
@@ -293,14 +344,14 @@ pub(crate) fn rw_sumcheck_address_rounds(
     assert_eq!(m0.len(), nk, "paged twist: m0 length");
 
     let mut tables: Vec<PagedTable<K>> = (0..np)
-        .map(|x| checked(plan.twist_store.table(nk, &format!("hist{x}")), "hist table"))
+        .map(|x| checked(plan.store.table(nk, &format!("hist{x}")), "hist table"))
         .collect();
-    let mut vtab: PagedTable<K> = checked(plan.twist_store.table(nk, "vtab"), "vtab table");
+    let mut vtab: PagedTable<K> = checked(plan.store.table(nk, "vtab"), "vtab table");
 
     // Sequential initialization of vtab from M_0 (one chunk at a time), then
     // sequential override of active cells in ascending key order.
     let ie = WordEval::new(witness_r_o);
-    let chunk = (plan.twist_store.config().block_bytes / std::mem::size_of::<K>()).min(1 << 14);
+    let chunk = (plan.store.config().block_bytes / std::mem::size_of::<K>()).min(1 << 14);
     let mut buf = vec![K::ZERO; chunk];
     let mut u64_buf = vec![0u64; chunk];
     let mut start = 0usize;
@@ -331,7 +382,7 @@ pub(crate) fn rw_sumcheck_address_rounds(
     let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
     let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
     let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
-    let scan_chunk = (plan.twist_store.config().block_bytes / std::mem::size_of::<K>())
+    let scan_chunk = (plan.store.config().block_bytes / std::mem::size_of::<K>())
         .min(1 << 14)
         .max(2);
     let mut h_buf = vec![K::ZERO; np * scan_chunk * 2];

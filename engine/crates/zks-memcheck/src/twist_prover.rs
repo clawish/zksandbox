@@ -316,8 +316,10 @@ pub fn build_witness_lean(
 }
 
 /// F-48e.3: address-sorted/chunked `m0_list` witness builder for paged `m0`.
-/// Reads the touched initial words in ascending key order (no random access
-/// into the paged 128 MiB table) and replays writes over that sparse map.
+/// Reads the touched initial words in ascending key order and replays writes
+/// over that sparse map. Used for the pinned `Slice` source too (F-48e.4):
+/// cloning the whole `2^A` `m0_list` into a dense state Vec is avoided, so the
+/// pinned window is not duplicated in RAM.
 pub fn build_witness_lean_paged(
     params: &TwistParams,
     m0: &M0Source<'_>,
@@ -325,9 +327,6 @@ pub fn build_witness_lean_paged(
     writes: Vec<u32>,
     new_words: &[u64],
 ) -> TwistWitness {
-    if let M0Source::Slice(s) = m0 {
-        return build_witness_lean(params, s, reads, writes, new_words);
-    }
     let (a, d, p, n) = (params.a, params.d, params.p, params.n);
     let t = 1usize << n;
     assert!(
