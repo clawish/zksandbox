@@ -295,7 +295,7 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   window. A genuinely too-small pool or RAM partition refuses cleanly as an
   out-of-model host failure (no proof, instance or receipt).
 - **F-48e.3/.4 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list` + Shout
-  plan columns):** the dense A=24 twist tables (768 MiB) are paged through
+  plan columns; current production):** the dense A=24 twist tables (768 MiB) are paged through
   `zks-paged` (`PagedTable<K>`, 256 KiB blocks, CLOCK, prefetch 2) with
   `cache_bytes` derived from the `ram` partition (`ram - 16 MiB floor - pinned
   window`), never a fixed 256 MiB default. `m0_list` stays resident (128 MiB
@@ -308,6 +308,7 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   are released at phase end (twist, sorted `m0_list`, Shout columns) and the
   store reuses table slots across proofs. `ZKS_PAGED_STATS=1` prints the
   `[zks-paged]` mode/cache/stats lines (after the RAM twist and after Shout).
+  **Not yet changed:** the P-12 sparse Twist probe is GO but feature-gated/probe-only; production still uses this paged `hist`/`vtab` path until F-55 (queued after F-48e.5) migrates sparse address rounds.
   Remaining trace/w/g/commit/PCS tables and the F-48 mmap spill are still
   non-paged (F-48e.4 part 2), so `ram` is **not yet a hard total RSS cap**
   (measured residual above `ram`: ~605–614 MiB credit-transfer pinned, ~748–755

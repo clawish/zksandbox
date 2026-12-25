@@ -4,10 +4,16 @@
 **Type:** probe (feasibility/measurement → report/gate). No production
 behavior, proof, receipt, image, wire, or verifier change; the default `zks`
 binary is unchanged and the new `p06-paging` cargo feature is off by default.
-Brief: [`../../tasks/probe/P-06-tasks.md`](../../tasks/probe/P-06-tasks.md)
+Brief: [`../../tasks/probe/P-11-tasks.md`](../../tasks/probe/P-11-tasks.md)
 (the historical c=6 multiply-fit probe remains DONE in
 [`p06-c6-mul-fit.md`](./p06-c6-mul-fit.md)).
 Probe code & raw results: [`../../probes/p11-explicit-paging/`](../../probes/p11-explicit-paging/) (probe-only crate/feature identifiers keep their draft `p06-*` names until F-48e.1 promotes the crate).
+
+> **Post-P-12 note (2026-12-26):** the sparse address-round Twist probe P-12
+> (`GO`, feature-gated; `spec/notes/p12-sparse-twist.md`) can avoid the dense
+> `hist`/`vtab` tables entirely in the future. It is **not production yet**;
+> current production (F-48e.3/.4) still pages them as described here until
+> F-55 migrates sparse evaluation.
 
 ## 0. Summary
 

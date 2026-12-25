@@ -1600,7 +1600,7 @@ placement.
   address-sorted access). `zks-paged::Config.cache_bytes` corresponds to
   `cache_streams`, **not** total `ram`; disk `scratch` is paging backing and
   cannot satisfy a resident pinned window or streaming cache.
-  **F-48e.3 migration (A>=24, bounded production paging):** the dense A=24
+  **F-48e.3 migration (A>=24, bounded production paging; current production):** the dense A=24
   twist `hist`/`vtab` tables (768 MiB) are `zks-paged::PagedTable<K>` over the
   shared bounded CLOCK/prefetch-2 store whose `cache_bytes` is derived from the
   F-48e.2 partition (`cache_streams`, 112 MiB at ram=256 MiB), never a

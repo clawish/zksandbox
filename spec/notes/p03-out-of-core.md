@@ -1,7 +1,11 @@
-# P-03 — out-of-core proving feasibility (probe in progress)
+# P-03 — out-of-core proving feasibility (DONE 2026-12-23 — historical profile)
 
-Report-only probe (`tasks/probe/P-03-tasks.md`). Status: **in progress** — phase
-profile captured; spilling experiments pending.
+Report-only probe (`tasks/probe/P-03-tasks.md`). **Final status: DONE 2026-12-23**
+(verdict below: no-go for the scoped ≥5× commit/PCS-open rule; the dense RAM
+Twist tables were the peak). This page's early `in progress` phase profile and
+`OM_TRACE`/`om` commands are historical; current production uses F-48e bounded
+paging, and P-12 (2026-12-26, GO, feature-gated, not production) adds a sparse
+address-round Twist candidate.
 
 ## Phase profile (OM_TRACE=1) — A=20 image, T=2^20
 
