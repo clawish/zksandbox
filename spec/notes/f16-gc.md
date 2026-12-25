@@ -108,7 +108,13 @@ node compiler/tools/vector-runner.mjs
   pinned ELF (`sha384 522036ce...57317`), vk (`sha384 f524985b...66776`),
   `image_id 4004b3f9...e28a`, and manifest byte-for-byte. The rebuilt v1
   artifact template differs only in `compiler_image` (any `lower.mjs` edit does
-  that), as in prior F-14/F-17 notes.
+  that), as in prior F-14/F-17 notes. One non-GC emission detail did change:
+  `compileArrayCallbackMethod::allocResult` computes result capacity before
+  allocation so the same `tCap` feeds the GC collector bridge; this shifted the
+  `zkvm-subset` golden hash for case 1 (`fd771016…` → `226ec9a9…`, verified
+  semantically identical via Node reference: `h() == 12`, 1 MiB memory
+  identical). Golden refreshed in 2026-12-25 F-52 review follow-up; V-05 now
+  runs the lowering suite as mandatory gate V-02b (11/11).
 - Every script-heap allocation site now routes through the `zkrt_gc_alloc`
   runtime import when `gc` is active: strings, array literals/growth, records,
   closure environments, dyn boxes, Map/Set headers/result arrays, JSON

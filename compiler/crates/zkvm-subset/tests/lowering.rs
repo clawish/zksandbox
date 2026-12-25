@@ -956,8 +956,14 @@ fn golden_hash_corpus_and_deterministic_metadata() {
     let cases = [
         ("function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }\n",
          "7f29fefc8c0957394f83f282d08d12b2bd835f24c5eed96801bef9c587d8c2097de6567feb67077bfd3986ed0612779c"),
+        // Provenance: F-16d (902ffd2) hoisted `allocResult`'s capacity
+        // computation ahead of the allocation call in
+        // `compileArrayCallbackMethod` so the same `tCap` feeds both the
+        // GC collector import and the non-GC bump allocator; with gc disabled
+        // the emitted wasm is semantics-preserving (Node reference on this
+        // case: h() == 12, 1 MiB linear memory byte-identical to fd7710…).
         ("function h() { let a = [1, 2, 3]; let b = a.map((x) => x * 2); let s = 0; for (const x of b) { s += x; } return s; }\n",
-         "fd7710167070debaea6544bed764fe49ae586ad585868d8082b154ce9391aa903372cd6265a6c6327a09fa57adeb701b"),
+         "226ec9a9b90354ca7725b4c449b5bcb4ed5b6e7a715587d5f6f9e5b48f330146097f966671b4a78cec86c285cfb8175d"),
         ("// shape: { id: number, name: string, opt?: number }\nfunction f() { let r = {id: 7, name: \"abc\"}; let s = JSON.stringify(r); return r.id + s.length; }\n",
          "1be1d00f7b39b7ca80374a8ee0ba0c48fa465ac55dab42afb32db08c599350cd28822098d1a93e008ae0265681174f6f"),
     ];

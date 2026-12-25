@@ -106,6 +106,10 @@ present and current:
   (image/artifact/input/output/proof/instance/receipt hashes, limits, status,
   verifier results, tamper rejection); missing/stale evidence fails.
 - **V-02** loader tests 6/6 + strict runner 102/102 gap-free, evidence tokens.
+- **V-02b** `cargo test --offline -p zkvm-subset --test lowering` 34/34, including
+  `golden_hash_corpus_and_deterministic_metadata` (mandatory since the
+  F-16d golden-hash refresh; a red lowering suite can no longer sit behind a
+  green V-05 gate).
 - **V-03** strict gate oracle 39/39 + differential 79/83 (4 explicit skips),
   evidence tokens.
 - **V-04** strict gate V-04a 2700 cases + V-04b 14981 checks, evidence tokens.
@@ -139,7 +143,7 @@ Final gate result line:
 GATED/PENDING (explicitly not counted as passed):
   F-05b: GATED (counted_as_passed=false) — CI-reproducible runtime image build remains gated on the backend fork hardening milestone
   P-02 A/T sweep: PENDING (counted_as_passed=false) — production A/T memory/wall sweep pending; only low-A A=20 evidence is accepted
-RESULT: PASS (mandatory 10/10; gated/pending 2 not counted)
+RESULT: PASS (mandatory 11/11; gated/pending 2 not counted)
 ```
 
 
@@ -246,3 +250,21 @@ line unchanged (v01 fixture receipt/proof refreshed). V-05b live line:
 ```
 V05B PASS builds=2 clean_checkout=true image_id=54594194588dbd46f9c66cb831a8bc1d5cbf693efa09a0bb8d46450a91d39671d39f1e9dca94dc008d1beb125f7d36a4 artifact_hash=7a63632289b6de7231c49bd3e6952911316fe42c74df679944cbbd5187323f88adc38d7df75cbc3681fd4a5af89b03ac compiler_image=573e6a9a455dd0d626fbf2be90e6a998e483d5b034a8611f46a71195aded92edf4893146c0faf647fd32113a023e40d1 payload_len=8176 payload_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 elf_sha384=c3056028d85e6405183ed9e4faf27eb71f2ad4b40dce0943be8eab720da84c36008a32e74a185a76bdd0035cd00dbf38 vk_sha384=d25722a60b5d2ca945921f7a8b6dfb041cae3090bdb568b701c213263a770613459a512d53dab0597d8869f1c1877a79
 ```
+
+
+## F-52-review follow-up — stale `zkvm-subset` golden hash + V-02b gate (2026-12-25)
+
+`cargo test --offline -p zkvm-subset --test lowering golden_hash_corpus_and_deterministic_metadata`
+had been red since F-16d (`902ffd2`): case 1 (`h()` with `a.map((x) => x * 2)`)
+lowered to `226ec9a9…` instead of `fd771016…`. Bisection on `lower.mjs`
+(`9c80dc2` → `fd7710…`, `902ffd2` → `226ec9…`) traced it to the intentional
+`compileArrayCallbackMethod::allocResult` capacity-before-allocation reorder
+needed for the GC collector bridge. Node reference instantiation of both
+lowered wasm blobs produced `h() == 12` and byte-identical 1 MiB linear
+memory, so the new hash `226ec9a9b90354ca7725b4c449b5bcb4ed5b6e7a715587d5f6f9e5b48f330146097f966671b4a78cec86c285cfb8175d`
+was refreshed with provenance in `crates/zkvm-subset/tests/lowering.rs`
+(determinism `a == b` retained). Added mandatory gate **V-02b**
+(`V-02b-zkvm-subset-lowering-golden`: `cargo test --offline -p zkvm-subset
+--test lowering`, 34/34) so this suite can no longer be red behind a green
+V-05 result; mandatory count 10 → 11. See `spec/notes/f16-gc.md` for
+F-16d provenance.

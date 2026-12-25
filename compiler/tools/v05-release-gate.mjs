@@ -106,6 +106,20 @@ async function main() {
     return 'loader 6/6; strict runner 102/102 gap-free';
   });
 
+  // V-02b: zkvm-subset lowering/golden suite. Catches stale golden hashes
+  // (e.g. F-16d 902ffd2 changed one lowered-wasm golden hash while the V-05
+  // 10/10 gate stayed green); mandatory so a red suite cannot hide behind it.
+  step('V-02b-zkvm-subset-lowering-golden', () => {
+    const out = run('V-02b', 'cargo', ['test', '--offline', '-p', 'zkvm-subset', '--test', 'lowering'], {
+      cwd: path.join(REPO, 'compiler'), timeout: 300000,
+    });
+    if (!out.includes('test golden_hash_corpus_and_deterministic_metadata ... ok') ||
+        !out.includes('test result: ok. 34 passed; 0 failed')) {
+      throw new Error('zkvm-subset lowering/golden suite mismatch');
+    }
+    return 'lowering 34/34 incl. golden_hash_corpus_and_deterministic_metadata';
+  });
+
   // V-03 strict oracle + differential gate.
   step('V-03-oracle-and-semantic-differential', () => {
     const out = run('V-03', 'node', ['compiler/tools/v03-gate.mjs'], { timeout: 180000 });
