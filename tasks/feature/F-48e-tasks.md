@@ -151,7 +151,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   Shout phase heap peak 1456→960 MiB, overall peak still PCS open). Gate
   tightened: CT pinned allowance 674 MiB, sorted 812 MiB, batch 2,014 MiB
   (~64 MiB over measured residual) + prior-RSS 128 MiB guard + shared-store
-  post-Shout tables (`tables_created=34`/`35`) / read-thrash checks. **Still open:** PCS commit/open
+  post-Shout tables (`tables_created=34`/`35`) / read-thrash checks.
+  **Stage-1 review fix:** `PagedShoutTable` owns `Vec<PagedTable<K>>` (no
+  `Box::leak`); `zks-paged` adds `BlockStore::drop_table`/`active_tables` and
+  `PagedTable::release`/`Drop` (close file, invalidate/free cache slots, reuse
+  tids); twist releases at end of its function, sorted `m0_list` at RAM-twist
+  end (`build_sorted_m0` returns an owned table), Shout columns at
+  `drop(plan)`; tests `f48e4_repeated_paged_builds_release_tables_and_fds`
+  (3 in-process rounds, active tables + `/proc/self/fd` backing fds return to
+  baseline) and `drop_table_releases_file_cache_and_reuses_tid`;
+  `twist_cache_bytes`/`m0_cache_bytes` clarified as virtual telemetry
+  partitions of the one shared `cache_streams` cache in note/docs/doctor. **Still open:** PCS commit/open
   `Vec<K>` + Merkle state, witness `w`/spartan, `g`, remaining dense twist
   temporaries + component witnesses, retire `MAP_SHARED` spill in hostmem,
   admission/doctor new model, final gate. F-48e remains OPEN (.5).

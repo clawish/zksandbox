@@ -112,16 +112,56 @@ impl M0Source<'_> {
 ///
 /// All paged prover tables (twist `hist`/`vtab`, sorted `m0_list`, Shout
 /// columns) share **one** [`BlockStore`] and its single bounded cache across
-/// phases, so caches never stack.
+/// phases, so caches never stack. The real cache capacity is
+/// `store.config().cache_bytes` (`= cache_streams`, e.g. 112 MiB at ram=256
+/// MiB); `twist_cache_bytes` / `m0_cache_bytes` below are only **virtual
+/// telemetry partitions** of that one shared cache, not separate caches.
 pub struct PagingPlan {
     pub mode: RandomAccessMode,
     pub partition: RamBudgetPartition,
     /// The single shared bounded store (block cache = `cache_streams`).
     pub store: BlockStore,
-    pub m0_table: Option<PagedTable<u64>>,
-    /// Virtual partition of the cache reported in telemetry.
+    /// Virtual telemetry share of the shared cache attributed to twist.
+    /// Not a separate cache: the whole `store` cache is shared across phases.
     pub twist_cache_bytes: u64,
+    /// Virtual telemetry share of the shared cache attributed to sorted
+    /// `m0_list`. Not a separate cache.
     pub m0_cache_bytes: u64,
+}
+
+impl PagingPlan {
+    /// True when `m0_list` is paged in the shared store (AddressSorted mode);
+    /// false when it stays a pinned dense resident `Vec<u64>`.
+    pub fn m0_in_store(&self) -> bool {
+        self.mode == RandomAccessMode::AddressSorted
+    }
+}
+
+/// Create and fill the sorted `m0_list` table inside the shared store
+/// (AddressSorted mode only). The returned table owns its store slot; dropping
+/// it (phase end) releases the backing file and cache slots.
+pub fn build_sorted_m0(
+    plan: &PagingPlan,
+    a: u32,
+    m0: &std::collections::BTreeMap<usize, u64>,
+) -> Option<PagedTable<u64>> {
+    if !plan.m0_in_store() {
+        return None;
+    }
+    let nk = 1usize << a;
+    let table: PagedTable<u64> = checked(plan.store.table(nk, "m0_list"), "m0 table");
+    let chunk = (plan.store.config().block_bytes / std::mem::size_of::<u64>()).min(1 << 14).max(1);
+    let mut buf = vec![0u64; chunk];
+    let mut start = 0usize;
+    while start < nk {
+        let n = (nk - start).min(chunk);
+        for (j, k) in (start..start + n).enumerate() {
+            buf[j] = m0.get(&k).copied().unwrap_or(0);
+        }
+        checked(table.store_range(start, &buf[..n]), "m0 store_range");
+        start += n;
+    }
+    Some(table)
 }
 
 /// Test/A-B-only kill switch, available only in binaries built with the
@@ -200,7 +240,6 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
             mode: RandomAccessMode::Pinned,
             partition: pinned,
             store,
-            m0_table: None,
             twist_cache_bytes: pinned.cache_streams_bytes,
             m0_cache_bytes: (1u64 << a) * M0_ELEM_BYTES,
         });
@@ -212,16 +251,16 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
         cfg.ram_bytes, sorted.min_ram_bytes, a
     );
     // One shared bounded store: the sorted stream share is a virtual
-    // partition of the same cache, never a second stacked cache.
+    // telemetry partition of the same cache, never a second stacked cache.
+    // The sorted `m0_list` table itself is created per proof and released at
+    // the end of the RAM-twist phase (`build_sorted_m0` + `Drop`).
     let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
     let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
     let store = make_store(sorted.cache_streams_bytes, &dir, "twist");
-    let m0_table = checked(store.table(1usize << a, "m0_list"), "m0 table");
     Some(PagingPlan {
         mode: RandomAccessMode::AddressSorted,
         partition: sorted,
         store,
-        m0_table: Some(m0_table),
         twist_cache_bytes: twist_cache,
         m0_cache_bytes: m0_cache,
     })
@@ -264,7 +303,9 @@ pub fn last_stats_line() -> Option<String> {
 /// Each column is a `PagedTable<K>` of `rows = 2^rom_a` field elements; the
 /// prover streams them through the shared cache once in `phi_table`.
 pub struct PagedShoutTable {
-    cols: Vec<&'static PagedTable<K>>,
+    /// Owned column tables in the shared store; dropping this struct releases
+    /// every column table (backing files and cache slots) via `PagedTable::drop`.
+    cols: Vec<PagedTable<K>>,
     rows: usize,
 }
 
@@ -281,10 +322,7 @@ impl PagedShoutTable {
         }
         assert_eq!(self.rows, rows, "shout columns must share row count");
         let tag = format!("shout{}", self.cols.len());
-        let table: &'static PagedTable<K> = Box::leak(Box::new(checked(
-            plan.store.table(rows, &tag),
-            "shout table",
-        )));
+        let table: PagedTable<K> = checked(plan.store.table(rows, &tag), "shout table");
         let chunk = (plan.store.config().block_bytes / std::mem::size_of::<K>()).min(1 << 14).max(1);
         let mut buf = vec![K::ZERO; chunk];
         let mut start = 0usize;
@@ -552,19 +590,90 @@ mod tests {
         assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
     }
 
+    /// Shared test configuration: first-call-wins process-global config with
+    /// ram=256 MiB (A=24 pinned). Both paged tests use it; the scratch dir
+    /// stays alive (all backing files are unlinked at creation).
+    fn test_plan(a: u32) -> Option<&'static PagingPlan> {
+        let dir = std::env::temp_dir().join(format!("zks-memcheck-paged-shared-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = zks_paged::configure_prover(zks_paged::ProverPagingConfig {
+            ram_bytes: 256 << 20,
+            scratch_dir: dir,
+        });
+        plan(a)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn backing_fd_count() -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter(|e| {
+                        std::fs::read_link(e.path())
+                            .ok()
+                            .and_then(|p| p.to_str().map(|s| s.contains("zks-paged-")))
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn f48e4_repeated_paged_builds_release_tables_and_fds() {
+        let plan = test_plan(24).expect("A=24 plan");
+        let store = &plan.store;
+        assert_eq!(plan.mode, RandomAccessMode::Pinned);
+        let base_tables = store.active_tables();
+        #[cfg(target_os = "linux")]
+        let base_fds = backing_fd_count();
+        for round in 0..3 {
+            // Simulate one proof's paged phases: twist tables and Shout columns.
+            let twist: Vec<PagedTable<K>> = (0..3)
+                .map(|i| checked(store.table(2048, &format!("tw{round}-{i}")), "twist table"))
+                .collect();
+            assert_eq!(store.active_tables(), base_tables + 3);
+            #[cfg(target_os = "linux")]
+            assert_eq!(backing_fd_count(), base_fds + 3, "round {round}: twist table fds");
+            twist[0].set(5, K::from_u128(42)).unwrap();
+            assert_eq!(twist[0].get(5).unwrap(), K::from_u128(42));
+
+            let mut shout = PagedShoutTable::new();
+            for h in 0..4usize {
+                shout.add_column(plan, 256, |k| K::from_u128((k + h) as u128));
+            }
+            assert_eq!(store.active_tables(), base_tables + 7);
+            #[cfg(target_os = "linux")]
+            assert_eq!(backing_fd_count(), base_fds + 7, "round {round}: Shout column fds");
+            {
+                use crate::shout::ShoutTable;
+                let mut buf = vec![K::ZERO; 4];
+                shout.load_col_range(1, 10, &mut buf);
+                assert_eq!(buf[0], K::from_u128(11));
+            }
+            drop(shout);
+            assert_eq!(store.active_tables(), base_tables + 3);
+            #[cfg(target_os = "linux")]
+            assert_eq!(backing_fd_count(), base_fds + 3, "round {round}: Shout tables released");
+            drop(twist);
+            assert_eq!(store.active_tables(), base_tables, "round {round}: tables released at phase end");
+            #[cfg(target_os = "linux")]
+            assert_eq!(backing_fd_count(), base_fds, "round {round}: backing fds released");
+        }
+        // Explicit release API (as used for a sorted m0_list at phase end).
+        let m0 = checked(store.table::<u64>(64, "m0_list"), "m0 table");
+        assert_eq!(store.active_tables(), base_tables + 1);
+        m0.release().unwrap();
+        assert_eq!(store.active_tables(), base_tables);
+        // The store's table array is reused, not grown by repeated builds.
+        assert!(store.active_tables() <= 8);
+    }
+
     #[test]
     fn f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a() {
-        let dir = std::env::temp_dir().join(format!("zks-memcheck-paged-plan-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // First-call-wins process-global config (A=24 pinned needs 256 MiB).
-        zks_paged::configure_prover(zks_paged::ProverPagingConfig {
-            ram_bytes: 256 << 20,
-            scratch_dir: dir.clone(),
-        });
         // A=20 proof first: no plan, and it must not cache a poisoned slot.
         assert!(plan(20).is_none());
-        let p24 = plan(24).expect("A=24 plan after A=20");
+        let p24 = test_plan(24).expect("A=24 plan after A=20");
         assert_eq!(p24.mode, RandomAccessMode::Pinned);
         assert_eq!(p24.twist_cache_bytes, 112 << 20);
         assert_eq!(p24.m0_cache_bytes, 128 << 20);
@@ -582,7 +691,6 @@ mod tests {
         assert!(std::ptr::eq(p24, plan(24).expect("A=24 still cached")));
         // A>28 is outside the model and has no plan.
         assert!(plan(29).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

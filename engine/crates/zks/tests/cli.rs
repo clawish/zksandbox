@@ -1384,7 +1384,8 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(so.contains("twist 586.67 MiB + other 293.33 MiB"), "{so}");
     assert!(so.contains("minimum ram 256.00 MiB"), "{so}");
     assert!(so.contains("hard resident cap: WARN"), "{so}");
-    assert!(so.contains("F-48e.3 pages the dense twist hist/vtab and m0_list"), "{so}");
+    assert!(so.contains("Shout plan columns are paged in one shared cache"), "{so}");
+    assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
     assert!(so.contains("result: PASS"), "{so}");
 
     // 128 MiB RAM: F-48e.3 address-sorted m0_list mode fits (no pinned window;
@@ -1395,6 +1396,7 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(so.contains("budget partition: PASS ram=128.00 MiB (A=24, access=address-sorted)"), "{so}");
     assert!(so.contains("pinned m0_list window 0 B + cache/streams 112.00 MiB"), "{so}");
     assert!(so.contains("twist 96.00 MiB + m0 sorted stream 16.00 MiB"), "{so}");
+    assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
     assert!(so.contains("minimum ram 128.00 MiB"), "{so}");
 
     // 64 MiB RAM is below even address-sorted minimum (128 MiB): WARN.

@@ -271,7 +271,10 @@ struct Inner {
     free: Vec<usize>,
     hand: usize,
     tick: u64,
-    tables: Vec<TableFile>,
+    /// Table slots; `None` marks a released table whose `tid` is free for
+    /// reuse. Released slots keep their index so live `PagedTable` handles
+    /// never observe shifted ids.
+    tables: Vec<Option<TableFile>>,
     stats: Stats,
 }
 
@@ -321,7 +324,7 @@ impl Inner {
         if self.slots[idx].dirty {
             let tid = self.slots[idx].table as usize;
             let off = self.slots[idx].block * self.cfg.block_bytes as u64;
-            let Some(tf) = self.tables.get(tid) else {
+            let Some(tf) = self.tables.get(tid).and_then(|t| t.as_ref()) else {
                 return Err(PagedError::refusal("dirty block references missing table"));
             };
             write_at(&tf.file, self.slots[idx].buf.as_slice(), off)?;
@@ -348,7 +351,7 @@ impl Inner {
         slot_idx: usize,
     ) -> Result<usize, PagedError> {
         let block_bytes = self.cfg.block_bytes;
-        let Some(tf) = self.tables.get(tid as usize) else {
+        let Some(tf) = self.tables.get(tid as usize).and_then(|t| t.as_ref()) else {
             return Err(PagedError::refusal("block load references missing table"));
         };
         let off = block * block_bytes as u64;
@@ -377,7 +380,7 @@ impl Inner {
     }
 
     fn access(&mut self, tid: u32, block: u64, write: bool) -> Result<usize, PagedError> {
-        if tid as usize >= self.tables.len() {
+        if tid as usize >= self.tables.len() || self.tables[tid as usize].is_none() {
             return Err(PagedError::refusal("access to missing table"));
         }
         if let Some(&idx) = self.index.get(&(tid, block)) {
@@ -396,10 +399,13 @@ impl Inner {
         }
         self.stats.misses += 1;
         let seq = self.tables[tid as usize]
-            .last_miss_block
+            .as_ref()
+            .and_then(|tf| tf.last_miss_block)
             .is_some_and(|last| block == last + 1);
         {
-            let tf = &mut self.tables[tid as usize];
+            let tf = self.tables[tid as usize]
+                .as_mut()
+                .expect("access checks table is present");
             tf.seq_streak = if seq { tf.seq_streak + 1 } else { 1 };
             tf.last_miss_block = Some(block);
         }
@@ -408,10 +414,14 @@ impl Inner {
 
         // Sequential prefetch uses only free or disposable clean prefetched
         // slots: it never evicts a live demand block.
-        let seq_streak = self.tables[tid as usize].seq_streak;
+        let seq_streak = self.tables[tid as usize]
+            .as_ref()
+            .map_or(0, |tf| tf.seq_streak);
         if self.cfg.prefetch > 0 && seq_streak >= 2 {
             let depth = self.cfg.prefetch as u64;
-            let max_block = self.tables[tid as usize].file_bytes / self.cfg.block_bytes as u64;
+            let max_block = self.tables[tid as usize]
+                .as_ref()
+                .map_or(0, |tf| tf.file_bytes / self.cfg.block_bytes as u64);
             for k in 1..=depth {
                 let nb = block + k;
                 if nb >= max_block || self.index.contains_key(&(tid, nb)) {
@@ -528,6 +538,49 @@ impl BlockStore {
     pub fn cached_blocks(&self) -> usize {
         self.inner.lock().map(|g| g.index.len()).unwrap_or(0)
     }
+    /// Number of live (created and not released) tables in this store.
+    pub fn active_tables(&self) -> usize {
+        self.inner
+            .lock()
+            .map(|g| g.tables.iter().filter(|t| t.is_some()).count())
+            .unwrap_or(0)
+    }
+
+    /// Release table `tid`: close its backing file, invalidate and free all
+    /// cache slots belonging to it, and make its table slot reusable. Any
+    /// later access through a stale [`PagedTable`] handle fails with a clean
+    /// refusal. Idempotent; dropping a [`PagedTable`] calls this automatically.
+    pub fn drop_table(&self, tid: u32) -> Result<(), PagedError> {
+        let mut g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        if tid as usize >= g.tables.len() {
+            return Err(PagedError::refusal("drop of missing table"));
+        }
+        if g.tables[tid as usize].is_none() {
+            return Ok(());
+        }
+        // Drop the TableFile (closes the backing file descriptor).
+        g.tables[tid as usize] = None;
+        // Invalidate every cached slot of this table without writeback (the
+        // backing file is gone), remove its index entries and return the slots
+        // to the free pool so they are reused before evicting live blocks.
+        let dead: Vec<(usize, u64)> = g
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.valid && s.table == tid)
+            .map(|(i, s)| (i, s.block))
+            .collect();
+        for (i, block) in dead {
+            let s = &mut g.slots[i];
+            s.valid = false;
+            s.dirty = false;
+            s.refbit = false;
+            s.prefetched = false;
+            g.index.remove(&(tid, block));
+            g.free.push(i);
+        }
+        Ok(())
+    }
     pub fn try_stats_line(&self) -> Result<String, PagedError> {
         let g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
         let s = g.stats;
@@ -579,7 +632,15 @@ impl BlockStore {
                 "block_bytes must be a multiple of size_of::<T>()",
             ));
         }
-        let tid = g.tables.len() as u32;
+        // Reuse a released table slot when available so repeated proofs do not
+        // grow the table array (and `tid`s of live tables stay stable).
+        let tid = match g.tables.iter().position(|t| t.is_none()) {
+            Some(i) => i,
+            None => {
+                g.tables.push(None);
+                g.tables.len() - 1
+            }
+        } as u32;
         let raw_bytes = (len_elems as u64)
             .checked_mul(elem_bytes as u64)
             .ok_or_else(|| PagedError::refusal("table length overflows u64 bytes"))?;
@@ -615,7 +676,7 @@ impl BlockStore {
             return Err(PagedError::from_io("set_len", e));
         }
         g.stats.tables_created += 1;
-        g.tables.push(TableFile {
+        g.tables[tid as usize] = Some(TableFile {
             file,
             file_bytes,
             last_miss_block: None,
@@ -646,6 +707,14 @@ pub struct PagedTable<T: Copy + Send + Sync + 'static> {
 impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
     pub fn len(&self) -> usize { self.len_elems }
     pub fn is_empty(&self) -> bool { self.len_elems == 0 }
+    /// The store-local table id.
+    pub fn tid(&self) -> u32 { self.tid }
+    /// Explicitly release this table (closes the backing file, invalidates
+    /// its cache slots and frees its table slot for reuse). Equivalent to
+    /// dropping the handle; returns any store error.
+    pub fn release(self) -> Result<(), PagedError> {
+        self.store.drop_table(self.tid)
+    }
 
     fn elem_bytes() -> usize { std::mem::size_of::<T>() }
     fn block_elems(&self) -> usize {
@@ -797,6 +866,14 @@ fn zero_vec<T: Copy>(n: usize) -> Result<Vec<T>, PagedError> {
     Ok(v)
 }
 
+impl<T: Copy + Send + Sync + 'static> Drop for PagedTable<T> {
+    fn drop(&mut self) {
+        // Release the backing table/file when the handle goes away (phase
+        // end); `drop_table` is idempotent so an explicit `release` is fine.
+        let _ = self.store.drop_table(self.tid);
+    }
+}
+
 pub fn unique_tag() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     format!("p{}", COUNTER.fetch_add(1, Ordering::Relaxed))
@@ -835,6 +912,43 @@ pub fn prover_config() -> Option<&'static ProverPagingConfig> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_table_releases_file_cache_and_reuses_tid() {
+        let dir = std::env::temp_dir().join(format!("zks-paged-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BlockStore::new(Config {
+            cache_bytes: 8 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "drop".into(),
+        })
+        .unwrap();
+        let t = store.table::<u64>(2048, "a").unwrap();
+        t.set(10, 123).unwrap();
+        assert_eq!(store.active_tables(), 1);
+        assert_eq!(store.cached_blocks(), 1);
+        let tid = t.tid();
+        store.drop_table(tid).unwrap();
+        assert_eq!(store.active_tables(), 0);
+        assert_eq!(store.cached_blocks(), 0);
+        assert!(t.get(10).is_err(), "released table must refuse access");
+        store.drop_table(tid).unwrap(); // idempotent
+        drop(t);
+        // The released table slot is reused: table array does not grow.
+        let t2 = store.table::<u64>(16, "b").unwrap();
+        assert_eq!(t2.tid(), tid);
+        assert_eq!(store.active_tables(), 1);
+        t2.release().unwrap();
+        assert_eq!(store.active_tables(), 0);
+        let t3 = store.table::<u64>(16, "c").unwrap();
+        assert_eq!(t3.tid(), tid);
+        drop(t3);
+        assert_eq!(store.active_tables(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn aligned_buffers_are_64_byte_aligned() {

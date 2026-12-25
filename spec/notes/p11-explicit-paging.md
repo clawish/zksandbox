@@ -575,9 +575,25 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
 - **One shared bounded store.** `PagingPlan` now has a single `BlockStore`
   (`store`, tag `twist`) shared across phases: twist `hist`/`vtab`, the
   AddressSorted `m0_list` (previously a separate 16 MiB store/cache), and the
-  Shout plan columns. In AddressSorted mode the m0 share (16 MiB virtual) and
-  twist share (96 MiB at ram=128 MiB) partition the SAME cache; caches never
-  stack.
+  Shout plan columns. The real cache capacity is
+  `store.config().cache_bytes = cache_streams` (112 MiB at ram=256 MiB, 304 /
+  368 MiB at ram=448/512 MiB, 880 MiB at 1 GiB; 112 MiB at sorted ram=128 MiB).
+  The `twist_cache_bytes` / `m0_cache_bytes` fields (and the `budget partition`
+  line in `zks doctor`) are **virtual telemetry partitions of that one shared
+  cache**, never separate caches; caches never stack.
+- **Table release (stage-1 review fix, no leak).** `PagedShoutTable` owns
+  `Vec<PagedTable<K>>` (no `Box::leak`). `zks-paged` adds
+  `PagedTable::release` / `Drop` and `BlockStore::drop_table(tid)` +
+  `active_tables()`: release closes the backing file, invalidates and frees
+  cache slots for that `tid`, removes the table entry and reuses the slot for
+  later tables (table array does not grow across proofs). Twist tables are
+  released when the twist address-round function returns, the sorted
+  `m0_list` table when the RAM-twist phase ends (`build_sorted_m0` returns an
+  owned table), and Shout columns when `drop(plan)` runs after Shout.
+  `f48e4_repeated_paged_builds_release_tables_and_fds` loops three in-process
+  build/drop rounds asserting `active_tables()` and `/proc/self/fd` backing-fd
+  counts return to baseline each round; `drop_table_releases_file_cache_and_reuses_tid`
+  covers the store API directly.
 - **Shout plan columns paged.** `build_shout_plan` writes the 31 ROM columns
   (`31 * 2^rom_a * 16 B = 496 MiB` at rom_a=20, constant across T) sequentially
   into `PagedShoutTable` columns in the shared store instead of dense

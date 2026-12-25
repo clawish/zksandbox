@@ -2080,7 +2080,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             )
         };
         println!(
-            "budget partition: PASS ram={} (A=24, access={}) = fixed floor {} + pinned m0_list window {} + cache/streams {} ({}; minimum ram {}; recommended ram for padded T={} ~{})",
+            "budget partition: PASS ram={} (A=24, access={}) = fixed floor {} + pinned m0_list window {} + cache/streams {} ({}; one shared cache - twist/m0 figures are virtual telemetry partitions; minimum ram {}; recommended ram for padded T={} ~{})",
             human_size(budget.ram_bytes),
             access,
             human_size(budget.fixed_floor_bytes),
@@ -2103,7 +2103,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         warnings += 1;
     }
     println!(
-        "hard resident cap: WARN (interim: F-48e.3 pages the dense twist hist/vtab and m0_list under the cache/streams budget, but trace/w/g/commit/Shout/PCS and the F-48 mmap spill are still non-paged (F-48e.4), so ram is not yet a total process resident cap; use cgroup MemoryMax if a total-host cap is needed)"
+        "hard resident cap: WARN (interim: twist hist/vtab, sorted m0_list and Shout plan columns are paged in one shared cache, but trace/w/g/commit and PCS open tables plus the F-48 mmap spill are still non-paged (F-48e.4 open), so ram is not yet a total process resident cap; use cgroup MemoryMax if a total-host cap is needed)"
     );
     warnings += 1;
     let recommended = find_repo_root()

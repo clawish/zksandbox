@@ -271,8 +271,10 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   source (flag/file/default), scratch free space, pool capacity, the target
   F-48e.2/.3 `ram` budget partition (`fixed floor 16 MiB + pinned m0_list
   window 8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor;
-  A>28 refused) + cache/streams >= 64 MiB twist + 48 MiB other`), the effective
-  access mode, an explicit interim `hard resident cap: WARN`, a derived
+  A>28 refused) + cache/streams >= 64 MiB twist + 48 MiB other`; the
+  twist/m0 split shown is a virtual telemetry partition over one shared
+  cache), the effective access mode, an explicit interim `hard resident cap:
+  WARN`, a derived
   recommended minimum pool for the active/default image (footprint model at
   the smallest padded `T`), and live/peak bytes. At A=24 the pinned mode needs
   `ram >= 256 MiB`; below that (down to 128 MiB) F-48e.3 switches `m0_list` to
@@ -300,7 +302,11 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   pinned window) when `ram >= 256 MiB`; otherwise it is paged and read
   address-sorted (no 34 GB random-read thrash). All paged tables now share ONE
   bounded store/cache across phases, including the 31 Shout plan columns
-  (paged instead of a dense 496 MiB table). `ZKS_PAGED_STATS=1` prints the
+  (paged instead of a dense 496 MiB table); `twist_cache_bytes` /
+  `m0_cache_bytes` are **virtual telemetry partitions** of that single shared
+  `cache_streams` cache, not separate caches. Table backing files/cache slots
+  are released at phase end (twist, sorted `m0_list`, Shout columns) and the
+  store reuses table slots across proofs. `ZKS_PAGED_STATS=1` prints the
   `[zks-paged]` mode/cache/stats lines (after the RAM twist and after Shout).
   Remaining trace/w/g/commit/PCS tables and the F-48 mmap spill are still
   non-paged (F-48e.4 part 2), so `ram` is **not yet a hard total RSS cap**

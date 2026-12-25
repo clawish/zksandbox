@@ -41,7 +41,9 @@ const TRACE_STORAGE_GUARD: usize = 1 << 26;
 /// accesses are reordered by ascending key so there is no random-read thrash.
 enum M0Storage {
     Pinned(Vec<u64>),
-    Paged(&'static zks_paged::PagedTable<u64>),
+    /// Owned sorted `m0_list` table in the shared store; dropped (and its
+    /// backing file released) at the end of the RAM-twist phase.
+    Paged(zks_paged::PagedTable<u64>),
 }
 
 impl M0Storage {
@@ -55,18 +57,7 @@ impl M0Storage {
 
 fn make_m0_storage(ram_a: usize, m0: &BTreeMap<usize, u64>) -> M0Storage {
     if let Some(plan) = paged::plan(ram_a as u32) {
-        if let Some(ref table) = plan.m0_table {
-            let nk = 1usize << ram_a;
-            let mut buf = vec![0u64; 1 << 14];
-            let mut start = 0usize;
-            while start < nk {
-                let n = (nk - start).min(buf.len());
-                for (j, k) in (start..start + n).enumerate() {
-                    buf[j] = m0.get(&k).copied().unwrap_or(0);
-                }
-                table.store_range(start, &buf[..n]).expect("paged m0_list store_range");
-                start += n;
-            }
+        if let Some(table) = paged::build_sorted_m0(plan, ram_a as u32, m0) {
             return M0Storage::Paged(table);
         }
     }
