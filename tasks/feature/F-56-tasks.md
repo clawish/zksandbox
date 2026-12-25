@@ -24,7 +24,9 @@ F-55 unless the owner prioritizes it.
    fused loads/eval; apply only after isolated + in-prover measurement.
    Keep field values/proof bytes unchanged.
 3. **Phase targets after ram twist** — profile and optimize PCS open/commit
-   (`commit_stripped`, `open_inner_repack`, `ring_switch`, Merkle hashing),
+   (`commit_stripped`, `open_inner_repack`, `ring_switch`, Merkle hashing; see
+   PCS specifics in the working note: batched NTT/hash, remove `f`/`f_next`
+   clones, buffer reuse, chunked/streamed tables, parallel Merkle build),
    Shout `phi` streaming, Spartan sumcheck, witness/trace build, commit tree;
    reuse F-48e.4 paged/streaming tables where useful (do not duplicate caches).
 4. **Remaining `ram twist` after sparse** — attribute the non-address time

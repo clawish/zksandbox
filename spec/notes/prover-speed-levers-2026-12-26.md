@@ -66,6 +66,23 @@ hotspots and candidate methods; no production change is made by this note.
    heavy data-parallel fields (dense twist/PCS), same proof/verifier; larger
    project and only after CPU parallelism/SIMD is saturated.
 
+## PCS (Ligerito) specifics — opportunities to profile in F-56
+
+PCS = polynomial commitment to the packed witness polynomial: `commit` runs
+`pack_packed` + additive-NTT Reed–Solomon encoding of rows + SHA-384 column
+Merkle tree (stripped state keeps the tree only); `pcs open` at the end runs
+ring switching + per-level sumcheck/fold/query Merkle multi-openings, with
+`open_packed` re-packing from bits (`repack0`) and several dense `Vec<K>`
+temporaries. Candidate work (all must preserve proof bytes): parallel/batched
+column NTT and leaf hashing, faster SHA-384/Merkle + avoid duplicate hashes,
+remove `f.clone()`/`f_next.clone()` copies and reuse buffers, chunk/stream the
+dense level tables (`b_next`/columns) through F-48e.4's shared store, parallel
+Merkle tree build/path generation and field arithmetic; profile sumcheck vs
+NTT/encode vs hashing vs repack before choosing. Parameters/profile
+(`ligerito/provable-120/sha384`) and proof format are pinned, so gains are
+implementation-level (likely 1.5–3×, to be measured), not protocol changes;
+GPU (F-43) is a separate larger project.
+
 ## Rules for any speed change
 
 - Proof bytes, receipt, T, image, wire, verifier unchanged; byte-identical
