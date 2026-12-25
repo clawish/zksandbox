@@ -66,7 +66,7 @@ hotspots and candidate methods; no production change is made by this note.
    heavy data-parallel fields (dense twist/PCS), same proof/verifier; larger
    project and only after CPU parallelism/SIMD is saturated.
 
-## PCS (Ligerito) specifics — opportunities to profile in F-56
+## PCS (Ligerito) specifics — dedicated task F-57
 
 PCS = polynomial commitment to the packed witness polynomial: `commit` runs
 `pack_packed` + additive-NTT Reed–Solomon encoding of rows + SHA-384 column
@@ -81,7 +81,8 @@ Merkle tree build/path generation and field arithmetic; profile sumcheck vs
 NTT/encode vs hashing vs repack before choosing. Parameters/profile
 (`ligerito/provable-120/sha384`) and proof format are pinned, so gains are
 implementation-level (likely 1.5–3×, to be measured), not protocol changes;
-GPU (F-43) is a separate larger project.
+GPU (F-43) is a separate larger project. The PCS-specific work is tracked in
+`tasks/feature/F-57-tasks.md`; F-56 covers the other phases.
 
 ## Rules for any speed change
 

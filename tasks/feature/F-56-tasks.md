@@ -23,12 +23,11 @@ F-55 unless the owner prioritizes it.
    multiplication, `mulx`/ADX or portable limb path, AVX2/NEON lane evaluation,
    fused loads/eval; apply only after isolated + in-prover measurement.
    Keep field values/proof bytes unchanged.
-3. **Phase targets after ram twist** — profile and optimize PCS open/commit
-   (`commit_stripped`, `open_inner_repack`, `ring_switch`, Merkle hashing; see
-   PCS specifics in the working note: batched NTT/hash, remove `f`/`f_next`
-   clones, buffer reuse, chunked/streamed tables, parallel Merkle build),
-   Shout `phi` streaming, Spartan sumcheck, witness/trace build, commit tree;
-   reuse F-48e.4 paged/streaming tables where useful (do not duplicate caches).
+3. **Phase targets after ram twist** — profile and optimize Shout `phi`
+   streaming, Spartan sumcheck, witness/trace build, commit tree (PCS
+   open/commit has its dedicated task **F-57**; do not duplicate PCS work
+   here); reuse F-48e.4 paged/streaming tables where useful (do not duplicate
+   caches).
 4. **Remaining `ram twist` after sparse** — attribute the non-address time
    (WriteLog, cycle rounds, Val/fin/virt/onehot) with the box timers; optimize
    cycle-round CSR merge/bind and any hot setup (`sparse m0` seeding) before

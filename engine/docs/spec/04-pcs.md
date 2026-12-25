@@ -295,6 +295,21 @@ Tests: `tests/test_merkle.py`, `test_ntt.py`, `test_ligerito.py`, `test_ring_swi
 * **02-transcript:** labels used here: `pcs/params`, `pcs/root`, `pcs/point`, `pcs/value`, `pcs/sumcheck`, `pcs/final`, `pcs/query/idx`, `pcs/cols`, `pcs/beta`, `pcs/fold`, `rs/point`, `rs/value`, `rs/s`, `rs/rho`, `rs/sumcheck` (all listed in the table in 02 2.7 since 2026-10-16).
 * **01-fields:** the packing `P[v] = K.pack(w[128v .. 128v+127])` and `U_m` as the integers `[0, 2^m)` should be cited from 01.
 
+## Implementation performance note (F-57, 2026-12-26 — non-normative)
+
+The protocol, profile (`ligerito`/`provable-120`/`sha384`), parameters, transcript
+labels and proof layout above are fixed. PCS commits to the packed witness
+polynomial `g` (built during `build G`), **not** the Twist `hist`/`vtab` tables;
+sparse Twist therefore does not reduce PCS work. PCS open/commit is a dominant
+CT/batch phase and batch-memory peak. F-57 (`tasks/feature/F-57-tasks.md`) is an
+open optimization task: profile commit/open sub-steps (pack/ring-switch, NTT
+encode, SHA-384 column leaf + Merkle hashing, per-level sumchecks, query
+openings, copies/repack) and apply implementation-level CPU improvements
+(remove `f.clone()`/`f_next.clone()`/repack copies, buffer reuse, parallel or
+batched NTT/hash/Merkle build, reuse F-48e.4 streaming for large tables). All
+optimizations must keep proof bytes identical and gates green; GPU is F-43.
+See `spec/notes/prover-speed-levers-2026-12-26.md`.
+
 ## Integration notes
 
 * 2026-10-16 (agent for 13/15): replaced the "Known gap" paragraph, the table and the gap column of 4.7 by the gap-amplification text above; added the optional `gs` field to `LigeritoParams` (4.6) and `reference/zksref/ligerito.py` (`gs`, `reps`, `gap_reps`, `make_params`, `soundness_bits`, `encode`; `open_`/`verify` raised `NotImplementedError` when `gs_i > 1`, superseded by the 2026-10-16 note below). Existing vectors are unchanged (`gs` is absent from `encode()` when all 1). The `soundness_bits()` gap column now includes the repetition factor. Request to 12: serialize `gs` in the verifying key when present.
