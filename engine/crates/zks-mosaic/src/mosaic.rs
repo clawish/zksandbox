@@ -11,8 +11,6 @@ use zks_sumcheck::{
     PackedBits, SumcheckProof, VerificationError, batch_claims, bind_low_in_place, eq_eval,
     eq_table, interpolate_eval, mle_eval_bits, sumcheck_init, sumcheck_verify,
 };
-#[cfg(feature = "prover")]
-use zks_sumcheck::BitSource;
 use zks_transcript::Transcript;
 use rayon::prelude::*;
 
@@ -659,6 +657,62 @@ fn bind_bits(words: &[u64], eqm: &[K], m: usize, n_out: usize) -> Vec<K> {
     }
 }
 
+/// Verify the batching sum-check (spec 05 §5.4), returning
+/// `(r_G, v_G)`: the single claim `G̃(r_G) = v_G` handed to ring
+/// switching (§5.5).
+///
+/// # Errors
+/// Returns [`VerificationError`] if there are more than [`MAX_CLAIMS`]
+/// claims (checked before any transcript interaction), a claim fails
+/// [`lift_point`], the sum-check fails, or the final identity
+/// `e = (Σ_j α_j eq(R_j, r_G)) · v_G` does not hold.
+pub fn batch_verify(
+    layout: &Layout,
+    claims: &[Claim],
+    proof: &BatchProof,
+    transcript: &mut Transcript,
+) -> Result<(Vec<K>, K), VerificationError> {
+    if claims.len() > MAX_CLAIMS {
+        return Err(VerificationError::new(
+            "too many Mosaic claims for powers-of-gamma batching (05.4)",
+        ));
+    }
+    let lifted: Vec<Vec<K>> = claims
+        .iter()
+        .map(|c| lift_point(layout, c))
+        .collect::<Result<_, _>>()?;
+    let values: Vec<K> = claims.iter().map(|c| c.value).collect();
+    let (alphas, claim) = batch_claims(&values, transcript, b"mos/batch");
+    let (r_g, e) = sumcheck_verify(
+        claim,
+        layout.ell,
+        2,
+        &proof.sumcheck,
+        transcript,
+        b"mos/batch",
+    )?;
+    transcript.absorb_k(b"mos/vg", proof.v_g);
+    let mut ew = K::ZERO;
+    for (a, pt) in alphas.iter().zip(&lifted) {
+        ew += *a * eq_eval(pt, &r_g);
+    }
+    if ew * proof.v_g != e {
+        return Err(VerificationError::new(
+            "mosaic batching: final check failed",
+        ));
+    }
+    Ok((r_g, proof.v_g))
+}
+
+/// Evaluate `G̃` directly (Python `direct_G_eval`): `mle_eval` of a bit
+/// table.
+pub fn direct_g_eval(g: &[bool], point: &[K]) -> K {
+    mle_eval_bits(g, point)
+}
+
+#[cfg(feature = "prover")]
+use zks_sumcheck::BitSource;
+
 /// Prover-only streaming batching over a [`BitSource`] (paged packed `G`):
 /// identical arithmetic, transcript and proof bytes to [`batch_prove_packed`],
 /// reading bounded chunks from the source instead of holding flat `g`.
@@ -989,57 +1043,4 @@ fn split_batch_prove_source(
         rs,
         v_g,
     )
-}
-
-/// Verify the batching sum-check (spec 05 §5.4), returning
-/// `(r_G, v_G)`: the single claim `G̃(r_G) = v_G` handed to ring
-/// switching (§5.5).
-///
-/// # Errors
-/// Returns [`VerificationError`] if there are more than [`MAX_CLAIMS`]
-/// claims (checked before any transcript interaction), a claim fails
-/// [`lift_point`], the sum-check fails, or the final identity
-/// `e = (Σ_j α_j eq(R_j, r_G)) · v_G` does not hold.
-pub fn batch_verify(
-    layout: &Layout,
-    claims: &[Claim],
-    proof: &BatchProof,
-    transcript: &mut Transcript,
-) -> Result<(Vec<K>, K), VerificationError> {
-    if claims.len() > MAX_CLAIMS {
-        return Err(VerificationError::new(
-            "too many Mosaic claims for powers-of-gamma batching (05.4)",
-        ));
-    }
-    let lifted: Vec<Vec<K>> = claims
-        .iter()
-        .map(|c| lift_point(layout, c))
-        .collect::<Result<_, _>>()?;
-    let values: Vec<K> = claims.iter().map(|c| c.value).collect();
-    let (alphas, claim) = batch_claims(&values, transcript, b"mos/batch");
-    let (r_g, e) = sumcheck_verify(
-        claim,
-        layout.ell,
-        2,
-        &proof.sumcheck,
-        transcript,
-        b"mos/batch",
-    )?;
-    transcript.absorb_k(b"mos/vg", proof.v_g);
-    let mut ew = K::ZERO;
-    for (a, pt) in alphas.iter().zip(&lifted) {
-        ew += *a * eq_eval(pt, &r_g);
-    }
-    if ew * proof.v_g != e {
-        return Err(VerificationError::new(
-            "mosaic batching: final check failed",
-        ));
-    }
-    Ok((r_g, proof.v_g))
-}
-
-/// Evaluate `G̃` directly (Python `direct_G_eval`): `mle_eval` of a bit
-/// table.
-pub fn direct_g_eval(g: &[bool], point: &[K]) -> K {
-    mle_eval_bits(g, point)
 }

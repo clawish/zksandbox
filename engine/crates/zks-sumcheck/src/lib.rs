@@ -35,8 +35,6 @@ pub use mle::{
     PackedBits, bind_low, bind_low_in_place, eq_eval, eq_table, mle_eval, mle_eval_bits,
     mle_eval_packed,
 };
-#[cfg(feature = "prover")]
-pub use mle::BitSource;
 pub use sumcheck::{
     BoxedCombine, MAX_BATCH_CLAIMS, SumcheckProof, UnivariateSkipProof, VerificationError,
     batch_claims, batched_combine, bind_low_subspace, combine_sum, interpolate_eval,
@@ -44,3 +42,5 @@ pub use sumcheck::{
     sumcheck_prove_skip, sumcheck_round_evals, sumcheck_round_evals_mul2, sumcheck_verify,
     sumcheck_verify_skip,
 };
+#[cfg(feature = "prover")]
+pub use mle::BitSource;
