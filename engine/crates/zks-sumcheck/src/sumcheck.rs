@@ -1,4 +1,4 @@
-//! Sum-check per docs/spec/03-sumcheck.md and CONVENTIONS C3.
+//! Sum-check per docs/spec/03-sumcheck.md and CONVENTIONS C3. Verifier-wasm line-metadata rule: append new code/cfg items after existing bodies; never shift existing source line numbers (pinned verifier.wasm hash `3e1f19c3…`).
 //! Mirrors `reference/zksref/sumcheck.py` byte for byte in its
 //! transcript interaction.
 

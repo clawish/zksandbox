@@ -1,4 +1,4 @@
-//! Multilinear extensions and sum-check for zksandbox.
+//! Multilinear extensions and sum-check for zksandbox. Verifier-wasm line-metadata rule: append new code/cfg items after existing bodies; never shift existing source line numbers (pinned verifier.wasm hash `3e1f19c3…`).
 //!
 //! Normative reference: `docs/spec/03-sumcheck.md` (with CONVENTIONS C2/C3).
 //! Behavioral reference: `reference/zksref/mle.py` and

@@ -485,4 +485,210 @@ mod tests {
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn pb(len: usize, seed: u64) -> PackedBits {
+        let mut x = seed;
+        let words = (0..len.div_ceil(64))
+            .map(|_| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                x
+            })
+            .collect();
+        PackedBits::from_words(words, len)
+    }
+
+    #[test]
+    fn build_paged_g_matches_dense_place_in_g_packed_toy_layout() {
+        use zks_mosaic::{place_in_g_packed, Layout, Placement};
+        use zks_spartan::spartan::{segment_table_packed, Segment};
+        use zks_spartan::SegmentKind;
+
+        let dir = std::env::temp_dir().join(format!("zks-gbits-equiv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 64 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "gbits-equiv".into(),
+        })
+        .unwrap();
+
+        let ell = 10usize;
+        let total = 1usize << ell;
+        // Direct segments: 4 rows x 8 bits (32 bits) and 4 rows x 4 bits at
+        // block 3 (start bit 12, 16 bits).
+        let w: Vec<PackedBits> = (0..4).map(|r| pb(32, 0x100 + r)).collect();
+        let spartan_segments = vec![
+            Segment { seg_id: 0, kind: SegmentKind::Direct, log_cols: 3, block: 0 },
+            Segment { seg_id: 1, kind: SegmentKind::Direct, log_cols: 2, block: 3 },
+        ];
+
+        // Twist reg: ra0 Addrs, ra1 Bits, wa Addrs; each d=2, ac=2, cycles=8
+        // -> 32 bits per component; inc ell=3 -> 8*8 = 64 bits.
+        let reg_ra0 = AddrComps::from_addrs(vec![0, 5, 9, 15, 2, 14, 7, 11], 4, 2);
+        let reg_ra1 = AddrComps::Bits {
+            tables: vec![
+                (0..32).map(|j| (j * 7 + 1) % 3 == 0).collect(),
+                (0..32).map(|j| (j * 5 + 2) % 4 == 0).collect(),
+            ],
+            ac: 2,
+        };
+        let reg_wa = AddrComps::from_addrs(vec![15, 0, 8, 4, 12, 3, 6, 10], 4, 2);
+        let reg_wit = TwistWitness {
+            ra: vec![reg_ra0, reg_ra1],
+            wa: reg_wa,
+            inc: vec![0x1, 0x80, 0x55, 0xaa, 0x0f, 0xf0, 0x33, 0xcc],
+        };
+
+        // RAM ra0 uses the Bits variant (d=2, ac=2, cycles=8); inc 64 bits.
+        let ram_ra0 = AddrComps::Bits {
+            tables: vec![
+                (0..32).map(|j| (j * 3 + 5) % 5 == 0).collect(),
+                (0..32).map(|j| (j * 11 + 2) % 7 == 0).collect(),
+            ],
+            ac: 2,
+        };
+        let ram_wit = TwistWitness {
+            ra: vec![ram_ra0],
+            wa: AddrComps::Bits { tables: vec![vec![false; 32], vec![false; 32]], ac: 2 },
+            inc: vec![0xdead, 0xbeef, 0x0, 0xffff, 0x1234, 0x5678, 0x9abc, 0xdef0],
+        };
+
+        // Shout: Addrs a=6, d=3 -> ac=2, 3 components x 32 bits.
+        let sh_comps =
+            AddrComps::from_addrs(vec![1, 33, 17, 63, 8, 24, 40, 56], 6, 3);
+
+        let reg_ell = 3usize;
+        let ram_ell = 3usize;
+
+        // Segment placement with non-trivial gaps and trailing padding; offsets
+        // are deliberately not all naturally aligned for tiny segments.
+        let mut ids: BTreeMap<String, i64> = BTreeMap::new();
+        let mut placements: Vec<Placement> = Vec::new();
+        let mut add = |comp_id: i64, log_size: usize, offset: usize| {
+            placements.push(Placement {
+                comp_id,
+                log_size,
+                offset: offset as u64,
+                suffix: offset >> log_size,
+            });
+        };
+        // Direct comp 0 (32b @0), comp 1 (16b @39, gap 7).
+        add(0, 5, 0);
+        add(1, 4, 39);
+        // reg ra0 comps 2,3 (32b each, gaps 5/3).
+        add(2, 5, 60);
+        add(3, 5, 95);
+        ids.insert("twist/reg/ra0/1".into(), 2);
+        ids.insert("twist/reg/ra0/2".into(), 3);
+        // reg ra1 comps 4,5 (gaps 9/1).
+        add(4, 5, 136);
+        add(5, 5, 169);
+        ids.insert("twist/reg/ra1/1".into(), 4);
+        ids.insert("twist/reg/ra1/2".into(), 5);
+        // reg wa comps 6,7 (gaps 2/5).
+        add(6, 5, 203);
+        add(7, 5, 240);
+        ids.insert("twist/reg/wa/1".into(), 6);
+        ids.insert("twist/reg/wa/2".into(), 7);
+        // reg inc comp 8 (64b, gap 11).
+        add(8, 6, 283);
+        ids.insert("twist/reg/inc".into(), 8);
+        // ram ra0 comps 9,10 (gaps 4/6).
+        add(9, 5, 351);
+        add(10, 5, 389);
+        ids.insert("twist/ram/ra0/1".into(), 9);
+        ids.insert("twist/ram/ra0/2".into(), 10);
+        // ram inc comp 11 (64b, gap 3).
+        add(11, 6, 424);
+        ids.insert("twist/ram/inc".into(), 11);
+        // shout comps 12,13,14 (gaps 7/1/5); ends at 597, trailing pad 427 bits.
+        add(12, 5, 495);
+        add(13, 5, 528);
+        add(14, 5, 565);
+        ids.insert("shout/bytecode/ra/1".into(), 12);
+        ids.insert("shout/bytecode/ra/2".into(), 13);
+        ids.insert("shout/bytecode/ra/3".into(), 14);
+
+        let layout = Layout { ell, placements };
+
+        // Dense reference: exact dense build-G loops.
+        let mut dense = PackedBits::zero(total);
+        for (i, sg) in spartan_segments.iter().enumerate() {
+            if sg.kind == SegmentKind::Direct {
+                let tab = segment_table_packed(&w, sg);
+                place_in_g_packed(&mut dense, &layout, i as i64, &tab);
+            }
+        }
+        for (x, comps) in [
+            ("ra0", &reg_wit.ra[0]),
+            ("ra1", &reg_wit.ra[1]),
+            ("wa", &reg_wit.wa),
+        ] {
+            for i in 0..comps.d() {
+                let tab = comps.packed(i);
+                place_in_g_packed(
+                    &mut dense,
+                    &layout,
+                    ids[&format!("twist/reg/{x}/{}", i + 1)],
+                    &tab,
+                );
+            }
+        }
+        {
+            let tab = reg_wit.inc_packed(reg_ell);
+            place_in_g_packed(&mut dense, &layout, ids["twist/reg/inc"], &tab);
+        }
+        for i in 0..ram_wit.ra[0].d() {
+            let tab = ram_wit.ra[0].packed(i);
+            place_in_g_packed(
+                &mut dense,
+                &layout,
+                ids[&format!("twist/ram/ra0/{}", i + 1)],
+                &tab,
+            );
+        }
+        {
+            let tab = ram_wit.inc_packed(ram_ell);
+            place_in_g_packed(&mut dense, &layout, ids["twist/ram/inc"], &tab);
+        }
+        for i in 0..sh_comps.d() {
+            let tab = sh_comps.packed(i);
+            place_in_g_packed(
+                &mut dense,
+                &layout,
+                ids[&format!("shout/bytecode/ra/{}", i + 1)],
+                &tab,
+            );
+        }
+
+        // Paged streamed builder using the same layout/sources.
+        let paged = build_paged_g(
+            &store,
+            &layout,
+            &ids,
+            &spartan_segments,
+            &w,
+            &reg_wit,
+            &ram_wit,
+            &sh_comps,
+            reg_ell,
+            ram_ell,
+        );
+        assert_eq!(paged.bit_len(), total);
+        for i in 0..total {
+            assert_eq!(paged.bit(i), dense.bit(i), "bit {i} differs");
+        }
+        let mut got = vec![0u64; total / 64];
+        BitSource::read_words(&paged, 0, &mut got);
+        assert_eq!(got, dense.words(), "word-level paged witness differs");
+        drop(paged);
+        assert_eq!(store.active_tables(), 0, "paged g table released on drop");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

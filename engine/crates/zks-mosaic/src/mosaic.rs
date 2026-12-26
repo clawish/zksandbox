@@ -2,7 +2,7 @@
 //! §5.2–5.4). Mirrors `reference/zksref/mosaic.py` byte for byte
 //! in its transcript interaction: base label `mos/batch` (absorbing
 //! `mos/batch/claims`, squeezing `mos/batch/gamma`, then the sum-check's
-//! own sublabels) and `mos/vg` for the final value `v_G`.
+//! own sublabels) and `mos/vg` for the final value `v_G`. Verifier-wasm line-metadata rule: append new code/cfg items after existing bodies; never shift existing source line numbers (pinned verifier.wasm hash `3e1f19c3…`).
 
 use std::collections::BTreeMap;
 

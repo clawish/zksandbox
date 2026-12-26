@@ -1,4 +1,4 @@
-//! The PCS trait and its Ligerito / bit-vector instantiations (spec 04 §4.1).
+//! The PCS trait and its Ligerito / bit-vector instantiations (spec 04 §4.1). Verifier-wasm line-metadata rule: new code/cfg items in verifier-shared crates must be appended after existing bodies (never inserted above them), because `verifier.wasm` retains debug line info and the pinned hash `3e1f19c3…` is byte-sensitive.
 //! Mirrors `reference/zksref/pcs.py`.
 
 use zks_field::K;

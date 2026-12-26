@@ -831,3 +831,34 @@ verify OK; 12 GiB host).**
 when the proof ends. The ~250 MiB batch drop is the removed flat `g` plus its
 overlap; CT drops ~48–64 MiB. This is **not** the hard cap (batch @512 MiB still
 1,171.8 MiB / residual 659.8 MiB); F-48e remains OPEN.
+
+### Verifier-wasm line-metadata rule (2026-12-26, post-17a7ace/9edae47 review)
+
+`verifier/verifier.wasm` is built with debug line metadata (Rust paths/line
+numbers survive `strip = true`); the pinned sha256
+`3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3` is
+byte-sensitive. In verifier-shared crates (`zks-sumcheck`, `zks-pcs` non-`paged`
+code, `zks-mosaic` default code), **new prover-only code / cfg items must be
+appended after existing bodies or cfg-gated without shifting existing source
+line numbers** (never insert lines above existing functions; edit comments
+in-place if adding a note). `zks-pcs` `paged`-only modules under
+`#[cfg(feature = "paged")]` are outside the verifier build but their feature
+wiring must stay off there. After touching a shared crate, run
+`cargo check -p zks-verifier` and compare
+`sha256sum verifier/verifier.wasm` (or `verifier/check-deterministic.sh`);
+the source-comment rule is repeated at the top of `zks-pcs/src/pcs.rs`,
+`zks-mosaic/src/mosaic.rs`, and `zks-sumcheck/src/{lib,mle,sumcheck}.rs`.
+
+### F-48e.5 scratch/logical-footprint checklist (streamed `g` + PCS tables)
+
+The streamed witness `g` table (`g-bits`) and the level-0 PCS packed/`f` table
+are both logical paged tables in the same `BlockStore` (256 MiB each at batch
+`ell = 31`; plus PCS Merkle layers/other tables). The bounded cache is shared
+and counts residency once, but the **logical scratch footprint** of a proof
+must count **both** 256 MiB logical streams plus Merkle layers/other paged
+tables, not only one. The current coarse `prover_budget` footprint model
+(256 MiB base + 64 B/RAM word + 768 B/padded cycle) does not model per-table
+paged logical scratch, so F-48e.5 admission/doctor updates MUST add this
+checklist item (and tests) before claiming the hard cap; the default
+`ram=1g + scratch=2g` pool still accommodates both streams. This is an
+explicit F-48e.5 requirement, not a frozen scratch constant today.

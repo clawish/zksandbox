@@ -1,4 +1,4 @@
-//! Multilinear extensions and eq (spec 03 §3.1, CONVENTIONS C2).
+//! Multilinear extensions and eq (spec 03 §3.1, CONVENTIONS C2). Verifier-wasm line-metadata rule: append new code/cfg items after existing bodies; never shift existing source line numbers (pinned verifier.wasm hash `3e1f19c3…`).
 //! Mirrors `reference/zksref/mle.py`.
 //!
 //! Indexing (C2): table entry `i` is identified with bits `(b_1, …, b_ℓ)`

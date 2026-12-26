@@ -1643,22 +1643,28 @@ placement.
   kernel-managed/reclaimable and outside `ram`. Evidence:
   `spec/notes/p11-explicit-paging.md` (§9, F-48e.2/.3 entries).
 
-  **Streaming `g` (planned 2026-12-26; NOT implemented; F-48e.4):** `prove.rs`
-  still materializes the flat packed witness `g` (`PackedBits::zero(1 << ell)`,
-  256 MiB at batch `ell = 33`) while component witnesses (`w` ~530 MiB batch)
-  are also live. The queued memory-only step streams each layout segment from
-  its compact witness directly into the shared paged store in offset order
-  (128-bit carry, zero-fill gaps; the level-0 packed table is written once and
-  reused for all `r` cosets), drops each segment source after spilling, and
-  evaluates `G~(r_G)` and other `g`-reading claims by streaming
-  `eq(r_G, offset) · bit` from the paged table after challenges are squeezed.
+  **Streaming `g` (implemented 2026-12-26; F-48e.4):** the flat packed witness
+  `g` (`PackedBits::zero(1 << ell)`, 256 MiB at batch) and per-segment temp
+  tables are gone; `gbits::build_paged_g` streams each layout segment from its
+  compact witness directly into the proof's own shared paged store in offset
+  order (128-bit carry, explicit zero-fill gaps/padding; level-0 packed table
+  fed once and `f` reused per coset), and PCS commit/open, Mosaic and
+  ring-switch stream bounded chunks through the prover-only `BitSource` trait.
   Contents, layout, keygen/vk, transcript order, proof format and
-  `verifier.wasm` are unchanged (the commitment still binds every non-padding
-  bit and `r_G` still follows the root; known-zero padding may use precomputed
-  empty-subtree hashes for the same root). Acceptance: identical proof hashes
-  and a measured CT/batch peak-RSS + wall table from the same gate; it does not
-  by itself close the F-48e cap. Details: `spec/notes/p11-explicit-paging.md`
-  "Streaming the packed witness `g`" and `tasks/feature/F-48e-tasks.md`.
+  `verifier.wasm` are unchanged; proof hashes identical (CT `0e70358d…fe9985`,
+  batch `6dab3860…38ea`), `f48e3-paging-gate.mjs` PASS (batch @512 MiB peak
+  1,419.8 → 1,171.8 MiB, CT 908.4 → 861.3 MiB). Compact `w`/reg/ram/Shout
+  witnesses remain for later phases; this does not close the F-48e cap.
+  Details: `spec/notes/p11-explicit-paging.md` "Streaming the packed witness
+  `g`" and `tasks/feature/F-48e-tasks.md`.
+  **F-48e.5 scratch checklist (from 17a7ace/9edae47 review):** streamed `g`
+  (`g-bits`) and the level-0 PCS packed/`f` table are both logical paged tables
+  in the same store (256 MiB each at batch) plus PCS Merkle layers; the
+  admission/doctor logical scratch-footprint model must count both streams,
+  not only one (current coarse `prover_budget` model does not model per-table
+  paged scratch; record/update with a test during F-48e.5). Shared-crate edits
+  must preserve existing source line numbers so `verifier.wasm` stays
+  byte-identical (`3e1f19c3…`; see p11 note "Verifier-wasm line-metadata rule").
 
   **P-12 sparse Twist probe (2026-12-26, GO; not yet production):** feature-gated probe `p12-sparse-twist` + `ZKS_P12_SPARSE=1` evaluates the address-round sumcheck over only nonzero `hist` pairs (global sparse `vtab`, exact `lo + chal*(lo+hi)` fold) and reproduces dense/paged proof bytes exactly (CT `0e70358d…fe9985`, batch `6dab3860…38ea`). It never creates the 768 MiB `hist`/`vtab` tables; round-0 active pairs were 65/424/722 of 8,388,608 for echo/CT/batch, cutting address rounds from ~10 s to ~0.17–0.30 s and `ram twist` to 0.53 s echo / 3.22 s CT / 10.02 s batch (paged); total proof wall improved 5.1× echo / 1.33× CT / 1.13× batch (other phases dominate). Default production path unchanged; `spec/notes/p12-sparse-twist.md`. F-55 (after F-48e.5) is queued to integrate sparse evaluation with `a>=24`, density guard/fallback, sparse `m0` seeding, and verification; no proof/wire/verifier change. F-56 is an open backlog task (after F-55/cut unless reprioritized) capturing the remaining CPU speed levers: parallel/chunked paged scan, faster 128-bit field arithmetic/SIMD, PCS-open/Shout/Spartan/witness profiling and a thread-scaling harness (`spec/notes/prover-speed-levers-2026-12-26.md`). PCS (Ligerito) commit/open optimization is split into its own backlog task F-57 (profile sub-steps, remove copies/repack, parallel/batch NTT/SHA-384/Merkle, coordinate F-48e.4 streaming; proof/profile `ligerito/provable-120/sha384` unchanged; `engine/docs/spec/04-pcs.md` implementation note).
 

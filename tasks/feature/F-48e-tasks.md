@@ -293,6 +293,16 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   proof sha256 identical, `zks verify OK`; no cgroup needed for Option C.
 - Acceptance: Option C wall within ~2× in-memory/cgroup reference; peak RSS ≤
   `ram` + documented fixed allowance; no OOM; proofs byte-identical.
+- **Paged logical-scratch accounting checklist (from 17a7ace/9edae47 review):**
+  count both logical paged streams in the same store — streamed witness `g`
+  (`g-bits`, 256 MiB at batch) and PCS level-0 packed/`f` table (256 MiB at
+  batch) — plus PCS Merkle layers/other tables. The bounded cache residency is
+  shared, but admission/doctor's logical scratch footprint model must not count
+  only one stream; add the calculation/test when updating `prover_budget`
+  admission/doctor (current coarse footprint model does not model per-table
+  paged scratch; documented in p11 note "F-48e.5 scratch/logical-footprint
+  checklist"). Also document the verifier-wasm line-metadata rule for shared
+  crates (p11 note; top-of-file comments).
 - Final docs/spec/changelog/doctor/README; mark F-48e DONE only here. Report
   honest residuals (OS page cache still used by pread/pwrite for file pages, but
   process RSS bounded; small allocations; Windows file-ext path left to F-42).
