@@ -295,7 +295,8 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   ~421–508 MiB; scratch telemetry (batch @512 MiB): `tables_created=28` at RAM
   twist → `59` after Shout (31 Shout columns), `active_tables=26 → 23`,
   `bytes_read=5.34 → 6.22 GB`, `bytes_written=2.12 → 2.51 GB`, `w-bits` logical
-  ~530 MiB (released before twist). Proof hashes unchanged (`0e70358d…fe9985`
+  **256 MiB batch / 64 MiB CT** (raw pre-paging dense `w` was ~530 MiB; released
+  before twist). Proof hashes unchanged (`0e70358d…fe9985`
   CT 467,670 B; `6dab3860…38ea` batch 569,414 B), `zks run` verify OK, vector
   102/102, V-05 11/11, `verifier.wasm` `3e1f19c3…` deterministic rebuild
   unchanged. **Hard cap still NOT claimed; F-48e OPEN.** Next slice: compact

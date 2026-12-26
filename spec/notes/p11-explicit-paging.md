@@ -961,7 +961,7 @@ rarely consecutive). The bulk `load_rows_words` slab reduces `load_range` calls
 in `build_paged_g` by ~32×. Overall wall improves slightly at batch-p256
 (172.68 → 169.64 s) and is flat within ±3% host variance elsewhere; the
 ~1.5–1.9× wall regression vs the pre-w-slice baseline is inherent to repeatedly
-reading the 530 MiB `w-bits` table through the bounded paged store across all
+reading the 256 MiB batch / 64 MiB CT `w-bits` table through the bounded paged store across all
 Spartan/PCS phases (contract permits slower for a real resident cap). Reducing
 it further requires algorithmic chunking of Spartan/PCS passes, out of scope
 for this slice.
@@ -975,7 +975,7 @@ identity with `table_id` and narrows guard/docs claims) **does NOT recover the
 169.64 s in `7b0370b`). The last-row cache and bulk `load_rows_words` slab are
 **small local wins only** (fewer `load_range` calls in `build_paged_g`, minor
 wall differences within host noise); they do not reduce the ~24 sequential
-Spartan scans over the 530 MiB paged `w` table. The real wall fix is **P-13 /
+Spartan scans over the 256 MiB batch / 64 MiB CT paged `w` table. The real wall fix is **P-13 /
 F-58**: chunk/fuse Spartan passes across relations so each `w` slab is read
 once per fused pass rather than once per pass (`tasks/probe/P-13-tasks.md`,
 `tasks/feature/F-58-tasks.md`). That work is deliberately not started here.
@@ -984,7 +984,7 @@ Scratch telemetry (batch @512 MiB with `ZKS_PAGED_STATS=1`): `tables_created=28`
 at RAM twist; `tables_created=59`, `active_tables=23`,
 `bytes_read=6,219,366,400`, `bytes_written=2,509,242,368` after Shout (31
 Shout columns created/released); CT @256 MiB `tables_created=27 → 58`,
-`active_tables=25 → 22`, `bytes_read=4.06 → 5.10 GB`. `w-bits` (~530 MiB
+`active_tables=25 → 22`, `bytes_read=4.06 → 5.10 GB`. `w-bits` (256 MiB batch / 64 MiB CT
 logical at batch) is created before PCS commit and released after Spartan,
 before the first telemetry line. Gate residual allowances tightened to CT
 pinned 377 MiB, CT sorted 482 MiB, batch 572 MiB (+64 MiB margin each).
@@ -999,7 +999,8 @@ claim. F-48e remains OPEN.
 
 ### F-48e.5 scratch/logical-footprint checklist (streamed `w` + `g` + PCS tables)
 
-The streamed CPU witness `w` table (`w-bits`, ~530 MiB logical at batch), the
+The streamed CPU witness `w` table (`w-bits`, 256 MiB logical at batch / 64 MiB
+CT; raw pre-paging dense `w` was ~530 MiB, not a paged logical stream), the
 streamed witness `g` table (`g-bits`, 256 MiB) and the level-0 PCS packed/`f`
 table are all logical paged tables in the same `BlockStore` (256 MiB each at
 batch `ell = 31`; plus PCS Merkle layers/other tables). The bounded cache is
@@ -1033,3 +1034,32 @@ P-13 holds the box): CT proof `0e70358d…fe9985` (467,670 B), RSS **764.2 MiB**
 `zkvm-backend --test boundary` (4), `cargo check -p zks-verifier`, and
 `verifier.wasm` `3e1f19c3…` unchanged. Hard cap still NOT met (batch residual
 ~391 MiB single-run); F-48e OPEN.
+
+### Residual profiling + reference gate table (2026-12-27, fa34d66, WSL host)
+
+Reference `f48e3-paging-gate.mjs` PASS on this 12 GiB WSL host (load avg 0.11;
+allowances unchanged pending stable official-box baseline): CT @256/448/512
+peak RSS **507.3/707.8/766.6 MiB** (residual 251.3/259.8/254.6), sorted @128
+**508.1** (380.1); batch @256/448/512 **721.2/829.3/895.8 MiB** (residual
+465.2/381.3/383.8); walls 47.92/44.09/48.41/43.96 s and
+139.31/122.00/127.23 s; proofs byte-identical, `full_verify=OK`.
+
+`ZKS_TRACE` + temporary smaps/owner instrumentation (reverted, not committed):
+- CT peak phase **shout** (RSS 768.3 MiB; heap live 511.8, phase heap peak
+  705.0 = +193 MiB dense Shout sum-check tables); earlier ram twist 738.6.
+- Batch peak phase **register twist** (RSS 900.3 MiB; heap live 709.9, phase
+  heap peak 950.1 = +240 MiB T-linear cycle/WriteLog temporaries); ram twist
+  phase heap peak 939.3 (dense `2^a` WriteLog off/len plus same T temps).
+- Live owners at component/build-G: `program.rom` 31.1/38.3 MiB,
+  `rom_fields` 21.8/26.8, compact witnesses 17/68 MiB (reg 5/20, ram 4/16,
+  sh_comps 1/4, sh_wit 2.5/10, st_wit 4.5/18), `w-bits` logical 64/256 MiB,
+  `g-bits` logical 64/256 MiB, PCS `f` logical 256 MiB batch, paged cache
+  budget 368 MiB (resident anonymous; cached blocks reached 908/1472), shared
+  mappings ~2 MiB. Allocator retention caveat: heap live/phase-peak counters
+  (CountingAlloc) include managed/spilled and freed-but-retained allocator
+  arenas; phase RSS (`VmHWM`/smaps anon+shared) is the authoritative residency
+  bound, so heap peaks are attribution hints, not merely live bytes.
+- Ranked next: slice-3a active-cell CSR WriteLog + early view/log drop
+  (ram-twist 2^a tables); slice-3b `shout_prove_paged_with` (~193/196 MiB
+  shout); slice-3c register-twist T-linear temporaries (~240 MiB batch);
+  slice-4 hostmem spill/double budget; compact witnesses/rom_fields last.

@@ -1673,7 +1673,7 @@ placement.
   623.0/794.0/861.3 → **568.7/742.6/804.1 MiB** (sorted @128 604.1 → 545.6).
   Wall rises ~1.5–1.7× (paged row reads); hard cap still not claimed.
   **F-48e.5 scratch checklist (from 17a7ace/9edae47 review):** streamed `w`
-  (`w-bits`, ~530 MiB logical at batch), streamed `g` (`g-bits`, 256 MiB) and
+  (`w-bits`, 256 MiB logical at batch / 64 MiB CT; raw pre-paging dense `w` was ~530 MiB), streamed `g` (`g-bits`, 256 MiB/64 MiB) and
   the level-0 PCS packed/`f` table (256 MiB) are all logical paged tables in
   the same store (plus PCS Merkle layers/other tables); the
   admission/doctor logical scratch-footprint model must count all three
