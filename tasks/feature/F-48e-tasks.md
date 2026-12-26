@@ -385,7 +385,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `paged_shout_matches_dense_proof_and_claims_byte_for_byte` asserts proof and
   claims equality plus `active_tables()==0` after return, covering the shape
   matrix `(a=8,d=2,n=4,2 groups incl. partial cols)`,
-  `(a=10,d=4,n=8,1 group)` under a 2-block 4096-byte CLOCK cache (asserts real
+  `(a=12,d=4,n=8,1 group)` under a 2-block 4096-byte CLOCK cache (asserts real
   evictions/reloads mid-fold), and `(a=10,d=2,n=8,3 groups)`. `cargo test
   -p zks-memcheck --features prover` passes. No verifier-shared edits
   (`shout.rs` additions appended at EOF under `cfg(feature = "prover")`;

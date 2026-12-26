@@ -793,25 +793,12 @@ mod paged_shout_tests {
         let addrs: Vec<u32> = (0..cycles)
             .map(|j| ((j * 37) % nk) as u32)
             .collect();
-        let comps = if a.is_multiple_of(d) {
-            AddrComps::from_addrs(addrs, a, d)
-        } else {
-            // ShoutParams allows a non-divisible d (e.g. a=10,d=4); build the
-            // equivalent one-hot bit-table components with ac = a / d.
-            let ac = a / d;
-            let nu = 1usize << ac;
-            let tables: Vec<Vec<bool>> = (0..d)
-                .map(|i| {
-                    let mut t = vec![false; cycles << ac];
-                    for (j, &ad) in addrs.iter().enumerate() {
-                        let ch = ((ad as usize) >> (i * ac)) & (nu - 1);
-                        t[ch + (j << ac)] = true;
-                    }
-                    t
-                })
-                .collect();
-            AddrComps::Bits { tables, ac }
-        };
+        let comps = AddrComps::from_addrs(addrs, a, d);
+        assert_eq!(
+            comps.ac() * comps.d(),
+            a,
+            "shape must span full address"
+        );
         let groups: Vec<ShoutClaims> = group_col_sets
             .iter()
             .enumerate()
@@ -873,10 +860,10 @@ mod paged_shout_tests {
     fn paged_shout_matches_dense_proof_and_claims_byte_for_byte() {
         // Existing 1 MiB cache case (2 groups, one partial column subset).
         run_case(8, 2, 4, &[vec![0, 1, 2, 3, 4], vec![0, 2, 4]], 1 << 20);
-        // Shape matrix: 1 group at a=10,d=4,n=8 forced through a 2-block
+        // Shape matrix: 1 group at a=12,d=4,n=8 forced through a 2-block
         // 4096-byte CLOCK cache so paged tables exceed cache and evict/reload
         // mid-fold; plus 3 groups at a=10,d=2,n=8.
-        run_case(10, 4, 8, &[vec![0, 1, 2, 3, 4]], 8192);
+        run_case(12, 4, 8, &[vec![0, 1, 2, 3, 4]], 8192);
         run_case(10, 2, 8, &[vec![0, 1, 2, 3, 4], vec![0, 2, 4], vec![1, 3]], 1 << 20);
     }
 }
