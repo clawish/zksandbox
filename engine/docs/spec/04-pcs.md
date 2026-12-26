@@ -310,6 +310,21 @@ batched NTT/hash/Merkle build, reuse F-48e.4 streaming for large tables). All
 optimizations must keep proof bytes identical and gates green; GPU is F-43.
 See `spec/notes/prover-speed-levers-2026-12-26.md`.
 
+**Streaming the packed witness `g` (planned prover-memory change, 2026-12-26 —
+non-normative).** The PCS memory slice pages PCS's own level-0 tables and Merkle
+layers, but `prove.rs` still materializes `g` as a flat `PackedBits` (256 MiB at
+batch, `ell = 33`) alongside the component witnesses. The queued F-48e.4 step
+streams layout segments from the compact witnesses into the shared paged store
+in offset order (128-bit carry, zero-fill gaps; one level-0 packed table reused
+for all `r` cosets), drops each source after spilling, and evaluates
+`G~(r_G)`/other `g` reads by streaming `eq(r_G, offset)·bit` after challenges
+are squeezed. This does not change `g`'s contents, layout, commitment, `r_G`
+ordering, transcript, parameters or proof bytes: a commitment still binds every
+non-padding bit before the point is drawn, and only the prover's residency and
+lifetime change (known-zero padding may be hashed from precomputed
+empty-subtree hashes, same root). Acceptance is byte-identical proofs plus a
+measured peak-RSS/wall delta; details in `spec/notes/p11-explicit-paging.md`.
+
 ## Integration notes
 
 * 2026-10-16 (agent for 13/15): replaced the "Known gap" paragraph, the table and the gap column of 4.7 by the gap-amplification text above; added the optional `gs` field to `LigeritoParams` (4.6) and `reference/zksref/ligerito.py` (`gs`, `reps`, `gap_reps`, `make_params`, `soundness_bits`, `encode`; `open_`/`verify` raised `NotImplementedError` when `gs_i > 1`, superseded by the 2026-10-16 note below). Existing vectors are unchanged (`gs` is absent from `encode()` when all 1). The `soundness_bits()` gap column now includes the repetition factor. Request to 12: serialize `gs` in the verifying key when present.

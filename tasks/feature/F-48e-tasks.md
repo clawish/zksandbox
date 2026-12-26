@@ -222,6 +222,36 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   remaining dense twist temporaries + component witnesses, compact
   `Derived`/ROM, retire `MAP_SHARED` spill in hostmem, admission/doctor new
   model, final hard-cap gate. F-48e remains OPEN (.5).
+- **Streaming `g` into the shared store (queued 2026-12-26; NOT implemented).**
+  The PCS slice pages the PCS tables but `prove.rs` still materializes the flat
+  packed witness `g` as `PackedBits::zero(1 << ell)` (256 MiB at batch,
+  `ell = 33`) while component witnesses (`w` ~530 MiB batch) and compact
+  reg/ram/Shout witnesses are also live. Keep the table content, layout
+  offsets, bit order, transcript and proof bytes **unchanged** (the commitment
+  still binds every non-padding bit; random point `r_G` still comes after the
+  root); only the residency/lifetime changes:
+  - stream each layout segment directly from its compact witness into the
+    shared paged store in ascending offset order (128-bit carry buffer across
+    segment boundaries, zero-fill gaps/padding), writing the level-0 packed
+    table once and reusing it for all `r` cosets (no flat `g` buffer);
+  - drop each segment's source witness right after spilling (remove the
+    `g` + component-witness overlap; do not hold trace/w/g together);
+  - evaluate `G~(r_G)` (Mosaic) and any PCS/claim evaluations that currently
+    read `g` by streaming `eq(r_G, offset) · bit` over the paged table after
+    the challenges are squeezed; same values as reading the materialized
+    table;
+  - hash known-zero padding via precomputed empty-subtree hashes (same Merkle
+    root, no padding materialization); reuse fixed-size chunk buffers so
+    allocator retention does not hold the freed peak;
+  - do not change layout, keygen, vk, transcript order, proof format or
+    `verifier.wasm`; no protocol change.
+  - Acceptance: proof hashes byte-identical (CT `0e70358d…fe9985` 467,670 B,
+    batch `6dab3860…38ea` 569,414 B), vector-runner 102/102, `zks run` verify
+    OK; gate reports peak RSS/wall before/after on CT and batch, with the
+    expected saving of at least the 256 MiB `g` buffer plus the removed
+    overlap. This is not a claim that the F-48e cap is met (other items above
+    remain). See `spec/notes/p11-explicit-paging.md` "Streaming the packed
+    witness `g`".
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

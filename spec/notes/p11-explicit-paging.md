@@ -750,3 +750,43 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
 4. Retire the `MAP_SHARED` spill in `hostmem.rs` once all large tables are
    paged; account the <1 MiB allowance; update admission/doctor to the new
    model; only then claim the hard cap in F-48e.5.
+
+### Streaming the packed witness `g` (planned 2026-12-26; NOT implemented)
+
+**What stays fixed.** `g` is the committed packed witness: the trace-derived
+segments (CPU/SIMD witness, register Twist `ra0`/`ra1`/`wa`/`inc`, RAM Twist
+`ra0`/`inc`, Shout bytecode read-address components) placed at layout offsets
+in a `2^ell`-bit vector. Its contents, layout, bit order, transcript order,
+keygen/vk, proof format and verifier are **not** changed. Mosaic's point
+`r_G` is still squeezed after the root commitment; the commitment must bind
+every non-padding bit.
+
+**Current cost.** `prove.rs` still allocates the flat `g` as
+`PackedBits::zero(1 << ell)` (256 MiB at batch, `ell = 33`) while component
+witnesses (`w`, ~530 MiB batch) and compact reg/ram/Shout witnesses are live.
+The PCS paging slice pages PCS's own tables, not this flat `g`.
+
+**Planned prover change (memory only).**
+
+- Stream each layout segment directly from its compact witness into the
+  shared paged store in ascending offset order, with a 128-bit carry buffer
+  across segment boundaries and zero-fill for gaps/padding. Write the level-0
+  packed table once and reuse it for all `r` cosets; do not materialize flat
+  `g`.
+- Drop each segment's source witness right after spilling, removing the
+  `g` + component-witness overlap. Do not hold the trace, `w` and `g`
+  together.
+- After challenges are squeezed, evaluate `G~(r_G)` and any other claim that
+  currently reads `g` by streaming `eq(r_G, offset) · bit` from the paged
+  table. Values and transcript are identical to reading the materialized
+  table.
+- Known-zero padding may be hashed from precomputed empty-subtree hashes
+  (identical Merkle root, no padding materialization). Reuse fixed-size chunk
+  buffers so allocator retention does not hold freed peaks.
+
+**Expected effect.** Remove the 256 MiB batch `g` allocation and its overlap
+with component witnesses. This is not by itself the hard-cap closure (witness
+`w`, remaining twist/component temporaries, `Derived`/ROM and the mmap spill
+still remain); acceptance is proof-byte identity (CT `0e70358d…fe9985`,
+batch `6dab3860…38ea`), `zks run` verify, vector 102/102 and the measured
+CT/batch peak-RSS + wall table from the same gate.

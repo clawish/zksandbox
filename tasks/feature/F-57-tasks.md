@@ -35,7 +35,12 @@ PCS technique reference: `engine/docs/spec/04-pcs.md` §4.4–4.8.
 4. **Coordinate with F-48e.4 memory work:** large PCS `Vec<K>`/Merkle tables and
    temporaries should use the shared `zks-paged` store / streaming budget when
    that is ready; do not create a second cache or duplicate F-48e migration
-   work. Keep the hard-cap claim owned by F-48e.5.
+   work. Streaming the flat packed witness `g` (segment stream into the shared
+   store, drop sources, stream `eq(r_G, offset)` evaluations) is owned by
+   F-48e.4 as a memory change, not by F-57; if F-57's pack/repack or buffer
+   reuse touches the same path, coordinate so proof bytes stay identical and
+   the two changes do not duplicate each other. Keep the hard-cap claim owned
+   by F-48e.5.
 5. **GPU is out of scope** (F-43 separate); no protocol change to reduce proof
    size/parameters inside F-57.
 
