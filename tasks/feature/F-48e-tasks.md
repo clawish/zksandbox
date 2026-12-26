@@ -183,6 +183,21 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a` proves
   A1→A2 uses the new store for PCS (`shared_store` config matches A2), drops
   old A1 (`Weak` upgrade fails), and rebuilds correct A1 params on return.
+  **Concurrency model:** `prove_execution` resolves `paging =
+  paged::plan(derived.ram_a)` once and holds the `Arc` for the proof; the same
+  plan/store is threaded explicitly into `make_m0_storage`,
+  `twist_prove_with_plan` / `twist_prove_m0_with_plan`, `build_shout_plan` /
+  `log_stats`, and `BitPCS::commit_packed_with_store` (open uses the store in
+  `BitStatePacked::Paged`). No proof phase calls `paged::plan()` again or
+  reads `zks_paged::shared_store()`; the legacy global/wrapper remains for
+  tests/compat only. Another thread switching A may evict the cache slot and
+  replace the legacy global, but an in-flight proof's `Arc` keeps its own
+  plan/store alive and all tables stay in that store. Tests:
+  `zks-pcs/tests/paged.rs` explicit store while legacy global is B (B
+  `tables_created` unchanged), new `zks-pcs/tests/paged_concurrent.rs`
+  two-thread explicit-store proofs with a third global store untouched, and
+  `f48e4_inflight_plan_store_survives_other_a_eviction` (in-flight A=24 Arc
+  usable/accounted while A=25 evicts cache/global, dropped afterwards).
   When a store is registered (A>=24
   paging active), `BitPCS::commit_packed` pages the level-0
   `pack_packed`, `eq_table`, coset NTT encode, leaf hashes and every Merkle

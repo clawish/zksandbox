@@ -1032,6 +1032,7 @@ fn rw_sumcheck_sparse(
     beta: &[K],
     transcript: &mut Transcript,
     label: &[u8],
+    paging: Option<&paged::PagingPlan>,
 ) -> (SumcheckProof, Vec<K>, Vec<K>) {
     let (a, p, n) = (params.a, params.p, params.n);
     let (nk, _t, np) = (1usize << a, 1usize << n, params.p + 1);
@@ -1209,11 +1210,13 @@ fn rw_sumcheck_sparse(
     }
 
     // F-48e.3: production bounded paging of the three dense address tables
-    // (`hist[0..np]` and `vtab`, 768 MiB at A=24) when the host configured
-    // `[memory] ram` and A>=24; smaller profiles stay in-memory.
-    if let Some(plan) = paged::plan(a as u32) {
+    // (`hist[0..np]` and `vtab`, 768 MiB at A=24) when the proof's own paging
+    // plan matches this Twist instance's A; smaller/different profiles stay
+    // in-memory. The plan is passed explicitly (no process-global lookup), so
+    // an in-flight proof can never be switched to another thread's store.
+    if let Some(plan) = paging.filter(|p| p.partition.a == a as u32) {
         return paged::rw_sumcheck_address_rounds(
-            &plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript,
+            plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript,
             &msg_label, &chal_label, &mut msgs, &mut rs, cur,
         );
     }
@@ -1367,7 +1370,30 @@ pub fn twist_prove(
     final_mem: Option<&FinalMem>,
     inc_extra_flag: bool,
 ) -> (TwistProof, TwistOutput) {
-    twist_prove_m0(params, &M0Source::Slice(m0), wit, claims, transcript, label, final_mem, inc_extra_flag)
+    let paging = paged::plan(params.a as u32);
+    twist_prove_m0_with_plan(
+        params, &M0Source::Slice(m0), wit, claims, transcript, label, final_mem,
+        inc_extra_flag, paging.as_deref(),
+    )
+}
+
+/// [`twist_prove`] with the calling proof's own paging plan (no global lookup).
+#[allow(clippy::too_many_arguments)]
+pub fn twist_prove_with_plan(
+    params: &TwistParams,
+    m0: &[u64],
+    wit: &TwistWitness,
+    claims: &TwistClaims,
+    transcript: &mut Transcript,
+    label: &[u8],
+    final_mem: Option<&FinalMem>,
+    inc_extra_flag: bool,
+    paging: Option<&paged::PagingPlan>,
+) -> (TwistProof, TwistOutput) {
+    twist_prove_m0_with_plan(
+        params, &M0Source::Slice(m0), wit, claims, transcript, label, final_mem,
+        inc_extra_flag, paging,
+    )
 }
 
 /// Same as [`twist_prove`] with a paged or pinned `m0_list` source (F-48e.3).
@@ -1381,6 +1407,25 @@ pub fn twist_prove_m0(
     label: &[u8],
     final_mem: Option<&FinalMem>,
     inc_extra_flag: bool,
+) -> (TwistProof, TwistOutput) {
+    let paging = paged::plan(params.a as u32);
+    twist_prove_m0_with_plan(
+        params, m0, wit, claims, transcript, label, final_mem, inc_extra_flag, paging.as_deref(),
+    )
+}
+
+/// [`twist_prove_m0`] with the calling proof's own paging plan (no global lookup).
+#[allow(clippy::too_many_arguments)]
+pub fn twist_prove_m0_with_plan(
+    params: &TwistParams,
+    m0: &M0Source<'_>,
+    wit: &TwistWitness,
+    claims: &TwistClaims,
+    transcript: &mut Transcript,
+    label: &[u8],
+    final_mem: Option<&FinalMem>,
+    inc_extra_flag: bool,
+    paging: Option<&paged::PagingPlan>,
 ) -> (TwistProof, TwistOutput) {
     let (a, d, p, n, ell) = (params.a, params.d, params.p, params.n, params.ell);
     let nk = 1usize << a;
@@ -1399,6 +1444,7 @@ pub fn twist_prove_m0(
         &beta,
         transcript,
         &sublabel(label, b"/rw"),
+        paging,
     );
     let (r_j, r_k) = (r[..n].to_vec(), r[n..].to_vec());
     let mut rw_ev: Vec<K> = (0..=p).map(|x| mles[3 + x]).collect();

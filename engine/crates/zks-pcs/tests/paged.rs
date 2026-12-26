@@ -87,6 +87,43 @@ fn run_pair(store: &BlockStore, n: usize, bits: usize, seed: u64) {
     assert_eq!(store.active_tables(), 0, "all paged PCS tables released");
 }
 
+fn run_pair_explicit(store: &BlockStore, n: usize, bits: usize, seed: u64) {
+    let p = LigeritoParams::new(n, vec![3, 2], vec![2, 1], vec![5, 4]);
+    let mut rng = Rng(seed);
+    let bits_v = rng.packed(1usize << bits);
+    let r = rng.ks(bits);
+
+    let mut tr_d = Transcript::new_default(b"t");
+    let (root_d, st_d) = lg::commit_stripped(&p, Hasher::Sha256, rsw::pack_packed(&bits_v));
+    lg::absorb_setup(&p, &root_d, &mut tr_d);
+    let (rs_d, r_s_d, v_d, y_d) = rsw::rs_prove_packed_value(&bits_v, &r, &mut tr_d);
+    let lig_d = lg::open_owned_repack(&p, Hasher::Sha256, st_d, &r_s_d, v_d, &mut tr_d, &|| {
+        rsw::pack_packed(&bits_v)
+    });
+
+    let pcs = BitPCS::new(p.clone());
+    let mut tr_p = Transcript::new_default(b"t");
+    let (cm_p, st_p) = pcs.commit_packed_with_store(Some(store), &bits_v, &mut tr_p);
+    assert_eq!(
+        cm_p,
+        Commitment { root: root_d, n },
+        "explicit-store paged root differs from dense"
+    );
+    let (y_p, pf_p) = pcs.open_packed(st_p, &bits_v, &r, &mut tr_p);
+    assert_eq!(y_p, y_d);
+    assert_eq!(pf_p.0, rs_d);
+    assert_eq!(pf_p.1, lig_d);
+    let mut tv = Transcript::new_default(b"t");
+    pcs.absorb_commitment(&cm_p, &mut tv);
+    pcs.verify(&cm_p, &r, y_p, &pf_p, &mut tv)
+        .expect("explicit-store paged proof must verify");
+    assert_eq!(
+        store.active_tables(),
+        0,
+        "explicit-store PCS tables released"
+    );
+}
+
 #[test]
 fn paged_pcs_uses_replaced_store_and_releases_tables() {
     let base = std::env::temp_dir().join(format!("zks-pcs-paged-test-{}", std::process::id()));
@@ -132,6 +169,23 @@ fn paged_pcs_uses_replaced_store_and_releases_tables() {
         store_a.stats().tables_created,
         0,
         "PCS must not have used the replaced store A"
+    );
+    assert_eq!(store_a.active_tables(), 0);
+    assert_eq!(store_b.active_tables(), 0);
+
+    // Explicit-store invariant: while the legacy global/shared store is B
+    // (simulating another thread's newer A=25 plan), a proof that passes its
+    // own store A uses ONLY A; B stays untouched and every table is released.
+    let b_created = store_b.stats().tables_created;
+    run_pair_explicit(&store_a, 8, 15, 11);
+    assert!(
+        store_a.stats().tables_created > 0,
+        "explicit-store PCS must create tables in its own store A"
+    );
+    assert_eq!(
+        store_b.stats().tables_created,
+        b_created,
+        "explicit-store PCS must not touch the global/shared store B"
     );
     assert_eq!(store_a.active_tables(), 0);
     assert_eq!(store_b.active_tables(), 0);

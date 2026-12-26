@@ -760,6 +760,39 @@ mod tests {
     }
 
     #[test]
+    fn f48e4_inflight_plan_store_survives_other_a_eviction() {
+        let _guard = PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // An A=24 proof resolved and holds its plan Arc for the proof life.
+        let p24 = test_plan(24).expect("A=24 in-flight plan");
+        let p24_weak = Arc::downgrade(&p24);
+        let cfg24 = p24.store.config();
+        // Another thread starts A=25: cache evicts A=24 (no cache Arc), and
+        // the legacy shared store is replaced by A=25's store.
+        let p25 = test_plan(25).expect("A=25 concurrent plan");
+        let shared = zks_paged::shared_store().expect("A=25 shared store");
+        assert_eq!(shared.config().cache_bytes, p25.store.config().cache_bytes);
+        assert_ne!(shared.config().cache_bytes, cfg24.cache_bytes);
+        // The in-flight proof's Arc keeps its own A=24 plan/store alive and
+        // usable; its tables are accounted in A=24's store, not A=25's.
+        assert!(p24_weak.upgrade().is_some(), "in-flight Arc keeps old plan alive");
+        let t = p24
+            .store
+            .table::<u64>(64, "inflight-a24")
+            .expect("A=24 store still usable");
+        t.set(3, 7).unwrap();
+        assert_eq!(t.get(3).unwrap(), 7);
+        assert_eq!(p24.store.active_tables(), 1);
+        assert_eq!(p25.store.active_tables(), 0);
+        drop(t);
+        assert_eq!(p24.store.active_tables(), 0);
+        assert_eq!(p25.store.active_tables(), 0);
+        // Only after the in-flight proof drops its Arc does the evicted plan
+        // (and its store/cache) go away.
+        drop(p24);
+        assert!(p24_weak.upgrade().is_none());
+    }
+
+    #[test]
     fn f48e3_sorted_key_loader_handles_sparse_gaps() {
         let data: Vec<u64> = (0..(1 << 16)).map(|k| k as u64 + 7).collect();
         let src = M0Source::Slice(&data);

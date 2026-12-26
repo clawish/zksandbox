@@ -55,9 +55,13 @@ impl M0Storage {
     }
 }
 
-fn make_m0_storage(ram_a: usize, m0: &BTreeMap<usize, u64>) -> M0Storage {
-    if let Some(plan) = paged::plan(ram_a as u32) {
-        if let Some(table) = paged::build_sorted_m0(plan.as_ref(), ram_a as u32, m0) {
+fn make_m0_storage(
+    ram_a: usize,
+    m0: &BTreeMap<usize, u64>,
+    paging: Option<&paged::PagingPlan>,
+) -> M0Storage {
+    if let Some(plan) = paging.filter(|p| p.partition.a == ram_a as u32) {
+        if let Some(table) = paged::build_sorted_m0(plan, ram_a as u32, m0) {
             return M0Storage::Paged(table);
         }
     }
@@ -265,6 +269,10 @@ pub fn prove_execution(
     let inst = ex.instance.clone();
     let di = derived.instance(inst.t)?;
     let n = di.n;
+    // Resolve the paging plan ONCE for this proof and pass its store/plan
+    // explicitly to every paged phase; never re-read the process-global store
+    // per phase (another proof with a different A may replace it concurrently).
+    let paging = paged::plan(derived.ram_a as u32);
     let unchecked = hook.is_some();
     if let Some(h) = hook.as_deref_mut() {
         h(&mut ex.trace);
@@ -287,7 +295,7 @@ pub fn prove_execution(
         &trace.iter().map(|r| r.rd_val).collect::<Vec<_>>(),
     );
     let ram_a = derived.ram_a;
-    let m0_storage = make_m0_storage(ram_a, &ex.m0);
+    let m0_storage = make_m0_storage(ram_a, &ex.m0, paging.as_deref());
     let m0_list = m0_storage.as_source();
     let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
     let ram_wit = tw::build_witness_lean_paged(
@@ -395,7 +403,11 @@ pub fn prove_execution(
         (None, None, root)
     } else {
         let pcs = BitPCS::with_hasher(derived.ligerito_params(di.ell)?, vk.hasher());
-        let (cm, st) = pcs.commit_packed(&g, &mut tr);
+        let (cm, st) = pcs.commit_packed_with_store(
+            paging.as_deref().map(|p| &p.store),
+            &g,
+            &mut tr,
+        );
         let root = cm.root.clone();
         (Some(pcs), Some(st), root)
     };
@@ -434,7 +446,7 @@ pub fn prove_execution(
         wv: virt["rdv"].value,
         bits: honest_bits,
     };
-    let (reg_proof, reg_out) = tw::twist_prove(
+    let (reg_proof, reg_out) = tw::twist_prove_with_plan(
         &di.reg,
         &[0u64; 64],
         &reg_wit,
@@ -443,6 +455,7 @@ pub fn prove_execution(
         b"twist/reg",
         None,
         false,
+        paging.as_deref(),
     );
     drop(reg_wit);
     crate::memtrace::mark("register twist");
@@ -465,7 +478,7 @@ pub fn prove_execution(
         s_out: derived.mm.output_base >> o,
         words: encode_region(&inst.output, o)?,
     };
-    let (ram_proof, ram_out) = tw::twist_prove_m0(
+    let (ram_proof, ram_out) = tw::twist_prove_m0_with_plan(
         &di.ram,
         &m0_list,
         &ram_wit,
@@ -474,6 +487,7 @@ pub fn prove_execution(
         b"twist/ram",
         Some(&final_mem),
         false,
+        paging.as_deref(),
     );
     drop((ram_wit, m0_storage));
     crate::memtrace::mark("ram twist");
@@ -505,7 +519,6 @@ pub fn prove_execution(
     crate::memtrace::mark("routers");
 
     // Step 6: bytecode Shout.
-    let paging = paged::plan(derived.ram_a as u32);
     let plan = crate::shout_plan::build_shout_plan(
         derived,
         n,
@@ -525,8 +538,8 @@ pub fn prove_execution(
     );
     drop(sh_comps);
     drop(plan);
-    if let Some(p) = paged::plan(derived.ram_a as u32) {
-        paged::log_stats(&p);
+    if let Some(p) = paging.as_deref() {
+        paged::log_stats(p);
     }
     crate::memtrace::mark("shout");
 

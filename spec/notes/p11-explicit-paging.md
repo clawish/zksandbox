@@ -667,6 +667,30 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
   and its `BlockStore`/cache (verified by `Weak` upgrade check in
   `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a`), and
   `replace_shared_store` explicitly drops the returned old store handle.
+- **Concurrency model (explicit store ownership in the proof path).**
+  `prove_execution` resolves `paging = paged::plan(derived.ram_a)` **once** at
+  the start and holds that `Arc<PagingPlan>` for the whole proof. The proof
+  passes the same plan/store explicitly to `make_m0_storage`, Twist
+  (`twist_prove_with_plan` / `twist_prove_m0_with_plan`; only paged when
+  `plan.partition.a == params.a`), Shout (`build_shout_plan(..., paging)` /
+  `log_stats`), and PCS commit
+  (`BitPCS::commit_packed_with_store(paging.as_deref().map(|p| &p.store), …)`;
+  open uses the store already carried by `BitStatePacked::Paged`). No proof
+  phase re-fetches `paged::plan()` and no proof phase reads
+  `zks_paged::shared_store()`; the legacy global registration/`commit_packed`
+  wrapper exists only for compatibility/tests. If another thread starts a
+  different A, the single-active cache slot may evict this plan, but the
+  in-flight proof's `Arc` keeps its plan/store/cache alive and all its tables
+  are accounted to its own store (no split across two stores/budgets).
+  Evidence: `zks-pcs/tests/paged.rs` explicit-store scenario while the legacy
+  global store is a different store (global `tables_created` unchanged,
+  explicit store released); new `zks-pcs/tests/paged_concurrent.rs` runs two
+  explicit-store PCS commit/open proofs concurrently with a third store
+  registered globally (that global store stays untouched, both proof stores
+  release all tables, proofs byte-identical to dense); and
+  `f48e4_inflight_plan_store_survives_other_a_eviction` in zks-memcheck proves
+  an in-flight A=24 plan Arc stays usable/accounted in its own store while an
+  A=25 plan replaces the cache/legacy global, and is dropped afterwards.
 - With a registered store (`A>=24` paging active), `BitPCS::commit_packed`
   streams `pack_packed`, the level-0 coset NTT (`encode_coset_col_major`
   equivalent stage-by-stage over paged blocks), leaf hashing and every Merkle
