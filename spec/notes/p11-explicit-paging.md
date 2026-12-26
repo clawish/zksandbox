@@ -1063,3 +1063,15 @@ peak RSS **507.3/707.8/766.6 MiB** (residual 251.3/259.8/254.6), sorted @128
   (ram-twist 2^a tables); slice-3b `shout_prove_paged_with` (~193/196 MiB
   shout); slice-3c register-twist T-linear temporaries (~240 MiB batch);
   slice-4 hostmem spill/double budget; compact witnesses/rom_fields last.
+
+### Slice-3a active-cell WriteLog CSR + early RwView/WriteLog drop (2026-12-27)
+
+`WriteLog` stores CSV offsets per active cell (`off/len/pos` length `T`, not
+`2^a`; removes ~128 MiB dense `off/len` at ram twist A=24), uses a compact
+sorted key/value `SortedEval` instead of `HashMap`, and `paged::rw_sumcheck_address_rounds`
+drops the bound `RwView`/`WriteLog` after cycle rounds before address-round
+tables. Unit test `active_indexed_csr_offsets_and_positions_match_dense_model`
+mirrors CSR arithmetic; `cargo test -p zks-memcheck --features prover` passes
+(6 lib incl. new test). Single runs @512 MiB: CT `0e70358d…fe9985`, RSS 763.1
+MiB, 45.47 s; batch `6dab3860…38ea`, RSS 897.2 MiB, 129.71 s. Dense fallback
+unchanged; overall peaks still shout/register-twist; full gate deferred.

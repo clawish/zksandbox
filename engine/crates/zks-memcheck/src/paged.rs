@@ -391,8 +391,8 @@ pub(crate) fn rw_sumcheck_address_rounds(
     beta: &[K],
     m0: &M0Source<'_>,
     witness_r_o: &[K],
-    view: &RwView<'_>,
-    log: &WriteLog,
+    view: RwView<'_>,
+    log: WriteLog,
     transcript: &mut Transcript,
     msg_label: &[u8],
     chal_label: &[u8],
@@ -439,6 +439,12 @@ pub(crate) fn rw_sumcheck_address_rounds(
         }
     }
     let (eq0, inc0) = (view.eq(0), view.inc(0));
+    // Address rounds read only hist/vtab/eq0/inc0 from here on. Release the
+    // bound cycle-round view and write log before building the per-round
+    // tables so their CSR/value arrays do not stay resident through all a
+    // address rounds.
+    drop(view);
+    drop(log);
 
     let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
     let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
@@ -562,20 +568,6 @@ pub fn for_each_word_in_key_order(m0: &M0Source<'_>, keys: &[u32], mut visit: im
         }
         start = end;
     }
-}
-
-/// Load `m0[k]` in ascending key order into a sparse evaluated lookup map,
-/// avoiding random reads from the paged `m0_list`.
-pub(crate) fn preload_sorted_m0_eval(
-    m0: &M0Source<'_>,
-    keys: &[u32],
-    we: &WordEval,
-) -> std::collections::HashMap<u32, K> {
-    let mut out = std::collections::HashMap::with_capacity(keys.len());
-    for_each_word_in_key_order(m0, keys, |k, w| {
-        out.insert(k, we.eval(w));
-    });
-    out
 }
 
 /// Check the F-48e.2 partition constants are consistent with the derived A.

@@ -579,8 +579,9 @@ fn inc_claims(
 /// sum-check round so `v_group` is always a single binary search with zero
 /// inner loops over writes.
 pub(super) struct WriteLog {
-    /// CSR prefix offsets per cell (`off[k]..off[k+1]`), `u32` because
-    /// `T <= 2^26` and `2^a <= 2^28`.
+    /// CSR prefix offsets per ACTIVE cell (`off[ai]..off[ai+1]` for
+    /// `active[ai]`), length `active.len() + 1`. Indexing by active-cell
+    /// ordinal instead of address avoids `2^a`-sized dense arrays.
     off: Vec<u32>,
     /// Cells with at least one write, in ascending order.
     pub(super) active: Vec<u32>,
@@ -593,7 +594,24 @@ pub(super) struct WriteLog {
     v_after: Vec<K>,
     /// Address-sorted preloaded `M_0~` values for paged `m0_list` (F-48e.3);
     /// `None` for the pinned dense `&[u64]` window.
-    sorted_eval: Option<HashMap<u32, K>>,
+    sorted_eval: Option<SortedEval>,
+}
+
+/// Compact sorted key/value table for preloaded `M_0~` values (20 B per
+/// entry instead of a hash table's bucket + control-byte overhead).
+struct SortedEval {
+    keys: Vec<u32>,
+    vals: Vec<K>,
+}
+
+impl SortedEval {
+    #[inline]
+    fn get(&self, k: u32) -> Option<K> {
+        self.keys
+            .binary_search(&k)
+            .ok()
+            .map(|i| self.vals[i])
+    }
 }
 
 impl WriteLog {
@@ -610,28 +628,40 @@ impl WriteLog {
         // `m0[a]` reads (which thrashed at 34 GB in the P-11 access model).
         let sorted_eval = if matches!(m0, M0Source::Paged(_)) {
             let keys = paged::sorted_unique_addresses(addrs);
-            Some(paged::preload_sorted_m0_eval(m0, &keys, we))
+            let mut vals = Vec::with_capacity(keys.len());
+            paged::for_each_word_in_key_order(m0, &keys, |_, w| vals.push(we.eval(w)));
+            Some(SortedEval { keys, vals })
         } else {
             None
         };
         let m0_eval = |k: usize| -> K {
             sorted_eval
                 .as_ref()
-                .and_then(|m| m.get(&(k as u32)).copied())
+                .and_then(|m| m.get(k as u32))
                 .unwrap_or_else(|| we.eval(m0.get(k)))
         };
-        let mut counts = vec![0u32; nk];
-        for &k in writes {
-            counts[k as usize] += 1;
+        // Sort a compact copy of write addresses (t u32 words, not 2^a):
+        // unique sorted cells become `active`, run lengths give `len`, and
+        // prefix sums over active cells give the CSR offsets.
+        let mut sorted_w = writes.to_vec();
+        sorted_w.sort_unstable();
+        let mut active: Vec<u32> = Vec::new();
+        let mut len: Vec<u32> = Vec::new();
+        let mut off: Vec<u32> = vec![0u32];
+        let mut i = 0usize;
+        while i < sorted_w.len() {
+            let k = sorted_w[i];
+            let mut j = i + 1;
+            while j < sorted_w.len() && sorted_w[j] == k {
+                j += 1;
+            }
+            active.push(k);
+            let cnt = (j - i) as u32;
+            len.push(cnt);
+            off.push(off[active.len() - 1] + cnt);
+            i = j;
         }
-        let mut off = vec![0u32; nk + 1];
-        for k in 0..nk {
-            off[k + 1] = off[k] + counts[k];
-        }
-        let active: Vec<u32> = (0..nk)
-            .filter(|&k| counts[k] != 0)
-            .map(|k| k as u32)
-            .collect();
+        drop(sorted_w);
         let base: Vec<K> = if t >= PAR_THRESHOLD {
             active
                 .par_iter()
@@ -640,9 +670,7 @@ impl WriteLog {
         } else {
             active.iter().map(|&k| m0_eval(k as usize)).collect()
         };
-        let len: Vec<u32> = active.iter().map(|&k| counts[k as usize]).collect();
-        drop(counts);
-        let mut pos: Vec<u32> = off[..nk].to_vec();
+        let mut pos: Vec<u32> = off[..active.len()].to_vec();
         let eval = |w: &u64| we.eval(*w);
         let inc_val: Vec<K> = if t + nk >= PAR_THRESHOLD {
             inc.par_iter().map(eval).collect()
@@ -666,8 +694,11 @@ impl WriteLog {
             let before = cur.get(&k).copied().unwrap_or_else(|| m0_eval(k));
             let after = before + inc_val[j];
             cur.insert(k, after);
-            let idx = pos[k] as usize;
-            pos[k] += 1;
+            let ai = active
+                .binary_search(&k_u32)
+                .expect("every write address is in active");
+            let idx = pos[ai] as usize;
+            pos[ai] += 1;
             grp[idx] = u32::try_from(j).expect("T fits in u32");
             v_avg[idx] = before;
             v_after[idx] = after;
@@ -691,8 +722,7 @@ impl WriteLog {
     /// `V~(k)` of group `g` for an active cell index.
     #[inline]
     pub(super) fn v_group_active(&self, ai: usize, g: usize) -> K {
-        let k = self.active[ai] as usize;
-        let lo = self.off[k] as usize;
+        let lo = self.off[ai] as usize;
         let hi = lo + self.len[ai] as usize;
         let g32 = g as u32;
         let idx = self.grp[lo..hi].partition_point(|&c| c < g32);
@@ -713,7 +743,7 @@ impl WriteLog {
             Err(_) => self
                 .sorted_eval
                 .as_ref()
-                .and_then(|m| m.get(&(k as u32)).copied())
+                .and_then(|m| m.get(k as u32))
                 .unwrap_or_else(|| we.eval(m0.get(k))),
         }
     }
@@ -722,8 +752,7 @@ impl WriteLog {
     fn bind(&mut self, chal: K) {
         let (c0, c1) = (K::ONE + chal, chal);
         for ai in 0..self.active.len() {
-            let k = self.active[ai] as usize;
-            let lo = self.off[k] as usize;
+            let lo = self.off[ai] as usize;
             let n_k = self.len[ai] as usize;
             if n_k == 0 {
                 continue;
@@ -1216,7 +1245,7 @@ fn rw_sumcheck_sparse(
     // an in-flight proof can never be switched to another thread's store.
     if let Some(plan) = paging.filter(|p| p.partition.a == a as u32) {
         return paged::rw_sumcheck_address_rounds(
-            plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log, transcript,
+            plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, view, log, transcript,
             &msg_label, &chal_label, &mut msgs, &mut rs, cur,
         );
     }
@@ -1804,4 +1833,61 @@ pub fn twist_verify(
         claims: out_claims,
         inc_extra: extra_claim,
     })
+}
+
+#[cfg(test)]
+mod active_csr_tests {
+
+    #[test]
+    fn active_indexed_csr_offsets_and_positions_match_dense_model() {
+        // Mirror the CSR construction arithmetic in WriteLog::new on a
+        // pseudo-random write stream and compare against the dense nk model.
+        let nk = 4096usize;
+        let t = 1024usize;
+        let writes: Vec<u32> = (0..t)
+            .map(|j| (((j * 37) ^ (j >> 3)) % 53) as u32)
+            .collect();
+        // Dense reference.
+        let mut counts = vec![0u32; nk];
+        for &k in &writes {
+            counts[k as usize] += 1;
+        }
+        let mut dense_off = vec![0u32; nk + 1];
+        for k in 0..nk {
+            dense_off[k + 1] = dense_off[k] + counts[k];
+        }
+        // Active-indexed build (identical algorithm to WriteLog::new).
+        let mut sorted_w = writes.clone();
+        sorted_w.sort_unstable();
+        let mut active = Vec::new();
+        let mut off = vec![0u32];
+        let mut i = 0usize;
+        while i < sorted_w.len() {
+            let k = sorted_w[i];
+            let mut j = i + 1;
+            while j < sorted_w.len() && sorted_w[j] == k {
+                j += 1;
+            }
+            active.push(k);
+            off.push(off[active.len() - 1] + (j - i) as u32);
+            i = j;
+        }
+        assert_eq!(active.len() + 1, off.len());
+        let mut pos: Vec<u32> = off[..active.len()].to_vec();
+        let mut got_groups: Vec<Vec<u32>> = vec![Vec::new(); active.len()];
+        for (j, &k) in writes.iter().enumerate() {
+            let ai = active.binary_search(&k).unwrap();
+            got_groups[ai].push(j as u32);
+            pos[ai] += 1;
+        }
+        for (ai, &k) in active.iter().enumerate() {
+            let dlo = dense_off[k as usize] as usize;
+            let dhi = dense_off[k as usize + 1] as usize;
+            let alo = off[ai] as usize;
+            let ahi = off[ai + 1] as usize;
+            assert_eq!(ahi - alo, dhi - dlo);
+            assert_eq!(got_groups[ai].len(), dhi - dlo);
+        }
+        let _ = t;
+    }
 }

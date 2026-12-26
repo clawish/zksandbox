@@ -362,6 +362,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   while P-13 holds the box; no hard-cap claim. **Still open:** `rom_fields`
   lazy/paged storage, compact reg/ram/Shout witnesses, twist/mosaic temporaries,
   legacy `MAP_SHARED` spill, F-48e.5 admission/doctor.
+- **Slice-3a active-cell WriteLog CSR + early view/log drop — DONE 2026-12-27.**
+  `WriteLog` now indexes CSR offsets by active-cell ordinal (compact `T`-sized
+  arrays instead of dense `2^a` `off/len` arrays; ram twist `a=24` ~128 MiB
+  dense arrays removed) with compact `SortedEval` key/value vectors instead of
+  `HashMap`; paged address-round path drops bound `RwView`/`WriteLog` before
+  per-round tables. Active-indexed CSR test added; dense fallback unchanged.
+  Single runs `--ram 512m --scratch 2g`: CT proof `0e70358d…fe9985` (467,670 B),
+  RSS 763.1 MiB, wall 45.47 s; batch proof `6dab3860…38ea` (569,414 B), RSS
+  897.2 MiB, wall 129.71 s. Overall peak is still shout (CT) / register twist
+  (batch), so slice-3a primarily lowers the ram-twist phase peak; full gate
+  deferred. F-48e OPEN.
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations
