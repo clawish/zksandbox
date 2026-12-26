@@ -548,7 +548,7 @@ pub fn datapath(r: &Row, v1: u64, v2: u64, rw: u64) -> Datapath {
 /// (Python `Program`). The column list is the shared [`COLUMNS`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
-    pub rom: Vec<Row>,
+    pub rom: RomRows,
     pub upc_of_pc: BTreeMap<u64, u32>,
     pub entry_pc: u64,
     pub entry_upc: u32,
@@ -1476,7 +1476,7 @@ pub fn expand(code: &BTreeMap<u64, u32>, entry_pc: u64) -> Program {
     assert_eq!(rom.len() as u32, nxt);
     let &entry_upc = upc_of_pc.get(&entry_pc).expect("entry pc not in code");
     Program {
-        rom,
+        rom: { #[cfg(feature = "prover")] { Arc::new(rom) } #[cfg(not(feature = "prover"))] { rom } },
         upc_of_pc,
         entry_pc,
         entry_upc,
@@ -2117,3 +2117,11 @@ mod m_macro_tests {
     }
 
 }
+
+/// Shared program ROM rows: prover build shares one `Arc` between
+/// `Program.rom` and `Derived.rom`; verifier build keeps the original `Vec`.
+#[cfg(feature = "prover")]
+pub type RomRows = Arc<Vec<Row>>;
+/// Shared program ROM rows: verifier build keeps the original `Vec`.
+#[cfg(not(feature = "prover"))]
+pub type RomRows = Vec<Row>;

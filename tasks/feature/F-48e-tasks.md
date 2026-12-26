@@ -339,24 +339,28 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   CI flake in compiler's `parse_str` (pid+`SystemTime` temp-name collision
   under parallel tests; `2747cb8`, CI all green including rust/Lint).
 - **Derived/ROM sharing — DONE 2026-12-26 (F-48e.4 slice 1; not a cap claim).**
-  Added a prover-only `prover` feature to `zks-protocol` (enabled by
-  `zks-prover`; verifier build unchanged). In the prover build `Derived::new`
-  no longer duplicates `program.rom` (`38.3 MiB` batch / `31.1 MiB` CT) and no
-  longer allocates `rom_fields` (`26.8 MiB` batch / `21.8 MiB` CT); `n_rom`
-  still comes from `program.rom.len()`. Prover `shout_plan` reads
-  `derived.program.rom` and computes `cpu::rom_fields(row)` on demand; the
-  verifier build keeps the original `Derived` fields/`ShoutPlan` path
-  (same-line cfg replacements in `keygen.rs`, no line-number shifts).
-  Proof hashes unchanged on single runs (`--ram 512m --scratch 2g`): CT
-  `0e70358d…fe9985` 467,670 B, batch `6dab3860…38ea` 569,414 B; RSS CT
-  **800.2 (gate) → 750.4 MiB** single run (~-50 MiB, expected ~53),
-  batch **943.4 (gate) → 872.0 MiB** single run (~-71 MiB, expected ~65);
-  wall CT 45.93 s / batch 131.31 s (single runs, host variance). Full
-  `f48e3-paging-gate.mjs` re-run deferred while P-13 holds the box; no hard-cap
-  claim. Tests: `cargo test -p zks-prover --lib`, `zks-protocol`,
-  `cargo check -p zks-verifier`, `verifier.wasm`
-  `3e1f19c3…` unchanged. **Still open:** compact reg/ram/Shout witnesses,
-  twist/mosaic temporaries, legacy `MAP_SHARED` spill, F-48e.5 admission/doctor.
+  `zks-isa` gains a prover-only `RomRows` alias (`prover` feature enabled by
+  `zks-prover`): `Arc<Vec<Row>>` in prover builds, original `Vec<Row>` in the
+  verifier build. `Program.rom` and `Derived.rom` now share one ROM allocation
+  instead of `Derived::new` cloning `program.rom` (`38.3 MiB` batch /
+  `31.1 MiB` CT saved); `rom_fields` stays owned so verifier-shared
+  `ShoutPlan::new`/`common.rs` are untouched, and all existing prover callsites
+  keep using `derived.rom` via `Arc` deref. The verifier wasm build compiles the
+  original `Vec` path (same-line cfg in `bytecode.rs`/`keygen.rs`; `verifier.wasm`
+  `3e1f19c3…` deterministic rebuild unchanged). A first attempt that also
+  skipped `rom_fields` broke the host verifier when Cargo unified the prover
+  feature into `zks-verifier` (`common.rs` read an empty rom); fixed by the
+  `Arc` sharing above (no `common.rs` change). Proof hashes unchanged on clean
+  single runs (`--ram 512m --scratch 2g`): CT `0e70358d…fe9985` 467,670 B,
+  batch `6dab3860…38ea` 569,414 B; RSS CT **800.2 (gate) → 764.2 MiB** single
+  run (`-36 MiB`, expected `-31`), batch **943.4 (gate) → 903.3 MiB** single
+  run (`-40 MiB`, expected `-38`); walls CT 44.82 s / batch 126.17 s (single
+  runs). Tests: `cargo test -p zks-prover --lib` (13), `zks-protocol`,
+  `compiler` `zkvm-backend --test boundary` (4), `cargo check -p zks-verifier`,
+  `verifier.wasm` `3e1f19c3…`. Full `f48e3-paging-gate.mjs` re-run deferred
+  while P-13 holds the box; no hard-cap claim. **Still open:** `rom_fields`
+  lazy/paged storage, compact reg/ram/Shout witnesses, twist/mosaic temporaries,
+  legacy `MAP_SHARED` spill, F-48e.5 admission/doctor.
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

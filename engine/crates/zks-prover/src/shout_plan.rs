@@ -105,7 +105,7 @@ pub(crate) fn build_shout_plan(
             for t in 0..REG_A {
                 table.add_col(|k| {
                     if k < n_rom {
-                        K::from_bit((derived.program.rom[k].get(nm).expect("index column") >> t) & 1 == 1)
+                        K::from_bit((derived.rom[k].get(nm).expect("index column") >> t) & 1 == 1)
                     } else {
                         K::ZERO
                     }
@@ -130,7 +130,7 @@ pub(crate) fn build_shout_plan(
                     return K::ZERO;
                 }
                 let (mut v, mut acc, mut o) = (
-                    cpu::rom_fields(&derived.program.rom[k])
+                    derived.rom_fields[k]
                         .get(field_name)
                         .expect("ROM field name"),
                     0u128,

@@ -6,4 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 description = "RV64IM decoder, interpreter, virtual-instruction expansion and bytecode ROM for zksandbox (spec 09)"
 
+[features]
+# Prover-only shared ROM rows (Arc<Vec<Row>>); verifier build keeps Vec<Row>.
+prover = []
+
 [dependencies]

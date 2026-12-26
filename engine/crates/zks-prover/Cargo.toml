@@ -12,7 +12,7 @@ zks-circuit = { path = "../zks-circuit" }
 zks-elf = { path = "../zks-elf" }
 zks-field = { path = "../zks-field" }
 zks-format = { path = "../zks-format" }
-zks-isa = { path = "../zks-isa" }
+zks-isa = { path = "../zks-isa", features = ["prover"] }
 zks-memcheck = { path = "../zks-memcheck", features = ["prover"] }
 zks-mosaic = { path = "../zks-mosaic", features = ["prover"] }
 zks-protocol = { path = "../zks-protocol", features = ["prover"] }
@@ -25,7 +25,7 @@ zks-transcript = { path = "../zks-transcript" }
 
 [dev-dependencies]
 zks-format = { path = "../zks-format" }
-zks-isa = { path = "../zks-isa" }
+zks-isa = { path = "../zks-isa", features = ["prover"] }
 serde_json = "1"
 
 [features]

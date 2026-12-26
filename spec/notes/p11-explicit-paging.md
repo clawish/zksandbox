@@ -1014,21 +1014,22 @@ explicit F-48e.5 requirement, not a frozen scratch constant today.
 
 ### Derived/ROM sharing — implemented 2026-12-26 (F-48e.4 slice 1)
 
-`zks-protocol` gains a non-default `prover` feature (enabled only by
-`zks-prover`; verifier build unchanged). In the prover build `Derived::new`
-skips the duplicated `program.rom.clone()` (`38.3 MiB` batch / `31.1 MiB` CT)
-and the owned `rom_fields: Vec<RomFields>` copy (`26.8 MiB` batch / `21.8 MiB`
-CT); `Derived.rom`/`Derived.rom_fields` are empty, `n_rom` is taken from
-`program.rom.len()`, and the prover-side `shout_plan` reads
-`derived.program.rom` and computes `cpu::rom_fields(&row)` on demand. The
-verifier build keeps the original populated fields and `zks_protocol::common`
-`ShoutPlan::new` path unchanged (same-line cfg replacements preserve source
-line numbers for verifier.wasm). Dense fallback and proof layout are unchanged.
+`zks-isa` adds a non-default `prover` feature (`RomRows` alias:
+`Arc<Vec<Row>>` in prover builds, original `Vec<Row>` in the verifier build).
+`Program.rom` and `Derived.rom` now share one ROM allocation instead of
+`Derived::new` cloning `program.rom` (`38.3 MiB` batch / `31.1 MiB` CT saved);
+`rom_fields` remains owned so verifier-shared `common.rs`/`ShoutPlan::new` are
+untouched, and prover `shout_plan` keep their original `derived.rom`/`rom_fields`
+reads through `Arc` deref. The verifier wasm build compiles the original `Vec`
+path via same-line cfg in `bytecode.rs`/`keygen.rs`. A first version that also
+skipped `rom_fields` broke the host verifier under Cargo feature unification
+(`common.rs` saw an empty rom); fixed by Arc sharing only.
 
-Single-run evidence at `--ram 512m --scratch 2g` (full gate deferred while P-13
-holds the box for timing): CT proof `0e70358d…fe9985` (467,670 B), RSS **750.4
-MiB** (previous gate 800.2; expected ~-53); batch `6dab3860…38ea` (569,414 B),
-RSS **872.0 MiB** (previous gate 943.4; expected ~-65); walls 45.93 s /
-131.31 s. `cargo test -p zks-prover --lib` (12), `zks-protocol`, `cargo check
--p zks-verifier`, and `verifier.wasm` `3e1f19c3…` unchanged. Hard cap still
-NOT met (batch residual ~360 MiB single-run); F-48e OPEN.
+Clean single-run evidence at `--ram 512m --scratch 2g` (full gate deferred while
+P-13 holds the box): CT proof `0e70358d…fe9985` (467,670 B), RSS **764.2 MiB**
+(previous gate 800.2; expected ~-31) wall 44.82 s; batch `6dab3860…38ea`
+(569,414 B), RSS **903.3 MiB** (previous gate 943.4; expected ~-38) wall
+126.17 s. `cargo test -p zks-prover --lib` (13), `zks-protocol`, compiler
+`zkvm-backend --test boundary` (4), `cargo check -p zks-verifier`, and
+`verifier.wasm` `3e1f19c3…` unchanged. Hard cap still NOT met (batch residual
+~391 MiB single-run); F-48e OPEN.
