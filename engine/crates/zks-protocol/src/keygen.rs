@@ -243,8 +243,8 @@ impl Derived {
             log_cycles: LOG_CYCLES,
         };
         let program = expand(&vk.code, vk.entry_pc);
-        let rom = program.rom.clone();
-        let n_rom = rom.len();
+        let rom = { #[cfg(feature = "prover")] { Vec::new() } #[cfg(not(feature = "prover"))] { program.rom.clone() } };
+        let n_rom = program.rom.len();
         let (rom_a, rom_d) = zks_format::choose_ad(2.max((n_rom - 1).bit_length_usize()));
         let (ram_a, ram_d) = vk.ram_ad();
         let segments = cpu::layout(&cpu_params);
@@ -277,7 +277,7 @@ impl Derived {
             })
             .collect();
         let mm = memory_map(&vk.abi).expect("vk ABI parameters validated at construction");
-        let rom_fields = rom.iter().map(cpu::rom_fields).collect();
+        let rom_fields = { #[cfg(feature = "prover")] { Vec::new() } #[cfg(not(feature = "prover"))] { rom.iter().map(cpu::rom_fields).collect() } };
         Derived {
             vk: vk.clone(),
             cpu_params,

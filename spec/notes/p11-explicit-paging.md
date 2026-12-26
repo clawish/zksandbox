@@ -1011,3 +1011,24 @@ paged logical scratch, so F-48e.5 admission/doctor updates MUST add this
 checklist item (and tests) before claiming the hard cap; the default
 `ram=1g + scratch=2g` pool still accommodates all three streams. This is an
 explicit F-48e.5 requirement, not a frozen scratch constant today.
+
+### Derived/ROM sharing — implemented 2026-12-26 (F-48e.4 slice 1)
+
+`zks-protocol` gains a non-default `prover` feature (enabled only by
+`zks-prover`; verifier build unchanged). In the prover build `Derived::new`
+skips the duplicated `program.rom.clone()` (`38.3 MiB` batch / `31.1 MiB` CT)
+and the owned `rom_fields: Vec<RomFields>` copy (`26.8 MiB` batch / `21.8 MiB`
+CT); `Derived.rom`/`Derived.rom_fields` are empty, `n_rom` is taken from
+`program.rom.len()`, and the prover-side `shout_plan` reads
+`derived.program.rom` and computes `cpu::rom_fields(&row)` on demand. The
+verifier build keeps the original populated fields and `zks_protocol::common`
+`ShoutPlan::new` path unchanged (same-line cfg replacements preserve source
+line numbers for verifier.wasm). Dense fallback and proof layout are unchanged.
+
+Single-run evidence at `--ram 512m --scratch 2g` (full gate deferred while P-13
+holds the box for timing): CT proof `0e70358d…fe9985` (467,670 B), RSS **750.4
+MiB** (previous gate 800.2; expected ~-53); batch `6dab3860…38ea` (569,414 B),
+RSS **872.0 MiB** (previous gate 943.4; expected ~-65); walls 45.93 s /
+131.31 s. `cargo test -p zks-prover --lib` (12), `zks-protocol`, `cargo check
+-p zks-verifier`, and `verifier.wasm` `3e1f19c3…` unchanged. Hard cap still
+NOT met (batch residual ~360 MiB single-run); F-48e OPEN.

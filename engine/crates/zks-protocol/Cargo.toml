@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 description = "Verifier-safe protocol derivation and shared prover/verifier composition helpers (spec 11)"
 
+[features]
+# Prover-only sharing: Derived skips the duplicate rom/rom_fields copies
+# (prover uses program.rom and recomputes ROM fields on demand).
+prover = []
+
 [dependencies]
 zks-circuit = { path = "../zks-circuit" }
 zks-elf = { path = "../zks-elf" }
