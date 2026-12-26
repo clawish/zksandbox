@@ -162,8 +162,10 @@ impl PagedWitnessRows {
 
 /// `ZKS_W_ROW_STATS=1` hit-rate diagnostic: diagnostic-only, compiled in ONLY
 /// under the non-default `test-policy-switch` feature (A/B / probe builds).
-/// Default release builds compile this `Drop` body out completely; it is never
-/// a release optimization switch.
+/// Default release builds compile out both this `Drop` body and the
+/// `ROW_CACHE_HITS`/`ROW_CACHE_MISSES` counters and their bumps (see
+/// `bump_row_cache_hit`/`bump_row_cache_miss`), so the hot path performs no
+/// extra atomics; it is never a release optimization switch.
 #[cfg(feature = "test-policy-switch")]
 impl Drop for PagedWitnessRows {
     fn drop(&mut self) {
@@ -221,8 +223,24 @@ impl RowCache {
     }
 }
 
+// Hit/miss counters exist only in `test-policy-switch` builds so default
+// release `words_for_row` has zero atomic RMWs on the hot path.
+#[cfg(feature = "test-policy-switch")]
 static ROW_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "test-policy-switch")]
 static ROW_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
+
+#[inline(always)]
+fn bump_row_cache_hit() {
+    #[cfg(feature = "test-policy-switch")]
+    ROW_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+}
+
+#[inline(always)]
+fn bump_row_cache_miss() {
+    #[cfg(feature = "test-policy-switch")]
+    ROW_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
+}
 
 thread_local! {
     /// Per-thread last-row cache (one row per rayon worker).
@@ -309,7 +327,7 @@ impl PagedWitnessRow {
                 || cache.wpr != self.wpr
                 || cache.words.len() < self.wpr
             {
-                ROW_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
+                bump_row_cache_miss();
                 if cache.words.len() < self.wpr {
                     cache.words.resize(self.wpr, 0);
                 }
@@ -318,7 +336,7 @@ impl PagedWitnessRow {
                 cache.row = Some(self.row);
                 cache.wpr = self.wpr;
             } else {
-                ROW_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+                bump_row_cache_hit();
             }
             // SAFETY: `ROW_CACHE` is thread-local and `words` is never shrunk
             // (`resize` only runs before slice creation). The slice lifetime is
