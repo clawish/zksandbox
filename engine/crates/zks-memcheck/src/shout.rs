@@ -772,17 +772,15 @@ fn nk_cur_half(tables: &[zks_paged::PagedTable<K>]) -> usize {
 mod paged_shout_tests {
     use super::*;
 
-    #[test]
-    fn paged_shout_matches_dense_proof_and_claims_byte_for_byte() {
-        let a = 8usize;
-        let d = 2usize;
-        let n = 4usize;
+    fn run_case(a: usize, d: usize, n: usize, group_col_sets: &[Vec<usize>], cache_bytes: usize) {
         let nk = 1usize << a;
         let ncols = 5usize;
         let mut table = vec![vec![K::ZERO; nk]; ncols];
         for (h, col) in table.iter_mut().enumerate() {
             for (k, slot) in col.iter_mut().enumerate() {
-                *slot = K::from_u128(((k * (h + 3) * 2654435761usize) ^ (k >> 3)) as u128);
+                *slot = K::from_u128(
+                    ((k * (h + 3) * 2654435761usize) ^ (k >> 3)) as u128,
+                );
             }
         }
         let params = ShoutParams {
@@ -791,27 +789,54 @@ mod paged_shout_tests {
             d,
             n,
         };
-        let addrs: Vec<u32> = (0..(1usize << n))
+        let cycles = 1usize << n;
+        let addrs: Vec<u32> = (0..cycles)
             .map(|j| ((j * 37) % nk) as u32)
             .collect();
-        let comps = AddrComps::from_addrs(addrs, a, d);
-        let r0: Vec<K> = (0..n).map(|i| K::t((i + 1) as u128)).collect();
-        let r1: Vec<K> = (0..n).map(|i| K::t((i + 11) as u128)).collect();
-        let cols_all: Vec<usize> = (0..ncols).collect();
-        let g0 = shout_honest_claims(&params, &table, &comps, &r0, Some(&cols_all), true);
-        let g1 = shout_honest_claims(&params, &table, &comps, &r1, Some(&[0, 2, 4]), true);
-        let groups = vec![g0, g1];
+        let comps = if a.is_multiple_of(d) {
+            AddrComps::from_addrs(addrs, a, d)
+        } else {
+            // ShoutParams allows a non-divisible d (e.g. a=10,d=4); build the
+            // equivalent one-hot bit-table components with ac = a / d.
+            let ac = a / d;
+            let nu = 1usize << ac;
+            let tables: Vec<Vec<bool>> = (0..d)
+                .map(|i| {
+                    let mut t = vec![false; cycles << ac];
+                    for (j, &ad) in addrs.iter().enumerate() {
+                        let ch = ((ad as usize) >> (i * ac)) & (nu - 1);
+                        t[ch + (j << ac)] = true;
+                    }
+                    t
+                })
+                .collect();
+            AddrComps::Bits { tables, ac }
+        };
+        let groups: Vec<ShoutClaims> = group_col_sets
+            .iter()
+            .enumerate()
+            .map(|(g, cols)| {
+                let r: Vec<K> = (0..n)
+                    .map(|i| K::t(((g * 17 + i + 1) % 31 + 2) as u128))
+                    .collect();
+                shout_honest_claims(&params, &table, &comps, &r, Some(cols), true)
+            })
+            .collect();
+        assert_eq!(groups.len(), group_col_sets.len());
 
         let mut tr_dense = Transcript::new(b"paged-shout-test", zks_transcript::Hasher::Sha256);
         let mut tr_paged = Transcript::new(b"paged-shout-test", zks_transcript::Hasher::Sha256);
         let (p_dense, c_dense) =
             shout_prove_with(&params, &table, &comps, &groups, &mut tr_dense, b"shout/test");
 
-        let dir = std::env::temp_dir().join(format!("zks-shout-paged-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "zks-shout-paged-test-{}-{a}-{d}-{n}-{cache_bytes}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let store = zks_paged::BlockStore::new(zks_paged::Config {
-            cache_bytes: 1 << 20,
-            block_bytes: 8192,
+            cache_bytes,
+            block_bytes: 4096,
             prefetch: 0,
             policy: zks_paged::Policy::Clock,
             scratch_dir: dir.clone(),
@@ -829,8 +854,29 @@ mod paged_shout_tests {
         );
         assert_eq!(p_dense, p_paged);
         assert_eq!(c_dense, c_paged);
-        assert_eq!(store.active_tables(), 0, "paged Shout tables must be released");
+        assert_eq!(
+            store.active_tables(),
+            0,
+            "paged Shout tables must be released"
+        );
+        if cache_bytes == 8192 {
+            assert!(
+                store.stats().evictions > 0,
+                "2-block cache case must actually evict/reload mid-fold"
+            );
+        }
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paged_shout_matches_dense_proof_and_claims_byte_for_byte() {
+        // Existing 1 MiB cache case (2 groups, one partial column subset).
+        run_case(8, 2, 4, &[vec![0, 1, 2, 3, 4], vec![0, 2, 4]], 1 << 20);
+        // Shape matrix: 1 group at a=10,d=4,n=8 forced through a 2-block
+        // 4096-byte CLOCK cache so paged tables exceed cache and evict/reload
+        // mid-fold; plus 3 groups at a=10,d=2,n=8.
+        run_case(10, 4, 8, &[vec![0, 1, 2, 3, 4]], 8192);
+        run_case(10, 2, 8, &[vec![0, 1, 2, 3, 4], vec![0, 2, 4], vec![1, 3]], 1 << 20);
     }
 }
