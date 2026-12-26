@@ -301,20 +301,43 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   unchanged. **Hard cap still NOT claimed; F-48e OPEN.** Next slice: compact
   reg/ram/Shout witnesses, Derived/ROM, twist/mosaic temporaries, then retire
   `MAP_SHARED` spill and close admission/doctor in F-48e.5.
-  **Follow-up (2026-12-26, post-9cb7621):** added a per-thread last-row cache
-  in `PagedWitnessRow` (`ROW_CACHE`, table/row identity, `ZKS_W_ROW_STATS=1`
-  hit-rate diagnostic), a debug-only `BusyGuard` enforcing the documented
-  single-slice-per-thread invariant (plus `last_row_cache_avoids_repeated_paged_loads`
-  and `busy_guard_panics_on_overlapping_packed_words` tests), and bulk
-  `load_rows_words` ~1 MiB slabs for `gbits::append_direct_segment` (one
+  **Follow-up (2026-12-26, `7b0370b` + review-fix):** added a per-thread
+  last-row cache in `PagedWitnessRow` (`ROW_CACHE`, keyed by a monotonic
+  process-wide `AtomicU64` `table_id` assigned in `PagedWitnessRows::build`
+  plus row id/`wpr`/length — **not** `Arc` pointer, avoiding ABA stale hits
+  when a dropped table's address is reused by a later proof on the same
+  thread). `ZKS_W_ROW_STATS=1` is a **diagnostic-only** print gated behind the
+  non-default `test-policy-switch` feature (compiled out of default release
+  builds; not a release optimization switch). Renamed `BusyGuard` to
+  `ReentryGuard` with honest scope: debug-only guard against (a) nested
+  `packed_words`/`for_each_one` inside a `for_each_one` callback while its
+  slice is live and (b) cache-miss load re-entrancy. It does **not** catch two
+  direct overlapping `packed_words()` calls (`let a = ...; let b = ...;`) —
+  the guard drops on return, so holding two slices or re-calling before
+  consuming/copying is an **unchecked caller invariant and UB** (explicit
+  warning comment added at the two-slice pattern; no test asserts an
+  impossible panic). Tests:
+  `last_row_cache_avoids_repeated_paged_loads`,
+  `reentry_guard_panics_on_for_each_one_nested_packed_words` (only the
+  `for_each_one` re-entrancy case), and
+  `row_cache_table_id_prevents_stale_hits_after_drop` (4-round drop/rebuild of
+  same-shape tables with different trace data on one thread: words/bits match
+  new dense trace, `bit()` checked before `packed_words`, first
+  `packed_words` is a cache miss via `element_reads` delta = `wpr`, and two
+  separate handle sets sharing one `PagedWitnessRows` still hit cache). Also
+  bulk `load_rows_words` ~1 MiB slabs for `gbits::append_direct_segment` (one
   `load_range` per chunk instead of per row). Spartan hot loops already hoist
-  `packed_words()` once per row, so no verifier-shared line edits. Final gate
-  PASS: CT 561.4/735.0/800.2 MiB, sorted 539.2 MiB, batch 765.4/867.3/943.4
-  MiB; walls 54.77/55.66/54.79/54.69 s CT and 169.64/163.51/161.17 s batch
-  (last-row cache hit rate 4% on batch; remaining wall cost is inherent to
-  repeated full-`w` paged passes). Also fixed a CI flake in compiler's
-  `parse_str` (pid+`SystemTime` temp-name collision under parallel tests;
-  `2747cb8`, CI all green including rust/Lint).
+  `packed_words()` once per row, so no verifier-shared line edits. Gate PASS:
+  CT 561.4/735.0/800.2 MiB, sorted 539.2 MiB, batch 765.4/867.3/943.4 MiB.
+  **Cache hit rate and wall honesty:** last-row cache hit rate is only **4%**
+  (`hits=16384, misses=393217` on batch @512). `7b0370b` **does NOT recover**
+  the `9cb7621` wall regression — walls remain **~55 s CT / 161-170 s batch**
+  vs **~35 s CT / ~85 s batch** pre-w (batch @256: 169.64 s vs 99.21 s pre-w).
+  Cache/slab are small local wins only. The real wall fix is **P-13 / F-58**
+  (chunk/fuse Spartan passes so `w` slabs are scanned once per fused pass
+  instead of ~24 times); not started in this review-fix commit. Also fixed a
+  CI flake in compiler's `parse_str` (pid+`SystemTime` temp-name collision
+  under parallel tests; `2747cb8`, CI all green including rust/Lint).
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

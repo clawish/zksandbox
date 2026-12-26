@@ -874,22 +874,50 @@ identically to `witness_packed`. New prover-only
   for compact witnesses, so its lifetime is not extended.
 - `gbits::build_paged_g` direct segments read row slices through `WitnessRows`.
 - `PagedWitnessRow` implements `zks_spartan::r1cs::BitRow` with a bounded
-  per-thread `ROW_CACHE` last-row buffer (table pointer + row id + words):
+  per-thread `ROW_CACHE` last-row buffer (`table_id` + row id + `wpr` + words;
+  `table_id` is a process-wide monotonic `AtomicU64` generation assigned in
+  `PagedWitnessRows::build`, **never** `Arc::as_ptr`, so a dropped table's heap
+  address reused by a later proof on the same thread cannot false-hit):
   `packed_words()` skips `PagedTable::load_range` when the same row is
-  requested again (`ZKS_W_ROW_STATS=1` diagnostic prints hits/misses), `bit()`
-  reads cached words without a paged lookup, and `for_each_one` iterates set
-  bits from those words, so `spartan::prove` runs **unchanged** on
-  `&[PagedWitnessRow]` (q × ~48 B handles sharing one `Arc<PagedTable<u64>>`).
-  **Single-slice-per-thread invariant:** `packed_words` returns a slice into
-  thread-local `ROW_CACHE`; callers must not hold two slices at once or call
-  `packed_words`/`for_each_one` while a slice is live. Under `debug_assertions`,
-  `BusyGuard` panics on re-entrancy or on any `packed_words()` call issued from
-  inside `for_each_one()`; `busy_guard_panics_on_overlapping_packed_words`
-  regression-tests this. `last_row_cache_avoids_repeated_paged_loads` verifies
-  zero extra `element_reads` on same-row calls. Spartan hot loops already hoist
-  `packed_words()` once per row (`pair_sums`, `segment_table_packed`,
-  `eval_segment_with_eq`, `cross_prove`), so no verifier-shared crate line edits
-  were needed or made.
+  requested again, `bit()` reads cached words without a paged lookup, and
+  `for_each_one` iterates set bits from those words, so `spartan::prove` runs
+  **unchanged** on `&[PagedWitnessRow]` (`q` × 40 B handles sharing one
+  `Arc<PagedTable<u64>>`). `ZKS_W_ROW_STATS=1` hit-rate diagnostic is
+  **diagnostic-only and gated behind the non-default `test-policy-switch`
+  Cargo feature** (`#[cfg(feature = "test-policy-switch")]` on `Drop` for
+  `PagedWitnessRows`); default release builds compile it out and it is never
+  a release optimization switch.
+  **Single-slice-per-thread caller invariant (unchecked for direct calls):**
+  `packed_words` returns a slice into thread-local `ROW_CACHE`; callers must
+  not hold two slices at once or call `packed_words`/`for_each_one` while a
+  direct slice is still live. Forbidden two-slice pattern (UB: mutating memory
+  behind a live shared `&[u64]` reference, and **not** runtime-detected):
+
+  ```rust,ignore
+  // UB / unchecked (ReentryGuard does NOT catch this):
+  // let a = row0.packed_words().unwrap();
+  // let b = row1.packed_words().unwrap(); // overwrites a's thread-local words
+  ```
+
+  The debug-only `ReentryGuard` (`debug_assertions` only; renamed from
+  `BusyGuard` so its name matches its scope) catches only (a) a nested
+  `packed_words()`/`for_each_one()` call inside a `for_each_one` callback while
+  its slice is live (`for_each_one` holds the guard across load + loop) and
+  (b) re-entrancy during a cache-miss `load_range` (`packed_words` drops the
+  guard on return, before the caller uses the returned slice). The panic test
+  is renamed `reentry_guard_panics_on_for_each_one_nested_packed_words` and
+  asserts only case (a); no test asserts a panic for two direct overlapping
+  slices because none occurs. `last_row_cache_avoids_repeated_paged_loads`
+  verifies zero extra `element_reads` on same-row calls, and
+  `row_cache_table_id_prevents_stale_hits_after_drop` verifies drop/rebuild of
+  a same-shape table with different trace data on the same thread (4 rounds):
+  new words match `witness_packed`, bits match (checked before any
+  `packed_words` call on the new handles), first `packed_words` is a cache miss
+  (`element_reads` delta = `wpr`), and two separate `row_handles()` vectors
+  sharing the same `PagedWitnessRows` still hit the cache (`element_reads`
+  unchanged). Spartan hot loops already hoist `packed_words()` once per row
+  (`pair_sums`, `segment_table_packed`, `eval_segment_with_eq`, `cross_prove`),
+  so no verifier-shared crate line edits were needed or made.
 - `w-bits` is dropped immediately after Spartan (`drop(w_source)`); dense
   fallback (A<24 / no plan / test-disable) keeps `cpu::witness_packed` exactly.
   Paged I/O errors keep the fatal out-of-model host-error policy.
@@ -912,8 +940,8 @@ proof identity + `zks run` verify OK; 12 GiB host).**
 | batch | 448 MiB | 1118.3 | **877.4** | 429.4 | 83.36 → 162.81 s |
 | batch | 512 MiB | 1171.8 | **933.3** | 421.3 | 85.35 → 161.18 s |
 
-**Follow-up optimization (last-row cache + `BusyGuard` + bulk row slabs; same
-proof hashes, no verifier-shared crate edits).** Final
+**Follow-up optimization (`7b0370b`: last-row cache + guard + bulk row slabs;
+same proof hashes, no verifier-shared crate edits).** Final
 `f48e3-paging-gate.mjs` PASS:
 
 | workload | ram | peak RSS (MiB) | residual | wall (s) |
@@ -936,8 +964,22 @@ in `build_paged_g` by ~32×. Overall wall improves slightly at batch-p256
 reading the 530 MiB `w-bits` table through the bounded paged store across all
 Spartan/PCS phases (contract permits slower for a real resident cap). Reducing
 it further requires algorithmic chunking of Spartan/PCS passes, out of scope
-for this slice. Scratch telemetry
-(batch @512 MiB with `ZKS_PAGED_STATS=1`): `tables_created=28`,
+for this slice.
+
+**Explicit hit-rate and wall honesty (review of `7b0370b`).** The measured
+last-row cache hit rate is only **4%** (`hits=16384, misses=393217` on batch
+@512 MiB). `7b0370b` (and the review-fix commit that only replaces pointer
+identity with `table_id` and narrows guard/docs claims) **does NOT recover the
+`9cb7621` wall regression**: walls remain **~55 s CT / ~161-170 s batch** vs
+**~35 s CT / ~85 s batch** pre-w-slice (batch @256 was 99.21 s pre-w-slice vs
+169.64 s in `7b0370b`). The last-row cache and bulk `load_rows_words` slab are
+**small local wins only** (fewer `load_range` calls in `build_paged_g`, minor
+wall differences within host noise); they do not reduce the ~24 sequential
+Spartan scans over the 530 MiB paged `w` table. The real wall fix is **P-13 /
+F-58**: chunk/fuse Spartan passes across relations so each `w` slab is read
+once per fused pass rather than once per pass (`tasks/probe/P-13-tasks.md`,
+`tasks/feature/F-58-tasks.md`). That work is deliberately not started here.
+Scratch telemetry (batch @512 MiB with `ZKS_PAGED_STATS=1`): `tables_created=28`,
 `active_tables=26`, `bytes_read=5,341,970,432`, `bytes_written=2,117,337,088`
 at RAM twist; `tables_created=59`, `active_tables=23`,
 `bytes_read=6,219,366,400`, `bytes_written=2,509,242,368` after Shout (31

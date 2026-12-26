@@ -12,8 +12,10 @@
 //! `for_each_one()` with **zero changes to verifier-shared crates** and
 //! byte-identical transcript/proof output. `packed_words()` loads one row
 //! into a per-thread bounded buffer (one row per rayon worker) with a
-//! last-row cache, avoiding repeated `PagedTable::load_range` calls when
-//! consecutive accesses hit the same row.
+//! last-row cache keyed by a monotonic `table_id` (never `Arc` address),
+//! avoiding repeated `PagedTable::load_range` calls when consecutive accesses
+//! hit the same row. Measured hit rate is only ~4% on batch Spartan scans, so
+//! this cache is a small local win, not a wall-regression fix (P-13 / F-58).
 //!
 //! Paged I/O failures are out-of-model host errors (same fatal policy as the
 //! paged PCS path), never a guest status.
@@ -89,9 +91,15 @@ impl WitnessRows for DenseWitnessRows<'_> {
     }
 }
 
+/// Monotonic process-wide table generation. Never reused within the process
+/// lifetime (unlike `Arc::as_ptr`, which an allocator can hand back to a later
+/// proof after the previous table is dropped on the same thread).
+static NEXT_TABLE_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Paged `w` in the proof's own bounded `BlockStore`.
 pub(crate) struct PagedWitnessRows {
     table: Arc<PagedTable<u64>>,
+    table_id: u64,
     q: usize,
     bits: usize,
     wpr: usize,
@@ -117,6 +125,7 @@ impl PagedWitnessRows {
         let bits = cc.nw;
         let wpr = bits.div_ceil(64);
         let table = Arc::new(ok(store.table(q * wpr, "w-bits")));
+        let table_id = NEXT_TABLE_ID.fetch_add(1, Ordering::Relaxed);
         // ~1 MiB row-slab per chunk, capped at 64 rows (bounded fixed buffer).
         let chunk_rows = ((1usize << 20) / (wpr * 8).max(1)).clamp(1, 64);
         let mut buf = vec![0u64; chunk_rows * wpr];
@@ -133,15 +142,16 @@ impl PagedWitnessRows {
             }
             ok(table.store_range(start * wpr, &buf[..count * wpr]));
         }
-        PagedWitnessRows { table, q, bits, wpr }
+        PagedWitnessRows { table, table_id, q, bits, wpr }
     }
 
-    /// One lightweight `BitRow` handle per instance (q × ~48 B, ~0.8 MiB at
-    /// batch), sharing the single paged table via `Arc`.
+    /// One lightweight `BitRow` handle per instance (`q` × 40 B), sharing
+    /// the single paged table via `Arc` and its `table_id`.
     pub(crate) fn row_handles(&self) -> Vec<PagedWitnessRow> {
         (0..self.q)
             .map(|row| PagedWitnessRow {
                 table: Arc::clone(&self.table),
+                table_id: self.table_id,
                 row,
                 wpr: self.wpr,
                 bits: self.bits,
@@ -150,6 +160,11 @@ impl PagedWitnessRows {
     }
 }
 
+/// `ZKS_W_ROW_STATS=1` hit-rate diagnostic: diagnostic-only, compiled in ONLY
+/// under the non-default `test-policy-switch` feature (A/B / probe builds).
+/// Default release builds compile this `Drop` body out completely; it is never
+/// a release optimization switch.
+#[cfg(feature = "test-policy-switch")]
 impl Drop for PagedWitnessRows {
     fn drop(&mut self) {
         if std::env::var_os("ZKS_W_ROW_STATS").is_some() {
@@ -191,16 +206,18 @@ impl WitnessRows for PagedWitnessRows {
 struct RowCache {
     /// Bounded buffer for the most recently loaded `w` row on this thread.
     words: Vec<u64>,
-    /// Identity of the paged table backing `words` (prevents stale hits if
-    /// two distinct proof stores are used on the same thread, e.g. in tests).
-    table_ptr: usize,
+    /// Monotonic generation id of the paged table backing `words` (0 never
+    /// matches a built table, since `NEXT_TABLE_ID` starts at 1). Using an id
+    /// instead of `Arc` pointer prevents false cache hits when a dropped
+    /// table's heap address is reused by a later proof on the same thread.
+    table_id: u64,
     row: Option<usize>,
     wpr: usize,
 }
 
 impl RowCache {
     const fn new() -> Self {
-        RowCache { words: Vec::new(), table_ptr: 0, row: None, wpr: 0 }
+        RowCache { words: Vec::new(), table_id: 0, row: None, wpr: 0 }
     }
 }
 
@@ -208,39 +225,46 @@ static ROW_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
 static ROW_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    /// Per-thread last-row cache for `ROW_WORDS` (one row per rayon worker).
+    /// Per-thread last-row cache (one row per rayon worker).
     static ROW_CACHE: RefCell<RowCache> = const { RefCell::new(RowCache::new()) };
-    /// Debug-only guard: true while `packed_words()` is loading a row or
-    /// `for_each_one()` holds a live slice from `ROW_CACHE`.
+    /// Debug-only flag: true while a cache-miss `load_range` is executing or
+    /// while `for_each_one()` holds a live slice from `ROW_CACHE`.
     static ROW_WORDS_BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Debug-only re-entrancy / live-slice guard for `ROW_CACHE`.
+/// Debug-only re-entrancy guard (`ROW_WORDS_BUSY`).
 ///
-/// `BitRow::packed_words(&self) -> Option<&[u64]>` returns a plain slice with
-/// no drop token, so the borrow cannot be tracked by Rust's borrow checker.
-/// Under `debug_assertions`, any nested `packed_words()` call — including one
-/// made from inside a `for_each_one()` closure while its slice is live, or a
-/// re-entrant call during a cache miss load — panics here instead of silently
-/// aliasing/overwriting the thread-local row buffer.
-struct BusyGuard;
+/// **What it catches (`debug_assertions` only):**
+/// - a `packed_words()` / `for_each_one()` call made from inside a
+///   `for_each_one()` callback while `for_each_one`'s row slice is still live;
+/// - re-entrant `packed_words()` / `for_each_one()` during a cache-miss load.
+///
+/// **What it does NOT catch (in ANY build mode):** `packed_words()` drops this
+/// guard on return, before the caller uses the returned `&[u64]`. Two direct
+/// overlapping calls such as
+/// `let a = row0.packed_words(); let b = row1.packed_words();`
+/// are NOT runtime-detected: `b` overwrites `ROW_CACHE.words` while `a` is live
+/// (UB: mutating memory behind a live shared `&[u64]` reference). Avoiding
+/// overlapping direct calls is a pure caller invariant. There is intentionally
+/// no test asserting a panic for that pattern, because no panic occurs.
+struct ReentryGuard;
 
-impl BusyGuard {
+impl ReentryGuard {
     fn enter() -> Self {
         if cfg!(debug_assertions) {
             ROW_WORDS_BUSY.with(|busy| {
                 assert!(
                     !busy.get(),
-                    "PagedWitnessRow::packed_words called while another ROW_WORDS slice is live on this thread (single-slice-per-thread invariant)"
+                    "PagedWitnessRow::packed_words/for_each_one re-entered during another active slice/load (live for_each_one slice or cache load)"
                 );
                 busy.set(true);
             });
         }
-        BusyGuard
+        ReentryGuard
     }
 }
 
-impl Drop for BusyGuard {
+impl Drop for ReentryGuard {
     fn drop(&mut self) {
         if cfg!(debug_assertions) {
             ROW_WORDS_BUSY.with(|busy| busy.set(false));
@@ -250,16 +274,24 @@ impl Drop for BusyGuard {
 
 /// `BitRow` view onto one paged `w` row.
 ///
-/// **Invariant (single slice per thread):** `packed_words()` returns a slice
-/// into `ROW_CACHE`, a thread-local buffer reused on the next call. A consumer
-/// must not hold two `ROW_CACHE` slices at once on the same thread, and must
-/// not call `packed_words()` / `for_each_one()` while a slice from an earlier
-/// call is still live. All Spartan/PCS consumers obey this (they consume one
-/// row's words within a loop iteration before advancing to the next row).
-/// Under `debug_assertions`, `BusyGuard` panics on re-entrancy and on any
-/// `packed_words()` call issued from inside `for_each_one()`.
+/// **Caller invariant (single slice per thread, NOT runtime-checked for direct
+/// calls):** `packed_words()` returns a slice into `ROW_CACHE`, a thread-local
+/// buffer reused on the next `packed_words()` call on that thread. A consumer
+/// must consume or copy one row's words before requesting another row on the
+/// same thread, and must never hold two `ROW_CACHE` slices simultaneously.
+/// All current Spartan/PCS consumers obey this (each consumes one row's words
+/// within a loop iteration before advancing).
+///
+/// WARNING — forbidden two-slice pattern (UB / unchecked, guard will NOT fire):
+/// ```text
+/// // let a = row0.packed_words().unwrap();
+/// // let b = row1.packed_words().unwrap(); // UB: overwrites words behind `a`
+/// ```
+/// `ReentryGuard` only catches nested calls inside `for_each_one()` callbacks
+/// and re-entrancy during cache-miss loads.
 pub(crate) struct PagedWitnessRow {
     table: Arc<PagedTable<u64>>,
+    table_id: u64,
     row: usize,
     wpr: usize,
     bits: usize,
@@ -267,12 +299,12 @@ pub(crate) struct PagedWitnessRow {
 
 impl PagedWitnessRow {
     /// Return this row's words from the thread-local cache, loading only on a
-    /// table/row change. Caller must uphold the single-slice-per-thread
-    /// invariant (enforced by `BusyGuard` at the public `BitRow` entry points).
+    /// table-id/row/wpr change. Caller must uphold the single-slice-per-thread
+    /// invariant (only partially checked: `ReentryGuard` covers `for_each_one`
+    /// and cache-miss loads, not two direct `packed_words()` slices).
     fn words_for_row(&self) -> &[u64] {
         ROW_CACHE.with_borrow_mut(|cache| {
-            let ptr = Arc::as_ptr(&self.table) as usize;
-            if cache.table_ptr != ptr
+            if cache.table_id != self.table_id
                 || cache.row != Some(self.row)
                 || cache.wpr != self.wpr
                 || cache.words.len() < self.wpr
@@ -282,17 +314,20 @@ impl PagedWitnessRow {
                     cache.words.resize(self.wpr, 0);
                 }
                 ok(self.table.load_range(self.row * self.wpr, &mut cache.words[..self.wpr]));
-                cache.table_ptr = ptr;
+                cache.table_id = self.table_id;
                 cache.row = Some(self.row);
                 cache.wpr = self.wpr;
             } else {
                 ROW_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
             }
-            // SAFETY: `ROW_CACHE` is thread-local and never shrunk/reallocated
-            // while a returned slice is live; `BusyGuard` (debug) plus the
-            // documented single-slice-per-thread invariant prevent overlapping
-            // mutable reuse of `cache.words`. The slice's lifetime is tied to
-            // `&self` by the `BitRow` trait signature.
+            // SAFETY: `ROW_CACHE` is thread-local and `words` is never shrunk
+            // (`resize` only runs before slice creation). The slice lifetime is
+            // tied to `&self` by the `BitRow` signature; no `RefCell` guard is
+            // kept. Overlapping direct `packed_words()` slices are excluded
+            // ONLY by the caller's single-slice-per-thread invariant (UB if
+            // violated); for direct `packed_words()` calls no guard is live
+            // when the caller uses the slice (`ReentryGuard` only spans
+            // `for_each_one`'s loop and cache-miss loads).
             unsafe { std::slice::from_raw_parts(cache.words.as_ptr(), self.wpr) }
         })
     }
@@ -305,9 +340,8 @@ impl BitRow for PagedWitnessRow {
 
     fn bit(&self, i: usize) -> bool {
         assert!(i < self.bits, "witness bit index out of range");
-        let ptr = Arc::as_ptr(&self.table) as usize;
         let cached = ROW_CACHE.with_borrow(|cache| {
-            if cache.table_ptr == ptr
+            if cache.table_id == self.table_id
                 && cache.row == Some(self.row)
                 && cache.wpr == self.wpr
                 && i / 64 < cache.words.len()
@@ -325,13 +359,17 @@ impl BitRow for PagedWitnessRow {
     }
 
     fn packed_words(&self) -> Option<&[u64]> {
-        let _guard = BusyGuard::enter();
+        // Guard spans ONLY the load/cache access; it is dropped before the
+        // returned slice is used by the caller (direct overlap is unchecked).
+        let _guard = ReentryGuard::enter();
         Some(self.words_for_row())
     }
 
     fn for_each_one<F: FnMut(usize)>(&self, mut f: F) {
+        // Enter guard BEFORE loading so it spans both a cache-miss load and
+        // the whole live-slice callback loop.
+        let _guard = ReentryGuard::enter();
         let words = self.words_for_row();
-        let _guard = BusyGuard::enter();
         for (wi, &w) in words.iter().enumerate() {
             let mut m = w;
             while m != 0 {
@@ -354,17 +392,23 @@ mod tests {
     use zks_spartan::spartan::prove;
     use zks_transcript::Transcript;
 
-    fn toy_trace() -> (Vec<TraceRecord>, Params) {
+    fn toy_trace_seeded(seed: u64) -> (Vec<TraceRecord>, Params) {
         let params = Params { ram_log_words: 4, log_cycles: 2 };
+        let mix = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut trace = Vec::new();
         for j in 0..2u64 {
             for t in 0..4u64 {
                 trace.push(TraceRecord {
                     rom: StdArc::new(Row::default()),
-                    v1: 0x1122_3344_5566_7788u64.wrapping_mul(j + 1).wrapping_add(t),
-                    v2: 0x0f0e_0d0c_0b0a_0908u64 ^ (t << 3) ^ (j << 9),
-                    rd_val: 0xdead_beef_cafe_0000u64 + t * 7 + j * 13,
-                    ram_old: 0x1234_5678_9abc_def0u64 ^ (t * 11 + j * 17),
+                    v1: 0x1122_3344_5566_7788u64
+                        .wrapping_mul(j + 1)
+                        .wrapping_add(t)
+                        .wrapping_add(mix),
+                    v2: 0x0f0e_0d0c_0b0a_0908u64 ^ (t << 3) ^ (j << 9) ^ (mix >> 13),
+                    rd_val: 0xdead_beef_cafe_0000u64
+                        .wrapping_add(t * 7 + j * 13)
+                        .wrapping_add(mix >> 29),
+                    ram_old: 0x1234_5678_9abc_def0u64 ^ (t * 11 + j * 17) ^ mix,
                     upc: (t % 2) as u32,
                     ram_idx: (t + j) as u32,
                     dynu: 1,
@@ -378,11 +422,12 @@ mod tests {
         (trace, params)
     }
 
-    #[test]
-    fn paged_w_matches_dense_bit_for_bit_and_spartan_proof_bytes() {
-        let (trace, params) = toy_trace();
-        let dense = witness_packed(&trace, &params, Some(7));
-        let dir = std::env::temp_dir().join(format!("zks-w-row-test-{}", std::process::id()));
+    fn toy_trace() -> (Vec<TraceRecord>, Params) {
+        toy_trace_seeded(0)
+    }
+
+    fn test_store(tag: &str, dir_name: &str) -> (BlockStore, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("{dir_name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = BlockStore::new(Config {
@@ -391,9 +436,17 @@ mod tests {
             prefetch: 0,
             policy: Policy::Clock,
             scratch_dir: dir.clone(),
-            tag: "w-rows-test".into(),
+            tag: tag.into(),
         })
         .unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn paged_w_matches_dense_bit_for_bit_and_spartan_proof_bytes() {
+        let (trace, params) = toy_trace();
+        let dense = witness_packed(&trace, &params, Some(7));
+        let (store, dir) = test_store("w-rows-test", "zks-w-row-test");
         let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
         assert_eq!(paged.num_rows(), dense.len());
         assert_eq!(paged.row_bits(), dense[0].len());
@@ -444,24 +497,15 @@ mod tests {
     #[test]
     fn last_row_cache_avoids_repeated_paged_loads() {
         let (trace, params) = toy_trace();
-        let dir = std::env::temp_dir().join(format!("zks-w-cache-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = BlockStore::new(Config {
-            cache_bytes: 1 << 20,
-            block_bytes: 4096,
-            prefetch: 0,
-            policy: Policy::Clock,
-            scratch_dir: dir.clone(),
-            tag: "w-cache-test".into(),
-        })
-        .unwrap();
+        let (store, dir) = test_store("w-cache-test", "zks-w-cache-test");
         let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
         let handles = paged.row_handles();
         let wpr = paged.row_words_len();
         let before = store.stats().element_reads;
         // Copy out of the thread-local buffer before the next packed_words()
-        // call (single-slice-per-thread invariant).
+        // call. Never hold two `packed_words()` slices live at once on this
+        // thread (`let a = h0.packed_words(); let b = h1.packed_words();` is UB
+        // and is NOT caught by ReentryGuard once packed_words returns).
         let first = handles[0].packed_words().unwrap().to_vec();
         assert_eq!(first.len(), wpr);
         let after_first = store.stats().element_reads;
@@ -478,41 +522,122 @@ mod tests {
             after_first,
             "bit() must use the cached row"
         );
-        let other = handles[1].packed_words().unwrap();
-        assert_eq!(
-            store.stats().element_reads - after_first,
-            wpr as u64,
-            "row change must load exactly one row"
-        );
-        assert_ne!(other, first.as_slice());
+        {
+            let other = handles[1].packed_words().unwrap();
+            assert_eq!(
+                store.stats().element_reads - after_first,
+                wpr as u64,
+                "row change must load exactly one row"
+            );
+            assert_ne!(other, first.as_slice());
+        }
         drop(handles);
         drop(paged);
         assert_eq!(store.active_tables(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn row_cache_table_id_prevents_stale_hits_after_drop() {
+        let (trace1, params) = toy_trace_seeded(1);
+        let dense1 = witness_packed(&trace1, &params, Some(7));
+        let (store, dir) = test_store("w-aba-test", "zks-w-aba-test");
+        let wpr = dense1[0].words().len();
+
+        // Repeatedly drop table k and rebuild table k+1 of identical shape
+        // with different trace data on the same thread and same BlockStore.
+        // Each round leaves row 0 of table k in ROW_CACHE at drop time, then
+        // verifies table k+1 never reads those stale words/bits.
+        let mut cur_trace = trace1;
+        let mut cur_dense = dense1;
+        for round in 0..4u64 {
+            let next_trace = toy_trace_seeded(20 + round).0;
+            let next_dense = witness_packed(&next_trace, &params, Some(7));
+            assert_ne!(
+                cur_dense[0].words(),
+                next_dense[0].words(),
+                "consecutive rounds must have different row 0 words"
+            );
+            let diff_bit = (0..cur_dense[0].len())
+                .find(|&i| cur_dense[0].bit(i) != next_dense[0].bit(i))
+                .expect("row 0 must have a differing bit between rounds");
+
+            let paged_old = PagedWitnessRows::build(&store, &cur_trace, &params, 7);
+            let old_table_id = paged_old.table_id;
+            {
+                let h_old = paged_old.row_handles();
+                // Touch another row first, then row 0 last so row 0 is cached.
+                let _ = h_old[1].packed_words().unwrap().to_vec();
+                assert_eq!(h_old[0].packed_words(), Some(cur_dense[0].words()));
+            }
+            drop(paged_old);
+            assert_eq!(store.active_tables(), 0, "old table released before rebuild");
+
+            let paged_new = PagedWitnessRows::build(&store, &next_trace, &params, 7);
+            assert_ne!(
+                paged_new.table_id, old_table_id,
+                "rebuilt table must get a fresh table_id"
+            );
+            let handles_new = paged_new.row_handles();
+            // bit() runs before any packed_words() on handles_new: a stale
+            // row-0 cache hit would return cur_dense's bit at diff_bit.
+            assert_eq!(handles_new[0].bit(diff_bit), next_dense[0].bit(diff_bit));
+            for i in 0..next_dense[0].len() {
+                assert_eq!(handles_new[0].bit(i), next_dense[0].bit(i));
+            }
+            // packed_words() must miss and load exactly wpr words from table k+1.
+            let before_load = store.stats().element_reads;
+            assert_eq!(handles_new[0].packed_words(), Some(next_dense[0].words()));
+            assert_eq!(
+                store.stats().element_reads - before_load,
+                wpr as u64,
+                "first packed_words() after rebuild must be a cache miss (round {round})"
+            );
+
+            // Two handles sharing the same PagedWitnessRows still hit cache.
+            let h_a = paged_new.row_handles();
+            let h_b = paged_new.row_handles();
+            let after_row0 = store.stats().element_reads;
+            assert_eq!(h_a[0].packed_words(), Some(next_dense[0].words()));
+            assert_eq!(h_b[0].packed_words(), Some(next_dense[0].words()));
+            assert_eq!(
+                store.stats().element_reads, after_row0,
+                "handles sharing the same PagedWitnessRows must hit the cache"
+            );
+            assert_eq!(h_a[0].bit(diff_bit), next_dense[0].bit(diff_bit));
+            assert_eq!(
+                store.stats().element_reads, after_row0,
+                "bit() on shared cached row must not reload"
+            );
+
+            drop(handles_new);
+            drop(h_a);
+            drop(h_b);
+            drop(paged_new);
+            assert_eq!(store.active_tables(), 0);
+            cur_trace = next_trace;
+            cur_dense = next_dense;
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "single-slice-per-thread invariant")]
-    fn busy_guard_panics_on_overlapping_packed_words() {
+    #[should_panic(expected = "live for_each_one slice or cache load")]
+    fn reentry_guard_panics_on_for_each_one_nested_packed_words() {
+        // Tests ONLY what ReentryGuard actually catches: a nested
+        // `packed_words()` issued from inside a `for_each_one` callback while
+        // `for_each_one`'s slice is live. It deliberately does NOT test two
+        // direct overlapping `packed_words()` slices (never panics).
         let (trace, params) = toy_trace();
-        let dir = std::env::temp_dir().join(format!("zks-w-guard-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = BlockStore::new(Config {
-            cache_bytes: 1 << 20,
-            block_bytes: 4096,
-            prefetch: 0,
-            policy: Policy::Clock,
-            scratch_dir: dir.clone(),
-            tag: "w-guard-test".into(),
-        })
-        .unwrap();
+        let (store, _dir) = test_store("w-guard-test", "zks-w-guard-test");
         let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
-        let handles = paged.row_handles();
-        // Nested packed_words() while for_each_one holds a live ROW_WORDS slice.
-        handles[0].for_each_one(|_| {
-            let _ = handles[1].packed_words();
-        });
+        {
+            let handles = paged.row_handles();
+            handles[0].for_each_one(|_| {
+                let _ = handles[1].packed_words();
+            });
+        }
     }
 }
