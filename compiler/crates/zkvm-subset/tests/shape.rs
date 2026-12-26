@@ -75,3 +75,38 @@ const s = JSON.stringify(out);
     let ds = validate_shapes_source("clean.js", src).unwrap();
     assert!(ds.is_empty(), "{ds:?}");
 }
+
+/// Regression for CI run 51899136252: `parse_str` used pid + `SystemTime`
+/// nanos as its temp filename; on coarse-clock runners two parallel tests
+/// could get the same path, so `clean.js` sometimes parsed another test's
+/// `const x = ({ a: 1 }).b;` and reported B4 at `1:10`. Hammer the bridge
+/// concurrently to keep the temp-name allocation collision-free.
+#[test]
+fn concurrent_parse_str_does_not_clobber_temp_sources() {
+    let clean = r#"
+// shape: { id: number }
+const data = JSON.parse(readInput());
+const out = { id: data.id, list: [1, 2, 3] };
+const s = JSON.stringify(out);
+"#;
+    let bad = "const x = ({ a: 1 }).b;\n";
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for i in 0..6 {
+                    let (src, expect_clean) = if i % 2 == 0 { (clean, true) } else { (bad, false) };
+                    let ds = validate_shapes_source("case.js", src).unwrap();
+                    if expect_clean {
+                        assert!(ds.is_empty(), "clean source got diagnostics: {ds:?}");
+                    } else {
+                        assert_eq!(ds.len(), 1, "bad source diagnostics: {ds:?}");
+                        assert_eq!(ds[0].rule, RuleId::B4);
+                        assert_eq!(ds[0].location.line, 1);
+                        assert_eq!(ds[0].location.column, 10);
+                        assert!(ds[0].message.contains("`b`"));
+                    }
+                }
+            });
+        }
+    });
+}

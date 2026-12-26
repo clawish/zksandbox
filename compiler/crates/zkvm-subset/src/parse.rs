@@ -2,8 +2,10 @@
 //! JSON AST with source locations plus comments (for `// shape:` annotations).
 //! Validation never executes the script: the helper only parses it.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -122,23 +124,56 @@ pub fn parse_file(path: &Path) -> Result<ParsedScript, SyntaxDiagnostic> {
     Ok(ParsedScript { file, ast, comments })
 }
 
+/// Monotonic per-process sequence for unique temporary source names.
+/// `SystemTime::now()` alone is not unique across threads on coarse-clock
+/// runners, which previously let concurrent `parse_str` calls clobber each
+/// other's temp file (CI run 51899136252: `clean.js` read another test's
+/// `({ a: 1 }).b` source and reported a spurious B4 at `1:10`).
+static PARSE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
 /// Parse source text already in memory (written to a temporary file for the
 /// bridge, so line/column semantics match file parsing exactly).
 pub fn parse_str(name: &str, source: &str) -> Result<ParsedScript, SyntaxDiagnostic> {
-    let mut path = std::env::temp_dir();
-    let unique = format!(
-        "zkvm-subset-parse-{}-{}.js",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    );
-    path.push(unique);
-    std::fs::write(&path, source).map_err(|e| SyntaxDiagnostic {
-        message: format!("cannot write temporary source: {e}"),
-        location: SourceLocation::new(name.to_string(), 1, 0),
-    })?;
+    let dir = std::env::temp_dir();
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut path = PathBuf::new();
+    let mut created = false;
+    for _ in 0..1024 {
+        let seq = PARSE_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!("zkvm-subset-parse-{pid}-{nanos}-{seq}.js"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut f) => {
+                f.write_all(source.as_bytes()).map_err(|e| SyntaxDiagnostic {
+                    message: format!("cannot write temporary source: {e}"),
+                    location: SourceLocation::new(name.to_string(), 1, 0),
+                })?;
+                path = candidate;
+                created = true;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(SyntaxDiagnostic {
+                    message: format!("cannot create temporary source: {e}"),
+                    location: SourceLocation::new(name.to_string(), 1, 0),
+                });
+            }
+        }
+    }
+    if !created {
+        return Err(SyntaxDiagnostic {
+            message: "cannot allocate unique temporary source path".to_string(),
+            location: SourceLocation::new(name.to_string(), 1, 0),
+        });
+    }
     let mut res = parse_file(&path);
     let _ = std::fs::remove_file(&path);
     match res.as_mut() {
