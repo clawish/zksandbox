@@ -373,6 +373,21 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   897.2 MiB, wall 129.71 s. Overall peak is still shout (CT) / register twist
   (batch), so slice-3a primarily lowers the ram-twist phase peak; full gate
   deferred. F-48e OPEN.
+- **Slice-3b `shout_prove_paged_with` — IMPLEMENTED 2026-12-27 (commit pending/this slice).**
+  Prover-only `zks_memcheck::shout::shout_prove_paged_with` stores the `2^a`
+  `ra`/`phi` sum-check tables (two per claim group; dense `Vec<Vec<K>>` at
+  `rom_a=20` caused the ~193 MiB CT / ~196 MiB batch Shout phase heap peak) as
+  `PagedTable<K>`s in the proof's own `PagingPlan.store` (same shared cache,
+  no global store), folds via `fold_in_place_with`, and drops all tables before
+  `virt_prove`/`onehot_prove`. `prove.rs` uses it only when the explicit
+  paging plan is active; dense fallback (`A<24`/no plan/test-disable) is
+  unchanged. New test
+  `paged_shout_matches_dense_proof_and_claims_byte_for_byte` asserts proof and
+  claims equality plus `active_tables()==0` after return; `cargo test
+  -p zks-memcheck --features prover` 7 lib tests pass. No verifier-shared edits
+  (`shout.rs` additions appended at EOF under `cfg(feature = "prover")`;
+  `verifier.wasm` `3e1f19c3…` unchanged). Heavy phase-timing/gate measurement
+  deferred to a quiet box window; F-48e stays OPEN.
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

@@ -568,3 +568,269 @@ pub fn shout_prove_with<T: ShoutTable + ?Sized>(
         claims,
     )
 }
+
+/// F-48e.4: [`shout_prove_with`] with the `2^a`-row `ra` and `phi` sum-check
+/// tables (two per claim group) stored in `store` as bounded [`zks_paged::PagedTable`]s
+/// instead of `Vec<Vec<K>>`. One temporary `2^a` vector is alive at a time
+/// while each table is materialized and released immediately after writing.
+/// Transcript interaction, round messages, evaluations, and proof bytes are
+/// identical to [`shout_prove_with`] (`K` addition is XOR, so chunked table
+/// sums are exact regardless of chunk reduction order).
+///
+/// Appended at EOF with fully qualified helper paths to preserve existing
+/// line numbers for `verifier.wasm` metadata.
+#[cfg(feature = "prover")]
+pub fn shout_prove_paged_with<T: ShoutTable + ?Sized>(
+    params: &ShoutParams,
+    table: &T,
+    comps: &AddrComps,
+    groups: &[ShoutClaims],
+    transcript: &mut Transcript,
+    label: &[u8],
+    store: &zks_paged::BlockStore,
+) -> (ShoutProof, Vec<EvalClaim>) {
+    fn checked<T>(r: Result<T, zks_paged::PagedError>, what: &str) -> T {
+        r.unwrap_or_else(|e| {
+            panic!("out-of-model host failure: zks-paged {what} failed: {e}; no proof and no receipt produced")
+        })
+    }
+
+    let (a, d, n) = (params.a, params.d, params.n);
+    absorb(transcript, label, groups);
+    let (cos, beta) = coeffs(transcript, label, a, groups);
+    let g_count = groups.len();
+    let nk = 1usize << a;
+
+    // Build and page all `ra` tables first, then all `phi` tables, matching
+    // `tables = ra_rs` followed by `tables.extend(phis)` in `shout_prove_with`.
+    let mut tables: Vec<zks_paged::PagedTable<K>> = Vec::with_capacity(2 * g_count);
+    for (g, grp) in groups.iter().enumerate() {
+        let t = checked(
+            store.table(nk, &format!("shout-ra-{g}")),
+            "shout ra table",
+        );
+        let v = ra_at(params, comps, &grp.r_c);
+        checked(t.store_range(0, &v), "shout ra store_range");
+        drop(v);
+        tables.push(t);
+    }
+    for (g, grp) in groups.iter().enumerate() {
+        let t = checked(
+            store.table(nk, &format!("shout-phi-{g}")),
+            "shout phi table",
+        );
+        let co = &cos[g];
+        let v = phi_table_with(co.0, co.1.as_deref(), &co.2, table, &grp.cols, a);
+        checked(t.store_range(0, &v), "shout phi store_range");
+        drop(v);
+        tables.push(t);
+    }
+
+    let combine = {
+        let beta = beta.clone();
+        move |v: &[K]| {
+            let mut acc = K::ZERO;
+            for g in 0..g_count {
+                acc += beta[g] * v[g] * v[g_count + g];
+            }
+            acc
+        }
+    };
+
+    // Chunked initial claim sum.
+    const CHUNK: usize = 1 << 14;
+    let chunk = CHUNK.min(nk).max(2);
+    let mut bufs: Vec<Vec<K>> = (0..tables.len()).map(|_| vec![K::ZERO; chunk]).collect();
+    let mut vals = vec![K::ZERO; tables.len()];
+    let mut claim = K::ZERO;
+    let mut start = 0usize;
+    while start < nk {
+        let len = (nk - start).min(chunk);
+        for (i, t) in tables.iter().enumerate() {
+            checked(t.load_range(start, &mut bufs[i][..len]), "shout claim load");
+        }
+        for j in 0..len {
+            for i in 0..tables.len() {
+                vals[i] = bufs[i][j];
+            }
+            claim += combine(&vals);
+        }
+        start += len;
+    }
+
+    // Degree-2 sum-check over `a` low-first variables, identical to
+    // `sumcheck_prove(claim, tables, &combine, 2, transcript, label/read)`.
+    let read_label = sublabel(label, b"/read");
+    zks_sumcheck::sumcheck_init(transcript, &read_label, claim, a, 2);
+    let msg_label = sublabel(&read_label, b"/msg");
+    let chal_label = sublabel(&read_label, b"/chal");
+    let mut msgs = Vec::with_capacity(a);
+    let mut rs = Vec::with_capacity(a);
+    let mut cur = claim;
+    let pair_chunk = (chunk / 2).max(1);
+    for _ in 0..a {
+        let half = nk_cur_half(&tables);
+        let mut ev = vec![K::ZERO; 3];
+        let mut i0 = 0usize;
+        while i0 < half {
+            let count = (half - i0).min(pair_chunk);
+            for (i, t) in tables.iter().enumerate() {
+                checked(
+                    t.load_range(2 * i0, &mut bufs[i][..2 * count]),
+                    "shout round load",
+                );
+                bufs[i].truncate(2 * count);
+            }
+            let part = zks_sumcheck::sumcheck_round_evals(&bufs, &combine, 2);
+            for k in 0..3 {
+                ev[k] += part[k];
+            }
+            // Restore full scratch length for next iteration.
+            for b in &mut bufs {
+                b.resize(chunk, K::ZERO);
+            }
+            i0 += count;
+        }
+        assert_eq!(
+            ev[0] + ev[1],
+            cur,
+            "claim inconsistent with tables (g(0)+g(1) != claim)"
+        );
+        let mut msg = Vec::with_capacity(2);
+        msg.push(ev[0]);
+        msg.extend_from_slice(&ev[2..]);
+        transcript.absorb_ks(&msg_label, &msg);
+        let r = transcript.challenge_k(&chal_label);
+        msgs.push(msg);
+        rs.push(r);
+        cur = zks_sumcheck::interpolate_eval(&ev, r);
+        for t in &mut tables {
+            checked(t.fold_in_place_with(|x, y| x + r * (x + y)), "shout fold");
+        }
+    }
+    debug_assert_eq!(tables[0].len(), 1);
+    let mles: Vec<K> = tables
+        .iter()
+        .map(|t| checked(t.get(0), "shout mle get"))
+        .collect();
+    let ra_evals = mles[..g_count].to_vec();
+    // Release the 2*g store tables before virt/onehot so they do not occupy
+    // store cache slots or backing files during the remaining Shout phases.
+    drop(tables);
+
+    let sc = SumcheckProof { round_msgs: msgs };
+    let r_k = rs;
+    transcript.absorb_ks(&sublabel(label, b"/ra_evals"), &ra_evals);
+    let names = comp_names(params);
+    let grp = VirtGroup {
+        names: names.clone(),
+        r_k,
+        terms: groups
+            .iter()
+            .zip(&ra_evals)
+            .map(|(g, &v)| VirtTerm {
+                cyc: g.r_c.clone(),
+                value: v,
+            })
+            .collect(),
+    };
+    let (vproof, mut claims) = virt_prove(
+        &[grp],
+        &[comps],
+        a,
+        d,
+        n,
+        transcript,
+        &sublabel(label, b"/virt"),
+    );
+    let (oproof, oclaims) = onehot_prove(
+        &[comps],
+        &names,
+        a / d,
+        n,
+        transcript,
+        &sublabel(label, b"/onehot"),
+    );
+    claims.extend(oclaims);
+    (
+        ShoutProof {
+            read: sc,
+            ra_evals,
+            virt: vproof,
+            onehot: oproof,
+        },
+        claims,
+    )
+}
+
+#[cfg(feature = "prover")]
+fn nk_cur_half(tables: &[zks_paged::PagedTable<K>]) -> usize {
+    tables[0].len() / 2
+}
+
+#[cfg(all(test, feature = "prover"))]
+mod paged_shout_tests {
+    use super::*;
+
+    #[test]
+    fn paged_shout_matches_dense_proof_and_claims_byte_for_byte() {
+        let a = 8usize;
+        let d = 2usize;
+        let n = 4usize;
+        let nk = 1usize << a;
+        let ncols = 5usize;
+        let mut table = vec![vec![K::ZERO; nk]; ncols];
+        for (h, col) in table.iter_mut().enumerate() {
+            for (k, slot) in col.iter_mut().enumerate() {
+                *slot = K::from_u128(((k * (h + 3) * 2654435761usize) ^ (k >> 3)) as u128);
+            }
+        }
+        let params = ShoutParams {
+            name: "test/shout".to_string(),
+            a,
+            d,
+            n,
+        };
+        let addrs: Vec<u32> = (0..(1usize << n))
+            .map(|j| ((j * 37) % nk) as u32)
+            .collect();
+        let comps = AddrComps::from_addrs(addrs, a, d);
+        let r0: Vec<K> = (0..n).map(|i| K::t((i + 1) as u128)).collect();
+        let r1: Vec<K> = (0..n).map(|i| K::t((i + 11) as u128)).collect();
+        let cols_all: Vec<usize> = (0..ncols).collect();
+        let g0 = shout_honest_claims(&params, &table, &comps, &r0, Some(&cols_all), true);
+        let g1 = shout_honest_claims(&params, &table, &comps, &r1, Some(&[0, 2, 4]), true);
+        let groups = vec![g0, g1];
+
+        let mut tr_dense = Transcript::new(b"paged-shout-test", zks_transcript::Hasher::Sha256);
+        let mut tr_paged = Transcript::new(b"paged-shout-test", zks_transcript::Hasher::Sha256);
+        let (p_dense, c_dense) =
+            shout_prove_with(&params, &table, &comps, &groups, &mut tr_dense, b"shout/test");
+
+        let dir = std::env::temp_dir().join(format!("zks-shout-paged-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = zks_paged::BlockStore::new(zks_paged::Config {
+            cache_bytes: 1 << 20,
+            block_bytes: 8192,
+            prefetch: 0,
+            policy: zks_paged::Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "shout-test".to_string(),
+        })
+        .unwrap();
+        let (p_paged, c_paged) = shout_prove_paged_with(
+            &params,
+            &table,
+            &comps,
+            &groups,
+            &mut tr_paged,
+            b"shout/test",
+            &store,
+        );
+        assert_eq!(p_dense, p_paged);
+        assert_eq!(c_dense, c_paged);
+        assert_eq!(store.active_tables(), 0, "paged Shout tables must be released");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

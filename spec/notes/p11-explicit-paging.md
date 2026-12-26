@@ -1075,3 +1075,16 @@ mirrors CSR arithmetic; `cargo test -p zks-memcheck --features prover` passes
 (6 lib incl. new test). Single runs @512 MiB: CT `0e70358d…fe9985`, RSS 763.1
 MiB, 45.47 s; batch `6dab3860…38ea`, RSS 897.2 MiB, 129.71 s. Dense fallback
 unchanged; overall peaks still shout/register-twist; full gate deferred.
+
+### Slice-3b `shout_prove_paged_with` (2026-12-27)
+
+`zks_memcheck::shout::shout_prove_paged_with` (prover-only, appended at EOF)
+pages the `ra`/`phi` sum-check tables (`2^a` rows, two per claim group) into
+`PagedTable<K>`s in the proof's own `BlockStore`, folds in place and releases
+the tables before `virt_prove`/`onehot_prove`. This targets the measured
+Shout-phase dense tables (~193 MiB CT / ~196 MiB batch at `rom_a=20`).
+`prove.rs` selects it only when `paging` is active; dense fallback remains
+byte-identical. Test `paged_shout_matches_dense_proof_and_claims_byte_for_byte`
+checks proof+claims equality and `active_tables()==0`. Unit tests pass;
+verifier.wasm `3e1f19c3…` unchanged; heavy CT/batch phase/gate numbers are
+pending a quiet box window (P-13 timing priority).

@@ -658,14 +658,26 @@ pub fn prove_execution(
         &st_claims[1],
         paging.as_deref(),
     )?;
-    let (shout_proof, shout_claims) = shout_prove_with(
-        &plan.params,
-        &plan.table,
-        &sh_comps,
-        &plan.groups,
-        &mut tr,
-        b"shout/bytecode",
-    );
+    let (shout_proof, shout_claims) = if let Some(p) = paging.as_deref() {
+        zks_memcheck::shout::shout_prove_paged_with(
+            &plan.params,
+            &plan.table,
+            &sh_comps,
+            &plan.groups,
+            &mut tr,
+            b"shout/bytecode",
+            &p.store,
+        )
+    } else {
+        shout_prove_with(
+            &plan.params,
+            &plan.table,
+            &sh_comps,
+            &plan.groups,
+            &mut tr,
+            b"shout/bytecode",
+        )
+    };
     drop(sh_comps);
     drop(plan);
     if let Some(p) = paging.as_deref() {
