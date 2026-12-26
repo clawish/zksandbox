@@ -100,24 +100,22 @@ const BATCH_IN = 'examples/credit-transfer-batch/input.json';
 const ctBase = prove('ct-inmem', CT, CT_IN, '1g', TEST_DISABLE);
 const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 
-// Measured non-paged residuals from the F-48e.4 PCS-paging slice (level-0
-// Ligerito commit/open tables + Merkle layers paged into the shared store;
-// peak RSS - ram):
-//   credit-transfer pinned: ~397 MiB; address-sorted @128 MiB: allowance kept
-//   conservative for the sorted-m0 policy until the final .4 gate run
-//   batch: ~929-935 MiB at 448/512 MiB and ~1016 MiB at 256 MiB (witness
-//   w/g, Derived/ROM, components and twist/mosaic temporaries remain
-//   non-paged; legacy F-48 mmap spill still present)
+// Measured non-paged residuals from the F-48e.4 streamed-w slice (CPU witness
+// `w` now paged into the shared store via `PagedWitnessRows` + `BitRow` row
+// handles; peak RSS - ram):
+//   credit-transfer pinned: ~292-313 MiB; address-sorted @128 MiB: ~418 MiB
+//   batch: ~421-508 MiB (compact reg/ram/Shout witnesses, Derived/ROM,
+//   twist/mosaic temporaries and the legacy F-48 mmap spill remain non-paged)
 // Gate allowance = measured residual + ~64 MiB fixed margin. Each row is also
 // guarded against its previous accepted peak RSS + 128 MiB regression margin.
-const CT_RESIDUAL_ALLOWANCE = (400 + 64) * MIB;
-const CT_SORTED_RESIDUAL_ALLOWANCE = (536 + 64) * MIB;
-const BATCH_RESIDUAL_ALLOWANCE = (1020 + 64) * MIB;
+const CT_RESIDUAL_ALLOWANCE = (313 + 64) * MIB;
+const CT_SORTED_RESIDUAL_ALLOWANCE = (418 + 64) * MIB;
+const BATCH_RESIDUAL_ALLOWANCE = (508 + 64) * MIB;
 const RSS_REGRESSION_MARGIN = 128 * MIB;
 const PREV_RSS_MIB = {
-  'ct-p256': 865.7, 'ct-p448': 1055.1, 'ct-p512': 1121.4,
-  'ct-sorted128': 875.9,
-  'batch-p256': 2195.1, 'batch-p448': 2361.9, 'batch-p512': 2461.1,
+  'ct-p256': 568.7, 'ct-p448': 742.6, 'ct-p512': 804.1,
+  'ct-sorted128': 545.6,
+  'batch-p256': 763.7, 'batch-p448': 877.4, 'batch-p512': 933.3,
 };
 const rows = [];
 function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0Sorted) {

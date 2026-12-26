@@ -30,6 +30,7 @@ use crate::common::{
     seg_claims, transparent_root_packed,
 };
 use crate::keygen::{Derived, KeyError, WORD_BITS};
+use crate::witness_rows::{DenseWitnessRows, PagedWitnessRows, WitnessRows};
 
 /// Internal host-side trace storage guard (not a guest meter and not a user
 /// run input). Host-side `(A,T)` memory admission is separate (F-27.3).
@@ -51,6 +52,56 @@ impl M0Storage {
         match self {
             M0Storage::Pinned(v) => M0Source::Slice(v),
             M0Storage::Paged(t) => M0Source::Paged(t),
+        }
+    }
+}
+
+/// F-48e.4: `w` (the packed CPU witness) is streamed into the proof's own
+/// `BlockStore` when paging is active, so the dense `Vec<PackedBits>` is never
+/// materialized on the A>=24 path.
+enum WitnessSource {
+    Dense(Vec<PackedBits>),
+    Paged(PagedWitnessRows),
+}
+
+impl WitnessSource {
+    fn dense(&self) -> Option<&[PackedBits]> {
+        match self {
+            WitnessSource::Dense(v) => Some(v),
+            WitnessSource::Paged(_) => None,
+        }
+    }
+}
+
+impl WitnessRows for WitnessSource {
+    fn num_rows(&self) -> usize {
+        match self {
+            WitnessSource::Dense(v) => DenseWitnessRows(v).num_rows(),
+            WitnessSource::Paged(p) => p.num_rows(),
+        }
+    }
+    fn row_bits(&self) -> usize {
+        match self {
+            WitnessSource::Dense(v) => DenseWitnessRows(v).row_bits(),
+            WitnessSource::Paged(p) => p.row_bits(),
+        }
+    }
+    fn row_words_len(&self) -> usize {
+        match self {
+            WitnessSource::Dense(v) => DenseWitnessRows(v).row_words_len(),
+            WitnessSource::Paged(p) => p.row_words_len(),
+        }
+    }
+    fn load_row_words(&self, u: usize, out: &mut [u64]) {
+        match self {
+            WitnessSource::Dense(v) => DenseWitnessRows(v).load_row_words(u, out),
+            WitnessSource::Paged(p) => p.load_row_words(u, out),
+        }
+    }
+    fn row_bit(&self, u: usize, i: usize) -> bool {
+        match self {
+            WitnessSource::Dense(v) => DenseWitnessRows(v).row_bit(u, i),
+            WitnessSource::Paged(p) => p.row_bit(u, i),
         }
     }
 }
@@ -308,9 +359,21 @@ pub fn prove_execution(
     }
     let trace = &ex.trace;
     let public = cpu::public_inputs(&derived.program, ex.exit_code);
-    let w = cpu::witness_packed(trace, &derived.cpu_params, Some(ex.exit_code));
+    let w_source = if let Some(plan) = paging.as_deref() {
+        WitnessSource::Paged(PagedWitnessRows::build(
+            &plan.store,
+            trace,
+            &derived.cpu_params,
+            ex.exit_code,
+        ))
+    } else {
+        WitnessSource::Dense(cpu::witness_packed(
+            trace,
+            &derived.cpu_params,
+            Some(ex.exit_code),
+        ))
+    };
     crate::memtrace::mark("witness");
-
     // Twist witnesses in compact form (one address per access and one
     // Inc word per cycle, spec 07 §7.10).
     let reg_wit = tw::build_witness_lean(
@@ -383,7 +446,7 @@ pub fn prove_execution(
             &di.layout,
             &di.ids,
             &derived.spartan_segments,
-            &w,
+            &w_source,
             &reg_wit,
             &ram_wit,
             &sh_comps,
@@ -392,10 +455,11 @@ pub fn prove_execution(
         );
         ProverBits::Paged(paged)
     } else {
+        let w = w_source.dense().expect("dense g needs dense w");
         let mut g = PackedBits::zero(1usize << di.layout.ell);
         for (i, sg) in derived.spartan_segments.iter().enumerate() {
             if sg.kind == SegmentKind::Direct {
-                let seg_tab = segment_table_packed(&w, sg);
+                let seg_tab = segment_table_packed(w, sg);
                 place_in_g_packed(&mut g, &di.layout, i as i64, &seg_tab);
             }
         }
@@ -473,18 +537,31 @@ pub fn prove_execution(
         init: cpu::init_vector(&public),
         fin: cpu::fin_vector(&public),
     };
-    let (sp_proof, sp_claims) = zks_spartan::spartan::prove(
-        &derived.rels,
-        &w,
-        &[],
-        &mut tr,
-        b"vsp",
-        None,
-        Some(&derived.spartan_segments),
-        Some(&cross),
-        unchecked,
-    );
-    drop(w);
+    let (sp_proof, sp_claims) = match &w_source {
+        WitnessSource::Dense(w) => zks_spartan::spartan::prove(
+            &derived.rels,
+            w,
+            &[],
+            &mut tr,
+            b"vsp",
+            None,
+            Some(&derived.spartan_segments),
+            Some(&cross),
+            unchecked,
+        ),
+        WitnessSource::Paged(p) => zks_spartan::spartan::prove(
+            &derived.rels,
+            &p.row_handles(),
+            &[],
+            &mut tr,
+            b"vsp",
+            None,
+            Some(&derived.spartan_segments),
+            Some(&cross),
+            unchecked,
+        ),
+    };
+    drop(w_source);
     crate::memtrace::mark("spartan");
     let (virt, direct, xs) = seg_claims(derived, &sp_claims)?;
 

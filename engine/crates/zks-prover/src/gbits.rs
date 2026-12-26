@@ -18,7 +18,9 @@ use zks_mosaic::Layout;
 use zks_paged::{BlockStore, PagedError, PagedTable};
 use zks_spartan::SegmentKind;
 use zks_spartan::spartan::Segment;
-use zks_sumcheck::{BitSource, PackedBits};
+use zks_sumcheck::BitSource;
+
+use crate::witness_rows::WitnessRows;
 
 fn ok<T>(r: Result<T, PagedError>) -> T {
     r.unwrap_or_else(|e| {
@@ -219,12 +221,14 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn append_direct_segment(&mut self, w: &[PackedBits], sg: &Segment) {
+    fn append_direct_segment(&mut self, w: &dyn WitnessRows, sg: &Segment) {
         let start = sg.block << sg.log_cols;
         let n = 1usize << sg.log_cols;
-        for row in w {
-            assert!(start + n <= row.len(), "direct segment exceeds witness row");
-            self.append_packed_range(row.words(), start, n);
+        let mut buf = vec![0u64; w.row_words_len()];
+        for u in 0..w.num_rows() {
+            assert!(start + n <= w.row_bits(), "direct segment exceeds witness row");
+            w.load_row_words(u, &mut buf);
+            self.append_packed_range(&buf, start, n);
         }
     }
 
@@ -346,7 +350,7 @@ pub(crate) fn build_paged_g(
     layout: &Layout,
     ids: &BTreeMap<String, i64>,
     spartan_segments: &[Segment],
-    w: &[PackedBits],
+    w: &dyn WitnessRows,
     reg_wit: &TwistWitness,
     ram_wit: &TwistWitness,
     sh_comps: &AddrComps,
@@ -428,7 +432,7 @@ pub(crate) fn build_paged_g(
 mod tests {
     use super::*;
     use zks_paged::{Config, Policy};
-    use zks_sumcheck::BitSource;
+    use zks_sumcheck::{BitSource, PackedBits};
 
     #[test]
     fn paged_bits_writer_carry_gaps_and_source_match_packed_bits() {
@@ -671,7 +675,7 @@ mod tests {
             &layout,
             &ids,
             &spartan_segments,
-            &w,
+            &crate::witness_rows::DenseWitnessRows(&w),
             &reg_wit,
             &ram_wit,
             &sh_comps,

@@ -766,8 +766,9 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
 1. ~~PCS `commit_stripped` / `open_inner_repack` / `ring_switch` big `Vec<K>`
    tables and the 192 MiB Merkle tree state.~~ (done in the PCS paging slice
    above; level 0 is paged/streamed, levels >= 1 are small and dense).
-2. Circuit witness `w` (`Vec<PackedBits>`, 530 MiB at batch; `spartan` needs a
-   paged `BitRow`/chunked access path) and `g` (`PackedBits`, 256 MiB batch).
+2. ~~Circuit witness `w` (`Vec<PackedBits>`, 530 MiB at batch) and `g`
+   (`PackedBits`, 256 MiB batch).~~ (both done: `g` streaming above, `w`
+   streaming below)
 3. Remaining dense temporaries in twist/twist_prover (reg-ram `WriteLog`,
    sumcheck copies) and component-witness vectors; compact `Derived`/ROM
    (~124 MiB fixed).
@@ -849,16 +850,86 @@ wiring must stay off there. After touching a shared crate, run
 the source-comment rule is repeated at the top of `zks-pcs/src/pcs.rs`,
 `zks-mosaic/src/mosaic.rs`, and `zks-sumcheck/src/{lib,mle,sumcheck}.rs`.
 
-### F-48e.5 scratch/logical-footprint checklist (streamed `g` + PCS tables)
+### Streaming the CPU witness `w` — implemented 2026-12-26 (F-48e.4)
 
-The streamed witness `g` table (`g-bits`) and the level-0 PCS packed/`f` table
-are both logical paged tables in the same `BlockStore` (256 MiB each at batch
-`ell = 31`; plus PCS Merkle layers/other tables). The bounded cache is shared
-and counts residency once, but the **logical scratch footprint** of a proof
-must count **both** 256 MiB logical streams plus Merkle layers/other paged
+**What stays fixed.** `w` is the packed CPU/SIMD witness matrix (`q = T / 2^c`
+rows of `NW` bits, ~530 MiB at batch `T=2^20`). Its bit values, layout,
+transcript order, keygen/vk, proof format and proof bytes are unchanged;
+`verifier.wasm` is untouched (no verifier-shared crate line shifts).
+
+**Implementation.** `zks_circuit::circuit::witness_packed_row_words` is
+**appended at EOF** of `circuit.rs` (verifier-shared source line numbers
+unchanged) and builds one row's `u64` words from `trace[j*n..(j+1)*n]`
+identically to `witness_packed`. New prover-only
+`zks_prover::witness_rows`:
+- `WitnessRows` bit-source trait (dense + paged impls) with `num_rows`,
+  `row_bits`, `row_words_len`, `load_row_words`, `row_bit`; consumers request
+  one row into a caller-owned bounded buffer (no whole-`w` accessor).
+- `PagedWitnessRows::build` streams `w` rows from the trace in bounded ~1 MiB
+  chunks into one `PagedTable<u64>` (`w-bits`, `q * NW/64` u64 words) inside the
+  proof's own `PagingPlan.store` (no global store/cache); trace is already live
+  for compact witnesses, so its lifetime is not extended.
+- `gbits::build_paged_g` direct segments read row slices through `WitnessRows`.
+- `PagedWitnessRow` implements `zks_spartan::r1cs::BitRow` with a bounded
+  per-thread `ROW_WORDS` buffer (`packed_words()` loads one row; `for_each_one`
+  iterates set bits from those words), so `spartan::prove` runs **unchanged**
+  on `&[PagedWitnessRow]` (q × ~48 B handles sharing one `Arc<PagedTable<u64>>`).
+- `w-bits` is dropped immediately after Spartan (`drop(w_source)`); dense
+  fallback (A<24 / no plan / test-disable) keeps `cpu::witness_packed` exactly.
+  Paged I/O errors keep the fatal out-of-model host-error policy.
+
+**Equivalence test.** `paged_w_matches_dense_bit_for_bit_and_spartan_proof_bytes`
+checks every row word and bit against `witness_packed`, `BitRow::packed_words`
+and `for_each_one`, Spartan proof equality (`SpartanProof: PartialEq`) on dense
+vs paged handles, and `store.active_tables() == 0` after release.
+
+**Measured (`f48e3-paging-gate.mjs` PASS, tightened allowances, same-binary
+proof identity + `zks run` verify OK; 12 GiB host).**
+
+| workload | ram | peak RSS before (g-slice) | peak RSS after (w-slice) | residual after | wall before → after |
+|---|---:|---:|---:|---:|---:|
+| credit-transfer | 256 MiB | 623.0 | **568.7** | 312.7 | 37.09 → 56.31 s |
+| credit-transfer | 448 MiB | 794.0 | **742.6** | 294.6 | 33.82 → 53.16 s |
+| credit-transfer | 512 MiB | 861.3 | **804.1** | 292.1 | 35.00 → 52.73 s |
+| credit-transfer | 128 MiB sorted | 604.1 | **545.6** | 417.6 | 36.67 → 52.98 s |
+| batch | 256 MiB | 1017.6 | **763.7** | 507.7 | 99.21 → 172.68 s |
+| batch | 448 MiB | 1118.3 | **877.4** | 429.4 | 83.36 → 162.81 s |
+| batch | 512 MiB | 1171.8 | **933.3** | 421.3 | 85.35 → 161.18 s |
+
+A tightened-allowance re-run of the same gate measured 561.8/732.8/805.7 MiB
+(CT pinned), 542.4 MiB (sorted), 767.0/871.8/936.9 MiB (batch) — ±7 MiB host
+variance, residuals 285–425 MiB. Wall increases ~1.5–1.7× from repeated paged
+row reads across Spartan's rounds (contract permits slower for a real resident
+cap). Scratch telemetry
+(batch @512 MiB with `ZKS_PAGED_STATS=1`): `tables_created=28`,
+`active_tables=26`, `bytes_read=5,341,970,432`, `bytes_written=2,117,337,088`
+at RAM twist; `tables_created=59`, `active_tables=23`,
+`bytes_read=6,219,366,400`, `bytes_written=2,509,242,368` after Shout (31
+Shout columns created/released); CT @256 MiB `tables_created=27 → 58`,
+`active_tables=25 → 22`, `bytes_read=4.06 → 5.10 GB`. `w-bits` (~530 MiB
+logical at batch) is created before PCS commit and released after Spartan,
+before the first telemetry line. Gate residual allowances tightened to CT
+pinned 377 MiB, CT sorted 482 MiB, batch 572 MiB (+64 MiB margin each).
+
+Proof hashes unchanged: CT `0e70358d…fe9985` (467,670 B), batch
+`6dab3860…38ea` (569,414 B), `zks run` verify OK; vector-runner 102/102;
+V-05 mandatory 11/11; `verifier/check-deterministic.sh` PASS with
+`verifier.wasm` `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`.
+**Still open:** compact reg/ram/Shout witnesses, `Derived`/ROM, twist/mosaic
+temporaries, legacy `MAP_SHARED` spill, and F-48e.5 admission/doctor/hard-cap
+claim. F-48e remains OPEN.
+
+### F-48e.5 scratch/logical-footprint checklist (streamed `w` + `g` + PCS tables)
+
+The streamed CPU witness `w` table (`w-bits`, ~530 MiB logical at batch), the
+streamed witness `g` table (`g-bits`, 256 MiB) and the level-0 PCS packed/`f`
+table are all logical paged tables in the same `BlockStore` (256 MiB each at
+batch `ell = 31`; plus PCS Merkle layers/other tables). The bounded cache is
+shared and counts residency once, but the **logical scratch footprint** of a
+proof must count **all three** logical streams plus Merkle layers/other paged
 tables, not only one. The current coarse `prover_budget` footprint model
 (256 MiB base + 64 B/RAM word + 768 B/padded cycle) does not model per-table
 paged logical scratch, so F-48e.5 admission/doctor updates MUST add this
 checklist item (and tests) before claiming the hard cap; the default
-`ram=1g + scratch=2g` pool still accommodates both streams. This is an
+`ram=1g + scratch=2g` pool still accommodates all three streams. This is an
 explicit F-48e.5 requirement, not a frozen scratch constant today.

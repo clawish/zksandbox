@@ -1953,3 +1953,137 @@ mod mul8_tests {
         }
     }
 }
+
+/// F-48e.4: build one instance's packed CPU witness row words directly from
+/// `trace[j * n .. (j + 1) * n]`, bit-for-bit identical to the row produced by
+/// [`witness_packed`]. Appended at EOF so verifier-shared source line numbers
+/// (and the pinned `verifier.wasm`) stay unchanged. Lets the prover stream `w`
+/// into a bounded paged table without materializing `Vec<PackedBits>`.
+///
+/// `out` must have length `cc.nw.div_ceil(64)`; bits beyond `cc.nw` in the
+/// final word are cleared.
+pub fn witness_packed_row_words(
+    trace: &[TraceRecord],
+    j: usize,
+    params: &Params,
+    exit_code: Option<u64>,
+    out: &mut [u64],
+) {
+    let cc = Cols::new(params);
+    let n = params.cycles();
+    let exit_code = exit_code.unwrap_or_else(|| trace.last().map_or(0, |r| r.v1));
+    assert!(
+        !trace.is_empty() && trace.len().is_multiple_of(n),
+        "trace length must be a nonzero multiple of 2^c"
+    );
+    assert_eq!(out.len(), cc.nw.div_ceil(64), "witness row word buffer size");
+    out.fill(0);
+
+    let o_v1 = cc.offset("v1");
+    let o_v2 = cc.offset("v2");
+    let o_rdv = cc.offset("rdv");
+    let o_rw = cc.offset("rw");
+    let o_ridx = cc.offset("ridx");
+    let o_y = cc.offset("Y");
+    let o_bop = cc.offset("Bop");
+    let o_cin = cc.offset("cin");
+    let o_nw = cc.offset("nw");
+    let o_and = cc.offset("AND");
+    let o_dw = cc.offset("Dw");
+    let o_t0 = cc.offset("T0");
+    let o_t1 = cc.offset("T1");
+    let o_t2 = cc.offset("T2");
+    let o_gs = cc.offset("Gs");
+    let o_shsrc = cc.offset("shsrc");
+    let o_stc = cc.offset("stc");
+    let o_off = cc.offset("off");
+    let o_x1 = cc.offset("x1");
+    let o_x2 = cc.offset("x2");
+    let o_x3 = cc.offset("x3");
+    let o_m = cc.offset("m");
+    let o_l = cc.offset("L");
+    let o_fl = cc.offset("fl");
+    let o_dynu = cc.offset("dynu");
+    let o_imm = cc.offset("imm");
+    let o_kc = cc.offset("kc");
+    let o_rpc = cc.offset("rpc");
+    let o_upc = cc.offset("upc");
+    let o_seq = cc.offset("seq");
+    let o_tgt = cc.offset("tgt");
+    let o_rf = cc.offset("rf");
+    let o_q_lo = cc.offset("Q_lo");
+    let o_q_hi = cc.offset("Q_hi");
+    let o_st_w = cc.offset("st_w");
+    let o_s_in = cc.offset("S_in");
+    let o_s_out = cc.offset("S_out");
+    let o_pw64 = cc.offset("pw64");
+    let o_pw32 = cc.offset("pw32");
+    let o_pw16 = cc.offset("pw16");
+    let o_pw8 = cc.offset("pw8");
+
+    #[inline(always)]
+    fn put_u64(words: &mut [u64], base_bit: usize, val: u64) {
+        words[base_bit / 64] = val;
+    }
+
+    #[inline(always)]
+    fn put_subword(words: &mut [u64], base_bit: usize, val: u64) {
+        words[base_bit / 64] |= val << (base_bit % 64);
+    }
+
+    let words = out;
+    for t in 0..n {
+        let cf = cycle_fields(&trace[j * n + t]);
+        let t64 = t * 64;
+        let t32 = t * 32;
+        put_u64(words, o_v1 + t64, cf.v1);
+        put_u64(words, o_v2 + t64, cf.v2);
+        put_u64(words, o_rdv + t64, cf.rdv);
+        put_u64(words, o_rw + t64, cf.rw);
+        put_u64(words, o_ridx + t64, cf.ridx);
+        put_u64(words, o_y + t64, cf.y);
+        put_u64(words, o_bop + t64, cf.bop);
+        put_u64(words, o_cin + t64, cf.cin);
+        put_u64(words, o_nw + t64, cf.nw);
+        put_u64(words, o_and + t64, cf.and_val);
+        put_subword(words, o_dw + t32, u64::from(cf.dw));
+        put_u64(words, o_t0 + t64, cf.t0);
+        put_u64(words, o_t1 + t64, cf.t1);
+        put_u64(words, o_t2 + t64, cf.t2);
+        put_u64(words, o_gs + t64, cf.gs);
+        put_u64(words, o_shsrc + t64, cf.shsrc);
+        let stc_wi = (o_stc + t * 128) / 64;
+        words[stc_wi] = cf.stc as u64;
+        words[stc_wi + 1] = (cf.stc >> 64) as u64;
+        put_subword(words, o_off + t * 4, u64::from(cf.off & 0xf));
+        put_u64(words, o_x1 + t64, cf.x1);
+        put_u64(words, o_x2 + t64, cf.x2);
+        put_u64(words, o_x3 + t64, cf.x3);
+        put_u64(words, o_m + t64, cf.m);
+        put_u64(words, o_l + t64, cf.l);
+        put_subword(words, o_fl + t * 16, u64::from(cf.fl));
+        put_subword(words, o_dynu + t32, u64::from(cf.dynu));
+        put_u64(words, o_imm + t64, cf.rom.imm);
+        put_u64(words, o_kc + t64, cf.rom.kc);
+        put_u64(words, o_rpc + t64, cf.rom.rpc);
+        put_subword(words, o_upc + t32, u64::from(cf.rom.upc));
+        put_subword(words, o_seq + t32, u64::from(cf.rom.seq));
+        put_subword(words, o_tgt + t32, u64::from(cf.rom.tgt));
+        put_u64(words, o_rf + t64, cf.rom.rf);
+        put_u64(words, o_q_lo + t64, cf.rom.q_lo);
+        put_subword(words, o_q_hi + t * 8, u64::from(cf.rom.q_hi));
+        put_subword(words, o_st_w + t * 4, u64::from(cf.rom.st_w & 0xf));
+        let m8 = mul8_witness(cf.v1, cf.v2);
+        put_u64(words, o_pw64 + t64, m8 as u64);
+        put_subword(words, o_pw32 + t * 32, ((m8 >> 64) & 0xffff_ffff) as u64);
+        put_subword(words, o_pw16 + t * 16, ((m8 >> 96) & 0xffff) as u64);
+        put_subword(words, o_pw8 + t * 8, ((m8 >> 112) & 0xff) as u64);
+    }
+    let s_in = state_in_words(trace, j * n, exit_code);
+    let s_out = state_out_words(trace, j * n + n - 1, exit_code);
+    words[o_s_in / 64..o_s_in / 64 + 4].copy_from_slice(&s_in);
+    words[o_s_out / 64..o_s_out / 64 + 4].copy_from_slice(&s_out);
+    if cc.nw % 64 != 0 {
+        words[words.len() - 1] &= (1u64 << (cc.nw % 64)) - 1;
+    }
+}

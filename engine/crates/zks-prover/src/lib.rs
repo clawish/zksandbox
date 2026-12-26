@@ -36,6 +36,7 @@ pub mod memtrace;
 pub mod params;
 pub mod prove;
 mod shout_plan;
+mod witness_rows;
 
 pub use keygen::{
     Derived, Instance, KeyError, LOG_CYCLES, MAX_LOG_T, REG_A, REG_D, REG_P, VK_VERSION, WORD_BITS,

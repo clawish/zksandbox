@@ -272,6 +272,35 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   MiB** (≈-48–64 MiB CT, ≈-248–261 MiB batch); walls 37.1/33.8/35.0/36.7 s
   CT and 99.2/83.4/85.4 s batch (no regression). Hard-cap target still NOT met
   (batch @512 MiB peak 1,171.8 MiB / residual 659.8 MiB); F-48e stays OPEN.
+- **Streamed CPU witness `w` (2026-12-26):** removed the dense `Vec<PackedBits>`
+  `w` (~530 MiB at batch) on the A>=24 paged path. New prover-only
+  `zks_prover::witness_rows` provides `WitnessRows` (dense + paged impls),
+  `PagedWitnessRows::build` (bounded ~1 MiB row chunks from `trace` into one
+  `PagedTable<u64>` `w-bits` in the proof's own `PagingPlan.store`, using
+  appended `zks_circuit::circuit::witness_packed_row_words` at EOF so shared
+  line numbers stay intact), `gbits::build_paged_g` direct-segment streaming,
+  and `PagedWitnessRow: BitRow` handles with a per-thread bounded `ROW_WORDS`
+  buffer so `spartan::prove` consumes paged rows with **zero verifier-shared
+  crate edits**. `w-bits` is dropped immediately after Spartan; dense fallback
+  (A<24 / no plan / test-disable) is byte-for-byte unchanged. New equivalence
+  test `paged_w_matches_dense_bit_for_bit_and_spartan_proof_bytes` checks all
+  row words/bits, `BitRow::packed_words`/`for_each_one`, and Spartan proof
+  equality; `store.active_tables()==0` after release. Gate
+  `f48e3-paging-gate.mjs` PASS with tightened allowances: CT @256/448/512
+  **568.7/742.6/804.1 MiB** (was 623.0/794.0/861.3), sorted @128 **545.6**
+  (was 604.1), batch @256/448/512 **763.7/877.4/933.3 MiB** (was
+  1,017.6/1,118.3/1,171.8); walls 56.31/53.16/52.73/52.98 s CT and
+  172.68/162.81/161.18 s batch (~1.5–1.7×, paged row reads; permitted by the
+  contract). Residuals above `ram`: CT ~292–313 MiB, sorted ~418 MiB, batch
+  ~421–508 MiB; scratch telemetry (batch @512 MiB): `tables_created=28` at RAM
+  twist → `59` after Shout (31 Shout columns), `active_tables=26 → 23`,
+  `bytes_read=5.34 → 6.22 GB`, `bytes_written=2.12 → 2.51 GB`, `w-bits` logical
+  ~530 MiB (released before twist). Proof hashes unchanged (`0e70358d…fe9985`
+  CT 467,670 B; `6dab3860…38ea` batch 569,414 B), `zks run` verify OK, vector
+  102/102, V-05 11/11, `verifier.wasm` `3e1f19c3…` deterministic rebuild
+  unchanged. **Hard cap still NOT claimed; F-48e OPEN.** Next slice: compact
+  reg/ram/Shout witnesses, Derived/ROM, twist/mosaic temporaries, then retire
+  `MAP_SHARED` spill and close admission/doctor in F-48e.5.
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations
@@ -294,9 +323,10 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 - Acceptance: Option C wall within ~2× in-memory/cgroup reference; peak RSS ≤
   `ram` + documented fixed allowance; no OOM; proofs byte-identical.
 - **Paged logical-scratch accounting checklist (from 17a7ace/9edae47 review):**
-  count both logical paged streams in the same store — streamed witness `g`
-  (`g-bits`, 256 MiB at batch) and PCS level-0 packed/`f` table (256 MiB at
-  batch) — plus PCS Merkle layers/other tables. The bounded cache residency is
+  count all three logical paged streams in the same store — streamed CPU
+  witness `w` (`w-bits`, ~530 MiB at batch), streamed witness `g` (`g-bits`,
+  256 MiB at batch) and PCS level-0 packed/`f` table (256 MiB at batch) — plus
+  PCS Merkle layers/other tables. The bounded cache residency is
   shared, but admission/doctor's logical scratch footprint model must not count
   only one stream; add the calculation/test when updating `prover_budget`
   admission/doctor (current coarse footprint model does not model per-table
