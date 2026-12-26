@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use zks_field::K;
 use zks_paged::{BlockStore, PagedError, PagedTable};
 use zks_sumcheck::{
-    PackedBits, SumcheckProof, eq_table, interpolate_eval, sumcheck_init, sumcheck_round_evals_mul2,
+    BitSource, SumcheckProof, eq_table, interpolate_eval, sumcheck_init, sumcheck_round_evals_mul2,
 };
 use zks_transcript::{Hasher, Transcript};
 
@@ -23,7 +23,7 @@ use crate::ligerito::{
 };
 use crate::merkle::{self, Digest, MerkleTree};
 use crate::ntt;
-use crate::ring_switch::{KAPPA, RingSwitchProof, partial_evals_packed, transpose_bits};
+use crate::ring_switch::{KAPPA, RingSwitchProof, transpose_bits};
 
 /// Dense level tables at least this large use rayon (same as ligerito).
 const PAR_THRESHOLD: usize = 1 << 14;
@@ -231,38 +231,100 @@ pub(crate) fn eq_table_paged(store: &BlockStore, r: &[K], tag: &str) -> PagedTab
 }
 
 /// `pack_packed(bits)` into a paged table (word pairs → `K`, sequential).
-fn write_packed_into(store: &BlockStore, bits: &PackedBits, tab: &PagedTable<K>) {
+fn write_packed_into(store: &BlockStore, bits: &dyn BitSource, tab: &PagedTable<K>) {
+    let bit_len = bits.bit_len();
     assert!(
-        bits.len().is_multiple_of(crate::ring_switch::W),
+        bit_len.is_multiple_of(crate::ring_switch::W),
         "bit vector length must be a multiple of 128"
     );
-    let words = bits.words();
-    let n = words.len() / 2;
+    let n = bit_len / crate::ring_switch::W;
     assert_eq!(tab.len(), n, "pack_packed_paged: table length mismatch");
     let chunk = chunk_elems(store).min(n.max(1));
-    let mut buf = vec![K::ZERO; chunk];
+    let mut kbuf = vec![K::ZERO; chunk];
+    let mut wbuf = vec![0u64; 2 * chunk];
     let mut idx = 0usize;
     while idx < n {
         let m = (n - idx).min(chunk);
+        bits.read_words(2 * idx, &mut wbuf[..2 * m]);
         for j in 0..m {
-            let lo = u128::from(words[2 * (idx + j)]);
-            let hi = u128::from(words[2 * (idx + j) + 1]);
-            buf[j] = K::from_u128(lo | (hi << 64));
+            let lo = u128::from(wbuf[2 * j]);
+            let hi = u128::from(wbuf[2 * j + 1]);
+            kbuf[j] = K::from_u128(lo | (hi << 64));
         }
-        ok(tab.store_range(idx, &buf[..m]));
+        ok(tab.store_range(idx, &kbuf[..m]));
         idx += m;
     }
 }
 
-pub(crate) fn pack_packed_paged(store: &BlockStore, bits: &PackedBits, tag: &str) -> PagedTable<K> {
+pub(crate) fn pack_packed_paged(
+    store: &BlockStore,
+    bits: &dyn BitSource,
+    tag: &str,
+) -> PagedTable<K> {
+    let bit_len = bits.bit_len();
     assert!(
-        bits.len().is_multiple_of(crate::ring_switch::W),
+        bit_len.is_multiple_of(crate::ring_switch::W),
         "bit vector length must be a multiple of 128"
     );
-    let n = bits.words().len() / 2;
+    let n = bit_len / crate::ring_switch::W;
     let tab: PagedTable<K> = ok(store.table(n, tag));
     write_packed_into(store, bits, &tab);
     tab
+}
+
+/// `pack_packed` partial evaluations streamed from any [`BitSource`] (paged
+/// witness `g` or dense bits): same s_j values as
+/// `ring_switch::partial_evals_packed`, reading whole hi-blocks sequentially in
+/// bounded chunks (bit 128*v+j with eq split lo*hi).
+fn partial_evals_source(bits: &dyn BitSource, r_hi: &[K]) -> Vec<K> {
+    let bit_len = bits.bit_len();
+    assert!(
+        bit_len.is_multiple_of(crate::ring_switch::W),
+        "bit vector length must be a multiple of 128"
+    );
+    let blocks = bit_len / crate::ring_switch::W;
+    assert_eq!(blocks, 1usize << r_hi.len(), "partial_evals_source: length");
+    let h = r_hi.len() / 2;
+    let (lo, hi) = (eq_table(&r_hi[..h]), eq_table(&r_hi[h..]));
+    let lo_len = 1usize << h;
+    let mut acc = [0u128; crate::ring_switch::W];
+    let chunk_v = 4096usize.min(lo_len).max(1);
+    let mut wbuf = vec![0u64; 2 * chunk_v];
+    for (vh, &hv) in hi.iter().enumerate() {
+        let mut local = [0u128; crate::ring_switch::W];
+        let v_base = vh * lo_len;
+        let mut vl0 = 0usize;
+        while vl0 < lo_len {
+            let m = (lo_len - vl0).min(chunk_v);
+            bits.read_words(2 * (v_base + vl0), &mut wbuf[..2 * m]);
+            for j in 0..m {
+                let (w0, w1) = (wbuf[2 * j], wbuf[2 * j + 1]);
+                if (w0 | w1) == 0 {
+                    continue;
+                }
+                let e = lo[vl0 + j].value();
+                let mut m0 = w0;
+                while m0 != 0 {
+                    let b = m0.trailing_zeros() as usize;
+                    m0 &= m0 - 1;
+                    local[b] ^= e;
+                }
+                let mut m1 = w1;
+                while m1 != 0 {
+                    let b = m1.trailing_zeros() as usize;
+                    m1 &= m1 - 1;
+                    local[64 + b] ^= e;
+                }
+            }
+            vl0 += m;
+        }
+        for i in 0..crate::ring_switch::W {
+            if local[i] != 0 {
+                acc[i] ^= (K::from_u128(local[i]) * hv).value();
+            }
+        }
+    }
+    acc.into_iter().map(K::from_u128).collect()
 }
 
 /// Streaming `a_table(r_hi, rho)` into a paged table (same arithmetic as
@@ -442,16 +504,16 @@ fn sumcheck_prove_rounds_mul2_paged(
 /// store and the sumcheck streams over them.
 pub(crate) fn rs_prove_packed_value_paged(
     store: &BlockStore,
-    bits: &PackedBits,
+    bits: &dyn BitSource,
     r: &[K],
     tr: &mut Transcript,
 ) -> (RingSwitchProof, Vec<K>, K, K) {
     let ell = r.len();
     assert!(
-        ell > KAPPA && bits.len() == 1usize << ell,
+        ell > KAPPA && bits.bit_len() == 1usize << ell,
         "need ell >= 8 and 2^ell bits"
     );
-    let s = partial_evals_packed(bits, &r[KAPPA..]);
+    let s = partial_evals_source(bits, &r[KAPPA..]);
     let y = eq_table(&r[..KAPPA])
         .iter()
         .zip(&s)
@@ -682,10 +744,10 @@ fn columns_consuming_paged(
     r: usize,
     num_leaves: usize,
     qs: &[usize],
-    bits: &PackedBits,
+    bits: &dyn BitSource,
 ) -> Vec<Vec<K>> {
     let rows = 1usize << k;
-    let f_len = bits.len() / crate::ring_switch::W;
+    let f_len = bits.bit_len() / crate::ring_switch::W;
     let cols = f_len / rows;
     assert_eq!(
         num_leaves,
@@ -730,10 +792,10 @@ pub(crate) fn commit_packed_paged(
     store: &BlockStore,
     p: &LigeritoParams,
     h: Hasher,
-    bits: &PackedBits,
+    bits: &dyn BitSource,
 ) -> (Digest, PagedLevel0) {
     assert_eq!(
-        bits.len(),
+        bits.bit_len(),
         1usize << (p.n + KAPPA),
         "BitPCS: bit vector length does not match params"
     );
@@ -792,7 +854,7 @@ pub(crate) fn open_paged(
     r: &[K],
     y: K,
     tr: &mut Transcript,
-    bits: &PackedBits,
+    bits: &dyn BitSource,
 ) -> LigeritoProof {
     assert_eq!(r.len(), p.n, "point has wrong length");
     tr.absorb_ks(b"pcs/point", r);

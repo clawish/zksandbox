@@ -17,7 +17,7 @@ use zks_memcheck::onehot::AddrComps;
 use zks_memcheck::paged::{self, M0Source};
 use zks_memcheck::shout::shout_prove_with;
 use zks_memcheck::twist::{self as tw, FinalMem, TwistClaims};
-use zks_mosaic::{batch_prove_packed, place_in_g_packed};
+use zks_mosaic::{batch_prove_packed, batch_prove_packed_source, place_in_g_packed};
 use zks_pcs::pcs::BitPCS;
 use zks_router as rt;
 use zks_spartan::SegmentKind;
@@ -74,6 +74,35 @@ fn make_m0_storage(
         }
     }
     M0Storage::Pinned(pinned)
+}
+
+/// F-48e.4: packed committed witness `G`, either the dense fallback
+/// (A<24 / no plan / test-disable) or streamed into the proof's own paged
+/// store (no flat `PackedBits` allocation).
+enum ProverBits {
+    Dense(PackedBits),
+    Paged(crate::gbits::PagedBits),
+}
+
+impl ProverBits {
+    fn bit(&self, idx: usize) -> bool {
+        match self {
+            ProverBits::Dense(bits) => bits.bit(idx),
+            ProverBits::Paged(bits) => bits.bit(idx),
+        }
+    }
+    fn to_bools(&self) -> Vec<bool> {
+        match self {
+            ProverBits::Dense(bits) => bits.to_bools(),
+            ProverBits::Paged(bits) => bits.to_bools(),
+        }
+    }
+    fn transparent_root(&self, vk: &VerifyingKey) -> Vec<u8> {
+        match self {
+            ProverBits::Dense(bits) => transparent_root_packed(vk, bits),
+            ProverBits::Paged(bits) => bits.transparent_root(vk),
+        }
+    }
 }
 
 /// A test-only trace mutator (Python `hooks={"trace": fn}`).
@@ -344,70 +373,94 @@ pub fn prove_execution(
     drop(std::mem::take(&mut ex.trace));
     crate::memtrace::mark("component witnesses");
 
-    let mut g = PackedBits::zero(1usize << di.layout.ell);
-    for (i, sg) in derived.spartan_segments.iter().enumerate() {
-        if sg.kind == SegmentKind::Direct {
-            let seg_tab = segment_table_packed(&w, sg);
-            place_in_g_packed(&mut g, &di.layout, i as i64, &seg_tab);
+    let g = if let Some(plan) = paging.as_deref() {
+        // Stream the committed witness bits directly from the compact witnesses
+        // into this proof's shared bounded store (no flat `PackedBits` g and no
+        // per-segment temp tables). Sources remain compact and are not cloned;
+        // later Spartan/Twist/Shout phases still consume them.
+        let paged = crate::gbits::build_paged_g(
+            &plan.store,
+            &di.layout,
+            &di.ids,
+            &derived.spartan_segments,
+            &w,
+            &reg_wit,
+            &ram_wit,
+            &sh_comps,
+            di.reg.ell,
+            di.ram.ell,
+        );
+        ProverBits::Paged(paged)
+    } else {
+        let mut g = PackedBits::zero(1usize << di.layout.ell);
+        for (i, sg) in derived.spartan_segments.iter().enumerate() {
+            if sg.kind == SegmentKind::Direct {
+                let seg_tab = segment_table_packed(&w, sg);
+                place_in_g_packed(&mut g, &di.layout, i as i64, &seg_tab);
+            }
         }
-    }
-    for (x, comps) in [
-        ("ra0", &reg_wit.ra[0]),
-        ("ra1", &reg_wit.ra[1]),
-        ("wa", &reg_wit.wa),
-    ] {
-        for i in 0..comps.d() {
-            let tab = comps.packed(i);
+        for (x, comps) in [
+            ("ra0", &reg_wit.ra[0]),
+            ("ra1", &reg_wit.ra[1]),
+            ("wa", &reg_wit.wa),
+        ] {
+            for i in 0..comps.d() {
+                let tab = comps.packed(i);
+                place_in_g_packed(
+                    &mut g,
+                    &di.layout,
+                    di.ids[&format!("twist/reg/{x}/{}", i + 1)],
+                    &tab,
+                );
+            }
+        }
+        {
+            let tab = reg_wit.inc_packed(di.reg.ell);
+            place_in_g_packed(&mut g, &di.layout, di.ids["twist/reg/inc"], &tab);
+        }
+        for i in 0..ram_wit.ra[0].d() {
+            let tab = ram_wit.ra[0].packed(i);
             place_in_g_packed(
                 &mut g,
                 &di.layout,
-                di.ids[&format!("twist/reg/{x}/{}", i + 1)],
+                di.ids[&format!("twist/ram/ra0/{}", i + 1)],
                 &tab,
             );
         }
-    }
-    {
-        let tab = reg_wit.inc_packed(di.reg.ell);
-        place_in_g_packed(&mut g, &di.layout, di.ids["twist/reg/inc"], &tab);
-    }
-    for i in 0..ram_wit.ra[0].d() {
-        let tab = ram_wit.ra[0].packed(i);
-        place_in_g_packed(
-            &mut g,
-            &di.layout,
-            di.ids[&format!("twist/ram/ra0/{}", i + 1)],
-            &tab,
-        );
-    }
-    {
-        let tab = ram_wit.inc_packed(di.ram.ell);
-        place_in_g_packed(&mut g, &di.layout, di.ids["twist/ram/inc"], &tab);
-    }
-    for i in 0..sh_comps.d() {
-        let tab = sh_comps.packed(i);
-        place_in_g_packed(
-            &mut g,
-            &di.layout,
-            di.ids[&format!("shout/bytecode/ra/{}", i + 1)],
-            &tab,
-        );
-    }
+        {
+            let tab = ram_wit.inc_packed(di.ram.ell);
+            place_in_g_packed(&mut g, &di.layout, di.ids["twist/ram/inc"], &tab);
+        }
+        for i in 0..sh_comps.d() {
+            let tab = sh_comps.packed(i);
+            place_in_g_packed(
+                &mut g,
+                &di.layout,
+                di.ids[&format!("shout/bytecode/ra/{}", i + 1)],
+                &tab,
+            );
+        }
+        ProverBits::Dense(g)
+    };
     crate::memtrace::mark("build G");
 
     // Step 1: statement, commitment.
     let mut tr = Transcript::new(LABEL, vk.hasher());
     absorb_statement(&mut tr, vk, &inst);
     let (pcs, pcs_state, root) = if vk.pcs == PcsMode::Transparent {
-        let root = transparent_root_packed(vk, &g);
+        let root = g.transparent_root(vk);
         absorb_commitment(vk, derived, &di, &root, &mut tr)?;
         (None, None, root)
     } else {
         let pcs = BitPCS::with_hasher(derived.ligerito_params(di.ell)?, vk.hasher());
-        let (cm, st) = pcs.commit_packed_with_store(
-            paging.as_deref().map(|p| &p.store),
-            &g,
-            &mut tr,
-        );
+        let (cm, st) = match &g {
+            ProverBits::Dense(bits) => pcs.commit_packed_with_store(None, bits, &mut tr),
+            ProverBits::Paged(bits) => pcs.commit_packed_source_with_store(
+                &paging.as_deref().expect("paged g needs paging plan").store,
+                bits,
+                &mut tr,
+            ),
+        };
         let root = cm.root.clone();
         (Some(pcs), Some(st), root)
     };
@@ -571,14 +624,22 @@ pub fn prove_execution(
             );
         }
     }
-    let (batch, r_g, v_g) = batch_prove_packed(&di.layout, &mclaims, &g, &mut tr);
+    let (batch, r_g, v_g) = match &g {
+        ProverBits::Dense(bits) => batch_prove_packed(&di.layout, &mclaims, bits, &mut tr),
+        ProverBits::Paged(bits) => {
+            batch_prove_packed_source(&di.layout, &mclaims, bits, &mut tr)
+        }
+    };
     crate::memtrace::mark("mosaic batch");
     let pcs_proof = if vk.pcs == PcsMode::Transparent {
         PcsProof::Transparent(g.to_bools())
     } else {
         let pcs = pcs.expect("ligerito pcs built at commit");
         let st = pcs_state.expect("ligerito state from commit");
-        let (y, (rs_proof, lig_proof)) = pcs.open_packed(st, &g, &r_g, &mut tr);
+        let (y, (rs_proof, lig_proof)) = match &g {
+            ProverBits::Dense(bits) => pcs.open_packed(st, bits, &r_g, &mut tr),
+            ProverBits::Paged(bits) => pcs.open_packed_source(st, bits, &r_g, &mut tr),
+        };
         if y != v_g {
             return Err(ProverError::Internal("internal error: G(r_G) != v_G"));
         }

@@ -38,3 +38,6 @@ pub use mosaic::{
     batch_prove_packed, batch_prove_packed_with, batch_verify, build_g, build_g_packed,
     compute_layout, direct_g_eval, eq_sum_table, lift_point, place_in_g_packed,
 };
+
+#[cfg(feature = "prover")]
+pub use mosaic::{batch_prove_packed_source, batch_prove_packed_source_with};

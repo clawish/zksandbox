@@ -113,6 +113,42 @@ pub struct PackedBits {
     len: usize,
 }
 
+/// Prover-only streaming/random access to a packed bit table.
+///
+/// Implemented by the dense [`PackedBits`] and (in the prover) by the
+/// paged witness-bit table backed by `zks-paged`. The verifier build does
+/// not enable the `prover` feature, so its wasm stays unchanged.
+#[cfg(feature = "prover")]
+pub trait BitSource: Sync {
+    /// Number of bits in the table.
+    fn bit_len(&self) -> usize;
+    /// Bit `idx` (panics if out of range).
+    fn bit(&self, idx: usize) -> bool;
+    /// Read 64-bit little-endian words starting at word `start` into `out`;
+    /// words beyond the table are zero.
+    fn read_words(&self, start: usize, out: &mut [u64]);
+}
+
+#[cfg(feature = "prover")]
+impl BitSource for PackedBits {
+    fn bit_len(&self) -> usize {
+        self.len
+    }
+    #[inline]
+    fn bit(&self, idx: usize) -> bool {
+        PackedBits::bit(self, idx)
+    }
+    fn read_words(&self, start: usize, out: &mut [u64]) {
+        out.fill(0);
+        let words = self.words();
+        if start >= words.len() {
+            return;
+        }
+        let n = (words.len() - start).min(out.len());
+        out[..n].copy_from_slice(&words[start..start + n]);
+    }
+}
+
 impl PackedBits {
     /// All-zero table of `len` bits.
     pub fn zero(len: usize) -> Self {

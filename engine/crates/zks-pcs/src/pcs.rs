@@ -3,6 +3,8 @@
 
 use zks_field::K;
 use zks_sumcheck::{PackedBits, VerificationError, mle_eval, mle_eval_bits};
+#[cfg(feature = "paged")]
+use zks_sumcheck::BitSource;
 use zks_transcript::{Hasher, Transcript};
 
 use crate::ligerito::{self as lg, LevelData, LigeritoParams, LigeritoProof};
@@ -268,6 +270,28 @@ impl BitPCS {
         )
     }
 
+    /// F-48e.4 streaming source commit: commit a packed bit table supplied by
+    /// any [`BitSource`] (e.g. the prover's paged witness `g`) into the
+    /// explicitly supplied bounded store. Same root/transcript as the dense
+    /// path; no flat `PackedBits` is required.
+    #[cfg(feature = "paged")]
+    pub fn commit_packed_source_with_store(
+        &self,
+        store: &zks_paged::BlockStore,
+        bits: &dyn BitSource,
+        tr: &mut Transcript,
+    ) -> (Commitment, BitStatePacked) {
+        let (root, st) = crate::paged::commit_packed_paged(store, &self.pcs.p, self.pcs.h, bits);
+        lg::absorb_setup(&self.pcs.p, &root, tr);
+        (
+            Commitment {
+                root,
+                n: self.pcs.p.n,
+            },
+            BitStatePacked::Paged(st),
+        )
+    }
+
     /// Compatibility wrapper for tests/external callers: uses the legacy
     /// process-global shared store when one is registered, else dense. The
     /// prover's `prove_execution` uses [`Self::commit_packed_with_store`] with
@@ -341,6 +365,50 @@ impl BitPCS {
                 let (rs_proof, r_s, v, y) = rsw::rs_prove_packed_value(bits, r, tr);
                 let pf = lg::open_owned_repack(&self.pcs.p, self.pcs.h, st, &r_s, v, tr, &|| {
                     rsw::pack_packed(bits)
+                });
+                (y, (rs_proof, pf))
+            }
+        }
+    }
+
+    /// F-48e.4 streaming-source open: same as [`Self::open_packed`] but the
+    /// packed witness bits are supplied by any [`BitSource`] (paged `g`), with
+    /// the store carried by `BitStatePacked::Paged`. Dense states reconstruct
+    /// the dense packed table only for compatibility/tests (the prover's dense
+    /// fallback uses [`Self::open_packed`] directly).
+    #[cfg(feature = "paged")]
+    pub fn open_packed_source(
+        &self,
+        state: BitStatePacked,
+        bits: &dyn BitSource,
+        r: &[K],
+        tr: &mut Transcript,
+    ) -> (K, BitProof) {
+        match state {
+            BitStatePacked::Paged(st) => {
+                let store = st.store.clone();
+                let (rs_proof, r_s, v, y) =
+                    crate::paged::rs_prove_packed_value_paged(&store, bits, r, tr);
+                let pf = crate::paged::open_paged(
+                    &self.pcs.p,
+                    self.pcs.h,
+                    &store,
+                    st,
+                    &r_s,
+                    v,
+                    tr,
+                    bits,
+                );
+                (y, (rs_proof, pf))
+            }
+            BitStatePacked::Dense(st) => {
+                let len = bits.bit_len();
+                let mut words = vec![0u64; len.div_ceil(64)];
+                bits.read_words(0, &mut words);
+                let packed = PackedBits::from_words(words, len);
+                let (rs_proof, r_s, v, y) = rsw::rs_prove_packed_value(&packed, r, tr);
+                let pf = lg::open_owned_repack(&self.pcs.p, self.pcs.h, st, &r_s, v, tr, &|| {
+                    rsw::pack_packed(&packed)
                 });
                 (y, (rs_proof, pf))
             }

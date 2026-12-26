@@ -17,7 +17,7 @@ zks-paged = { path = "../zks-paged", optional = true }
 # F-48e.4: paged prover PCS tables in the shared zks-paged store. Enabled by
 # zks-prover; never enabled in the verifier build (so verifier.wasm is
 # byte-identical).
-paged = ["dep:zks-paged"]
+paged = ["dep:zks-paged", "zks-sumcheck/prover"]
 
 [dev-dependencies]
 serde_json = "1"

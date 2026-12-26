@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "MosaicPCS layout, claim lifting and batching sum-check for zksandbox (spec 05)"
 
+[features]
+# Prover-only streaming packed-witness path (off in verifier builds).
+prover = ["zks-sumcheck/prover"]
+
 [dependencies]
 zks-field = { path = "../zks-field" }
 zks-sumcheck = { path = "../zks-sumcheck" }

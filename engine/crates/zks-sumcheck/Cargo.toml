@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 description = "Multilinear extensions and sum-check for zksandbox (spec 03, CONVENTIONS C2/C3)"
 
+[features]
+# Prover-only streaming bit-source trait (off in verifier builds).
+prover = []
+
 [dependencies]
 rayon.workspace = true
 zks-field = { path = "../zks-field" }

@@ -775,42 +775,59 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
    paged; account the <1 MiB allowance; update admission/doctor to the new
    model; only then claim the hard cap in F-48e.5.
 
-### Streaming the packed witness `g` (planned 2026-12-26; NOT implemented)
+### Streaming the packed witness `g` — implemented 2026-12-26 (F-48e.4)
 
 **What stays fixed.** `g` is the committed packed witness: the trace-derived
 segments (CPU/SIMD witness, register Twist `ra0`/`ra1`/`wa`/`inc`, RAM Twist
 `ra0`/`inc`, Shout bytecode read-address components) placed at layout offsets
 in a `2^ell`-bit vector. Its contents, layout, bit order, transcript order,
-keygen/vk, proof format and verifier are **not** changed. Mosaic's point
-`r_G` is still squeezed after the root commitment; the commitment must bind
-every non-padding bit.
+keygen/vk, proof format and verifier are **unchanged** (proof hashes below);
+Mosaic's point `r_G` is still squeezed after the root commitment.
 
-**Current cost.** `prove.rs` still allocates the flat `g` as
-`PackedBits::zero(1 << ell)` (256 MiB at batch, `ell = 33`) while component
-witnesses (`w`, ~530 MiB batch) and compact reg/ram/Shout witnesses are live.
-The PCS paging slice pages PCS's own tables, not this flat `g`.
+**Implementation.** `prove_execution` resolves `paging` once and passes
+`&paging.store` to the new `gbits::build_paged_g`; no flat `PackedBits` `g`
+(256 MiB batch) or per-segment temporary `PackedBits` is allocated. The builder
+collects the placed segments, sorts them by layout offset, and streams each
+compact source into a `PagedTable<u64>` in the proof's own `BlockStore` through
+a 128-bit carry buffer (`Writer`): explicit zero-fill for gaps/padding (new or
+reused tables), direct segments read row slices from `w` without building a
+segment table, Twist address components are streamed from their compact
+`AddrComps` addrs (or bit tables), and Inc bits are streamed from the words.
+Fixed-size block chunks (`block_bytes`/8 words) bound scratch memory.
 
-**Planned prover change (memory only).**
+A prover-only `zks_sumcheck::BitSource` trait (`prover` feature off in the
+verifier build) abstracts dense `PackedBits` and the paged `gbits::PagedBits`
+(`bit_len`, `bit`, `read_words`). Every `g` consumer now streams bounded chunks:
+PCS commit (`BitPCS::commit_packed_source_with_store` → paged
+`commit_packed_paged`, feeding `pack_packed` once and reusing the `f` table
+across cosets), PCS open/ring-switch (`partial_evals_source` +
+`open_packed_source`; open uses the store carried by `BitStatePacked::Paged`),
+Mosaic (`batch_prove_packed_source` with bounded
+`region_sums_source`/`bind_bits_source`), and transparent/layout diagnostic
+reads. Dense fallback (A<24 / no plan / test-disable) builds dense `g` exactly
+as before.
 
-- Stream each layout segment directly from its compact witness into the
-  shared paged store in ascending offset order, with a 128-bit carry buffer
-  across segment boundaries and zero-fill for gaps/padding. Write the level-0
-  packed table once and reuse it for all `r` cosets; do not materialize flat
-  `g`.
-- Drop each segment's source witness right after spilling, removing the
-  `g` + component-witness overlap. Do not hold the trace, `w` and `g`
-  together.
-- After challenges are squeezed, evaluate `G~(r_G)` and any other claim that
-  currently reads `g` by streaming `eq(r_G, offset) · bit` from the paged
-  table. Values and transcript are identical to reading the materialized
-  table.
-- Known-zero padding may be hashed from precomputed empty-subtree hashes
-  (identical Merkle root, no padding materialization). Reuse fixed-size chunk
-  buffers so allocator retention does not hold freed peaks.
+**What remains materialized.** The compact source witnesses (`w`, `reg_wit`,
+`ram_wit`, `sh_comps`, plus router witnesses) stay live because later phases
+consume them (Spartan uses `w`; Twist uses reg/ram witnesses; Shout uses
+`sh_comps`); this slice removes the flat `g` + all packed per-segment temps and
+their overlap. Next slice: page/recompute those compact witnesses, then twist
+temporaries, `Derived`/ROM, and retire the legacy `MAP_SHARED` spill.
 
-**Expected effect.** Remove the 256 MiB batch `g` allocation and its overlap
-with component witnesses. This is not by itself the hard-cap closure (witness
-`w`, remaining twist/component temporaries, `Derived`/ROM and the mmap spill
-still remain); acceptance is proof-byte identity (CT `0e70358d…fe9985`,
-batch `6dab3860…38ea`), `zks run` verify, vector 102/102 and the measured
-CT/batch peak-RSS + wall table from the same gate.
+**Measured (`f48e3-paging-gate.mjs` PASS, same-binary proof identity + `zks run`
+verify OK; 12 GiB host).**
+
+| workload | ram | peak RSS before | peak RSS after | residual after | wall before → after |
+|---|---:|---:|---:|---:|---:|
+| credit-transfer | 256 MiB | 672.2 | **623.0** | 367.0 | 39.60 → 37.09 s |
+| credit-transfer | 448 MiB | 841.9 | **794.0** | 346.0 | 37.13 → 33.82 s |
+| credit-transfer | 512 MiB | 908.4 | **861.3** | 349.3 | 33.75 → 35.00 s |
+| credit-transfer | 128 MiB sorted | 668.4 | **604.1** | 476.1 | 37.79 → 36.67 s |
+| batch | 256 MiB | 1270.5 | **1017.6** | 761.6 | 102.17 → 99.21 s |
+| batch | 448 MiB | 1379.5 | **1118.3** | 670.3 | 86.01 → 83.36 s |
+| batch | 512 MiB | 1419.8 | **1171.8** | 659.8 | 85.20 → 85.35 s |
+
+`g` is now paged inside `cache_streams` and one extra `g-bits` table is released
+when the proof ends. The ~250 MiB batch drop is the removed flat `g` plus its
+overlap; CT drops ~48–64 MiB. This is **not** the hard cap (batch @512 MiB still
+1,171.8 MiB / residual 659.8 MiB); F-48e remains OPEN.

@@ -310,20 +310,18 @@ batched NTT/hash/Merkle build, reuse F-48e.4 streaming for large tables). All
 optimizations must keep proof bytes identical and gates green; GPU is F-43.
 See `spec/notes/prover-speed-levers-2026-12-26.md`.
 
-**Streaming the packed witness `g` (planned prover-memory change, 2026-12-26 —
-non-normative).** The PCS memory slice pages PCS's own level-0 tables and Merkle
-layers, but `prove.rs` still materializes `g` as a flat `PackedBits` (256 MiB at
-batch, `ell = 33`) alongside the component witnesses. The queued F-48e.4 step
-streams layout segments from the compact witnesses into the shared paged store
-in offset order (128-bit carry, zero-fill gaps; one level-0 packed table reused
-for all `r` cosets), drops each source after spilling, and evaluates
-`G~(r_G)`/other `g` reads by streaming `eq(r_G, offset)·bit` after challenges
-are squeezed. This does not change `g`'s contents, layout, commitment, `r_G`
-ordering, transcript, parameters or proof bytes: a commitment still binds every
-non-padding bit before the point is drawn, and only the prover's residency and
-lifetime change (known-zero padding may be hashed from precomputed
-empty-subtree hashes, same root). Acceptance is byte-identical proofs plus a
-measured peak-RSS/wall delta; details in `spec/notes/p11-explicit-paging.md`.
+**Streaming the packed witness `g` (implemented prover-memory change,
+2026-12-26 — non-normative).** F-48e.4 now streams layout segments from the
+compact witnesses into the proof's own shared paged store in ascending offset
+order (128-bit carry, explicit zero-fill gaps/padding; dense fallback unchanged
+for A<24/no plan), and all `g` consumers (PCS commit/open, Mosaic, ring switch)
+stream bounded chunks via the prover-only `BitSource` trait; no flat `PackedBits`
+`g` or per-segment temp table is materialized. Contents, layout, commitment,
+`r_G` ordering, transcript, parameters and proof bytes are unchanged; compact
+`w`/reg/ram/Shout source witnesses remain for later phases (next slice). Measured
+`f48e3-paging-gate.mjs` PASS: batch @512 MiB peak RSS 1,419.8 → **1,171.8 MiB**,
+CT @512 908.4 → **861.3 MiB**; proof hashes `0e70358d…fe9985` CT,
+`6dab3860…38ea` batch unchanged. Details in `spec/notes/p11-explicit-paging.md`.
 
 ## Integration notes
 

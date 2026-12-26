@@ -11,6 +11,8 @@ use zks_sumcheck::{
     PackedBits, SumcheckProof, VerificationError, batch_claims, bind_low_in_place, eq_eval,
     eq_table, interpolate_eval, mle_eval_bits, sumcheck_init, sumcheck_verify,
 };
+#[cfg(feature = "prover")]
+use zks_sumcheck::BitSource;
 use zks_transcript::Transcript;
 use rayon::prelude::*;
 
@@ -655,6 +657,338 @@ fn bind_bits(words: &[u64], eqm: &[K], m: usize, n_out: usize) -> Vec<K> {
     } else {
         (0..n_out).map(one).collect()
     }
+}
+
+/// Prover-only streaming batching over a [`BitSource`] (paged packed `G`):
+/// identical arithmetic, transcript and proof bytes to [`batch_prove_packed`],
+/// reading bounded chunks from the source instead of holding flat `g`.
+#[cfg(feature = "prover")]
+pub fn batch_prove_packed_source(
+    layout: &Layout,
+    claims: &[Claim],
+    g: &dyn BitSource,
+    transcript: &mut Transcript,
+) -> (BatchProof, Vec<K>, K) {
+    batch_prove_packed_source_with(layout, claims, g, transcript, BIT_ROUNDS)
+}
+
+/// [`batch_prove_packed_source`] with explicit bit rounds (tests/compat).
+#[cfg(feature = "prover")]
+pub fn batch_prove_packed_source_with(
+    layout: &Layout,
+    claims: &[Claim],
+    g: &dyn BitSource,
+    transcript: &mut Transcript,
+    bit_rounds: usize,
+) -> (BatchProof, Vec<K>, K) {
+    assert!(
+        claims.len() <= MAX_CLAIMS,
+        "too many Mosaic claims for powers-of-gamma batching (05.4)"
+    );
+    for c in claims {
+        lift_point(layout, c).unwrap_or_else(|e| panic!("batch_prove: {}", e.message()));
+    }
+    assert_eq!(
+        g.bit_len(),
+        1usize << layout.ell,
+        "batch_prove: g must have length 2^ell"
+    );
+    split_batch_prove_source(layout, claims, g, transcript, bit_rounds)
+}
+
+#[cfg(feature = "prover")]
+fn for_each_one_source(
+    g: &dyn BitSource,
+    start: usize,
+    len: usize,
+    buf: &mut [u64],
+    mut f: impl FnMut(usize),
+) {
+    let end = start + len;
+    let mut pos = start;
+    while pos < end {
+        let lo = pos & !63usize;
+        let span = (end - lo).min(buf.len() * 64);
+        let nwords = span.div_ceil(64);
+        g.read_words(lo / 64, &mut buf[..nwords]);
+        let stop = (lo + nwords * 64).min(end);
+        let mut wi = pos / 64;
+        while wi * 64 < stop {
+            let mut w = buf[wi - lo / 64];
+            let wlo = wi * 64;
+            if wlo < pos {
+                w &= !0u64 << (pos - wlo);
+            }
+            if wlo + 64 > stop {
+                w &= (1u64 << (stop - wlo)) - 1;
+            }
+            while w != 0 {
+                let b = w.trailing_zeros() as usize;
+                w &= w - 1;
+                f(wlo + b - start);
+            }
+            wi += 1;
+        }
+        pos = stop;
+    }
+}
+
+#[cfg(feature = "prover")]
+fn region_sums_source(
+    g: &dyn BitSource,
+    base: usize,
+    r: usize,
+    nfree: usize,
+    group: &[&BatchTerm<'_>],
+) -> Vec<Vec<K>> {
+    let np = 1usize << (r + 1);
+    let h = nfree / 2;
+    let coords = |t: &BatchTerm<'_>, a: usize, b: usize| {
+        if a == b {
+            Vec::new()
+        } else {
+            t.point[r + 1 + a..r + 1 + b].to_vec()
+        }
+    };
+    let lo: Vec<Vec<K>> = group.iter().map(|t| eq_table(&coords(t, 0, h))).collect();
+    let hi: Vec<Vec<K>> = group
+        .iter()
+        .map(|t| eq_table(&coords(t, h, nfree)))
+        .collect();
+    let block = 1usize << (r + 1 + h);
+    let zero = || vec![vec![K::ZERO; np]; group.len()];
+    let one_block = |mut tot: Vec<Vec<K>>, yhi: usize| {
+        let mut acc = zero();
+        let mut buf = vec![0u64; 4096];
+        for_each_one_source(g, base + yhi * block, block, &mut buf, |l| {
+            let (p, ylo) = (l & (np - 1), l >> (r + 1));
+            for (a, e) in acc.iter_mut().zip(&lo) {
+                a[p] += e[ylo];
+            }
+        });
+        for ((t, a), e) in tot.iter_mut().zip(&acc).zip(&hi) {
+            for (x, y) in t.iter_mut().zip(a) {
+                if !y.is_zero() {
+                    *x += e[yhi] * *y;
+                }
+            }
+        }
+        tot
+    };
+    let nblocks = 1usize << (nfree - h);
+    let merge = |mut a: Vec<Vec<K>>, b: Vec<Vec<K>>| {
+        for (x, y) in a.iter_mut().zip(&b) {
+            add_into(x, y);
+        }
+        a
+    };
+    if nblocks * block >= PAR_BITS {
+        (0..nblocks)
+            .into_par_iter()
+            .fold(zero, one_block)
+            .reduce(zero, merge)
+    } else {
+        (0..nblocks).fold(zero(), one_block)
+    }
+}
+
+#[cfg(feature = "prover")]
+fn bind_bits_source(g: &dyn BitSource, eqm: &[K], m: usize, n_out: usize) -> Vec<K> {
+    if m < 3 {
+        return (0..n_out)
+            .map(|z| {
+                (0..1usize << m).fold(K::ZERO, |a, b| {
+                    if g.bit((z << m) + b) { a + eqm[b] } else { a }
+                })
+            })
+            .collect();
+    }
+    let nbytes = 1usize << (m - 3);
+    let tables: Vec<[K; 256]> = (0..nbytes)
+        .map(|q| {
+            let mut t = [K::ZERO; 256];
+            for p in 1..256usize {
+                let low = p.trailing_zeros() as usize;
+                t[p] = t[p & (p - 1)] + eqm[8 * q + low];
+            }
+            t
+        })
+        .collect();
+    if m >= 6 {
+        let nwords = 1usize << (m - 6);
+        let z_chunk = (16384usize / nwords).max(1);
+        let mut buf = vec![0u64; (z_chunk * nwords).max(1)];
+        let mut gt = vec![K::ZERO; n_out];
+        let mut z0 = 0usize;
+        while z0 < n_out {
+            let nz = (n_out - z0).min(z_chunk);
+            g.read_words(z0 * nwords, &mut buf[..nz * nwords]);
+            for zi in 0..nz {
+                let base_w = zi * nwords;
+                let mut acc = K::ZERO;
+                for wi in 0..nwords {
+                    let w = buf[base_w + wi];
+                    if w == 0 {
+                        continue;
+                    }
+                    let tb = &tables[8 * wi..8 * wi + 8];
+                    acc += tb[0][(w & 0xff) as usize]
+                        + tb[1][((w >> 8) & 0xff) as usize]
+                        + tb[2][((w >> 16) & 0xff) as usize]
+                        + tb[3][((w >> 24) & 0xff) as usize]
+                        + tb[4][((w >> 32) & 0xff) as usize]
+                        + tb[5][((w >> 40) & 0xff) as usize]
+                        + tb[6][((w >> 48) & 0xff) as usize]
+                        + tb[7][((w >> 56) & 0xff) as usize];
+                }
+                gt[z0 + zi] = acc;
+            }
+            z0 += nz;
+        }
+        return gt;
+    }
+    let word_at = |wi: usize| -> u64 {
+        let mut w = [0u64; 1];
+        g.read_words(wi, &mut w);
+        w[0]
+    };
+    let byte_at = |i: usize| ((word_at(i / 8) >> (8 * (i % 8))) & 0xff) as usize;
+    (0..n_out)
+        .map(|z| {
+            (0..nbytes).fold(K::ZERO, |a, q| {
+                a + tables[q][byte_at(z * nbytes + q)]
+            })
+        })
+        .collect()
+}
+
+#[cfg(feature = "prover")]
+fn split_batch_prove_source(
+    layout: &Layout,
+    claims: &[Claim],
+    g: &dyn BitSource,
+    transcript: &mut Transcript,
+    bit_rounds: usize,
+) -> (BatchProof, Vec<K>, K) {
+    let ell = layout.ell;
+    let values: Vec<K> = claims.iter().map(|c| c.value).collect();
+    let (alphas, claim) = batch_claims(&values, transcript, b"mos/batch");
+    let by_id = layout.by_id();
+    let mut terms: Vec<BatchTerm<'_>> = claims
+        .iter()
+        .zip(&alphas)
+        .map(|(c, &a)| {
+            let p = by_id[&c.comp_id];
+            BatchTerm {
+                offset: usize::try_from(p.offset).expect("layout offset fits usize on this target"),
+                log_size: p.log_size,
+                point: &c.point,
+                lifted: lift_point(layout, c).expect("claims pre-checked by caller"),
+                coef: a,
+            }
+        })
+        .collect();
+    let eqfac = |p: K, v: K| K::ONE + p + v;
+    let label = b"mos/batch".as_slice();
+    sumcheck_init(transcript, label, claim, ell, 2);
+    let msg_label: Vec<u8> = [label, b"/msg"].concat();
+    let chal_label: Vec<u8> = [label, b"/chal"].concat();
+    let (mut msgs, mut rs): (Vec<Vec<K>>, Vec<K>) = (Vec::new(), Vec::new());
+    let mut cur = claim;
+    let tv = [K::t(0), K::t(1), K::t(2)];
+    let mut round = |ev: [K; 3], cur: &mut K, rs: &mut Vec<K>, tr: &mut Transcript| -> K {
+        assert_eq!(
+            ev[0] + ev[1],
+            *cur,
+            "claim inconsistent with tables (g(0)+g(1) != claim)"
+        );
+        let msg = vec![ev[0], ev[2]];
+        tr.absorb_ks(&msg_label, &msg);
+        let chal = tr.challenge_k(&chal_label);
+        msgs.push(msg);
+        rs.push(chal);
+        *cur = interpolate_eval(&ev, chal);
+        chal
+    };
+    use zks_sumcheck::sumcheck_round_evals_mul2;
+    let m = bit_rounds.min(ell);
+    if m > 0 {
+        let mut groups: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (j, t) in terms.iter().enumerate() {
+            let nfree = t.log_size.saturating_sub(m);
+            let base = t.offset & !((1usize << m) - 1);
+            groups.entry((base, nfree)).or_default().push(j);
+        }
+        let mut m_tables = vec![Vec::new(); terms.len()];
+        for ((base, nfree), js) in &groups {
+            let group: Vec<&BatchTerm<'_>> = js.iter().map(|&j| &terms[j]).collect();
+            let sums = region_sums_source(g, *base, m - 1, *nfree, &group);
+            for (&j, sum) in js.iter().zip(sums) {
+                m_tables[j] = sum;
+            }
+        }
+        for r in 0..m {
+            let mut ev = [K::ZERO; 3];
+            for (t, mj) in terms.iter().zip(&m_tables) {
+                let eq_rem = eq_table(&t.lifted[r + 1..m]);
+                let mut s0 = K::ZERO;
+                let mut s1 = K::ZERO;
+                for (phi, &e) in eq_rem.iter().enumerate() {
+                    s0 += e * mj[2 * phi];
+                    s1 += e * mj[2 * phi + 1];
+                }
+                let pr = t.lifted[r];
+                for (slot, &x) in ev.iter_mut().zip(&tv) {
+                    *slot += t.coef * eqfac(pr, x) * ((K::ONE + x) * s0 + x * s1);
+                }
+            }
+            let chal = round(ev, &mut cur, &mut rs, transcript);
+            for (t, mj) in terms.iter_mut().zip(&mut m_tables) {
+                t.coef *= eqfac(t.lifted[r], chal);
+                bind_low_in_place(mj, chal);
+            }
+        }
+    }
+    let n_rest = 1usize << (ell - m);
+    let mut gt = bind_bits_source(g, &eq_table(&rs[..m]), m, n_rest);
+    let mut et = vec![K::ZERO; n_rest];
+    for t in &terms {
+        let z0 = t.offset >> m;
+        if t.log_size > m {
+            let eq_t = eq_table(&t.point[m..]);
+            let coef = t.coef;
+            let dst = &mut et[z0..z0 + eq_t.len()];
+            if eq_t.len() >= PAR_BITS {
+                dst.par_iter_mut()
+                    .zip(eq_t.par_iter())
+                    .with_min_len(4096)
+                    .for_each(|(d, &e)| *d += coef * e);
+            } else {
+                for (d, &e) in dst.iter_mut().zip(&eq_t) {
+                    *d += coef * e;
+                }
+            }
+        } else {
+            et[z0] += t.coef;
+        }
+    }
+    drop(terms);
+    for _ in m..ell {
+        let ev = sumcheck_round_evals_mul2(&et, &gt);
+        let chal = round(ev, &mut cur, &mut rs, transcript);
+        bind_low_in_place(&mut et, chal);
+        bind_low_in_place(&mut gt, chal);
+    }
+    let v_g = gt[0];
+    transcript.absorb_k(b"mos/vg", v_g);
+    (
+        BatchProof {
+            sumcheck: SumcheckProof { round_msgs: msgs },
+            v_g,
+        },
+        rs,
+        v_g,
+    )
 }
 
 /// Verify the batching sum-check (spec 05 §5.4), returning
