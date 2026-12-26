@@ -301,6 +301,20 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   unchanged. **Hard cap still NOT claimed; F-48e OPEN.** Next slice: compact
   reg/ram/Shout witnesses, Derived/ROM, twist/mosaic temporaries, then retire
   `MAP_SHARED` spill and close admission/doctor in F-48e.5.
+  **Follow-up (2026-12-26, post-9cb7621):** added a per-thread last-row cache
+  in `PagedWitnessRow` (`ROW_CACHE`, table/row identity, `ZKS_W_ROW_STATS=1`
+  hit-rate diagnostic), a debug-only `BusyGuard` enforcing the documented
+  single-slice-per-thread invariant (plus `last_row_cache_avoids_repeated_paged_loads`
+  and `busy_guard_panics_on_overlapping_packed_words` tests), and bulk
+  `load_rows_words` ~1 MiB slabs for `gbits::append_direct_segment` (one
+  `load_range` per chunk instead of per row). Spartan hot loops already hoist
+  `packed_words()` once per row, so no verifier-shared line edits. Final gate
+  PASS: CT 561.4/735.0/800.2 MiB, sorted 539.2 MiB, batch 765.4/867.3/943.4
+  MiB; walls 54.77/55.66/54.79/54.69 s CT and 169.64/163.51/161.17 s batch
+  (last-row cache hit rate 4% on batch; remaining wall cost is inherent to
+  repeated full-`w` paged passes). Also fixed a CI flake in compiler's
+  `parse_str` (pid+`SystemTime` temp-name collision under parallel tests;
+  `2747cb8`, CI all green including rust/Lint).
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

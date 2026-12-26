@@ -11,12 +11,15 @@
 //! existing `prove` consumes paged rows through `packed_words()` /
 //! `for_each_one()` with **zero changes to verifier-shared crates** and
 //! byte-identical transcript/proof output. `packed_words()` loads one row
-//! into a per-thread bounded buffer (one row per rayon worker).
+//! into a per-thread bounded buffer (one row per rayon worker) with a
+//! last-row cache, avoiding repeated `PagedTable::load_range` calls when
+//! consecutive accesses hit the same row.
 //!
 //! Paged I/O failures are out-of-model host errors (same fatal policy as the
 //! paged PCS path), never a guest status.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use zks_circuit::circuit::{Params, witness_packed_row_words};
@@ -41,6 +44,17 @@ pub(crate) trait WitnessRows {
     fn row_bits(&self) -> usize;
     fn row_words_len(&self) -> usize;
     fn load_row_words(&self, u: usize, out: &mut [u64]);
+    /// Bulk contiguous row load for streaming consumers (`out.len()` is a
+    /// multiple of `row_words_len()`). Implementations keep the caller's
+    /// bounded buffer size; paged `w` issues one `load_range` per chunk
+    /// instead of one per row, reducing cache-lock/lookup overhead.
+    fn load_rows_words(&self, start: usize, out: &mut [u64]) {
+        let wpr = self.row_words_len();
+        assert_eq!(out.len() % wpr, 0, "witness row slab buffer size");
+        for (k, chunk) in out.chunks_exact_mut(wpr).enumerate() {
+            self.load_row_words(start + k, chunk);
+        }
+    }
     #[cfg_attr(not(test), allow(dead_code))]
     fn row_bit(&self, u: usize, i: usize) -> bool;
 }
@@ -62,6 +76,13 @@ impl WitnessRows for DenseWitnessRows<'_> {
         let src = self.0[u].words();
         assert_eq!(src.len(), out.len(), "witness row word buffer size");
         out.copy_from_slice(src);
+    }
+    fn load_rows_words(&self, start: usize, out: &mut [u64]) {
+        let wpr = self.row_words_len();
+        assert_eq!(out.len() % wpr, 0, "witness row slab buffer size");
+        for (k, chunk) in out.chunks_exact_mut(wpr).enumerate() {
+            chunk.copy_from_slice(self.0[start + k].words());
+        }
     }
     fn row_bit(&self, u: usize, i: usize) -> bool {
         self.0[u].bit(i)
@@ -129,6 +150,19 @@ impl PagedWitnessRows {
     }
 }
 
+impl Drop for PagedWitnessRows {
+    fn drop(&mut self) {
+        if std::env::var_os("ZKS_W_ROW_STATS").is_some() {
+            let h = ROW_CACHE_HITS.load(Ordering::Relaxed);
+            let m = ROW_CACHE_MISSES.load(Ordering::Relaxed);
+            let rate = if h + m == 0 { 0.0 } else { h as f64 / (h + m) as f64 };
+            eprintln!(
+                "[w-rows] last_row_cache_hits={h} misses={m} hit_rate={rate:.4}"
+            );
+        }
+    }
+}
+
 impl WitnessRows for PagedWitnessRows {
     fn num_rows(&self) -> usize {
         self.q
@@ -143,6 +177,10 @@ impl WitnessRows for PagedWitnessRows {
         assert_eq!(out.len(), self.wpr, "witness row word buffer size");
         ok(self.table.load_range(u * self.wpr, out));
     }
+    fn load_rows_words(&self, start: usize, out: &mut [u64]) {
+        assert_eq!(out.len() % self.wpr, 0, "witness row slab buffer size");
+        ok(self.table.load_range(start * self.wpr, out));
+    }
     fn row_bit(&self, u: usize, i: usize) -> bool {
         assert!(i < self.bits, "witness bit index out of range");
         let w = ok(self.table.get(u * self.wpr + i / 64));
@@ -150,20 +188,114 @@ impl WitnessRows for PagedWitnessRows {
     }
 }
 
-thread_local! {
-    /// Bounded per-thread buffer for one `w` row (one row per rayon worker).
-    static ROW_WORDS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+struct RowCache {
+    /// Bounded buffer for the most recently loaded `w` row on this thread.
+    words: Vec<u64>,
+    /// Identity of the paged table backing `words` (prevents stale hits if
+    /// two distinct proof stores are used on the same thread, e.g. in tests).
+    table_ptr: usize,
+    row: Option<usize>,
+    wpr: usize,
 }
 
-/// `BitRow` view onto one paged `w` row. `packed_words()` loads the row into
-/// this thread's bounded `ROW_WORDS` buffer; all Spartan/PCS consumers use one
-/// row's words within a loop iteration and never hold two rows' word slices
-/// simultaneously.
+impl RowCache {
+    const fn new() -> Self {
+        RowCache { words: Vec::new(), table_ptr: 0, row: None, wpr: 0 }
+    }
+}
+
+static ROW_CACHE_HITS: AtomicU64 = AtomicU64::new(0);
+static ROW_CACHE_MISSES: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Per-thread last-row cache for `ROW_WORDS` (one row per rayon worker).
+    static ROW_CACHE: RefCell<RowCache> = const { RefCell::new(RowCache::new()) };
+    /// Debug-only guard: true while `packed_words()` is loading a row or
+    /// `for_each_one()` holds a live slice from `ROW_CACHE`.
+    static ROW_WORDS_BUSY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Debug-only re-entrancy / live-slice guard for `ROW_CACHE`.
+///
+/// `BitRow::packed_words(&self) -> Option<&[u64]>` returns a plain slice with
+/// no drop token, so the borrow cannot be tracked by Rust's borrow checker.
+/// Under `debug_assertions`, any nested `packed_words()` call — including one
+/// made from inside a `for_each_one()` closure while its slice is live, or a
+/// re-entrant call during a cache miss load — panics here instead of silently
+/// aliasing/overwriting the thread-local row buffer.
+struct BusyGuard;
+
+impl BusyGuard {
+    fn enter() -> Self {
+        if cfg!(debug_assertions) {
+            ROW_WORDS_BUSY.with(|busy| {
+                assert!(
+                    !busy.get(),
+                    "PagedWitnessRow::packed_words called while another ROW_WORDS slice is live on this thread (single-slice-per-thread invariant)"
+                );
+                busy.set(true);
+            });
+        }
+        BusyGuard
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        if cfg!(debug_assertions) {
+            ROW_WORDS_BUSY.with(|busy| busy.set(false));
+        }
+    }
+}
+
+/// `BitRow` view onto one paged `w` row.
+///
+/// **Invariant (single slice per thread):** `packed_words()` returns a slice
+/// into `ROW_CACHE`, a thread-local buffer reused on the next call. A consumer
+/// must not hold two `ROW_CACHE` slices at once on the same thread, and must
+/// not call `packed_words()` / `for_each_one()` while a slice from an earlier
+/// call is still live. All Spartan/PCS consumers obey this (they consume one
+/// row's words within a loop iteration before advancing to the next row).
+/// Under `debug_assertions`, `BusyGuard` panics on re-entrancy and on any
+/// `packed_words()` call issued from inside `for_each_one()`.
 pub(crate) struct PagedWitnessRow {
     table: Arc<PagedTable<u64>>,
     row: usize,
     wpr: usize,
     bits: usize,
+}
+
+impl PagedWitnessRow {
+    /// Return this row's words from the thread-local cache, loading only on a
+    /// table/row change. Caller must uphold the single-slice-per-thread
+    /// invariant (enforced by `BusyGuard` at the public `BitRow` entry points).
+    fn words_for_row(&self) -> &[u64] {
+        ROW_CACHE.with_borrow_mut(|cache| {
+            let ptr = Arc::as_ptr(&self.table) as usize;
+            if cache.table_ptr != ptr
+                || cache.row != Some(self.row)
+                || cache.wpr != self.wpr
+                || cache.words.len() < self.wpr
+            {
+                ROW_CACHE_MISSES.fetch_add(1, Ordering::Relaxed);
+                if cache.words.len() < self.wpr {
+                    cache.words.resize(self.wpr, 0);
+                }
+                ok(self.table.load_range(self.row * self.wpr, &mut cache.words[..self.wpr]));
+                cache.table_ptr = ptr;
+                cache.row = Some(self.row);
+                cache.wpr = self.wpr;
+            } else {
+                ROW_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+            }
+            // SAFETY: `ROW_CACHE` is thread-local and never shrunk/reallocated
+            // while a returned slice is live; `BusyGuard` (debug) plus the
+            // documented single-slice-per-thread invariant prevent overlapping
+            // mutable reuse of `cache.words`. The slice's lifetime is tied to
+            // `&self` by the `BitRow` trait signature.
+            unsafe { std::slice::from_raw_parts(cache.words.as_ptr(), self.wpr) }
+        })
+    }
 }
 
 impl BitRow for PagedWitnessRow {
@@ -173,27 +305,33 @@ impl BitRow for PagedWitnessRow {
 
     fn bit(&self, i: usize) -> bool {
         assert!(i < self.bits, "witness bit index out of range");
+        let ptr = Arc::as_ptr(&self.table) as usize;
+        let cached = ROW_CACHE.with_borrow(|cache| {
+            if cache.table_ptr == ptr
+                && cache.row == Some(self.row)
+                && cache.wpr == self.wpr
+                && i / 64 < cache.words.len()
+            {
+                Some((cache.words[i / 64] >> (i % 64)) & 1 == 1)
+            } else {
+                None
+            }
+        });
+        if let Some(b) = cached {
+            return b;
+        }
         let w = ok(self.table.get(self.row * self.wpr + i / 64));
         (w >> (i % 64)) & 1 == 1
     }
 
     fn packed_words(&self) -> Option<&[u64]> {
-        ROW_WORDS.with_borrow_mut(|buf| {
-            if buf.len() < self.wpr {
-                buf.resize(self.wpr, 0);
-            }
-            ok(self.table.load_range(self.row * self.wpr, &mut buf[..self.wpr]));
-            // SAFETY: `ROW_WORDS` is thread-local and never shrunk/reallocated
-            // while returned slices are live; `BitRow` consumers use one row's
-            // slice at a time (the next `packed_words()` call on this thread
-            // only overwrites the same buffer after the prior slice is dead).
-            // The slice's lifetime is tied to `&self` by the trait signature.
-            Some(unsafe { std::slice::from_raw_parts(buf.as_ptr(), self.wpr) })
-        })
+        let _guard = BusyGuard::enter();
+        Some(self.words_for_row())
     }
 
     fn for_each_one<F: FnMut(usize)>(&self, mut f: F) {
-        let words = self.packed_words().expect("paged witness row words");
+        let words = self.words_for_row();
+        let _guard = BusyGuard::enter();
         for (wi, &w) in words.iter().enumerate() {
             let mut m = w;
             while m != 0 {
@@ -268,6 +406,14 @@ mod tests {
                 assert_eq!(paged.row_bit(u, i), dense[u].bit(i), "row {u} bit {i}");
             }
         }
+        // Bulk slab load (used by g-bits direct segments) matches dense rows.
+        let wpr = paged.row_words_len();
+        let mut slab = vec![0u64; dense.len() * wpr];
+        paged.load_rows_words(0, &mut slab);
+        let dense_rows = DenseWitnessRows(&dense);
+        let mut dense_slab = vec![0u64; dense.len() * wpr];
+        dense_rows.load_rows_words(0, &mut dense_slab);
+        assert_eq!(slab, dense_slab, "bulk row slab must match dense");
         let handles = paged.row_handles();
         for (u, h) in handles.iter().enumerate() {
             assert_eq!(h.packed_words(), Some(dense[u].words()), "BitRow words row {u}");
@@ -293,5 +439,80 @@ mod tests {
         drop(paged);
         assert_eq!(store.active_tables(), 0, "paged w table released");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn last_row_cache_avoids_repeated_paged_loads() {
+        let (trace, params) = toy_trace();
+        let dir = std::env::temp_dir().join(format!("zks-w-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 1 << 20,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "w-cache-test".into(),
+        })
+        .unwrap();
+        let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
+        let handles = paged.row_handles();
+        let wpr = paged.row_words_len();
+        let before = store.stats().element_reads;
+        // Copy out of the thread-local buffer before the next packed_words()
+        // call (single-slice-per-thread invariant).
+        let first = handles[0].packed_words().unwrap().to_vec();
+        assert_eq!(first.len(), wpr);
+        let after_first = store.stats().element_reads;
+        assert!(after_first > before, "first access must load the row");
+        assert_eq!(handles[0].packed_words().unwrap(), first.as_slice());
+        assert_eq!(
+            store.stats().element_reads,
+            after_first,
+            "same-row packed_words must hit the last-row cache"
+        );
+        assert_eq!(handles[0].bit(1), first[0] >> 1 & 1 == 1);
+        assert_eq!(
+            store.stats().element_reads,
+            after_first,
+            "bit() must use the cached row"
+        );
+        let other = handles[1].packed_words().unwrap();
+        assert_eq!(
+            store.stats().element_reads - after_first,
+            wpr as u64,
+            "row change must load exactly one row"
+        );
+        assert_ne!(other, first.as_slice());
+        drop(handles);
+        drop(paged);
+        assert_eq!(store.active_tables(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "single-slice-per-thread invariant")]
+    fn busy_guard_panics_on_overlapping_packed_words() {
+        let (trace, params) = toy_trace();
+        let dir = std::env::temp_dir().join(format!("zks-w-guard-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 1 << 20,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "w-guard-test".into(),
+        })
+        .unwrap();
+        let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
+        let handles = paged.row_handles();
+        // Nested packed_words() while for_each_one holds a live ROW_WORDS slice.
+        handles[0].for_each_one(|_| {
+            let _ = handles[1].packed_words();
+        });
     }
 }

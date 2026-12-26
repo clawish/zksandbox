@@ -2083,7 +2083,7 @@ pub fn witness_packed_row_words(
     let s_out = state_out_words(trace, j * n + n - 1, exit_code);
     words[o_s_in / 64..o_s_in / 64 + 4].copy_from_slice(&s_in);
     words[o_s_out / 64..o_s_out / 64 + 4].copy_from_slice(&s_out);
-    if cc.nw % 64 != 0 {
+    if !cc.nw.is_multiple_of(64) {
         words[words.len() - 1] &= (1u64 << (cc.nw % 64)) - 1;
     }
 }

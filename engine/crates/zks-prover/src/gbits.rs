@@ -224,11 +224,18 @@ impl<'a> Writer<'a> {
     fn append_direct_segment(&mut self, w: &dyn WitnessRows, sg: &Segment) {
         let start = sg.block << sg.log_cols;
         let n = 1usize << sg.log_cols;
-        let mut buf = vec![0u64; w.row_words_len()];
-        for u in 0..w.num_rows() {
-            assert!(start + n <= w.row_bits(), "direct segment exceeds witness row");
-            w.load_row_words(u, &mut buf);
-            self.append_packed_range(&buf, start, n);
+        assert!(start + n <= w.row_bits(), "direct segment exceeds witness row");
+        let wpr = w.row_words_len();
+        // ~1 MiB bounded row slab: one paged `load_range` per chunk instead
+        // of one per row (same row bits, same writer order).
+        let chunk_rows = ((1usize << 20) / (wpr * 8).max(1)).clamp(1, 64);
+        let mut buf = vec![0u64; chunk_rows * wpr];
+        for base in (0..w.num_rows()).step_by(chunk_rows) {
+            let count = (w.num_rows() - base).min(chunk_rows);
+            w.load_rows_words(base, &mut buf[..count * wpr]);
+            for k in 0..count {
+                self.append_packed_range(&buf[k * wpr..(k + 1) * wpr], start, n);
+            }
         }
     }
 

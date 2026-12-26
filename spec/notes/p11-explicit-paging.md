@@ -863,17 +863,33 @@ unchanged) and builds one row's `u64` words from `trace[j*n..(j+1)*n]`
 identically to `witness_packed`. New prover-only
 `zks_prover::witness_rows`:
 - `WitnessRows` bit-source trait (dense + paged impls) with `num_rows`,
-  `row_bits`, `row_words_len`, `load_row_words`, `row_bit`; consumers request
-  one row into a caller-owned bounded buffer (no whole-`w` accessor).
+  `row_bits`, `row_words_len`, `load_row_words`, `load_rows_words`, `row_bit`;
+  consumers request one row or a bounded ~1 MiB row slab into a caller-owned
+  buffer (no whole-`w` accessor). `gbits::append_direct_segment` uses the bulk
+  slab path so `build_paged_g` issues one `load_range` per chunk instead of one
+  per row.
 - `PagedWitnessRows::build` streams `w` rows from the trace in bounded ~1 MiB
   chunks into one `PagedTable<u64>` (`w-bits`, `q * NW/64` u64 words) inside the
   proof's own `PagingPlan.store` (no global store/cache); trace is already live
   for compact witnesses, so its lifetime is not extended.
 - `gbits::build_paged_g` direct segments read row slices through `WitnessRows`.
 - `PagedWitnessRow` implements `zks_spartan::r1cs::BitRow` with a bounded
-  per-thread `ROW_WORDS` buffer (`packed_words()` loads one row; `for_each_one`
-  iterates set bits from those words), so `spartan::prove` runs **unchanged**
-  on `&[PagedWitnessRow]` (q × ~48 B handles sharing one `Arc<PagedTable<u64>>`).
+  per-thread `ROW_CACHE` last-row buffer (table pointer + row id + words):
+  `packed_words()` skips `PagedTable::load_range` when the same row is
+  requested again (`ZKS_W_ROW_STATS=1` diagnostic prints hits/misses), `bit()`
+  reads cached words without a paged lookup, and `for_each_one` iterates set
+  bits from those words, so `spartan::prove` runs **unchanged** on
+  `&[PagedWitnessRow]` (q × ~48 B handles sharing one `Arc<PagedTable<u64>>`).
+  **Single-slice-per-thread invariant:** `packed_words` returns a slice into
+  thread-local `ROW_CACHE`; callers must not hold two slices at once or call
+  `packed_words`/`for_each_one` while a slice is live. Under `debug_assertions`,
+  `BusyGuard` panics on re-entrancy or on any `packed_words()` call issued from
+  inside `for_each_one()`; `busy_guard_panics_on_overlapping_packed_words`
+  regression-tests this. `last_row_cache_avoids_repeated_paged_loads` verifies
+  zero extra `element_reads` on same-row calls. Spartan hot loops already hoist
+  `packed_words()` once per row (`pair_sums`, `segment_table_packed`,
+  `eval_segment_with_eq`, `cross_prove`), so no verifier-shared crate line edits
+  were needed or made.
 - `w-bits` is dropped immediately after Spartan (`drop(w_source)`); dense
   fallback (A<24 / no plan / test-disable) keeps `cpu::witness_packed` exactly.
   Paged I/O errors keep the fatal out-of-model host-error policy.
@@ -896,11 +912,31 @@ proof identity + `zks run` verify OK; 12 GiB host).**
 | batch | 448 MiB | 1118.3 | **877.4** | 429.4 | 83.36 → 162.81 s |
 | batch | 512 MiB | 1171.8 | **933.3** | 421.3 | 85.35 → 161.18 s |
 
-A tightened-allowance re-run of the same gate measured 561.8/732.8/805.7 MiB
-(CT pinned), 542.4 MiB (sorted), 767.0/871.8/936.9 MiB (batch) — ±7 MiB host
-variance, residuals 285–425 MiB. Wall increases ~1.5–1.7× from repeated paged
-row reads across Spartan's rounds (contract permits slower for a real resident
-cap). Scratch telemetry
+**Follow-up optimization (last-row cache + `BusyGuard` + bulk row slabs; same
+proof hashes, no verifier-shared crate edits).** Final
+`f48e3-paging-gate.mjs` PASS:
+
+| workload | ram | peak RSS (MiB) | residual | wall (s) |
+|---|---:|---:|---:|---:|
+| credit-transfer | 256 MiB | 561.4 | 305.4 | 54.77 |
+| credit-transfer | 448 MiB | 735.0 | 287.0 | 55.66 |
+| credit-transfer | 512 MiB | 800.2 | 288.2 | 54.79 |
+| credit-transfer | 128 MiB sorted | 539.2 | 411.2 | 54.69 |
+| batch | 256 MiB | 765.4 | 509.4 | 169.64 |
+| batch | 448 MiB | 867.3 | 419.3 | 163.51 |
+| batch | 512 MiB | 943.4 | 431.4 | 161.17 |
+
+`ZKS_W_ROW_STATS=1` on batch @512 MiB: `last_row_cache_hits=16384`,
+`misses=393217`, `hit_rate=0.0400` — same-row reuse is only 4% of `packed_words`
+calls (Spartan scans rows sequentially across ~24 passes, so the same row is
+rarely consecutive). The bulk `load_rows_words` slab reduces `load_range` calls
+in `build_paged_g` by ~32×. Overall wall improves slightly at batch-p256
+(172.68 → 169.64 s) and is flat within ±3% host variance elsewhere; the
+~1.5–1.9× wall regression vs the pre-w-slice baseline is inherent to repeatedly
+reading the 530 MiB `w-bits` table through the bounded paged store across all
+Spartan/PCS phases (contract permits slower for a real resident cap). Reducing
+it further requires algorithmic chunking of Spartan/PCS passes, out of scope
+for this slice. Scratch telemetry
 (batch @512 MiB with `ZKS_PAGED_STATS=1`): `tables_created=28`,
 `active_tables=26`, `bytes_read=5,341,970,432`, `bytes_written=2,117,337,088`
 at RAM twist; `tables_created=59`, `active_tables=23`,
