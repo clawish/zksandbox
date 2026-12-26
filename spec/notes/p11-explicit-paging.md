@@ -484,9 +484,12 @@ Production bounded paging for A>=24 (A in 24..=28) in `zks-prover` /
 - `zks_paged::configure_prover` is process-global and **first-call-wins** (the
   `hostmem::init` call at startup installs the resolved `ram`/`scratch_dir`);
   later calls are ignored, so a long-lived process needing different memory
-  config must start fresh. `paged::plan(a)` caches plans **per A** (not the
-  first A): A<24 returns `None` without poisoning a later A>=24 proof in the
-  same process (regression test `f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a`).
+  config must start fresh. `paged::plan(a)` caches a **single active plan**
+  (`Arc<PagingPlan>`; F-48e.4 review): A<24 returns `None` without poisoning a
+  later A>=24 proof, and switching A evicts/drops the old plan and its
+  `BlockStore` cache so only the active plan's store/cache is live (regression
+  test `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a`).
+  Callers hold the returned `Arc` for their proof lifetime.
 - `zks doctor` now shows the effective access mode (`raw-random` vs
   `address-sorted`) and partition split (m0 sorted stream 16 MiB when sorted),
   keeps the interim `hard resident cap: WARN`, and warns below 128 MiB
@@ -556,7 +559,7 @@ F-48e.4/.5.)
   batch-p448 2374.5 (1926.5)/69.91 s; batch-p512 2426.4 (1914.4)/70.45 s` —
   all proof hashes identical, verify OK.
 - `cargo test --offline -p zks-memcheck --features prover`: 52 passed (adds the
-  per-A plan-cache regression `f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a`,
+  single-active plan-cache regression `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a`,
   `f48e3_m0_policy_matches_f48e2_partition_thresholds`,
   `f48e3_sorted_key_loader_handles_sparse_gaps`); `zks-paged` 14 passed;
   `zkvm-receipt` 3+8+1; `zks-sdk` 9; `zks` CLI 13; `zks-prover` unchanged
@@ -659,7 +662,11 @@ subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
   store instead of PCS staying on the first store with a second cache/budget.
   `clear_shared_store` must run before scratch-dir cleanup so the static
   handle never retains stale store/tables/fds; backing files are unlinked at
-  open and dropping a store closes its handles.
+  open and dropping a store closes its handles. The `paged::plan` cache is
+  **single-active** (`Arc<PagingPlan>`): switching A drops the previous plan
+  and its `BlockStore`/cache (verified by `Weak` upgrade check in
+  `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a`), and
+  `replace_shared_store` explicitly drops the returned old store handle.
 - With a registered store (`A>=24` paging active), `BitPCS::commit_packed`
   streams `pack_packed`, the level-0 coset NTT (`encode_coset_col_major`
   equivalent stage-by-stage over paged blocks), leaf hashing and every Merkle

@@ -57,7 +57,7 @@ impl M0Storage {
 
 fn make_m0_storage(ram_a: usize, m0: &BTreeMap<usize, u64>) -> M0Storage {
     if let Some(plan) = paged::plan(ram_a as u32) {
-        if let Some(table) = paged::build_sorted_m0(plan, ram_a as u32, m0) {
+        if let Some(table) = paged::build_sorted_m0(plan.as_ref(), ram_a as u32, m0) {
             return M0Storage::Paged(table);
         }
     }
@@ -505,6 +505,7 @@ pub fn prove_execution(
     crate::memtrace::mark("routers");
 
     // Step 6: bytecode Shout.
+    let paging = paged::plan(derived.ram_a as u32);
     let plan = crate::shout_plan::build_shout_plan(
         derived,
         n,
@@ -512,7 +513,7 @@ pub fn prove_execution(
         &reg_bits,
         &sh_claims,
         &st_claims[1],
-        paged::plan(derived.ram_a as u32),
+        paging.as_deref(),
     )?;
     let (shout_proof, shout_claims) = shout_prove_with(
         &plan.params,
@@ -525,7 +526,7 @@ pub fn prove_execution(
     drop(sh_comps);
     drop(plan);
     if let Some(p) = paged::plan(derived.ram_a as u32) {
-        paged::log_stats(p);
+        paged::log_stats(&p);
     }
     crate::memtrace::mark("shout");
 

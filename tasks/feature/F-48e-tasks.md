@@ -125,7 +125,8 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   64 MiB (CT pinned 1,056 MiB, CT sorted 1,195 MiB, batch 2,012 MiB) plus
   previous-RSS + 128 MiB regression guard; A/B switch is test-feature-only
   (`test-policy-switch` + `ZKS_PAGED_TEST_DISABLE`, compiled out of default
-  release); `plan()` cache is per-A (A<24 does not poison A>=24); first-call-wins
+  release); `plan()` cache is single-active (A<24 does not poison A>=24; switching
+  A evicts/drops the old plan and its BlockStore cache — F-48e.4 review); first-call-wins
   `configure_prover` documented. `paged::checked` panic-to-structured-error
   refactor recorded as F-48e.4/.5 residual. No hard total RSS cap claimed
   before F-48e.5.
@@ -176,7 +177,13 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `shared_store` clones it; `clear_shared_store` removes it) and `PagingPlan`
   publishes its one shared `BlockStore` there, replacing any earlier plan's
   store so PCS and all phases never split across two caches; the old return
-  is handled explicitly (not ignored). When a store is registered (A>=24
+  is handled explicitly and dropped. The `plan()` cache holds a single active
+  `Arc<PagingPlan>`: switching A evicts/drops the previous plan and its
+  `BlockStore` cache, so only the active plan's store/cache is live;
+  `f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a` proves
+  A1→A2 uses the new store for PCS (`shared_store` config matches A2), drops
+  old A1 (`Weak` upgrade fails), and rebuilds correct A1 params on return.
+  When a store is registered (A>=24
   paging active), `BitPCS::commit_packed` pages the level-0
   `pack_packed`, `eq_table`, coset NTT encode, leaf hashes and every Merkle
   layer as `PagedTable`s (`PagedTree`/`PagedLevel0`); `BitPCS::open_packed`

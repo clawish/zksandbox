@@ -316,7 +316,7 @@ impl RawGc {
 
     fn collect<R: WordReader + ?Sized>(&mut self, mem: &R, root_top: u64) -> Result<(), GcError> {
         self.stats.collection_attempts = self.stats.collection_attempts.saturating_add(1);
-        if root_top < RAW_ROOT_STACK_BASE || root_top > RAW_ROOT_STACK_LIMIT || (root_top & 7) != 0 {
+        if !(RAW_ROOT_STACK_BASE..=RAW_ROOT_STACK_LIMIT).contains(&root_top) || (root_top & 7) != 0 {
             return Err(GcError::InternalFault);
         }
         if self

@@ -10,7 +10,7 @@
 //! hard RSS cap until F-48e.4/.5.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use zks_field::K;
@@ -204,10 +204,11 @@ fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> Blo
 /// dropping it here releases that store handle (its live tables are unlinked
 /// and close when their owning phase/plan releases them).
 fn replace_shared_store(store: &BlockStore, a: u32) {
-    if zks_paged::register_shared_store(store.clone()).is_some() {
+    if let Some(old) = zks_paged::register_shared_store(store.clone()) {
         eprintln!(
             "[zks-paged] replaced process shared store with new PagingPlan A={a} (PCS and all phases now share this store)"
         );
+        drop(old);
     }
 }
 
@@ -218,24 +219,33 @@ fn replace_shared_store(store: &BlockStore, a: u32) {
 /// - `AddressSorted` (smaller `ram`): no pinned window; `m0_list` is a bounded
 ///   `PagedTable<u64>` read in address-sorted order and twist tables share the
 ///   remaining `cache_streams`.
-pub fn plan(a: u32) -> Option<&'static PagingPlan> {
-    // Per-A cache: an A<24 (or A>28) call must never poison a later A>=24
-    // proof in the same long-lived process (e.g. SDK serving multiple images).
+pub fn plan(a: u32) -> Option<Arc<PagingPlan>> {
+    // Single-active-plan cache: an A<24 (or A>28) call must never poison a
+    // later A>=24 proof in the same long-lived process, and switching from
+    // A1 to A2 must drop the old plan's store/cache instead of retaining one
+    // store per A (two caches/budgets, and PCS on the newest store while the
+    // old plan's twist/Shout still pointed at its own store). Callers hold an
+    // `Arc` for the lifetime of their proof; when the active-A cache replaces
+    // the entry the old plan (and its BlockStore cache) drops as soon as no
+    // in-flight proof still owns it.
     if a < PAGED_MIN_A || a > MAX_MODELLED_A {
         return None;
     }
-    static PLANS: Mutex<Vec<Option<&'static PagingPlan>>> = Mutex::new(Vec::new());
-    let mut plans = PLANS.lock().unwrap_or_else(|e| e.into_inner());
-    let idx = a as usize;
-    if plans.len() <= idx {
-        plans.resize(idx + 1, None);
-    }
-    if plans[idx].is_none() {
-        if let Some(built) = build_plan(a) {
-            plans[idx] = Some(Box::leak(Box::new(built)));
+    static ACTIVE_PLAN: Mutex<Option<(u32, Arc<PagingPlan>)>> = Mutex::new(None);
+    let mut active = ACTIVE_PLAN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_a, p)) = active.as_ref() {
+        if *cached_a == a {
+            return Some(Arc::clone(p));
         }
     }
-    plans[idx]
+    let built = build_plan(a)?;
+    let new_plan = Arc::new(built);
+    let previous = active.replace((a, Arc::clone(&new_plan)));
+    drop(active);
+    if let Some((_old_a, old_plan)) = previous {
+        drop(old_plan);
+    }
+    Some(new_plan)
 }
 
 fn build_plan(a: u32) -> Option<PagingPlan> {
@@ -603,10 +613,14 @@ mod tests {
         assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
     }
 
+    /// Serializes the two paged tests that share the process-global plan/
+    /// shared-store state and scratch config.
+    static PAGED_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     /// Shared test configuration: first-call-wins process-global config with
     /// ram=256 MiB (A=24 pinned). Both paged tests use it; the scratch dir
     /// stays alive (all backing files are unlinked at creation).
-    fn test_plan(a: u32) -> Option<&'static PagingPlan> {
+    fn test_plan(a: u32) -> Option<Arc<PagingPlan>> {
         let dir = std::env::temp_dir().join(format!("zks-memcheck-paged-shared-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let _ = zks_paged::configure_prover(zks_paged::ProverPagingConfig {
@@ -634,6 +648,7 @@ mod tests {
 
     #[test]
     fn f48e4_repeated_paged_builds_release_tables_and_fds() {
+        let _guard = PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let plan = test_plan(24).expect("A=24 plan");
         let store = &plan.store;
         assert_eq!(plan.mode, RandomAccessMode::Pinned);
@@ -653,7 +668,7 @@ mod tests {
 
             let mut shout = PagedShoutTable::new();
             for h in 0..4usize {
-                shout.add_column(plan, 256, |k| K::from_u128((k + h) as u128));
+                shout.add_column(plan.as_ref(), 256, |k| K::from_u128((k + h) as u128));
             }
             assert_eq!(store.active_tables(), base_tables + 7);
             #[cfg(target_os = "linux")]
@@ -683,25 +698,63 @@ mod tests {
     }
 
     #[test]
-    fn f48e3_plan_cache_is_per_a_and_not_poisoned_by_small_a() {
-        // A=20 proof first: no plan, and it must not cache a poisoned slot.
+    fn f48e3_plan_cache_is_single_active_and_not_poisoned_by_small_a() {
+        let _guard = PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // A=20 proof first: no plan, and it must not poison a later A>=24.
         assert!(plan(20).is_none());
         let p24 = test_plan(24).expect("A=24 plan after A=20");
         assert_eq!(p24.mode, RandomAccessMode::Pinned);
         assert_eq!(p24.twist_cache_bytes, 112 << 20);
         assert_eq!(p24.m0_cache_bytes, 128 << 20);
-        // Repeated A=24 calls reuse the same cached plan.
+        let p24_cfg = p24.store.config();
+        // Repeated A=24 calls reuse the same cached active plan.
         let p24_again = plan(24).expect("A=24 cached");
-        assert!(std::ptr::eq(p24, p24_again));
-        // A=25 at 256 MiB cannot pin 256 MiB -> address-sorted plan, distinct.
+        assert!(Arc::ptr_eq(&p24, &p24_again));
+        drop(p24_again);
+        let p24_weak = Arc::downgrade(&p24);
+        // PCS's shared store is the active plan's store (A=24 cache = 112 MiB).
+        let shared24 = zks_paged::shared_store().expect("A=24 shared store");
+        assert_eq!(shared24.config().cache_bytes, p24_cfg.cache_bytes);
+
+        // A=25 at 256 MiB cannot pin 256 MiB -> address-sorted plan; switching
+        // A must evict the old plan and drop its store/cache, not retain both.
+        drop(p24);
         let p25 = plan(25).expect("A=25 plan");
         assert_eq!(p25.mode, RandomAccessMode::AddressSorted);
         assert_eq!(p25.twist_cache_bytes, (240 << 20) - (16 << 20));
-        assert!(!std::ptr::eq(p24, p25));
-        assert!(std::ptr::eq(p25, plan(25).expect("A=25 cached")));
-        // A<24 after A>=24 still returns None without disturbing the cache.
+        assert!(
+            p24_weak.upgrade().is_none(),
+            "A=25 must evict/drop the old A=24 PagingPlan and its BlockStore cache"
+        );
+        assert!(Arc::ptr_eq(&p25, &plan(25).expect("A=25 cached")));
+        let p25_cfg = p25.store.config();
+        let shared25 = zks_paged::shared_store().expect("A=25 shared store");
+        assert_eq!(
+            shared25.config().cache_bytes, p25_cfg.cache_bytes,
+            "PCS shared store must be the new A=25 store, not the old A=24 store"
+        );
+        assert_ne!(p24_cfg.cache_bytes, p25_cfg.cache_bytes);
+        assert_ne!(shared24.config().cache_bytes, shared25.config().cache_bytes);
+
+        // A<24 after A>=24 returns None without disturbing the active A=25.
         assert!(plan(23).is_none());
-        assert!(std::ptr::eq(p24, plan(24).expect("A=24 still cached")));
+        assert!(Arc::ptr_eq(&p25, &plan(25).expect("A=25 still cached")));
+        // Switching back to A=24 rebuilds correct A=24 params (not poisoned)
+        // and evicts A=25's store/cache again.
+        let p25_weak = Arc::downgrade(&p25);
+        drop(p25);
+        let p24_b = plan(24).expect("A=24 rebuilt after A=25");
+        assert_eq!(p24_b.mode, RandomAccessMode::Pinned);
+        assert_eq!(p24_b.twist_cache_bytes, 112 << 20);
+        assert_eq!(p24_b.m0_cache_bytes, 128 << 20);
+        assert!(p25_weak.upgrade().is_none(), "A=24 must evict/drop the old A=25 plan");
+        assert_eq!(
+            zks_paged::shared_store()
+                .expect("A=24 rebuilt shared store")
+                .config()
+                .cache_bytes,
+            p24_b.store.config().cache_bytes
+        );
         // A>28 is outside the model and has no plan.
         assert!(plan(29).is_none());
     }
