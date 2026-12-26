@@ -567,6 +567,30 @@ proof element, the output claims and the next challenge after the protocol
   the lockstep outer rounds implement the same message format with a local
   Lagrange helper, `interpolate_eval`, `_interp`).
 
+## Implementation performance note (P-13 / F-58, 2026-12-26 — non-normative)
+
+The protocol, relation system, transcript labels, proof layout and verifier
+above are fixed. After sparse RAM Twist (P-12/F-55) and PCS optimization
+(F-57), Spartan is the remaining dominant CPU phase (~31–37% of the CT
+baseline). F-48e.4 paged witness `w` cut peak RSS but raised wall ~1.5–1.7×
+because `BitRow::packed_words()` re-reads rows from the paged store on
+repeated calls; P-13 (`tasks/probe/P-13-tasks.md`) profiles per-relation and
+per-round cost and the read pattern before F-58
+(`tasks/feature/F-58-tasks.md`) applies implementation-only changes.
+
+Candidate prover-only levers: per-thread last-row cache / bounded row-slab
+loading and fused row scans across relations; relation-specialized evaluators
+(u64 bit-sliced GF(2), byte-LUT K linear combinations, skip/merge zero/duplicate
+rows, compiled shift/mux/address templates); per-proof caching of relation
+structure/eq/LUTs and buffer reuse; contiguous-chunk parallelism with proof
+hashes checked across thread counts; field-arithmetic hot-loop work shared
+with F-56. Each optimization must keep sumcheck messages, transcript and proof
+bytes identical (CT `0e70358d…fe9985`, batch `6dab3860…38ea`) and preserve
+`verifier.wasm` (`3e1f19c3…`). Removing or reordering relations, changing the
+relation set, or protocol-level batching that changes messages/transcripts is
+out of scope (requires a version/vk/verifier decision). See
+`spec/notes/prover-speed-levers-2026-12-26.md` "Spartan specifics".
+
 ## Integration notes
 
 * 2026-10-16 (13): corrected the per-round soundness of the shared instance rounds of the lockstep outer sum-check to `6/|K|` (`T = 2` relations, each contributing `3/|K|`); row rounds stay at `3/|K|`; the total `ε_outer` of Lemma 6.1 is unchanged. `params.py` already uses `rbr_num = 6` for this row (13.2 row 2).

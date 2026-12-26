@@ -27,7 +27,9 @@ F-55 unless the owner prioritizes it.
    streaming, Spartan sumcheck, witness/trace build, commit tree (PCS
    open/commit has its dedicated task **F-57**; do not duplicate PCS work
    here); reuse F-48e.4 paged/streaming tables where useful (do not duplicate
-   caches).
+   caches). Spartan-specific profiling/implementation is split into probe
+   **P-13** and feature **F-58**; F-56 keeps field math / thread-scaling /
+   other phases and coordinates with F-58 (no duplicate work).
 4. **Remaining `ram twist` after sparse** — attribute the non-address time
    (WriteLog, cycle rounds, Val/fin/virt/onehot) with the box timers; optimize
    cycle-round CSR merge/bind and any hot setup (`sparse m0` seeding) before

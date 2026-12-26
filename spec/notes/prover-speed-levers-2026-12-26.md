@@ -93,3 +93,60 @@ GPU (F-43) is a separate larger project. The PCS-specific work is tracked in
 - Feature-gate prototypes until verified; keep fallbacks and density guards;
   do not silently disable an optimization via a plain env var in release.
 - Sleep the box after runs; bound memory to avoid OOM.
+
+## Spartan specifics — probe P-13, feature F-58
+
+Spartan is the remaining CPU hotspot once sparse RAM Twist (P-12/F-55) and
+PCS commit/open (F-57) are addressed. Baseline single-thread CT profile (P-03):
+Spartan ~16 s of 44 s (~31–37%); echo 1.4 s; batch likely higher in absolute
+terms. F-48e.4 paged `w` (9cb7621) made peak RSS much lower but raised wall
+~1.5–1.7× (CT 35→53 s, batch 85→161 s) because `BitRow::packed_words()`
+re-reads a row from the paged store under the store mutex on repeated calls.
+That regression is a prover implementation issue first, before any algorithmic
+work.
+
+Rules: protocol, relations, transcript, keygen/vk, proof format and bytes are
+fixed; optimizations are prover-only and must reproduce the same proof hashes
+(CT `0e70358d…fe9985`, batch `6dab3860…38ea`) and verify. No relation removal,
+no relation/claim reordering, no batching that changes sumcheck messages, no
+verifier-shared source line shifts (pinned `verifier.wasm`). Use the same
+box/threads/protocol for before/after; keep gate wall/RSS honest; no speed claim
+without numbers.
+
+Candidate levers (profile first, in this order):
+
+1. **Paged-`w` read path (implementation):** per-thread last-row cache
+   (same row + words reused, skip `load_range`), bounded row-slab per thread
+   (load contiguous rows sequentially, evaluate all relations/round
+   contributions for the slab), fuse row scan across relations; chunk reads
+   before parallel field eval; keep deterministic reduction order and verify
+   proof hashes across `RAYON_NUM_THREADS`.
+2. **Relation specialization (implementation):** CPU relation set is fixed and
+   regular (bit logic, muxes, linear checks). Profile per-relation time/call
+   counts (`packed_words` calls, round-0 vs later rounds) on CT/batch.
+   Classify each relation; evaluate GF(2) relations with u64 bit-sliced word
+   ops and byte LUTs (extend the existing `FlatGf2Mat`/Gf2RelCache paths), K
+   linear combinations with byte-LUT tables, skip all-zero rows/columns and
+   no-op entries, merge duplicate rows; compile structured templates (shift /
+   mux / address selects) to direct bit/byte selection instead of generic sparse
+   matrix loops. Every evaluator must give bit-identical sumcheck messages.
+3. **Per-proof caching / allocation reuse:** compute relation structure once per
+   proof (`T`-fixed), reuse `eq_inst`/eq chunks/LUTs/accumulators across rounds
+   and relations, avoid `Vec<Vec<_>>` churn, keep accumulators in low-width
+   form where exact; avoid recomputing `A·w`/`B·w`/`C·w` arrays per round if
+   protocol order allows (profile first).
+4. **Parallelism & chunking:** parallel over contiguous instance ranges with
+   one sequential paged stream per worker; tune chunk size and excess
+   thread count/overhead; measure default rayon vs `RAYON_NUM_THREADS=1` and
+   intermediate counts; proof hashes must match across all.
+5. **Field arithmetic:** after read/specialization wins, benchmark hot K
+   evaluation; byte-LUT linear forms, portable limb or `mulx`/ADX, AVX2/NEON
+   if available; keep field values/proof bytes identical (same F-56 rule).
+
+Out of scope: protocol-level relation batching/merging that changes messages or
+transcript; dropping/swapping constraints; changing `w`/`g` layout or `T`/profile
+(needs a new version/vk/verifier decision, not this task).
+
+Probe P-13 (`tasks/probe/P-13-tasks.md`) measures per-relation time/calls and
+the paged-w read pattern on box; feature F-58 (`tasks/feature/F-58-tasks.md`)
+implements the winning implementation-only changes with proof identity + gate.
