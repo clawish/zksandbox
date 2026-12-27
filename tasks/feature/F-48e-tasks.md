@@ -392,34 +392,65 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `verifier.wasm` `3e1f19c3…` unchanged). Heavy phase-timing/gate measurement
   deferred to a quiet box window; F-48e stays OPEN.
 - **Slice-3c register-twist T-linear temporaries — DONE 2026-12-27 (branch
-  `f48e-slice-3c`, off `origin/develop 9653b7a`/`1916173`).** Prover-only
-  `zks-memcheck` (`twist_prover.rs`, `paged.rs`): added
-  `PagedWriteLog` (`grp: PagedTable<u32>`, `v_avg`/`v_after: PagedTable<K>` in
-  the proof's own `PagingPlan.store`), `stream_cycle0` + `stream_cycle0_bind`
-  (no `aval0` 48 MiB / `inc_val` 16 MiB materialisation at batch T=2^20,
-  np=3), `bind_csr` + `rw_bind_in_place` (reuses `eq`/`inc`/`aval` buffers),
-  and `rw_sumcheck_cycle_rounds_paged` entered at the *start* of
-  `rw_sumcheck_sparse` when the explicit plan matches `A` (so the dense
-  `WriteLog` cycle temporaries are never built and transcript state matches
-  dense exactly). Logical bytes avoided at batch: `aval0` 48 MiB, `inc_val`
-  16 MiB; paged (released after cycle rounds): `v_avg` 16 MiB, `v_after`
-  16 MiB, `grp` 4 MiB (plus 4 MiB transient `grp_scratch` binary-search
-  buffer). `LogGroups` trait lets `paged::rw_sumcheck_address_rounds` consume
-  either dense `WriteLog` or `PagedWriteLog`; dense fallback (`A<24` / no
-  plan / `ZKS_PAGED_TEST_DISABLE=1`) is unchanged. New
-  `paged_cycle_rounds_tests` asserts full twist proof+claims byte equality,
-  cycle-round and write-log bind equality, paged-`m0` path,
-  `store.active_tables()==0` and tagged backing fd count `== 0`. VPS verify
-  green: `cargo test -p zks-memcheck --features prover`,
-  `-p zks-prover --lib` (16), `-p zks-pcs --features paged`,
-  `-p zks-paged`, `cargo check -p zks-verifier`; `verifier.wasm`
+  `f48e-slice-3c` → `0322262`, off `origin/develop 9653b7a`/`1916173`;
+  review follow-up `work/f48e.4-3c-fix`).** Prover-only `zks-memcheck`
+  (`twist_prover.rs`, `paged.rs`): added `PagedWriteLog`
+  (`grp: PagedTable<u32>`, `v_avg`/`v_after: PagedTable<K>` in the proof's own
+  `PagingPlan.store`), `stream_cycle0` + `stream_cycle0_bind` (no `aval0`
+  48 MiB / `inc_val` 16 MiB materialisation at batch T=2^20, np=3),
+  `bind_csr` + `rw_bind_in_place` (reuses `eq`/`inc`/`aval` buffers), and
+  `rw_sumcheck_cycle_rounds_paged` entered at the *start* of
+  `rw_sumcheck_sparse` (so the dense `WriteLog` cycle temporaries are never
+  built and transcript state matches dense exactly). Logical bytes avoided at
+  batch: `aval0` 48 MiB, `inc_val` 16 MiB; paged tables `v_avg` 16 MiB,
+  `v_after` 16 MiB, `grp` 4 MiB (plus 4 MiB transient `grp_scratch`
+  binary-search buffer). `PagedWriteLog` tables live in the store across the
+  address rounds (for A == plan.A, `hist`/`vtab` init consumes `active` /
+  `v_group_active` and drops the log before the address-round loop; for
+  A < plan.A the dense address rounds consume it) and are released when the
+  twist function returns — NOT before the address rounds. `LogGroups` lets
+  `paged::rw_sumcheck_address_rounds` consume either dense `WriteLog` or
+  `PagedWriteLog`; dense no-plan fallback (`ZKS_PAGED_TEST_DISABLE=1`) is
+  unchanged. New `paged_cycle_rounds_tests` asserts full twist proof+claims
+  byte equality, cycle-round and write-log bind equality, paged-`m0` path,
+  `store.active_tables()==0` and tagged backing fd count `== 0`.
+  Review follow-up (`work/f48e.4-3c-fix`) fixed three findings:
+  (1) scope — at `0322262` the entry filter `p.partition.a == a` excluded
+  register twist (REG_A=6, plan A=24); entry is now `paging.is_some()` (same
+  A>=24/test-disable rule as `paged::plan`), with paged address rounds only
+  when `plan.partition.a == a` and dense address rounds after paged cycle
+  rounds for A=6; new `register_twist_with_a24_plan_uses_paged_cycle_rounds_dense_address_rounds`
+  asserts `tables_created` delta == 3 (`tw-grp`/`tw-v-avg`/`tw-v-after`, no
+  `hist`/`vtab`) and proof+claims byte equality;
+  (2) memory — removed the 2^A-sized dense `addr_to_ai` Vec (up to 64 MiB at
+  A=24); `PagedWriteLog::active_index` binary-searches the sorted `active`
+  keys instead;
+  (3) docs — corrected the table-lifetime comment and phase attribution
+  below. **Phase attribution correction:** `ZKS_TRACE` labels a phase by the
+  `mark` name emitted at its *end*, so `register twist` covers REG_A=6 while
+  `ram twist` covers A=24. At `0322262` the paged cycle path did NOT apply to
+  register twist, so the drop of the `register twist` phase heap peak
+  (CT 712.0 → 511.7 MiB, batch 950.1 → 753.0 MiB) cannot be attributed to
+  slice-3c; it came from intervening host/config changes. Measured
+  `ZKS_TRACE=1` phase heap peaks at `--ram 512m --scratch 2g` (separate rows,
+  same host, single runs; `0322262` vs `work/f48e.4-3c-fix`):
+
+  | Case | Phase | `0322262` (before fix) | `3c-fix` (a=6 paged + no `addr_to_ai`) | Delta |
+  | --- | --- | --- | --- | --- |
+  | CT (T=262,144) | `register twist` (REG_A=6) | 511.7 MiB | 494.3 MiB | −17.4 MiB |
+  | CT | `ram twist` (A=24) | 540.9 MiB | 501.7 MiB | −39.2 MiB |
+  | CT | overall RSS / wall | 624.9 MiB / 52.53 s | 628.2 MiB / 46.55 s | +3.3 MiB / −5.98 s |
+  | batch (T=2^20) | `register twist` (REG_A=6) | 753.0 MiB | 682.1 MiB | −70.9 MiB |
+  | batch | `ram twist` (A=24) | 713.4 MiB | 713.4 MiB | 0.0 MiB |
+  | batch | overall RSS / wall | 829.9 MiB / 152.45 s | 793.1 MiB / 136.27 s | −36.8 MiB / −16.18 s |
+
+  Proof hashes unchanged throughout: CT `0e70358d…fe9985` (467,670 B),
+  batch `6dab3860…38ea` (569,414 B); `verifier.wasm`
   `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`
-  unchanged. Single runs `--ram 512m --scratch 2g`: CT
-  `0e70358d…fe9985` (467,670 B), RSS peak 624.9 MiB, wall 52.53 s,
-  `register twist` phase heap peak 511.7 MiB (baseline 712.0 MiB); batch
-  `6dab3860…38ea` (569,414 B), RSS peak 829.9 MiB, wall 152.45 s,
-  `register twist` phase heap peak 753.0 MiB (baseline 950.1 MiB). No hard
-  cap claim; F-48e stays OPEN.
+  unchanged. VPS verify green: `cargo test -p zks-memcheck --features prover`
+  (lib 12, integration 9+10+22+8), `-p zks-prover --lib` (16),
+  `-p zks-pcs --features paged`, `-p zks-paged`, `cargo check -p zks-verifier`.
+  No hard cap claim; F-48e stays OPEN.
 - **Slice-3d — OPEN (next): CT `spartan` + component-witness live set.**
   After 3c, CT overall RSS peak moved to `spartan` (heap phase peak 762.3 MiB
   at gate setting) and batch to `register twist` (now reduced to 753.0 MiB).

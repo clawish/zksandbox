@@ -818,19 +818,24 @@ impl LogGroups for WriteLog {
 ///
 /// The three `T`-linear arrays `grp` (`u32`, 4 B·T), `v_avg` and `v_after`
 /// (`K`, 16 B·T each) live as `PagedTable`s in the proof's own
-/// `PagingPlan.store` and are released after the cycle rounds (before the
-/// address rounds). Only `grp_scratch` (4 MiB at T=2^20) stays transiently
-/// resident for binary search during the cycle rounds; `v_avg`/`v_after` are
-/// accessed by bounded paged reads and never materialised as dense `Vec<K>`s.
-/// Dense fallback (A<24 / no plan / test-disable) keeps the original
-/// `WriteLog` untouched.
+/// `PagingPlan.store` across the cycle rounds and the address rounds (for
+/// A == plan.A, the address-round setup consumes `active`/`v_group_active`
+/// and drops the log before the address-round loop; for A < plan.A, e.g.
+/// register twist A=6 with an A=24 plan, the dense address rounds consume it
+/// and drop it on return). They are released when the twist function returns,
+/// not before the address rounds. Only `grp_scratch` (4 MiB at T=2^20) stays
+/// transiently resident for binary search during the cycle rounds;
+/// `v_avg`/`v_after` are accessed by bounded paged reads and never
+/// materialised as dense `Vec<K>`s. No 2^A-sized dense `addr_to_ai` table is
+/// built either: `active_index` binary-searches the sorted `active` keys.
+/// Dense fallback (no plan / test-disable) keeps the original `WriteLog`
+/// untouched.
 #[cfg(feature = "prover")]
 pub(super) struct PagedWriteLog {
     off: Vec<u32>,
     active: Vec<u32>,
     base: Vec<K>,
     len: Vec<u32>,
-    addr_to_ai: Vec<u32>,
     grp: zks_paged::PagedTable<u32>,
     v_avg: zks_paged::PagedTable<K>,
     v_after: zks_paged::PagedTable<K>,
@@ -886,10 +891,6 @@ impl PagedWriteLog {
         }
         drop(sorted_w);
         let base: Vec<K> = active.iter().map(|&k| m0_eval(k as usize)).collect();
-        let mut addr_to_ai = vec![u32::MAX; active.last().map_or(0, |&k| k as usize + 1)];
-        for (ai, &k) in active.iter().enumerate() {
-            addr_to_ai[k as usize] = ai as u32;
-        }
         let mut pos: Vec<u32> = off[..active.len()].to_vec();
         let mut cur_cell = base.clone();
 
@@ -901,7 +902,7 @@ impl PagedWriteLog {
             paged::checked(plan.store.table(t, "tw-v-after"), "tw-v-after table");
         let mut grp_scratch = vec![0u32; t];
         for (j, &k) in writes.iter().enumerate() {
-            let ai = addr_to_ai[k as usize] as usize;
+            let ai = active.binary_search(&k).expect("write address must be active");
             let before = cur_cell[ai];
             let after = before + we.eval(inc[j]);
             cur_cell[ai] = after;
@@ -919,7 +920,6 @@ impl PagedWriteLog {
             active,
             base,
             len,
-            addr_to_ai,
             grp,
             v_avg,
             v_after,
@@ -930,14 +930,7 @@ impl PagedWriteLog {
 
     #[inline]
     fn active_index(&self, k: u32) -> Option<usize> {
-        let idx = k as usize;
-        if idx < self.addr_to_ai.len() {
-            let ai = self.addr_to_ai[idx];
-            if ai != u32::MAX {
-                return Some(ai as usize);
-            }
-        }
-        None
+        self.active.binary_search(&k).ok()
     }
 
     #[inline]
@@ -1553,9 +1546,11 @@ fn rw_bind_in_place(view: &mut RwView<'_>, crosses: &[K], np: usize, chal: K) {
     *vals = new_vals;
 }
 
-/// F-48e.4 slice-3c: paged cycle rounds followed by paged address rounds.
-/// Called only when the explicit `PagingPlan` matches this Twist instance's A;
-/// the dense fallback path below is unchanged.
+/// F-48e.4 slice-3c (+ scope fix): paged cycle rounds for any Twist instance
+/// when an explicit `PagingPlan` is active. Address rounds are paged only when
+/// `plan.partition.a == a` (A=24 RAM twist); smaller instances such as
+/// register twist A=6 take the dense address rounds over their tiny 2^A space.
+/// The no-plan dense path below is unchanged.
 #[cfg(feature = "prover")]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rw_sumcheck_cycle_rounds_paged(
@@ -1725,24 +1720,47 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             log.bind(chal);
         }
     }
-    paged::rw_sumcheck_address_rounds(
-        plan,
-        a,
-        np,
-        alpha0,
-        alphas,
-        beta,
-        m0,
-        &claims.r_o,
-        view,
-        log,
-        transcript,
-        &msg_label,
-        &chal_label,
-        &mut msgs,
-        &mut rs,
-        cur,
-    )
+    if plan.partition.a == a as u32 {
+        paged::rw_sumcheck_address_rounds(
+            plan,
+            a,
+            np,
+            alpha0,
+            alphas,
+            beta,
+            m0,
+            &claims.r_o,
+            view,
+            log,
+            transcript,
+            &msg_label,
+            &chal_label,
+            &mut msgs,
+            &mut rs,
+            cur,
+        )
+    } else {
+        // A < plan.A (e.g. register twist A=6 with the A=24 plan): the cycle
+        // temporaries are paged, but 2^A is tiny, so the dense address rounds
+        // finish this instance without allocating hist/vtab in the store.
+        rw_sumcheck_address_rounds_dense(
+            a,
+            np,
+            alpha0,
+            alphas,
+            beta,
+            m0,
+            &ie,
+            view,
+            log,
+            transcript,
+            &msg_label,
+            &chal_label,
+            msgs,
+            rs,
+            cur,
+        )
+    }
 }
 
 /// The sparse rw sum-check of `twist_prove`. Returns the same triple
@@ -1786,6 +1804,161 @@ impl PhiEval {
     }
 }
 
+/// Dense in-memory address rounds: the original `rw_sumcheck_sparse` tail.
+/// Used on the no-plan dense path and, since F-48e.4 slice-3c fix, after the
+/// paged cycle rounds when the Twist instance's `A` is smaller than the
+/// active plan's `A` (register twist A=6 with an A=24 plan, where the 2^A
+/// address space is tiny and never needs paged `hist`/`vtab`).
+#[allow(clippy::too_many_arguments)]
+fn rw_sumcheck_address_rounds_dense(
+    a: usize,
+    np: usize,
+    alpha0: &[K],
+    alphas: &[Vec<K>],
+    beta: &[K],
+    m0: &M0Source<'_>,
+    ie: &WordEval,
+    view: RwView<'_>,
+    log: impl LogGroups,
+    transcript: &mut Transcript,
+    msg_label: &[u8],
+    chal_label: &[u8],
+    mut msgs: Vec<Vec<K>>,
+    mut rs: Vec<K>,
+    mut cur: K,
+) -> (SumcheckProof, Vec<K>, Vec<K>) {
+    let (nk, p) = (1usize << a, np - 1);
+    // Address rounds: materialize only the two sparse-derived tables
+    // (address histograms and the bound write-value table); constants and
+    // affine `phi` tables are evaluated directly during each round.
+    let mut hist: Vec<Vec<K>> = vec![vec![K::ZERO; nk]; np];
+    for (x, h) in hist.iter_mut().enumerate() {
+        let (ks, vs) = view.entries(0, x);
+        for (i, &k) in ks.iter().enumerate() {
+            h[k as usize] += entry_val(vs, i);
+        }
+    }
+    let (eq0, inc0) = (view.eq(0), view.inc(0));
+    drop(view);
+    let mut vtab: Vec<K> = vec![K::ZERO; nk];
+    m0.eval_all(ie, &mut vtab);
+    for (ai, &k) in log.active().iter().enumerate() {
+        vtab[k as usize] = log.v_group_active(ai, 0);
+    }
+    drop(log);
+    let mut tables = hist;
+    let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
+    let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
+    let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
+    for round in 0..a {
+        let remaining = a - round;
+        let half = 1usize << (remaining - 1);
+        let luts: Vec<PhiEval> = (0..np)
+            .map(|x| PhiEval::new(phi_const[x], &phi_coefs[x][1..]))
+            .collect();
+        let alow: Vec<K> = (0..np).map(|x| phi_coefs[x][0]).collect();
+        let pair = |i: usize, hlo: &mut [K], hhi: &mut [K], phi: &mut [K]| -> [K; 4] {
+            let (lo, hi) = (2 * i, 2 * i + 1);
+            for x in 0..np {
+                hlo[x] = tables[x][lo];
+                hhi[x] = tables[x][hi];
+                phi[x] = luts[x].eval(i);
+            }
+            let v0 = vtab[lo];
+            let dv = v0 + vtab[hi];
+            let mut vals = [K::ZERO; 4];
+            for (t, &tv) in ts.iter().enumerate() {
+                let vt = v0 + tv * dv;
+                let mut acc = K::ZERO;
+                for x in 0..np {
+                    let ht = hlo[x] + tv * (hlo[x] + hhi[x]);
+                    let ph = phi[x] + tv * alow[x];
+                    acc += beta[x] * ht * (vt + ph);
+                }
+                let hp = hlo[p] + tv * (hlo[p] + hhi[p]);
+                acc += beta[p] * hp * inc0;
+                vals[t] = eq0 * acc;
+            }
+            vals
+        };
+        let ev: [K; 4] = if (1usize << remaining) >= PAR_THRESHOLD {
+            (0..half)
+                .into_par_iter()
+                .with_min_len(1024)
+                .fold(
+                    || {
+                        (
+                            [K::ZERO; 4],
+                            vec![K::ZERO; np],
+                            vec![K::ZERO; np],
+                            vec![K::ZERO; np],
+                        )
+                    },
+                    |(mut acc, mut hlo, mut hhi, mut phi), i| {
+                        let v = pair(i, &mut hlo, &mut hhi, &mut phi);
+                        for (a, b) in acc.iter_mut().zip(v) {
+                            *a += b;
+                        }
+                        (acc, hlo, hhi, phi)
+                    },
+                )
+                .reduce(
+                    || ([K::ZERO; 4], Vec::new(), Vec::new(), Vec::new()),
+                    |(mut a, _, _, _), (b, _, _, _)| {
+                        for (x, y) in a.iter_mut().zip(b) {
+                            *x += y;
+                        }
+                        (a, Vec::new(), Vec::new(), Vec::new())
+                    },
+                )
+                .0
+        } else {
+            let (mut acc, mut hlo, mut hhi, mut phi) = (
+                [K::ZERO; 4],
+                vec![K::ZERO; np],
+                vec![K::ZERO; np],
+                vec![K::ZERO; np],
+            );
+            for i in 0..half {
+                let v = pair(i, &mut hlo, &mut hhi, &mut phi);
+                for (a, b) in acc.iter_mut().zip(v) {
+                    *a += b;
+                }
+            }
+            acc
+        };
+        assert_eq!(
+            ev[0] + ev[1],
+            cur,
+            "claim inconsistent with tables (g(0)+g(1) != claim)"
+        );
+        let mut msg = vec![ev[0]];
+        msg.extend_from_slice(&ev[2..]);
+        transcript.absorb_ks(msg_label, &msg);
+        let chal = transcript.challenge_k(chal_label);
+        msgs.push(msg);
+        rs.push(chal);
+        cur = interpolate_eval(&ev, chal);
+        for tb in &mut tables {
+            bind_low_in_place(tb, chal);
+        }
+        bind_low_in_place(&mut vtab, chal);
+        for x in 0..np {
+            let low = phi_coefs[x][0];
+            phi_const[x] += chal * low;
+            phi_coefs[x].remove(0);
+        }
+    }
+    let vtab_mle = vtab[0];
+    let hist_mles: Vec<K> = tables.iter().map(|tb| tb[0]).collect();
+    let mut mles = Vec::with_capacity(3 + np);
+    mles.push(eq0);
+    mles.push(vtab_mle);
+    mles.push(inc0);
+    mles.extend(hist_mles);
+    (SumcheckProof { round_msgs: msgs }, rs, mles)
+}
+
 fn rw_sumcheck_sparse(
     params: &TwistParams,
     m0: &M0Source<'_>,
@@ -1802,12 +1975,15 @@ fn rw_sumcheck_sparse(
     let (nk, _t, np) = (1usize << a, 1usize << n, params.p + 1);
     assert_eq!(m0.len(), nk, "twist_prove: m0 must have 2^a words");
 
-    // F-48e.4 slice-3c: paged register/ram-twist cycle-round path. Enter
-    // before constructing `WriteLog` so `aval0`/`inc_val`/`grp`/`v_avg`/
-    // `v_after` are never materialised densely and the transcript starts
-    // from the same state as the dense path. Dense fallback is unchanged.
+    // F-48e.4 slice-3c (+ scope fix): paged cycle-round path for both register
+    // twist (A=6) and RAM twist (A=24) whenever the proof's explicit paging
+    // plan is active (`paged::plan` already enforces the A>=24/test-disable
+    // rule). Enter before constructing `WriteLog` so `aval0`/`inc_val`/`grp`/
+    // `v_avg`/`v_after` are never materialised densely and the transcript
+    // starts from the same state as the dense path. The no-plan dense fallback
+    // below is unchanged.
     #[cfg(feature = "prover")]
-    if let Some(plan) = paging.filter(|p| p.partition.a == a as u32) {
+    if let Some(plan) = paging {
         return rw_sumcheck_cycle_rounds_paged(
             plan, params, m0, wit, claims, alpha0, alphas, beta, transcript, label,
         );
@@ -1984,142 +2160,11 @@ fn rw_sumcheck_sparse(
         );
     }
 
-    // F-48e.3: production bounded paging of the three dense address tables
-    // (`hist[0..np]` and `vtab`, 768 MiB at A=24) when the proof's own paging
-    // plan matches this Twist instance's A; smaller/different profiles stay
-    // in-memory. The plan is passed explicitly (no process-global lookup), so
-    // an in-flight proof can never be switched to another thread's store.
-    {
-    // Address rounds: materialize only the two sparse-derived tables
-    // (address histograms and the bound write-value table); constants and
-    // affine `phi` tables are evaluated directly during each round.
-    let mut hist: Vec<Vec<K>> = vec![vec![K::ZERO; nk]; np];
-    for (x, h) in hist.iter_mut().enumerate() {
-        let (ks, vs) = view.entries(0, x);
-        for (i, &k) in ks.iter().enumerate() {
-            h[k as usize] += entry_val(vs, i);
-        }
-    }
-    let (eq0, inc0) = (view.eq(0), view.inc(0));
-    drop(view);
-    let mut vtab: Vec<K> = vec![K::ZERO; nk];
-    m0.eval_all(&ie, &mut vtab);
-    for (ai, &k) in log.active.iter().enumerate() {
-        vtab[k as usize] = log.v_group_active(ai, 0);
-    }
-    drop(log);
-    let mut tables = hist;
-    let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
-    let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
-    let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
-    for round in 0..a {
-        let remaining = a - round;
-        let half = 1usize << (remaining - 1);
-        let luts: Vec<PhiEval> = (0..np)
-            .map(|x| PhiEval::new(phi_const[x], &phi_coefs[x][1..]))
-            .collect();
-        let alow: Vec<K> = (0..np).map(|x| phi_coefs[x][0]).collect();
-        let pair = |i: usize, hlo: &mut [K], hhi: &mut [K], phi: &mut [K]| -> [K; 4] {
-            let (lo, hi) = (2 * i, 2 * i + 1);
-            for x in 0..np {
-                hlo[x] = tables[x][lo];
-                hhi[x] = tables[x][hi];
-                phi[x] = luts[x].eval(i);
-            }
-            let v0 = vtab[lo];
-            let dv = v0 + vtab[hi];
-            let mut vals = [K::ZERO; 4];
-            for (t, &tv) in ts.iter().enumerate() {
-                let vt = v0 + tv * dv;
-                let mut acc = K::ZERO;
-                for x in 0..np {
-                    let ht = hlo[x] + tv * (hlo[x] + hhi[x]);
-                    let ph = phi[x] + tv * alow[x];
-                    acc += beta[x] * ht * (vt + ph);
-                }
-                let hp = hlo[p] + tv * (hlo[p] + hhi[p]);
-                acc += beta[p] * hp * inc0;
-                vals[t] = eq0 * acc;
-            }
-            vals
-        };
-        let ev: [K; 4] = if (1usize << remaining) >= PAR_THRESHOLD {
-            (0..half)
-                .into_par_iter()
-                .with_min_len(1024)
-                .fold(
-                    || {
-                        (
-                            [K::ZERO; 4],
-                            vec![K::ZERO; np],
-                            vec![K::ZERO; np],
-                            vec![K::ZERO; np],
-                        )
-                    },
-                    |(mut acc, mut hlo, mut hhi, mut phi), i| {
-                        let v = pair(i, &mut hlo, &mut hhi, &mut phi);
-                        for (a, b) in acc.iter_mut().zip(v) {
-                            *a += b;
-                        }
-                        (acc, hlo, hhi, phi)
-                    },
-                )
-                .reduce(
-                    || ([K::ZERO; 4], Vec::new(), Vec::new(), Vec::new()),
-                    |(mut a, _, _, _), (b, _, _, _)| {
-                        for (x, y) in a.iter_mut().zip(b) {
-                            *x += y;
-                        }
-                        (a, Vec::new(), Vec::new(), Vec::new())
-                    },
-                )
-                .0
-        } else {
-            let (mut acc, mut hlo, mut hhi, mut phi) = (
-                [K::ZERO; 4],
-                vec![K::ZERO; np],
-                vec![K::ZERO; np],
-                vec![K::ZERO; np],
-            );
-            for i in 0..half {
-                let v = pair(i, &mut hlo, &mut hhi, &mut phi);
-                for (a, b) in acc.iter_mut().zip(v) {
-                    *a += b;
-                }
-            }
-            acc
-        };
-        assert_eq!(
-            ev[0] + ev[1],
-            cur,
-            "claim inconsistent with tables (g(0)+g(1) != claim)"
-        );
-        let mut msg = vec![ev[0]];
-        msg.extend_from_slice(&ev[2..]);
-        transcript.absorb_ks(&msg_label, &msg);
-        let chal = transcript.challenge_k(&chal_label);
-        msgs.push(msg);
-        rs.push(chal);
-        cur = interpolate_eval(&ev, chal);
-        for tb in &mut tables {
-            bind_low_in_place(tb, chal);
-        }
-        bind_low_in_place(&mut vtab, chal);
-        for x in 0..np {
-            let low = phi_coefs[x][0];
-            phi_const[x] += chal * low;
-            phi_coefs[x].remove(0);
-        }
-    }
-    let vtab_mle = vtab[0];
-    let hist_mles: Vec<K> = tables.iter().map(|tb| tb[0]).collect();
-    let mut mles = Vec::with_capacity(3 + np);
-    mles.push(eq0);
-    mles.push(vtab_mle);
-    mles.push(inc0);
-    mles.extend(hist_mles);
-    (SumcheckProof { round_msgs: msgs }, rs, mles)
-    }
+    // Dense address rounds (no plan / smaller A than the active plan).
+    rw_sumcheck_address_rounds_dense(
+        a, np, alpha0, alphas, beta, m0, &ie, view, log, transcript, &msg_label,
+        &chal_label, msgs, rs, cur,
+    )
 }
 
 /// Prove one BinaryTwist instance (spec 07 §7.5), with the optional
@@ -2961,5 +3006,53 @@ mod paged_cycle_rounds_tests {
         assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
         drop(plan);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn register_twist_with_a24_plan_uses_paged_cycle_rounds_dense_address_rounds() {
+        // Production passes the A=24 RAM-budget plan into REG_A=6 twist too.
+        // The cycle temporaries must be paged there while the 2^6 address
+        // rounds stay dense (3 cycle tables, no hist/vtab tables).
+        for (d, p, n, seed) in [(2usize, 2usize, 4usize, 3u64), (3, 1, 5, 11), (2, 1, 0, 5)] {
+            let a = 6usize;
+            let (params, m0, wit, _info, claims) = small_case(a, d, p, n, seed);
+            let mut tr_d = Transcript::new(b"3c-reg-a24-test", zks_transcript::Hasher::Sha256);
+            let mut tr_p = Transcript::new(b"3c-reg-a24-test", zks_transcript::Hasher::Sha256);
+            let d_out = twist_prove(
+                &params,
+                &m0,
+                &wit,
+                &claims,
+                &mut tr_d,
+                b"twist/test",
+                None,
+                false,
+            );
+            let (plan, dir, tag) = test_plan(24, 1 << 18, RandomAccessMode::Pinned);
+            let created_before = plan.store.stats().tables_created;
+            let p_out = twist_prove_with_plan(
+                &params,
+                &m0,
+                &wit,
+                &claims,
+                &mut tr_p,
+                b"twist/test",
+                None,
+                false,
+                Some(&plan),
+            );
+            assert_eq!(d_out.0, p_out.0, "proof mismatch a=6 p={p} n={n}");
+            assert_eq!(d_out.1, p_out.1, "claims mismatch a=6 p={p} n={n}");
+            let created = plan.store.stats().tables_created - created_before;
+            assert_eq!(
+                created, 3,
+                "a=6 with A=24 plan must create only tw-grp/tw-v-avg/tw-v-after (dense address rounds)"
+            );
+            assert!(plan.store.stats().element_writes > 0, "paged cycle tables used");
+            assert_eq!(plan.store.active_tables(), 0, "paged tables released");
+            assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+            drop(plan);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
