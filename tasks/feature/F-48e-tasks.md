@@ -451,11 +451,90 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   (lib 12, integration 9+10+22+8), `-p zks-prover --lib` (16),
   `-p zks-pcs --features paged`, `-p zks-paged`, `cargo check -p zks-verifier`.
   No hard cap claim; F-48e stays OPEN.
-- **Slice-3d — OPEN (next): CT `spartan` + component-witness live set.**
-  After 3c, CT overall RSS peak moved to `spartan` (heap phase peak 762.3 MiB
-  at gate setting) and batch to `register twist` (now reduced to 753.0 MiB).
-  Investigate CT Spartan pass temporaries and component-witness live set;
-  no box work or F-48e.5 in this slice.
+- **Slice-3d Spartan transient accumulators — DONE 2026-12-27 (branch
+  `work/f48e.4-3d`, off `origin/develop fd763b3`; partial scope, named
+  residual).** Step 0 baseline (`ZKS_TRACE=1`, `--ram 512m --scratch 2g`):
+  CT overall RSS 638.9 MiB / `spartan` heap phase peak 562.0 MiB, batch
+  799.2 MiB / `spartan` 643.2 MiB (both single runs). Temporary guarded
+  per-step instrumentation (removed before commit) split the spartan phase:
+  `derived+ex` live 138.1 MiB (CT); `paged::plan` + `PagedWitnessRows::build`
+  adds ~320 MiB **retained** (eager `BlockStore::new` cache slots, part of the
+  budgeted `cache_streams` bound, not a Spartan temporary); `row_handles`
+  adds only +0.2 MiB (CT) / +0.7 MiB (batch); `orels` +24.7/+25.1 MiB;
+  `gf2_caches` +1.0 MiB; `round0-compiled` +19.5/+19.4 MiB; the two transient
+  peaks are `round0-pair-sums` (565.8 CT / 643.2 batch, ~+58/+63 MiB over
+  live) and `fold_witness` / `wfold` (560.5 CT, ~+98 MiB over live). Thus
+  bypassing paged-w rows does NOT shrink the spartan peak; the live set is
+  dominated by the eager bounded paged cache, while the *peak* is transient
+  per-round accumulators. Step 1 cut the transient accumulators in
+  `zks-spartan/src/spartan.rs`: `fold_witness` and row-round `pair_sums` now
+  use `rayon::fold` (reuse a bounded number of accumulators per fold
+  split/task instead of allocating one per chunk × 4×threads), and the
+  GF2-cache init / `pair_sums` / `fold_witness` chunks use
+  `chunk = len.div_ceil(num_threads)` (GF2-cache init stays `map`+`reduce`);
+  7 insertions / 7 deletions, line count preserved above `verify`
+  (`verifier.wasm` `3e1f19c3…` unchanged).
+  New `paged_w_spartan_fold_and_pair_sums_match_dense_with_paged_tables_released`
+  in `zks-prover/src/witness_rows.rs` asserts dense/paged Spartan proof+claims
+  byte equality over 32 instances with non-empty sparse matrices and
+  `active_tables()==0`. Before/after `ZKS_TRACE` phase heap peaks (single
+  runs, `--ram 512m --scratch 2g`):
+
+  | Case | Phase | `fd763b3` before | `work/f48e.4-3d` after | Delta |
+  | --- | --- | --- | --- | --- |
+  | CT (T=262,144) | `spartan` | 562.0 MiB | 531.9 MiB | −30.1 MiB |
+  | CT | `register twist` (REG_A=6) | 494.3 MiB | 494.3 MiB | 0.0 MiB |
+  | CT | `ram twist` (A=24) | 501.7 MiB | 501.7 MiB | 0.0 MiB |
+  | CT | overall RSS / wall | 638.9 MiB / 53.62 s | 586.2 MiB / 60.09 s | −52.7 MiB / +6.47 s |
+  | batch (T=2^20) | `spartan` | 643.2 MiB | 609.3 MiB | −33.9 MiB |
+  | batch | `register twist` (REG_A=6) | 682.1 MiB | 682.1 MiB | 0.0 MiB |
+  | batch | `ram twist` (A=24) | 713.4 MiB | 713.4 MiB | 0.0 MiB |
+  | batch | overall RSS / wall | 799.2 MiB / 154.20 s | 787.3 MiB / 181.78 s | −11.9 MiB / +27.58 s |
+
+  **Residual / honest limits:** the remaining spartan peak is driven by
+  retained `orels`/`compiled` (~45 MiB) plus the entry live floor (~456 MiB
+  CT / ~533 MiB batch), which includes the ~320 MiB eagerly allocated bounded
+  `BlockStore` cache (`cache_streams`) and ~138 MiB `Derived`+`Execution`;
+  `vk.code`/`rom_fields`/`rels` are small and `Derived` is owned by the SDK,
+  so cutting that floor further requires changing keygen/derivation or the
+  paged cache policy (out of scope here). Chunk-factor follow-up (PR review):
+  tried `chunk = len.div_ceil(2 * num_threads)` and `4 * num_threads` for
+  `fold_witness`, `pair_sums` and the GF2-cache init (fold reuse kept) to see
+  whether wider chunking recovers the wall. Measured single runs
+  (`ZKS_TRACE=1`, `--ram 512m --scratch 2g`; the 1× row was re-measured in the
+  same session because host load drifted: the untouched `witness` phase took
+  17.5 s in the original quiet window vs 20.6–22.0 s during the follow-up):
+
+  | Case | Chunk factor (fold) | `spartan` phase heap peak | overall RSS peak | wall |
+  | --- | --- | --- | --- | --- |
+  | CT | `fd763b3` baseline (`map`, 4×) | 562.0 MiB | 638.9 MiB | 53.62 s |
+  | CT | 1× (`c68ea7e` kept) | 531.9 MiB | 586.2 MiB | 60.09 s |
+  | CT | 1× re-measured | 531.9 MiB | 578.7 MiB | 69.38 s |
+  | CT | 2× | 545.7 MiB | 601.6 MiB | 71.67 s |
+  | CT | 4× | 565.8 MiB | 612.9 MiB | 71.36 s |
+  | batch | `fd763b3` baseline (`map`, 4×) | 643.2 MiB | 799.2 MiB | 154.20 s |
+  | batch | 1× (`c68ea7e` kept) | 609.3 MiB | 787.3 MiB | 181.78 s |
+  | batch | 1× re-measured | 609.3 MiB | 792.5 MiB | 203.25 s |
+  | batch | 2× | 623.1 MiB | 792.7 MiB | 199.25 s |
+  | batch | 4× | 639.4 MiB | 789.2 MiB | 200.43 s |
+
+  **Chunk-factor decision / honest trade:** 2× and 4× did **not** recover the
+  wall (same-session CT 71.4–71.7 s vs 69.4 s at 1×; batch 199–200 s vs
+  203 s at 1×, all within host noise) and raised the `spartan` peak
+  (+13.8/+33.9 MiB CT and +13.8/+30.1 MiB batch vs 1×) because more chunks
+  create more per-split/task accumulators. Kept **1×** (lowest spartan peak
+  and lowest CT wall; the 1×–4× wall differences are well below the observed
+  host drift between windows, so the original +6.5/+27.6 s delta over
+  `fd763b3` cannot be attributed to chunk size from these single runs).
+  Follow-up: P-13/F-58 remains the speed lever; a controlled box measurement
+  (multiple repeats, quiet host) should re-establish the true wall delta of
+  the bounded-accumulator fold. Proof hashes unchanged:
+  CT `0e70358d…fe9985` (467,670 B), batch `6dab3860…38ea` (569,414 B).
+  VPS verify green: `cargo test -p zks-memcheck --features prover` (lib 12,
+  integration 9+10+22+8), `-p zks-prover --lib` (17), `-p zks-spartan`,
+  `-p zks-pcs --features paged`, `-p zks-paged`,
+  `cargo check -p zks-verifier`; `./verifier/check-deterministic.sh` PASS.
+  No hard cap claim; F-48e stays OPEN.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch

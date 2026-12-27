@@ -448,11 +448,11 @@ struct OuterRel {
 /// for `c < half`, given `eqi = eq(r_inst, .)`. Instances are folded
 /// in parallel chunks; each slot is a XOR-sum, so the result is exact.
 fn fold_witness<R: BitRow>(w: &[R], eqi: &[K], half: usize) -> Vec<K> {
-    let chunk = w.len().div_ceil(4 * rayon::current_num_threads()).max(1);
+    // F-48e.4 slice-3d: fold reuses a bounded number of accumulators (per split/task).
+    let chunk = w.len().div_ceil(rayon::current_num_threads().max(1)).max(1);
     w.par_chunks(chunk)
         .zip(eqi.par_chunks(chunk))
-        .map(|(ws, es)| {
-            let mut acc = vec![K::ZERO; half];
+        .fold(|| vec![K::ZERO; half], |mut acc, (ws, es)| {
             for (wu, &e) in ws.iter().zip(es) {
                 wu.for_each_one(|c| acc[c] += e);
             }
@@ -1180,7 +1180,7 @@ pub fn prove<R: BitRow>(
                 let mut b_bits = vec![[0u64; 16]; q];
                 let n_rows = 1usize << rho;
                 let half_rows = 1usize << (rho - 1);
-                let chunk = q.div_ceil(4 * rayon::current_num_threads()).max(1);
+                let chunk = q.div_ceil(rayon::current_num_threads().max(1)).max(1);
                 let (c_raw, p2_raw) = a_bits
                     .par_chunks_mut(chunk)
                     .zip(b_bits.par_chunks_mut(chunk))
@@ -1324,12 +1324,12 @@ pub fn prove<R: BitRow>(
                 .map(|(active, _)| vec![[U256::ZERO; 3]; active.len()])
                 .collect()
         };
-        let chunk = q.div_ceil(4 * rayon::current_num_threads()).max(1);
+        let chunk = q.div_ceil(rayon::current_num_threads().max(1)).max(1);
         let pair_sums: Vec<Vec<[U256; 3]>> = (0..q)
             .into_par_iter()
             .chunks(chunk)
-            .map(|us| {
-                let mut acc = init_sums();
+            .fold(init_sums, |mut acc, us| {
+                // Reuse one accumulator per fold split/task across its chunks.
                 for u in us {
                     let wu = &w[u];
                     let words_opt = wu.packed_words();
