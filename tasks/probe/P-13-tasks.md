@@ -1,6 +1,8 @@
 # P-13 — Spartan prover timing / relation-profile probe
 
-**Status:** OPEN 2026-12-26 (owner: "update the spec and docs first, then create
+**Status:** DONE 2026-12-28 — report `spec/notes/p13-spartan-probe.md`
+(measured on the 8 GB box at `b21b851`; box-local custom image). Originally
+OPEN 2026-12-26 (owner: "update the spec and docs first, then create
 probe and feature tasks"). **Type:** probe/benchmark (temporary instrumentation
 + report; no production behaviour, proof, receipt, T, image or wire change).
 Report: `spec/notes/p13-spartan-probe.md`. Feature task after GO:
