@@ -391,6 +391,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   (`shout.rs` additions appended at EOF under `cfg(feature = "prover")`;
   `verifier.wasm` `3e1f19c3…` unchanged). Heavy phase-timing/gate measurement
   deferred to a quiet box window; F-48e stays OPEN.
+- **Slice-4 `hostmem` anonymous-mmap default — DONE 2026-12-27:** >=1 MiB global allocations use direct `MAP_PRIVATE|MAP_ANONYMOUS` mmap/mremap/munmap; `MAP_SHARED` spill only via explicit `ZKS_HOSTMEM_LEGACY_POOL=1` opt-in; `<1 MiB` accounted under fixed floor; `anon_*` stats appended. Hashes unchanged, fast battery green, local RSS CT @256/512 507.3/766.6 -> 424.3/689.5 MiB and batch 721.2/895.8 -> 645.2/893.1 MiB. Hard cap still NOT met.
 - Replace/retire F-48 `MAP_SHARED` scratch spill in `hostmem.rs` (or leave as
   opt-in legacy only if needed for non-paged small allocs — must not be the
   bound); all large prover data under explicit paging; ensure <1 MiB allocations

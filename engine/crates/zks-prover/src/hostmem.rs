@@ -6,18 +6,21 @@
 //! * `ram` — RAM budget (default 1g);
 //! * `scratch` — explicit disk scratch budget (default 2g; `0` = pure RAM).
 //!
-//! Total working capacity is `ram + scratch`. Allocations at or above an
-//! internal 1 MiB threshold are served from the pool: the RAM portion up to
-//! the `ram` budget via anonymous memory, and any overflow from a file-backed
-//! `MAP_SHARED` mapping in the configured scratch directory (files are
-//! created, mapped, closed and unlinked immediately, so freeing or exiting
-//! releases them). Smaller allocations stay on the normal system heap.
+//! F-48e.4 default: allocations at or above an internal 1 MiB threshold are
+//! served by direct anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with
+//! `mremap(MREMAP_MAYMOVE)` on resize (never `MAP_SHARED` scratch spill and
+//! without double-reserving the `ram` budget alongside the explicit paged
+//! store cache). Smaller allocations stay on the normal system heap and are
+//! counted by `memtrace::CountingAlloc` and covered by the fixed floor in the
+//! budget model. The explicit paging tables (witness, twist, Shout, PCS,
+//! Merkle) are the bounded working set; `scratch` remains an admission and
+//! explicit-paging budget, not an allocator spill target.
 //!
-//! Clients allocate and free ordinary Rust `Vec` memory and never observe
-//! placement; proof bytes are unchanged. `scratch = 0` disables spilling and
-//! is pure RAM. When the pool is exhausted or the scratch directory is invalid
-//! (including tmpfs), an allocation returns null; the CLI allocator turns that
-//! into a clean out-of-model host failure with no proof and no receipt.
+//! Legacy F-48 pool placement (including `MAP_SHARED` spill above `ram`) is
+//! retained only for explicit legacy opt-in via `ZKS_HOSTMEM_LEGACY_POOL=1` in
+//! the process environment and for `Manager` unit tests. The F-48 admission
+//! footprint check, tmpfs scratch refusal, and `Manager` accounting API are
+//! unchanged.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CString;
@@ -796,6 +799,12 @@ pub fn format_stats_line() -> String {
         s.failures,
         s.cap_refusals,
         s.system_fallbacks,
+    ) + &format!(
+        " anon_allocs={} anon_live_bytes={} anon_peak_live_bytes={} anon_failures={}",
+        ANON_ALLOCS.load(Ordering::Relaxed),
+        ANON_LIVE.load(Ordering::Relaxed),
+        ANON_PEAK.load(Ordering::Relaxed),
+        ANON_FAILURES.load(Ordering::Relaxed),
     )
 }
 
@@ -817,32 +826,244 @@ pub(crate) fn fatal_allocation_failure() -> ! {
     }
 }
 
+/// Header magic for an F-48e.4 default anonymous mapping.
+#[cfg(target_os = "linux")]
+const ANON_MAGIC: u64 = 0x5A4B_414E_4F4E_3031; // "ZKANON01"
+
+#[cfg(target_os = "linux")]
+static ANON_ALLOCS: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "linux")]
+static ANON_LIVE: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "linux")]
+static ANON_PEAK: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "linux")]
+static ANON_FAILURES: AtomicU64 = AtomicU64::new(0);
+
+fn legacy_pool_enabled() -> bool {
+    static LEGACY: OnceLock<bool> = OnceLock::new();
+    *LEGACY.get_or_init(|| std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some())
+}
+
+#[cfg(target_os = "linux")]
+fn anon_map_len(size: usize, align: usize) -> Option<usize> {
+    let page = page_size();
+    let span = HEADER_RESERVE.checked_add(align.checked_sub(1)?)?.checked_add(size)?;
+    let len = span.checked_add(page - 1)? & !(page - 1);
+    (len > 0).then_some(len)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn anon_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
+    let size = layout.size();
+    let align = layout.align().max(1);
+    let Some(map_len) = anon_map_len(size, align) else {
+        ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    };
+    // SAFETY: anonymous private mapping; fd is ignored (-1).
+    let mapped = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            map_len,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    if mapped == libc::MAP_FAILED {
+        ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    }
+    let base = mapped as *mut u8;
+    let base_addr = base as usize;
+    let p_addr = (base_addr + HEADER_RESERVE + align - 1) & !(align - 1);
+    let header_addr = p_addr - HEADER_RESERVE;
+    if header_addr < base_addr || p_addr + size > base_addr + map_len {
+        unsafe { libc::munmap(mapped, map_len) };
+        ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
+        return std::ptr::null_mut();
+    }
+    if !zeroed {
+        // Pages from a fresh anonymous mmap are already zero; non-zeroed
+        // callers simply skip any extra initialization either way.
+    }
+    unsafe {
+        std::ptr::write(
+            header_addr as *mut BigHeader,
+            BigHeader {
+                magic: ANON_MAGIC,
+                size: size as u64,
+                map_len: map_len as u64,
+                base,
+                _pad: [0; 24],
+            },
+        );
+    }
+    ANON_ALLOCS.fetch_add(1, Ordering::Relaxed);
+    let live = ANON_LIVE.fetch_add(size as u64, Ordering::Relaxed) + size as u64;
+    ANON_PEAK.fetch_max(live, Ordering::Relaxed);
+    p_addr as *mut u8
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn anon_dealloc(ptr: *mut u8) {
+    unsafe {
+        let header = ptr.sub(HEADER_RESERVE) as *mut BigHeader;
+        let h = std::ptr::read(header);
+        debug_assert_eq!(h.magic, ANON_MAGIC);
+        ANON_LIVE.fetch_sub(h.size, Ordering::Relaxed);
+        libc::munmap(h.base as *mut libc::c_void, h.map_len as usize);
+    }
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn anon_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    unsafe {
+        let header = ptr.sub(HEADER_RESERVE) as *mut BigHeader;
+        let h = std::ptr::read(header);
+        debug_assert_eq!(h.magic, ANON_MAGIC);
+        if layout.align() <= page_size() {
+            if let Some(new_map_len) = anon_map_len(new_size, layout.align().max(1)) {
+                // SAFETY: `h.base`/`h.map_len` name a live anonymous mapping owned by us.
+                let moved = libc::mremap(
+                    h.base as *mut libc::c_void,
+                    h.map_len as usize,
+                    new_map_len,
+                    libc::MREMAP_MAYMOVE,
+                );
+                if moved != libc::MAP_FAILED {
+                    let new_base = moved as *mut u8;
+                    let offset = ptr.offset_from(h.base) as usize;
+                    let new_ptr = new_base.add(offset);
+                    let old_size = h.size;
+                    ANON_LIVE.fetch_sub(old_size, Ordering::Relaxed);
+                    let live = ANON_LIVE.fetch_add(new_size as u64, Ordering::Relaxed) + new_size as u64;
+                    ANON_PEAK.fetch_max(live, Ordering::Relaxed);
+                    std::ptr::write(
+                        new_ptr.sub(HEADER_RESERVE) as *mut BigHeader,
+                        BigHeader {
+                            magic: ANON_MAGIC,
+                            size: new_size as u64,
+                            map_len: new_map_len as u64,
+                            base: new_base,
+                            _pad: [0; 24],
+                        },
+                    );
+                    return new_ptr;
+                }
+            }
+        }
+        // Fallback: allocate-copy-unmap (also covers align > page size).
+        let Ok(new_layout) = Layout::from_size_align(new_size, layout.align()) else {
+            ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
+            return std::ptr::null_mut();
+        };
+        let np = anon_alloc(new_layout, false);
+        if np.is_null() {
+            return np;
+        }
+        std::ptr::copy_nonoverlapping(ptr, np, (h.size as usize).min(new_size));
+        anon_dealloc(ptr);
+        np
+    }
+}
+
 /// Internal allocator hooks used by [`super::memtrace::CountingAlloc`].
 pub(crate) unsafe fn alloc_global(layout: Layout, zeroed: bool) -> *mut u8 {
-    match global() {
-        Some(m) => unsafe { m.alloc(layout, zeroed) },
-        None => unsafe {
-            if zeroed {
-                System.alloc_zeroed(layout)
-            } else {
-                System.alloc(layout)
-            }
-        },
+    if global().is_some() && layout.size() >= THRESHOLD_BYTES && !legacy_pool_enabled() {
+        #[cfg(target_os = "linux")]
+        {
+            return unsafe { anon_alloc(layout, zeroed) };
+        }
+    }
+    unsafe {
+        if zeroed {
+            System.alloc_zeroed(layout)
+        } else {
+            System.alloc(layout)
+        }
     }
 }
 
 pub(crate) unsafe fn dealloc_global(ptr: *mut u8, layout: Layout) {
-    match global() {
-        Some(m) => unsafe { m.dealloc(ptr, layout) },
-        None => unsafe { System.dealloc(ptr, layout) },
+    if layout.size() >= THRESHOLD_BYTES && !legacy_pool_enabled() {
+        #[cfg(target_os = "linux")]
+        {
+            unsafe {
+                let header = ptr.sub(HEADER_RESERVE) as *const BigHeader;
+                if (*header).magic == ANON_MAGIC {
+                    anon_dealloc(ptr);
+                    return;
+                }
+            }
+        }
     }
+    if legacy_pool_enabled() {
+        if let Some(m) = global() {
+            unsafe { m.dealloc(ptr, layout) };
+            return;
+        }
+    }
+    unsafe { System.dealloc(ptr, layout) };
 }
 
 pub(crate) unsafe fn realloc_global(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-    match global() {
-        Some(m) => unsafe { m.realloc(ptr, layout, new_size) },
-        None => unsafe { System.realloc(ptr, layout, new_size) },
+    let old_big = layout.size() >= THRESHOLD_BYTES;
+    let new_big = new_size >= THRESHOLD_BYTES;
+    if !legacy_pool_enabled() {
+        #[cfg(target_os = "linux")]
+        {
+            if old_big {
+                let is_anon = unsafe {
+                    (*(ptr.sub(HEADER_RESERVE) as *const BigHeader)).magic == ANON_MAGIC
+                };
+                if is_anon && new_big {
+                    return unsafe { anon_realloc(ptr, layout, new_size) };
+                }
+                if is_anon {
+                    // Big -> small: System allocation, then release mapping.
+                    let Ok(nl) = Layout::from_size_align(new_size, layout.align()) else {
+                        return std::ptr::null_mut();
+                    };
+                    let np = unsafe { System.alloc(nl) };
+                    if !np.is_null() {
+                        unsafe {
+                            std::ptr::copy_nonoverlapping(ptr, np, new_size);
+                            anon_dealloc(ptr);
+                        }
+                    }
+                    return np;
+                }
+            }
+            if new_big {
+                // Small -> big (or legacy big block without ANON_MAGIC).
+                let Ok(nl) = Layout::from_size_align(new_size, layout.align()) else {
+                    return std::ptr::null_mut();
+                };
+                let np = unsafe { anon_alloc(nl, false) };
+                if !np.is_null() {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(ptr, np, layout.size().min(new_size));
+                        if legacy_pool_enabled() {
+                            if let Some(m) = global() {
+                                m.dealloc(ptr, layout);
+                                return np;
+                            }
+                        }
+                        System.dealloc(ptr, layout);
+                    }
+                }
+                return np;
+            }
+        }
     }
+    if legacy_pool_enabled() {
+        if let Some(m) = global() {
+            return unsafe { m.realloc(ptr, layout, new_size) };
+        }
+    }
+    unsafe { System.realloc(ptr, layout, new_size) }
 }
 
 #[cfg(test)]
@@ -873,6 +1094,42 @@ mod tests {
     }
 
     const MIB: u64 = 1 << 20;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn default_anon_hooks_roundtrip_alignment_and_realloc() {
+        assert!(!legacy_pool_enabled(), "test environment must not opt into legacy pool");
+        unsafe {
+            let l = Layout::from_size_align(2 * MIB as usize + 37, 64).unwrap();
+            let p = alloc_global(l, true);
+            assert!(!p.is_null());
+            assert_eq!((p as usize) % 64, 0);
+            for i in 0..(2 * MIB as usize + 37) {
+                assert_eq!(*p.add(i), 0, "fresh anon mmap must be zeroed");
+            }
+            write_pattern(p, 4096);
+            let q = realloc_global(p, l, 6 * MIB as usize);
+            assert!(!q.is_null());
+            assert_eq!((q as usize) % 64, 0);
+            check_pattern(q, 4096);
+            let lq = Layout::from_size_align(6 * MIB as usize, 64).unwrap();
+            // Big -> small crosses to the system heap.
+            let r = realloc_global(q, lq, 4096);
+            assert!(!r.is_null());
+            check_pattern(r, 4096);
+            dealloc_global(r, Layout::from_size_align(4096, 64).unwrap());
+            // Small -> big crosses to anonymous mapping.
+            let small_l = Layout::from_size_align(4096, 64).unwrap();
+            let sp = alloc_global(small_l, false);
+            assert!(!sp.is_null());
+            write_pattern(sp, 4096);
+            let bp = realloc_global(sp, small_l, 3 * MIB as usize);
+            assert!(!bp.is_null());
+            assert_eq!((bp as usize) % 64, 0);
+            check_pattern(bp, 4096);
+            dealloc_global(bp, Layout::from_size_align(3 * MIB as usize, 64).unwrap());
+        }
+    }
 
     fn write_pattern(ptr: *mut u8, len: usize) {
         for i in 0..len {

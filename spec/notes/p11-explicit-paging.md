@@ -1088,3 +1088,18 @@ byte-identical. Test `paged_shout_matches_dense_proof_and_claims_byte_for_byte`
 checks proof+claims equality and `active_tables()==0`. Unit tests pass;
 verifier.wasm `3e1f19c3…` unchanged; heavy CT/batch phase/gate numbers are
 pending a quiet box window (P-13 timing priority).
+
+### Slice-4 `hostmem` anonymous-mmap default (2026-12-27)
+
+`hostmem::{alloc_global,dealloc_global,realloc_global}` now route allocations >=1 MiB to direct anonymous `MAP_PRIVATE|MAP_ANONYMOUS` mappings with a 64-byte header (`ANON_MAGIC`, size, map_len, base), `mremap(MREMAP_MAYMOVE)` on grow/shrink within the big allocation class, and `munmap` on release; small -> big and big -> small reallocs cross cleanly between `System` and anonymous mappings. The F-48 `Manager` pool (anonymous RAM + unlinked `MAP_SHARED` scratch spill) is retained only under explicit `ZKS_HOSTMEM_LEGACY_POOL=1` opt-in and for its unit tests; admission, `pool_info`, tmpfs refusal and `--memory-stats` legacy fields are unchanged (new `anon_allocs`/`anon_live_bytes`/`anon_peak_live_bytes`/`anon_failures` counters appended). This removes the double reservation of `ram` against the explicit `BlockStore` cache and file-backed spill RSS; `<1 MiB` allocations remain on glibc and are accounted by `memtrace::CountingAlloc` under the fixed floor.
+
+Local WSL no-cgroup measurement (`--ram 256m/512m --scratch 2g`, Pinned, no cgroup, proof hashes `0e70358d…` / `6dab3860…` byte-identical):
+
+| Case | ram | before (`fa34d66` gate) | after (slice 4) | wall (s) |
+|---|---:|---:|---:|---:|
+| CT | 256 MiB | 507.3 MiB | 424.3 MiB | 54.74 |
+| CT | 512 MiB | 766.6 MiB | 689.5 MiB | 53.28 |
+| batch | 256 MiB | 721.2 MiB | 645.2 MiB | 150.74 |
+| batch | 512 MiB | 895.8 MiB | 893.1 MiB | 145.43 |
+
+Phase peaks are now `spartan` (CT @256: 424.3 MiB RSS / 400.6 MiB live heap) and `register twist` (batch @256: 645.2 MiB RSS / 453.8 MiB live heap, +240 MiB T-linear cycle-round temporaries). The pinned 128 MiB `m0` window, compact witnesses, lean `Derived`/execution and Twist cycle-round buffers remain; hard cap NOT claimed, F-48e stays OPEN.
