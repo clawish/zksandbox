@@ -584,7 +584,7 @@ pub fn m0_policy(a: u32, ram_bytes: u64) -> (RandomAccessMode, u64) {
 pub const STREAM_MINIMUMS: (u64, u64) = (MIN_TWIST_STREAM_BYTES, MIN_OTHER_STREAMS_BYTES);
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -605,9 +605,11 @@ mod tests {
         assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
     }
 
-    /// Serializes the two paged tests that share the process-global plan/
-    /// shared-store state and scratch config.
-    static PAGED_TEST_LOCK: Mutex<()> = Mutex::new(());
+    /// Serializes the paged tests that share the process-global plan/
+    /// shared-store state and scratch config (all paged table creators in
+    /// this crate). Lazy cache buffers made these tests fast enough that
+    /// parallel table creation raced the `/proc/self/fd` assertions.
+    pub(crate) static PAGED_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Shared test configuration: first-call-wins process-global config with
     /// ram=2 GiB (A=24/25 pinned under the F-48e.4 >=1 GiB pinned rule). The

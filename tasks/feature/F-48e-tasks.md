@@ -535,6 +535,75 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `-p zks-pcs --features paged`, `-p zks-paged`,
   `cargo check -p zks-verifier`; `./verifier/check-deterministic.sh` PASS.
   No hard cap claim; F-48e stays OPEN.
+- **Slice-3e entry live floor (branch `work/f48e.4-3e`, off `origin/develop
+  b21b851`; F-48e stays OPEN, no hard-cap claim).** Step 0 (`--ram 512m
+  --scratch 2g`, temporary `ZKS_FLOOR_TRACE=1` + `ZKS_TRACE=1` owner probe at
+  spartan entry, removed before commit; diagnostic build only):
+  CT live 456.3 MiB = `BlockStore` eager cache capacity 320.0 MiB
+  (cached 230.5 MiB / 922 blocks) + `Derived` 101.9 MiB (`vk.code` 18.0,
+  `program.upc_of_pc` 18.0, `rom` Arc 31.1, `rom_fields` 21.8, `rels` 12.5,
+  `vk.m0_program` 0.1, maps/segments 0.3) + `Execution+di` 11.3 MiB
+  (`ex.m0` 9.9, `instance` 1.4, trace already 0) + compact witnesses 17.2 MiB
+  (`reg_wit` 5.0, `ram_wit` 4.0, `sh_wit` 2.5, `st_wit` 4.5, `sh_comps` 1.0,
+  `w_rows` 0.2) + other 6.0 MiB. Batch live 532.9 MiB = cache 320.0 MiB
+  (cached 320.0 MiB / 1280 blocks) + `Derived` 123.1 MiB (`vk.code` 22.6,
+  `upc_of_pc` 22.6, `rom` 38.3, `rom_fields` 26.8, `rels` 12.5, other 0.3)
+  + `Execution+di` 14.1 MiB (`ex.m0` 12.4, `instance` 1.8) + compact witnesses
+  68.6 MiB (`reg_wit` 20.0, `ram_wit` 16.0, `st_wit` 18.0, `sh_wit` 10.0,
+  `sh_comps` 4.0, `w_rows` 0.6) + other 7.0 MiB. Top reducible owners were
+  the eagerly materialized 320 MiB bounded cache (slots allocated up front,
+  retained in the free list after table drops) and droppable `Derived`/
+  `Execution` fields; `Derived` itself is owned by the SDK so no keygen/struct
+  change was needed.
+  Step 1 implemented (a)+(b), no paging of compact witnesses needed:
+  - `zks-paged`: `Slot.buf` is now `Option<AlignedBuf>`, allocated on first
+    block load (`load_block`) and freed on `drop_table`; capacity
+    (`capacity_blocks`/`cache_bytes`) and CLOCK/prefetch/index/stats order
+    unchanged, so proof bytes and cache telemetry remain identical.
+  - `zks-prover`: added `prove_execution_owned(mut Derived, Execution, hook)`
+    (SDK path) sharing `prove_execution_impl(&mut Derived, ...)` with the
+    backward-compatible borrowed `prove_execution` (field-wise `clone_derived`
+    helper since `Derived` has no `Clone`); destructure `Execution` and drop
+    `program.upc_of_pc` at entry, `ex.m0` after `make_m0_storage`,
+    `vk.code`/`vk.m0_program` after `absorb_statement`'s `vk.digest()`,
+    `rels`/`spartan_segments` after Spartan, and `rom`/`program.rom`/
+    `rom_fields` after `build_shout_plan`; dense `Derived::new` path unchanged.
+  - `zks-memcheck` test isolation: serialized the paged-table tests under
+    `PAGED_TEST_LOCK` (lazy buffers made them fast enough to race the
+    `/proc/self/fd` assertion).
+  New tests: `zks-paged::lazy_cache_buffers_allocate_on_demand_and_release_with_table`
+  (0 buffers at construction, on-demand count, release on `drop_table`,
+  capacity preserved) and `zks-prover/tests/owned_drop_floor.rs` (echo A=24
+  VK/instance: owned drop path proof bytes == dense `prove_instance`,
+  `active_tables()==0`, `/proc/self/fd` count unchanged).
+  Same-session interleaved A/B (parent `b21b851` vs branch release binaries,
+  2 rounds parent/branch and branch/parent, `--ram 512m --scratch 2g`):
+
+  | Case | Round | Parent peak RSS / wall | Branch peak RSS / wall | Delta RSS |
+  | --- | --- | --- | --- | --- |
+  | CT (T=262,144) | 1 | 533.8 MiB / 56.24 s | 478.5 MiB / 56.23 s | -55.3 MiB |
+  | CT | 2 | 537.5 MiB / 55.65 s | 479.7 MiB / 49.42 s | -57.8 MiB |
+  | batch (T=2^20) | 1 | 807.8 MiB / 168.23 s | 788.1 MiB / 145.27 s | -19.7 MiB |
+  | batch | 2 | 810.0 MiB / 162.76 s | 787.1 MiB / 146.72 s | -22.9 MiB |
+  | CT | 3 (final binary) | 538.2 MiB / 55.89 s | 473.5 MiB / 48.72 s | -64.7 MiB |
+  | batch | 3 (final binary) | 810.2 MiB / 164.05 s | 781.9 MiB / 157.16 s | -28.3 MiB |
+
+  `ZKS_TRACE` clean phase heap peaks (parent -> branch, MiB): CT commit
+  379.9->354.2, spartan 442.4->416.6, register twist 349.8->375.6 (+25.8),
+  ram twist 462.9->424.7, shout 456.7->418.5, pcs open 320.1->228.9;
+  batch component witnesses 541.5->520.8, commit 545.7->525.0,
+  spartan 609.3->577.1, ram twist 557.5->573.1 (+15.6), shout 485.2->440.5,
+  mosaic batch 467.1->357.3, pcs open 502.1->392.3. Wall deltas are not
+  attributed causally to this slice (host drift; see 3d chunk-factor note).
+  Proof hashes byte-identical: CT `0e70358d...fe9985` (467,670 B), batch
+  `6dab3860...38ea` (569,414 B). VPS verify green: `zks-memcheck --features
+  prover` (12 lib + 9+10+22+8 integration), `zks-prover --lib` (17),
+  `zks-prover --test owned_drop_floor` (1), `zks-spartan`,
+  `zks-pcs --features paged`, `zks-paged` (5 lib + 12 integration),
+  `cargo check -p zks-verifier`; `verifier.wasm` `3e1f19c3...` unchanged.
+  Residual: CT ~473.5 MiB / batch ~781.9 MiB at ram=512 MiB (final binary); compact
+  witnesses (68.6 MiB batch), full cache working set and Twist cycle-round
+  temporaries remain; hard cap NOT met, F-48e OPEN, F-48e.5 untouched.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch

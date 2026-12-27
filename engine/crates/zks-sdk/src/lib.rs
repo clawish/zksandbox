@@ -483,7 +483,7 @@ pub fn prove_with_pool_limits(
             }
         }
         preflight_memory_pool(vk.abi.ram_log_words, t)?;
-        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -508,7 +508,7 @@ pub fn prove_with_budget(
         let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
         let t = ex.instance.t;
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
-        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -535,7 +535,7 @@ pub fn prove_with_max_t(
         if t > max_t {
             return Err(SdkError::CostCap { t, max_t });
         }
-        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -566,7 +566,7 @@ pub fn prove_with_limits(
             }
         }
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
-        let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }

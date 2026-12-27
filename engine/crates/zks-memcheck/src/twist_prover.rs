@@ -2790,6 +2790,7 @@ mod paged_cycle_rounds_tests {
 
     #[test]
     fn paged_full_twist_prove_matches_dense_byte_for_byte() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // All shapes satisfy d | a and a >= d (AddrComps).
         for (a, d, p, n, seed) in [
             (6usize, 2usize, 2usize, 4usize, 3u64),
@@ -2832,6 +2833,7 @@ mod paged_cycle_rounds_tests {
 
     #[test]
     fn paged_write_log_bind_matches_dense() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (params, m0, wit, _info, claims) = small_case(4, 2, 2, 4, 1);
         let ie = WordEval::new(&claims.r_o);
         let np = params.p + 1;
@@ -2923,6 +2925,7 @@ mod paged_cycle_rounds_tests {
 
     #[test]
     fn paged_cycle_rounds_match_dense_byte_for_byte() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         for (a, p, n, seed) in [(4usize, 2usize, 4usize, 1u64), (6, 2, 6, 7), (8, 1, 5, 19)] {
             let (params, m0, wit, _info, claims) = small_case(a, 2, p, n, seed);
             let mut tr_dense = Transcript::new(b"3c-rw-test", zks_transcript::Hasher::Sha256);
@@ -2965,6 +2968,7 @@ mod paged_cycle_rounds_tests {
 
     #[test]
     fn paged_cycle_rounds_with_paged_m0_matches_dense() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (params, m0, wit, _info, claims) = small_case(6, 2, 2, 4, 23);
         let mut tr_dense = Transcript::new(b"3c-m0-test", zks_transcript::Hasher::Sha256);
         let mut tr_paged = Transcript::new(b"3c-m0-test", zks_transcript::Hasher::Sha256);
@@ -3010,6 +3014,7 @@ mod paged_cycle_rounds_tests {
 
     #[test]
     fn register_twist_with_a24_plan_uses_paged_cycle_rounds_dense_address_rounds() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Production passes the A=24 RAM-budget plan into REG_A=6 twist too.
         // The cycle temporaries must be paged there while the 2^6 address
         // rounds stay dense (3 cycle tables, no hist/vtab tables).

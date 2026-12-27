@@ -46,6 +46,6 @@ pub use keygen::{
 };
 pub use prove::{
     Execution, ProverError, TraceHook, execute, execute_with_derived, prove,
-    prove_execution, prove_instance,
+    prove_execution, prove_execution_owned, prove_instance,
     prove_instance_with_trace_hook,
 };

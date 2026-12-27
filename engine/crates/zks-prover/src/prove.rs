@@ -326,10 +326,10 @@ fn prove_instance_inner(
     if private_input.is_some() {
         return Err(ProverError::PrivateInputNotSupported);
     }
-    let derived = Derived::new(vk);
+    let mut derived = Derived::new(vk);
     let ex = execute_with_derived(&derived, public_input)?;
     crate::memtrace::mark("execute");
-    prove_execution(&derived, ex, &mut hook)
+    prove_execution_impl(&mut derived, ex, &mut hook)
 }
 
 /// Prove an already-obtained [`Execution`] (the body of
@@ -342,11 +342,72 @@ fn prove_instance_inner(
 /// PCS/derivation failure.
 pub fn prove_execution(
     derived: &Derived,
-    mut ex: Execution,
+    ex: Execution,
     hook: &mut Option<&mut TraceHook<'_>>,
 ) -> Result<(PublicInstance, Proof), ProverError> {
-    let vk = &derived.vk;
-    let inst = ex.instance.clone();
+    // Backward-compatible borrowed API: the owned path in `zks-sdk` avoids
+    // this clone and releases `Derived`/`Execution` fields after last use.
+    let mut owned = clone_derived(derived);
+    prove_execution_impl(&mut owned, ex, hook)
+}
+
+/// Field-wise clone of `Derived` (the verifier-shared struct has no `Clone`);
+/// only used by the backward-compatible borrowed [`prove_execution`] API.
+fn clone_derived(d: &Derived) -> Derived {
+    Derived {
+        vk: d.vk.clone(),
+        cpu_params: d.cpu_params,
+        program: d.program.clone(),
+        rom: d.rom.clone(),
+        n_rom: d.n_rom,
+        rom_a: d.rom_a,
+        rom_d: d.rom_d,
+        ram_a: d.ram_a,
+        ram_d: d.ram_d,
+        segments: d.segments.clone(),
+        seg_names: d.seg_names.clone(),
+        seg_id: d.seg_id.clone(),
+        nu: d.nu,
+        rho: d.rho,
+        rels: d.rels.clone(),
+        spartan_segments: d.spartan_segments.clone(),
+        r_sh: d.r_sh.clone(),
+        r_st: d.r_st.clone(),
+        mm: d.mm.clone(),
+        rom_fields: d.rom_fields.clone(),
+    }
+}
+
+/// Owned variant of [`prove_execution`] used by the SDK prover path: takes
+/// `Derived` by value so large fields can be released at their last use
+/// instead of staying resident through PCS opening. Proof bytes are unchanged.
+///
+/// # Errors
+/// As [`prove_execution`].
+pub fn prove_execution_owned(
+    mut derived: Derived,
+    ex: Execution,
+    hook: &mut Option<&mut TraceHook<'_>>,
+) -> Result<(PublicInstance, Proof), ProverError> {
+    prove_execution_impl(&mut derived, ex, hook)
+}
+
+fn prove_execution_impl(
+    derived: &mut Derived,
+    ex: Execution,
+    hook: &mut Option<&mut TraceHook<'_>>,
+) -> Result<(PublicInstance, Proof), ProverError> {
+    // F-48e.4 slice-3e: `Derived.program.upc_of_pc` is never read by the
+    // prover phases (the VM ran before this function; `public_inputs` reads
+    // only `entry_upc`). Destructure `Execution` so its instance/trace/m0
+    // can be released independently at their last use with no clones.
+    drop(std::mem::take(&mut derived.program.upc_of_pc));
+    let Execution { instance: inst, trace: mut owned_trace, exit_code, m0 } = ex;
+    let (pcs_mode, hasher, output_log_words) = (
+        derived.vk.pcs,
+        derived.vk.hasher(),
+        derived.vk.abi.output_log_words,
+    );
     let di = derived.instance(inst.t)?;
     let n = di.n;
     // Resolve the paging plan ONCE for this proof and pass its store/plan
@@ -355,22 +416,22 @@ pub fn prove_execution(
     let paging = paged::plan(derived.ram_a as u32);
     let unchecked = hook.is_some();
     if let Some(h) = hook.as_deref_mut() {
-        h(&mut ex.trace);
+        h(&mut owned_trace);
     }
-    let trace = &ex.trace;
-    let public = cpu::public_inputs(&derived.program, ex.exit_code);
+    let trace = &owned_trace;
+    let public = cpu::public_inputs(&derived.program, exit_code);
     let w_source = if let Some(plan) = paging.as_deref() {
         WitnessSource::Paged(PagedWitnessRows::build(
             &plan.store,
             trace,
             &derived.cpu_params,
-            ex.exit_code,
+            exit_code,
         ))
     } else {
         WitnessSource::Dense(cpu::witness_packed(
             trace,
             &derived.cpu_params,
-            Some(ex.exit_code),
+            Some(exit_code),
         ))
     };
     crate::memtrace::mark("witness");
@@ -387,7 +448,10 @@ pub fn prove_execution(
         &trace.iter().map(|r| r.rd_val).collect::<Vec<_>>(),
     );
     let ram_a = derived.ram_a;
-    let m0_storage = make_m0_storage(ram_a, &ex.m0, paging.as_deref());
+    let m0_storage = make_m0_storage(ram_a, &m0, paging.as_deref());
+    // `m0_storage` owns a copy (pinned Vec or sorted paged table); drop the
+    // sparse VM map immediately.
+    drop(m0);
     let m0_list = m0_storage.as_source();
     let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
     let ram_wit = tw::build_witness_lean_paged(
@@ -433,7 +497,7 @@ pub fn prove_execution(
     };
     // Everything later reads the compact witnesses above; the trace
     // (hundreds of bytes per cycle) is freed before G is built.
-    drop(std::mem::take(&mut ex.trace));
+    drop(std::mem::take(&mut owned_trace));
     crate::memtrace::mark("component witnesses");
 
     let g = if let Some(plan) = paging.as_deref() {
@@ -509,14 +573,18 @@ pub fn prove_execution(
     crate::memtrace::mark("build G");
 
     // Step 1: statement, commitment.
-    let mut tr = Transcript::new(LABEL, vk.hasher());
-    absorb_statement(&mut tr, vk, &inst);
-    let (pcs, pcs_state, root) = if vk.pcs == PcsMode::Transparent {
-        let root = g.transparent_root(vk);
-        absorb_commitment(vk, derived, &di, &root, &mut tr)?;
+    let mut tr = Transcript::new(LABEL, hasher);
+    absorb_statement(&mut tr, &derived.vk, &inst);
+    // `absorb_statement` computes `vk.digest()` (encode_vk) here; the code and
+    // data images are never read again. Release them before the heavy phases.
+    drop(std::mem::take(&mut derived.vk.code));
+    drop(std::mem::take(&mut derived.vk.m0_program));
+    let (pcs, pcs_state, root) = if pcs_mode == PcsMode::Transparent {
+        let root = g.transparent_root(&derived.vk);
+        absorb_commitment(&derived.vk, derived, &di, &root, &mut tr)?;
         (None, None, root)
     } else {
-        let pcs = BitPCS::with_hasher(derived.ligerito_params(di.ell)?, vk.hasher());
+        let pcs = BitPCS::with_hasher(derived.ligerito_params(di.ell)?, hasher);
         let (cm, st) = match &g {
             ProverBits::Dense(bits) => pcs.commit_packed_with_store(None, bits, &mut tr),
             ProverBits::Paged(bits) => pcs.commit_packed_source_with_store(
@@ -562,6 +630,10 @@ pub fn prove_execution(
         ),
     };
     drop(w_source);
+    // `rels` and `spartan_segments` are only consumed by Virtual Spartan;
+    // release before Twist/PCS.
+    drop(std::mem::take(&mut derived.rels));
+    drop(std::mem::take(&mut derived.spartan_segments));
     crate::memtrace::mark("spartan");
     let (virt, direct, xs) = seg_claims(derived, &sp_claims)?;
 
@@ -602,7 +674,7 @@ pub fn prove_execution(
         wv: virt["rw"].value + y0,
         bits: vec![ram_bits.clone(), ram_bits.clone()],
     };
-    let o = vk.abi.output_log_words;
+    let o = output_log_words;
     let final_mem = FinalMem {
         m: o as usize,
         s_out: derived.mm.output_base >> o,
@@ -680,6 +752,12 @@ pub fn prove_execution(
     };
     drop(sh_comps);
     drop(plan);
+    // Bytecode Shout was the last reader of the ROM and ROM field tables;
+    // both `derived.rom` and `derived.program.rom` share the same Arc, so
+    // release both to free the underlying allocation.
+    drop(std::mem::take(&mut derived.rom));
+    drop(std::mem::take(&mut derived.program.rom));
+    drop(std::mem::take(&mut derived.rom_fields));
     if let Some(p) = paging.as_deref() {
         paged::log_stats(p);
     }
@@ -720,7 +798,7 @@ pub fn prove_execution(
         }
     };
     crate::memtrace::mark("mosaic batch");
-    let pcs_proof = if vk.pcs == PcsMode::Transparent {
+    let pcs_proof = if pcs_mode == PcsMode::Transparent {
         PcsProof::Transparent(g.to_bools())
     } else {
         let pcs = pcs.expect("ligerito pcs built at commit");
