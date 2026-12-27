@@ -792,6 +792,421 @@ impl WriteLog {
     }
 }
 
+/// Read-only group-value view shared by dense and paged write logs
+/// (address-round initialization needs `active` and `v_group_active(ai, 0)`).
+#[cfg(feature = "prover")]
+pub(super) trait LogGroups {
+    fn active(&self) -> &[u32];
+    fn v_group_active(&self, ai: usize, g: usize) -> K;
+    fn v_group(&self, k: usize, g: usize, m0: &M0Source<'_>, we: &WordEval) -> K;
+}
+
+#[cfg(feature = "prover")]
+impl LogGroups for WriteLog {
+    fn active(&self) -> &[u32] {
+        &self.active
+    }
+    fn v_group_active(&self, ai: usize, g: usize) -> K {
+        WriteLog::v_group_active(self, ai, g)
+    }
+    fn v_group(&self, k: usize, g: usize, m0: &M0Source<'_>, we: &WordEval) -> K {
+        WriteLog::v_group(self, k, g, m0, we)
+    }
+}
+
+/// F-48e.4 slice-3c: paged `WriteLog` for the register-twist cycle rounds.
+///
+/// The three `T`-linear arrays `grp` (`u32`, 4 B·T), `v_avg` and `v_after`
+/// (`K`, 16 B·T each) live as `PagedTable`s in the proof's own
+/// `PagingPlan.store` and are released after the cycle rounds (before the
+/// address rounds). Only `grp_scratch` (4 MiB at T=2^20) stays transiently
+/// resident for binary search during the cycle rounds; `v_avg`/`v_after` are
+/// accessed by bounded paged reads and never materialised as dense `Vec<K>`s.
+/// Dense fallback (A<24 / no plan / test-disable) keeps the original
+/// `WriteLog` untouched.
+#[cfg(feature = "prover")]
+pub(super) struct PagedWriteLog {
+    off: Vec<u32>,
+    active: Vec<u32>,
+    base: Vec<K>,
+    len: Vec<u32>,
+    addr_to_ai: Vec<u32>,
+    grp: zks_paged::PagedTable<u32>,
+    v_avg: zks_paged::PagedTable<K>,
+    v_after: zks_paged::PagedTable<K>,
+    /// Transient binary-search scratch for `grp` (logical length shrinks with
+    /// each `bind`); refreshed from the paged table at the start/end of `bind`.
+    grp_scratch: Vec<u32>,
+    sorted_eval: Option<SortedEval>,
+}
+
+#[cfg(feature = "prover")]
+impl PagedWriteLog {
+    fn new(
+        plan: &paged::PagingPlan,
+        m0: &M0Source<'_>,
+        addrs: &[&[u32]],
+        inc: &[u64],
+        we: &WordEval,
+    ) -> Self {
+        let np = addrs.len();
+        let writes = addrs[np - 1];
+        let t = writes.len();
+        let sorted_eval = if matches!(m0, M0Source::Paged(_)) {
+            let keys = paged::sorted_unique_addresses(addrs);
+            let mut vals = Vec::with_capacity(keys.len());
+            paged::for_each_word_in_key_order(m0, &keys, |_, w| vals.push(we.eval(w)));
+            Some(SortedEval { keys, vals })
+        } else {
+            None
+        };
+        let m0_eval = |k: usize| -> K {
+            sorted_eval
+                .as_ref()
+                .and_then(|m| m.get(k as u32))
+                .unwrap_or_else(|| we.eval(m0.get(k)))
+        };
+        let mut sorted_w = writes.to_vec();
+        sorted_w.sort_unstable();
+        let mut active: Vec<u32> = Vec::new();
+        let mut len: Vec<u32> = Vec::new();
+        let mut off: Vec<u32> = vec![0u32];
+        let mut i = 0usize;
+        while i < sorted_w.len() {
+            let k = sorted_w[i];
+            let mut j = i + 1;
+            while j < sorted_w.len() && sorted_w[j] == k {
+                j += 1;
+            }
+            active.push(k);
+            let cnt = (j - i) as u32;
+            len.push(cnt);
+            off.push(off[active.len() - 1] + cnt);
+            i = j;
+        }
+        drop(sorted_w);
+        let base: Vec<K> = active.iter().map(|&k| m0_eval(k as usize)).collect();
+        let mut addr_to_ai = vec![u32::MAX; active.last().map_or(0, |&k| k as usize + 1)];
+        for (ai, &k) in active.iter().enumerate() {
+            addr_to_ai[k as usize] = ai as u32;
+        }
+        let mut pos: Vec<u32> = off[..active.len()].to_vec();
+        let mut cur_cell = base.clone();
+
+        let grp: zks_paged::PagedTable<u32> =
+            paged::checked(plan.store.table(t, "tw-grp"), "tw-grp table");
+        let v_avg: zks_paged::PagedTable<K> =
+            paged::checked(plan.store.table(t, "tw-v-avg"), "tw-v-avg table");
+        let v_after: zks_paged::PagedTable<K> =
+            paged::checked(plan.store.table(t, "tw-v-after"), "tw-v-after table");
+        let mut grp_scratch = vec![0u32; t];
+        for (j, &k) in writes.iter().enumerate() {
+            let ai = addr_to_ai[k as usize] as usize;
+            let before = cur_cell[ai];
+            let after = before + we.eval(inc[j]);
+            cur_cell[ai] = after;
+            let slot = pos[ai] as usize;
+            pos[ai] += 1;
+            // CSR slots are ordered by active cell, not by cycle `j`, so
+            // `v_avg`/`v_after` are scattered writes (time order != CSR order).
+            grp_scratch[slot] = u32::try_from(j).expect("T fits in u32");
+            paged::checked(v_avg.set(slot, before), "tw-v-avg set");
+            paged::checked(v_after.set(slot, after), "tw-v-after set");
+        }
+        paged::checked(grp.store_range(0, &grp_scratch), "tw-grp store_range");
+        PagedWriteLog {
+            off,
+            active,
+            base,
+            len,
+            addr_to_ai,
+            grp,
+            v_avg,
+            v_after,
+            grp_scratch,
+            sorted_eval,
+        }
+    }
+
+    #[inline]
+    fn active_index(&self, k: u32) -> Option<usize> {
+        let idx = k as usize;
+        if idx < self.addr_to_ai.len() {
+            let ai = self.addr_to_ai[idx];
+            if ai != u32::MAX {
+                return Some(ai as usize);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn val_before(&self, k: u32, cur_cell: &[K], m0: &M0Source<'_>, we: &WordEval) -> K {
+        match self.active_index(k) {
+            Some(ai) => cur_cell[ai],
+            None => self
+                .sorted_eval
+                .as_ref()
+                .and_then(|m| m.get(k))
+                .unwrap_or_else(|| we.eval(m0.get(k as usize))),
+        }
+    }
+
+    #[inline]
+    fn apply_write(&self, k: u32, inc: K, cur_cell: &mut [K]) {
+        if let Some(ai) = self.active_index(k) {
+            cur_cell[ai] += inc;
+        }
+    }
+
+    fn refresh_grp(&mut self) {
+        let n = self.grp.len();
+        self.grp_scratch.resize(n, 0);
+        paged::checked(
+            self.grp.load_range(0, &mut self.grp_scratch[..n]),
+            "tw-grp load_range",
+        );
+    }
+
+    /// Fold the low cycle variable of all write segments with challenge `chal`
+    /// (same algebra as `WriteLog::bind`, on paged arrays).
+    fn bind(&mut self, chal: K) {
+        let (c0, c1) = (K::ONE + chal, chal);
+        let mut av_buf: Vec<K> = Vec::new();
+        let mut af_buf: Vec<K> = Vec::new();
+        for ai in 0..self.active.len() {
+            let lo = self.off[ai] as usize;
+            let n_k = self.len[ai] as usize;
+            if n_k == 0 {
+                continue;
+            }
+            av_buf.resize(n_k, K::ZERO);
+            af_buf.resize(n_k, K::ZERO);
+            paged::checked(
+                self.v_avg.load_range(lo, &mut av_buf[..n_k]),
+                "tw-v-avg load_range",
+            );
+            paged::checked(
+                self.v_after.load_range(lo, &mut af_buf[..n_k]),
+                "tw-v-after load_range",
+            );
+            let mut prev_after = self.base[ai];
+            let mut r_idx = 0usize;
+            let mut w_idx = 0usize;
+            while r_idx < n_k {
+                let m = self.grp_scratch[lo + r_idx] >> 1;
+                let gl = m << 1;
+                let gr = gl | 1;
+                let (avg_l, after_l) = if self.grp_scratch[lo + r_idx] == gl {
+                    let a = av_buf[r_idx];
+                    let f = af_buf[r_idx];
+                    r_idx += 1;
+                    (a, f)
+                } else {
+                    (prev_after, prev_after)
+                };
+                let (avg_r, after_r) = if r_idx < n_k && self.grp_scratch[lo + r_idx] == gr {
+                    let a = av_buf[r_idx];
+                    let f = af_buf[r_idx];
+                    r_idx += 1;
+                    (a, f)
+                } else {
+                    (after_l, after_l)
+                };
+                self.grp_scratch[lo + w_idx] = m;
+                av_buf[w_idx] = c0 * avg_l + c1 * avg_r;
+                af_buf[w_idx] = after_r;
+                prev_after = after_r;
+                w_idx += 1;
+            }
+            paged::checked(
+                self.grp.store_range(lo, &self.grp_scratch[lo..lo + w_idx]),
+                "tw-grp store_range",
+            );
+            paged::checked(
+                self.v_avg.store_range(lo, &av_buf[..w_idx]),
+                "tw-v-avg store_range",
+            );
+            paged::checked(
+                self.v_after.store_range(lo, &af_buf[..w_idx]),
+                "tw-v-after store_range",
+            );
+            self.len[ai] = w_idx as u32;
+        }
+        self.refresh_grp();
+    }
+
+    /// Stream the first cycle round (r=0) directly from the write/current-value
+    /// state: no `aval0` (T·np·16 B), no `inc_val` (T·16 B), no T-sized `eq`.
+    /// Returns the four round evaluations and the cross terms for binding.
+    #[allow(clippy::too_many_arguments)]
+    fn stream_cycle0(
+        &self,
+        addrs: &[&[u32]],
+        inc: &[u64],
+        ie: &WordEval,
+        eqc: &SplitEq,
+        phis: &[PhiEval],
+        beta: &[K],
+        ts: &[K],
+        m0: &M0Source<'_>,
+        np: usize,
+    ) -> ([K; 4], Vec<K>) {
+        let t = addrs[np - 1].len();
+        let half = t / 2;
+        let p = np - 1;
+        let bp = beta[p];
+        let mut crosses = vec![K::ZERO; half * np];
+        let mut ev = [K::ZERO; 4];
+        let mut cur_cell = self.base.clone();
+        for m in 0..half {
+            let (gl, gr) = (2 * m, 2 * m + 1);
+            let (eql, eqr) = (eqc.at(gl), eqc.at(gr));
+            let (il, ir) = (ie.eval(inc[gl]), ie.eval(inc[gr]));
+            let (w_l, w_r) = (addrs[p][gl], addrs[p][gr]);
+            let mut vl = vec![K::ZERO; np];
+            let mut vr = vec![K::ZERO; np];
+            for x in 0..np {
+                vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
+            }
+            self.apply_write(w_l, il, &mut cur_cell);
+            for x in 0..np {
+                vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
+            }
+            self.apply_write(w_r, ir, &mut cur_cell);
+            let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
+            let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
+            for x in 0..np {
+                let (k_l, k_r) = (addrs[x][gl], addrs[x][gr]);
+                let mut cross = vl[x] + vr[x];
+                if k_l == w_l {
+                    cross += il;
+                }
+                if k_r == w_l {
+                    cross += il;
+                }
+                crosses[m * np + x] = cross;
+                let bx = beta[x];
+                al_sum += bx * vl[x];
+                ar_sum += bx * vr[x];
+                ac_sum += bx * cross;
+                bl_sum += bx * phis[x].eval(k_l as usize);
+                br_sum += bx * phis[x].eval(k_r as usize);
+            }
+            ev[0] += eql * (al_sum + bl_sum + bp * il);
+            ev[1] += eqr * (ar_sum + br_sum + bp * ir);
+            for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
+                let (c0, c1) = (K::ONE + tv, tv);
+                let eq_t = c0 * eql + c1 * eqr;
+                let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                let b_t = c0 * bl_sum + c1 * br_sum;
+                let i_t = bp * (c0 * il + c1 * ir) * (c0 + c1);
+                *slot += eq_t * (a_t + b_t + i_t);
+            }
+        }
+        (ev, crosses)
+    }
+
+    /// Fold r=0 into the r=1 CSR view by streaming `Val~` again (no `aval0`).
+    #[allow(clippy::too_many_arguments)]
+    fn stream_cycle0_bind(
+        &self,
+        addrs: &[&[u32]],
+        inc: &[u64],
+        ie: &WordEval,
+        eqc: &SplitEq,
+        m0: &M0Source<'_>,
+        np: usize,
+        crosses: &[K],
+        chal: K,
+    ) -> RwView<'static> {
+        let t = addrs[np - 1].len();
+        let half = t / 2;
+        let p = np - 1;
+        let (c0, c1) = (K::ONE + chal, chal);
+        let mut eq = vec![K::ZERO; half];
+        let mut inc_v = vec![K::ZERO; half];
+        let mut aval = vec![K::ZERO; half * np];
+        let mut cur_cell = self.base.clone();
+        for m in 0..half {
+            let (gl, gr) = (2 * m, 2 * m + 1);
+            eq[m] = c0 * eqc.at(gl) + c1 * eqc.at(gr);
+            inc_v[m] = c0 * ie.eval(inc[gl]) + c1 * ie.eval(inc[gr]);
+            let mut vl = vec![K::ZERO; np];
+            let mut vr = vec![K::ZERO; np];
+            for x in 0..np {
+                vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
+            }
+            let il = ie.eval(inc[gl]);
+            self.apply_write(addrs[p][gl], il, &mut cur_cell);
+            for x in 0..np {
+                vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
+            }
+            self.apply_write(addrs[p][gr], ie.eval(inc[gr]), &mut cur_cell);
+            for x in 0..np {
+                aval[m * np + x] =
+                    c0 * c0 * vl[x] + c1 * c1 * vr[x] + c0 * c1 * crosses[m * np + x];
+            }
+        }
+        let (off, keys, vals) = bind_csr(
+            half,
+            np,
+            half >= PAR_THRESHOLD,
+            |m, x| merged_len(&addrs[x][2 * m..2 * m + 1], &addrs[x][2 * m + 1..2 * m + 2]),
+            |m, x, ks, vs| {
+                merge_into(
+                    &addrs[x][2 * m..2 * m + 1],
+                    None,
+                    &addrs[x][2 * m + 1..2 * m + 2],
+                    None,
+                    c0,
+                    c1,
+                    ks,
+                    vs,
+                )
+            },
+        );
+        RwView::Csr {
+            eq,
+            inc: inc_v,
+            aval,
+            off,
+            keys,
+            vals,
+        }
+    }
+}
+
+#[cfg(feature = "prover")]
+impl LogGroups for PagedWriteLog {
+    fn active(&self) -> &[u32] {
+        &self.active
+    }
+    fn v_group_active(&self, ai: usize, g: usize) -> K {
+        let lo = self.off[ai] as usize;
+        let hi = lo + self.len[ai] as usize;
+        let g32 = g as u32;
+        let idx = self.grp_scratch[lo..hi].partition_point(|&c| c < g32);
+        if lo + idx < hi && self.grp_scratch[lo + idx] == g32 {
+            paged::checked(self.v_avg.get(lo + idx), "tw-v-avg get")
+        } else if idx == 0 {
+            self.base[ai]
+        } else {
+            paged::checked(self.v_after.get(lo + idx - 1), "tw-v-after get")
+        }
+    }
+    fn v_group(&self, k: usize, g: usize, m0: &M0Source<'_>, we: &WordEval) -> K {
+        match self.active.binary_search(&(k as u32)) {
+            Ok(ai) => LogGroups::v_group_active(self, ai, g),
+            Err(_) => self
+                .sorted_eval
+                .as_ref()
+                .and_then(|m| m.get(k as u32))
+                .unwrap_or_else(|| we.eval(m0.get(k))),
+        }
+    }
+}
+
 /// The remaining cycle groups of the rw sum-check.
 pub(super) enum RwView<'a> {
     /// Before the first binding: one group per cycle, read from the
@@ -1010,6 +1425,326 @@ fn rw_bind(view: &RwView<'_>, crosses: &[K], np: usize, chal: K) -> RwView<'stat
     }
 }
 
+#[cfg(feature = "prover")]
+#[allow(clippy::type_complexity)]
+fn bind_csr(
+    half: usize,
+    np: usize,
+    par: bool,
+    len_of: impl Fn(usize, usize) -> usize + Sync,
+    fill: impl Fn(usize, usize, &mut [u32], &mut [K]) + Sync,
+) -> (Vec<Vec<usize>>, Vec<Vec<u32>>, Vec<Vec<K>>) {
+    let (mut offs, mut keys_all, mut vals_all) = (Vec::new(), Vec::new(), Vec::new());
+    for x in 0..np {
+        let mut off = vec![0usize; half + 1];
+        let count = |(m, c): (usize, &mut usize)| {
+            *c = len_of(m, x);
+        };
+        if par {
+            off[1..].par_iter_mut().enumerate().for_each(count);
+        } else {
+            off[1..].iter_mut().enumerate().for_each(count);
+        }
+        for m in 0..half {
+            off[m + 1] += off[m];
+        }
+        let total = off[half];
+        let mut keys = vec![0u32; total];
+        let mut vals = vec![K::ZERO; total];
+        let mut pieces: Vec<(usize, &mut [u32], &mut [K])> = Vec::new();
+        let (mut krest, mut vrest) = (&mut keys[..], &mut vals[..]);
+        let mut m0 = 0;
+        while m0 < half {
+            let m1 = (m0 + BIND_CHUNK).min(half);
+            let sz = off[m1] - off[m0];
+            let (kh, kt) = krest.split_at_mut(sz);
+            let (vh, vt) = vrest.split_at_mut(sz);
+            pieces.push((m0, kh, vh));
+            krest = kt;
+            vrest = vt;
+            m0 = m1;
+        }
+        let piece_fill = |(m0, ks, vs): (usize, &mut [u32], &mut [K])| {
+            let m1 = (m0 + BIND_CHUNK).min(half);
+            let base = off[m0];
+            for m in m0..m1 {
+                let (a, b) = (off[m] - base, off[m + 1] - base);
+                fill(m, x, &mut ks[a..b], &mut vs[a..b]);
+            }
+        };
+        if par {
+            pieces.into_par_iter().for_each(piece_fill);
+        } else {
+            pieces.into_iter().for_each(piece_fill);
+        }
+        offs.push(off);
+        keys_all.push(keys);
+        vals_all.push(vals);
+    }
+    (offs, keys_all, vals_all)
+}
+
+/// In-place variant of `rw_bind` for `RwView::Csr`: folds `eq`/`inc`/`aval`
+/// into their own prefix (no fresh allocations per round), then rebuilds the
+/// halved CSR lists from the previous ones.
+#[cfg(feature = "prover")]
+fn rw_bind_in_place(view: &mut RwView<'_>, crosses: &[K], np: usize, chal: K) {
+    let RwView::Csr {
+        eq,
+        inc,
+        aval,
+        off,
+        keys,
+        vals,
+    } = view
+    else {
+        panic!("rw_bind_in_place requires a Csr view");
+    };
+    let full = eq.len();
+    let half = full / 2;
+    let (c0, c1) = (K::ONE + chal, chal);
+    // Sequential in-place fold into the prefix: pair m reads 2m/2m+1 and
+    // writes m, so no later pair's source is ever overwritten. Reuses the
+    // existing buffers (zero per-round eq/inc/aval allocations).
+    for m in 0..half {
+        let (e_l, e_r) = (eq[2 * m], eq[2 * m + 1]);
+        eq[m] = c0 * e_l + c1 * e_r;
+        let (i_l, i_r) = (inc[2 * m], inc[2 * m + 1]);
+        inc[m] = c0 * i_l + c1 * i_r;
+        for x in 0..np {
+            let (a_l, a_r) = (aval[2 * m * np + x], aval[(2 * m + 1) * np + x]);
+            aval[m * np + x] =
+                c0 * c0 * a_l + c1 * c1 * a_r + c0 * c1 * crosses[m * np + x];
+        }
+    }
+    eq.truncate(half);
+    inc.truncate(half);
+    aval.truncate(half * np);
+    let old_off = std::mem::take(off);
+    let old_keys = std::mem::take(keys);
+    let old_vals = std::mem::take(vals);
+    let (new_off, new_keys, new_vals) = bind_csr(
+        half,
+        np,
+        full >= PAR_THRESHOLD,
+        |m, x| {
+            let o = &old_off[x];
+            let k = &old_keys[x];
+            merged_len(&k[o[2 * m]..o[2 * m + 1]], &k[o[2 * m + 1]..o[2 * m + 2]])
+        },
+        |m, x, ks, vs| {
+            let o = &old_off[x];
+            let k = &old_keys[x];
+            let v = &old_vals[x];
+            merge_into(
+                &k[o[2 * m]..o[2 * m + 1]],
+                Some(&v[o[2 * m]..o[2 * m + 1]]),
+                &k[o[2 * m + 1]..o[2 * m + 2]],
+                Some(&v[o[2 * m + 1]..o[2 * m + 2]]),
+                c0,
+                c1,
+                ks,
+                vs,
+            )
+        },
+    );
+    *off = new_off;
+    *keys = new_keys;
+    *vals = new_vals;
+}
+
+/// F-48e.4 slice-3c: paged cycle rounds followed by paged address rounds.
+/// Called only when the explicit `PagingPlan` matches this Twist instance's A;
+/// the dense fallback path below is unchanged.
+#[cfg(feature = "prover")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rw_sumcheck_cycle_rounds_paged(
+    plan: &paged::PagingPlan,
+    params: &TwistParams,
+    m0: &M0Source<'_>,
+    wit: &TwistWitness,
+    claims: &TwistClaims,
+    alpha0: &[K],
+    alphas: &[Vec<K>],
+    beta: &[K],
+    transcript: &mut Transcript,
+    label: &[u8],
+) -> (SumcheckProof, Vec<K>, Vec<K>) {
+    let (a, n, p) = (params.a, params.n, params.p);
+    let np = p + 1;
+    let nk = 1usize << a;
+    assert_eq!(m0.len(), nk, "paged twist: m0 must have 2^a words");
+    let addr_cows: Vec<std::borrow::Cow<'_, [u32]>> = wit
+        .ra
+        .iter()
+        .chain(std::iter::once(&wit.wa))
+        .map(|c| c.addrs())
+        .collect();
+    let addrs: Vec<&[u32]> = addr_cows.iter().map(|c| &c[..]).collect();
+    let ie = WordEval::new(&claims.r_o);
+    let phis: Vec<PhiEval> = (0..np)
+        .map(|x| PhiEval::new(alpha0[x], &alphas[x][..a]))
+        .collect();
+    let eqc = SplitEq::new(&claims.r_c);
+    let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
+    let msg_label = sublabel(label, b"/msg");
+    let chal_label = sublabel(label, b"/chal");
+    let (mut msgs, mut rs): (Vec<Vec<K>>, Vec<K>) = (Vec::new(), Vec::new());
+
+    let mut log = PagedWriteLog::new(plan, m0, &addrs, &wit.inc, &ie);
+    let mut view: RwView<'static>;
+    let mut cur: K;
+
+    if n == 0 {
+        let mut aval = vec![K::ZERO; np];
+        let cur_cell = log.base.clone();
+        for x in 0..np {
+            aval[x] = log.val_before(addrs[x][0], &cur_cell, m0, &ie);
+        }
+        let (off, keys, vals) = bind_csr(1, np, false, |_, _| 1, |_, x, ks, vs| {
+            ks[0] = addrs[x][0];
+            vs[0] = K::ONE;
+        });
+        view = RwView::Csr {
+            eq: vec![eqc.at(0)],
+            inc: vec![ie.eval(wit.inc[0])],
+            aval,
+            off,
+            keys,
+            vals,
+        };
+        let mut inner = beta[p] * view.inc(0);
+        for x in 0..np {
+            let (ks, vs) = view.entries(0, x);
+            let mut b = K::ZERO;
+            for (i, &k) in ks.iter().enumerate() {
+                b += entry_val(vs, i) * phis[x].eval(k as usize);
+            }
+            inner += beta[x] * (view.aval(0, x, np) + b);
+        }
+        cur = view.eq(0) * inner;
+        sumcheck_init(transcript, label, cur, a, 3);
+    } else {
+        let (ev, crosses) =
+            log.stream_cycle0(&addrs, &wit.inc, &ie, &eqc, &phis, beta, &ts, m0, np);
+        cur = ev[0] + ev[1];
+        sumcheck_init(transcript, label, cur, n + a, 3);
+        let mut msg = vec![ev[0]];
+        msg.extend_from_slice(&ev[2..]);
+        transcript.absorb_ks(&msg_label, &msg);
+        let chal = transcript.challenge_k(&chal_label);
+        msgs.push(msg);
+        rs.push(chal);
+        cur = interpolate_eval(&ev, chal);
+        view = log.stream_cycle0_bind(&addrs, &wit.inc, &ie, &eqc, m0, np, &crosses, chal);
+        drop(crosses);
+        log.bind(chal);
+
+        for _r in 1..n {
+            let half = view.len() / 2;
+            let par = view.len() >= PAR_THRESHOLD;
+            let mut crosses = vec![K::ZERO; half * np];
+            let pair = |mut ev: [K; 4], (m, cx): (usize, &mut [K])| -> [K; 4] {
+                let (gl, gr) = (2 * m, 2 * m + 1);
+                let (eql, eqr) = (view.eq(gl), view.eq(gr));
+                let (il, ir) = (view.inc(gl), view.inc(gr));
+                let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
+                let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
+                let (mut sl, mut sr) = (K::ZERO, K::ZERO);
+                for x in 0..np {
+                    let (lk, lv) = view.entries(gl, x);
+                    let (rk, rv) = view.entries(gr, x);
+                    let mut cross = K::ZERO;
+                    let (mut bl_x, mut br_x) = (K::ZERO, K::ZERO);
+                    for (i, &k) in lk.iter().enumerate() {
+                        let v = entry_val(lv, i);
+                        cross += v * LogGroups::v_group(&log, k as usize, gr, m0, &ie);
+                        bl_x += v * phis[x].eval(k as usize);
+                        if x == p {
+                            sl += v;
+                        }
+                    }
+                    for (i, &k) in rk.iter().enumerate() {
+                        let v = entry_val(rv, i);
+                        cross += v * LogGroups::v_group(&log, k as usize, gl, m0, &ie);
+                        br_x += v * phis[x].eval(k as usize);
+                        if x == p {
+                            sr += v;
+                        }
+                    }
+                    cx[x] = cross;
+                    let bx = beta[x];
+                    al_sum += bx * view.aval(gl, x, np);
+                    ar_sum += bx * view.aval(gr, x, np);
+                    ac_sum += bx * cross;
+                    bl_sum += bx * bl_x;
+                    br_sum += bx * br_x;
+                }
+                let bp = beta[p];
+                ev[0] += eql * (al_sum + bl_sum + bp * il * sl);
+                ev[1] += eqr * (ar_sum + br_sum + bp * ir * sr);
+                for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
+                    let (c0, c1) = (K::ONE + tv, tv);
+                    let eq_t = c0 * eql + c1 * eqr;
+                    let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                    let b_t = c0 * bl_sum + c1 * br_sum;
+                    let i_t = bp * (c0 * il + c1 * ir) * (c0 * sl + c1 * sr);
+                    *slot += eq_t * (a_t + b_t + i_t);
+                }
+                ev
+            };
+            let add4 = |mut a: [K; 4], b: [K; 4]| {
+                for (x, y) in a.iter_mut().zip(b) {
+                    *x += y;
+                }
+                a
+            };
+            let ev: [K; 4] = if par {
+                crosses
+                    .par_chunks_mut(np)
+                    .enumerate()
+                    .fold(|| [K::ZERO; 4], pair)
+                    .reduce(|| [K::ZERO; 4], add4)
+            } else {
+                crosses.chunks_mut(np).enumerate().fold([K::ZERO; 4], pair)
+            };
+            assert_eq!(
+                ev[0] + ev[1],
+                cur,
+                "claim inconsistent with tables (g(0)+g(1) != claim)"
+            );
+            let mut msg = vec![ev[0]];
+            msg.extend_from_slice(&ev[2..]);
+            transcript.absorb_ks(&msg_label, &msg);
+            let chal = transcript.challenge_k(&chal_label);
+            msgs.push(msg);
+            rs.push(chal);
+            cur = interpolate_eval(&ev, chal);
+            rw_bind_in_place(&mut view, &crosses, np, chal);
+            drop(crosses);
+            log.bind(chal);
+        }
+    }
+    paged::rw_sumcheck_address_rounds(
+        plan,
+        a,
+        np,
+        alpha0,
+        alphas,
+        beta,
+        m0,
+        &claims.r_o,
+        view,
+        log,
+        transcript,
+        &msg_label,
+        &chal_label,
+        &mut msgs,
+        &mut rs,
+        cur,
+    )
+}
+
 /// The sparse rw sum-check of `twist_prove`. Returns the same triple
 /// as `sumcheck_prove` on the dense tables of §7.5: proof, all
 /// challenges (`r_j` then `r_k`), and the table MLEs at the point.
@@ -1066,6 +1801,17 @@ fn rw_sumcheck_sparse(
     let (a, p, n) = (params.a, params.p, params.n);
     let (nk, _t, np) = (1usize << a, 1usize << n, params.p + 1);
     assert_eq!(m0.len(), nk, "twist_prove: m0 must have 2^a words");
+
+    // F-48e.4 slice-3c: paged register/ram-twist cycle-round path. Enter
+    // before constructing `WriteLog` so `aval0`/`inc_val`/`grp`/`v_avg`/
+    // `v_after` are never materialised densely and the transcript starts
+    // from the same state as the dense path. Dense fallback is unchanged.
+    #[cfg(feature = "prover")]
+    if let Some(plan) = paging.filter(|p| p.partition.a == a as u32) {
+        return rw_sumcheck_cycle_rounds_paged(
+            plan, params, m0, wit, claims, alpha0, alphas, beta, transcript, label,
+        );
+    }
 
     // Address of every access in every cycle (`p` is the write).
     let addr_cows: Vec<std::borrow::Cow<'_, [u32]>> = wit
@@ -1243,12 +1989,6 @@ fn rw_sumcheck_sparse(
     // plan matches this Twist instance's A; smaller/different profiles stay
     // in-memory. The plan is passed explicitly (no process-global lookup), so
     // an in-flight proof can never be switched to another thread's store.
-    if let Some(plan) = paging.filter(|p| p.partition.a == a as u32) {
-        return paged::rw_sumcheck_address_rounds(
-            plan, a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, view, log, transcript,
-            &msg_label, &chal_label, &mut msgs, &mut rs, cur,
-        );
-    }
     {
     // Address rounds: materialize only the two sparse-derived tables
     // (address histograms and the bound write-value table); constants and
@@ -1889,5 +2629,337 @@ mod active_csr_tests {
             assert_eq!(got_groups[ai].len(), dhi - dlo);
         }
         let _ = t;
+    }
+}
+
+/// F-48e.4 slice-3c differential tests: the paged register-twist cycle-round
+/// path must produce proof bytes identical to the dense fallback, release all
+/// `PagedTable`s in the proof's own `PagingPlan.store`, and leave no open fds.
+#[cfg(all(test, feature = "prover"))]
+mod paged_cycle_rounds_tests {
+    use super::*;
+    use crate::paged::{self, PagingPlan};
+    use zkvm_receipt::prover_budget::{RamBudgetPartition, RandomAccessMode};
+
+    static NEXT_TEST_ID: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+
+    /// Count backing fds belonging to this test's own unlinked `BlockStore`
+    /// files. Tagging makes the count immune to other tests running in
+    /// parallel in the same process.
+    #[cfg(target_os = "linux")]
+    fn tagged_fd_count(tag: &str) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|e| {
+                        std::fs::read_link(e.path())
+                            .map(|t| t.to_string_lossy().contains(tag))
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn tagged_fd_count(_tag: &str) -> usize {
+        0
+    }
+
+    fn small_case(
+        a: usize,
+        d: usize,
+        p: usize,
+        n: usize,
+        seed: u64,
+    ) -> (TwistParams, Vec<u64>, TwistWitness, TwistInfo, TwistClaims) {
+        let params = TwistParams::new("twist/reg", a, d, p, n);
+        let nk = 1usize << a;
+        let t = 1usize << n;
+        let m0: Vec<u64> = (0..nk)
+            .map(|k| {
+                (k as u64)
+                    .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                    .wrapping_add(seed)
+            })
+            .collect();
+        let mix = |i: usize, j: usize| -> usize {
+            ((((i as u64 * 37 + j as u64 * 13 + seed)
+                .wrapping_mul(0xbf58_476d_1ce4_e5b9))
+                >> 17) as usize)
+                % nk
+        };
+        let reads: Vec<Vec<usize>> = (0..p)
+            .map(|s| (0..t).map(|j| mix(s, j)).collect())
+            .collect();
+        let writes: Vec<usize> = (0..t).map(|j| mix(p, j)).collect();
+        let new_words: Vec<u64> = (0..t)
+            .map(|j| {
+                m0[writes[j]]
+                    ^ (0x55aa_0000u64
+                        .wrapping_add(j as u64 * 7)
+                        .wrapping_add(seed))
+            })
+            .collect();
+        let (wit, info) = build_witness(&params, &m0, &reads, &writes, &new_words);
+        let r_o: Vec<K> = (0..6)
+            .map(|i| K::from_u128((i as u64 + 3 + seed) as u128))
+            .collect();
+        let r_c: Vec<K> = (0..n)
+            .map(|i| K::from_u128((i as u64 + 11 + seed) as u128))
+            .collect();
+        let claims = honest_claims(&params, &info, &r_o, &r_c);
+        (params, m0, wit, info, claims)
+    }
+
+    fn test_plan(
+        a: u32,
+        cache_bytes: u64,
+        mode: RandomAccessMode,
+    ) -> (PagingPlan, std::path::PathBuf, String) {
+        let id = NEXT_TEST_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tag = format!("twist-3c-test-{}-{id}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("zks-3c-cycle-test-{id}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = zks_paged::BlockStore::new(zks_paged::Config {
+            cache_bytes: cache_bytes as usize,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: zks_paged::Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: tag.clone(),
+        })
+        .unwrap();
+        let partition = RamBudgetPartition::new(1 << 30, a, mode);
+        let plan = PagingPlan {
+            mode,
+            partition,
+            store,
+            twist_cache_bytes: cache_bytes,
+            m0_cache_bytes: 0,
+        };
+        (plan, dir, tag)
+    }
+
+    #[test]
+    fn paged_full_twist_prove_matches_dense_byte_for_byte() {
+        // All shapes satisfy d | a and a >= d (AddrComps).
+        for (a, d, p, n, seed) in [
+            (6usize, 2usize, 2usize, 4usize, 3u64),
+            (6, 3, 1, 5, 11),
+            (4, 2, 1, 0, 5),
+        ] {
+            let (params, m0, wit, _info, claims) = small_case(a, d, p, n, seed);
+            let mut tr_d = Transcript::new(b"3c-full-test", zks_transcript::Hasher::Sha256);
+            let mut tr_p = Transcript::new(b"3c-full-test", zks_transcript::Hasher::Sha256);
+            let d_out = twist_prove(
+                &params,
+                &m0,
+                &wit,
+                &claims,
+                &mut tr_d,
+                b"twist/test",
+                None,
+                false,
+            );
+            let (plan, dir, tag) = test_plan(params.a as u32, 1 << 18, RandomAccessMode::Pinned);
+            let p_out = twist_prove_with_plan(
+                &params,
+                &m0,
+                &wit,
+                &claims,
+                &mut tr_p,
+                b"twist/test",
+                None,
+                false,
+                Some(&plan),
+            );
+            assert_eq!(d_out.0, p_out.0, "proof mismatch a={a} p={p} n={n}");
+            assert_eq!(d_out.1, p_out.1, "claims mismatch a={a} p={p} n={n}");
+            assert_eq!(plan.store.active_tables(), 0, "paged tables not released");
+            assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+            drop(plan);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn paged_write_log_bind_matches_dense() {
+        let (params, m0, wit, _info, claims) = small_case(4, 2, 2, 4, 1);
+        let ie = WordEval::new(&claims.r_o);
+        let np = params.p + 1;
+        let addr_cows: Vec<std::borrow::Cow<'_, [u32]>> = wit
+            .ra
+            .iter()
+            .chain(std::iter::once(&wit.wa))
+            .map(|c| c.addrs())
+            .collect();
+        let addrs: Vec<&[u32]> = addr_cows.iter().map(|c| &c[..]).collect();
+        let (mut dense, _, _) = WriteLog::new(&M0Source::Slice(&m0), &addrs, &wit.inc, &ie);
+        let (plan, dir, tag) = test_plan(params.a as u32, 1 << 18, RandomAccessMode::Pinned);
+        let mut paged = PagedWriteLog::new(&plan, &M0Source::Slice(&m0), &addrs, &wit.inc, &ie);
+        assert_eq!(dense.active, paged.active);
+        assert_eq!(dense.off, paged.off);
+        assert_eq!(dense.len, paged.len);
+        assert_eq!(dense.base, paged.base);
+        for idx in 0..wit.inc.len() {
+            assert_eq!(dense.grp[idx], paged.grp_scratch[idx], "pre-bind grp idx={idx}");
+            assert_eq!(
+                dense.v_avg[idx],
+                paged.v_avg.get(idx).unwrap(),
+                "pre-bind v_avg idx={idx}"
+            );
+            assert_eq!(
+                dense.v_after[idx],
+                paged.v_after.get(idx).unwrap(),
+                "pre-bind v_after idx={idx}"
+            );
+        }
+        for ai in 0..dense.active.len() {
+            for g in 0..wit.inc.len() {
+                assert_eq!(
+                    dense.v_group_active(ai, g),
+                    paged.v_group_active(ai, g),
+                    "pre-bind ai={ai} g={g}"
+                );
+            }
+        }
+        let mut tr = Transcript::new(b"3c-rw-test", zks_transcript::Hasher::Sha256);
+        let _ = coeffs(&mut tr, b"twist/test", params.p, params.a);
+        let _ = paged.stream_cycle0(
+            &addrs,
+            &wit.inc,
+            &ie,
+            &SplitEq::new(&claims.r_c),
+            &(0..np)
+                .map(|_| PhiEval::new(K::ZERO, &[K::ONE; 4]))
+                .collect::<Vec<_>>(),
+            &vec![K::ONE; np],
+            &[K::ZERO; 4],
+            &M0Source::Slice(&m0),
+            np,
+        );
+        let chal = tr.challenge_k(&sublabel(b"twist/test", b"/chal"));
+        dense.bind(chal);
+        paged.bind(chal);
+        assert_eq!(dense.len, paged.len, "post-bind len");
+        for ai in 0..dense.active.len() {
+            let lo = dense.off[ai] as usize;
+            let hi = lo + dense.len[ai] as usize;
+            for idx in lo..hi {
+                assert_eq!(dense.grp[idx], paged.grp_scratch[idx], "post-bind grp idx={idx}");
+                assert_eq!(
+                    dense.v_avg[idx],
+                    paged.v_avg.get(idx).unwrap(),
+                    "post-bind v_avg idx={idx}"
+                );
+                assert_eq!(
+                    dense.v_after[idx],
+                    paged.v_after.get(idx).unwrap(),
+                    "post-bind v_after idx={idx}"
+                );
+            }
+            for g in 0..wit.inc.len() / 2 {
+                assert_eq!(
+                    dense.v_group_active(ai, g),
+                    paged.v_group_active(ai, g),
+                    "post-bind ai={ai} g={g}"
+                );
+            }
+        }
+        drop(paged);
+        assert_eq!(plan.store.active_tables(), 0);
+        assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+        drop(plan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paged_cycle_rounds_match_dense_byte_for_byte() {
+        for (a, p, n, seed) in [(4usize, 2usize, 4usize, 1u64), (6, 2, 6, 7), (8, 1, 5, 19)] {
+            let (params, m0, wit, _info, claims) = small_case(a, 2, p, n, seed);
+            let mut tr_dense = Transcript::new(b"3c-rw-test", zks_transcript::Hasher::Sha256);
+            let mut tr_paged = Transcript::new(b"3c-rw-test", zks_transcript::Hasher::Sha256);
+            let (alpha0, alphas, beta) = coeffs(&mut tr_dense, b"twist/test", p, a);
+            let (alpha0p, alphasp, betap) = coeffs(&mut tr_paged, b"twist/test", p, a);
+            assert_eq!((alpha0.clone(), alphas.clone(), beta.clone()), (alpha0p, alphasp, betap));
+            let dense = rw_sumcheck_sparse(
+                &params,
+                &M0Source::Slice(&m0),
+                &wit,
+                &claims,
+                &alpha0,
+                &alphas,
+                &beta,
+                &mut tr_dense,
+                b"twist/test/rw",
+                None,
+            );
+            let (plan, dir, tag) = test_plan(a as u32, 1 << 18, RandomAccessMode::Pinned);
+            let paged = rw_sumcheck_cycle_rounds_paged(
+                &plan,
+                &params,
+                &M0Source::Slice(&m0),
+                &wit,
+                &claims,
+                &alpha0,
+                &alphas,
+                &beta,
+                &mut tr_paged,
+                b"twist/test/rw",
+            );
+            assert_eq!(dense, paged, "a={a} p={p} n={n} seed={seed}");
+            assert_eq!(plan.store.active_tables(), 0, "all paged tables released");
+            assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+            drop(plan);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn paged_cycle_rounds_with_paged_m0_matches_dense() {
+        let (params, m0, wit, _info, claims) = small_case(6, 2, 2, 4, 23);
+        let mut tr_dense = Transcript::new(b"3c-m0-test", zks_transcript::Hasher::Sha256);
+        let mut tr_paged = Transcript::new(b"3c-m0-test", zks_transcript::Hasher::Sha256);
+        let (alpha0, alphas, beta) = coeffs(&mut tr_dense, b"twist/test", params.p, params.a);
+        let (alpha0p, alphasp, betap) = coeffs(&mut tr_paged, b"twist/test", params.p, params.a);
+        assert_eq!((alpha0.clone(), alphas.clone(), beta.clone()), (alpha0p, alphasp, betap));
+        let dense = rw_sumcheck_sparse(
+            &params,
+            &M0Source::Slice(&m0),
+            &wit,
+            &claims,
+            &alpha0,
+            &alphas,
+            &beta,
+            &mut tr_dense,
+            b"twist/test/rw",
+            None,
+        );
+        let (plan, dir, tag) = test_plan(params.a as u32, 1 << 18, RandomAccessMode::AddressSorted);
+        let map: std::collections::BTreeMap<usize, u64> =
+            m0.iter().copied().enumerate().collect();
+        let m0_tab = paged::build_sorted_m0(&plan, params.a as u32, &map).unwrap();
+        let paged_out = rw_sumcheck_cycle_rounds_paged(
+            &plan,
+            &params,
+            &M0Source::Paged(&m0_tab),
+            &wit,
+            &claims,
+            &alpha0,
+            &alphas,
+            &beta,
+            &mut tr_paged,
+            b"twist/test/rw",
+        );
+        assert_eq!(dense, paged_out, "paged m0 path");
+        assert_eq!(plan.store.active_tables(), 1, "only sorted m0 remains active");
+        drop(m0_tab);
+        assert_eq!(plan.store.active_tables(), 0, "all paged tables released");
+        assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+        drop(plan);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -24,7 +24,7 @@ use zkvm_receipt::prover_budget::{
 };
 
 use crate::lazy::WordEval;
-use crate::twist::{PhiEval, RwView, WriteLog, entry_val};
+use crate::twist::{LogGroups, PhiEval, RwView, entry_val};
 
 const MIB: u64 = 1 << 20;
 pub const BLOCK_BYTES: usize = 256 << 10;
@@ -38,7 +38,7 @@ static LAST_STATS: Mutex<Option<String>> = Mutex::new(None);
 /// F-48e.3 residual: this is still a panic (process abort before the proof/
 /// receipt is written), not a structured `SdkError`; threading `Result`
 /// through `twist_prove` is deferred to F-48e.4/.5.
-fn checked<T>(r: Result<T, PagedError>, what: &str) -> T {
+pub(super) fn checked<T>(r: Result<T, PagedError>, what: &str) -> T {
     r.unwrap_or_else(|e| {
         panic!("out-of-model host failure: zks-paged {what} failed: {e}; no proof and no receipt produced")
     })
@@ -394,7 +394,7 @@ pub(crate) fn rw_sumcheck_address_rounds(
     m0: &M0Source<'_>,
     witness_r_o: &[K],
     view: RwView<'_>,
-    log: WriteLog,
+    log: impl LogGroups,
     transcript: &mut Transcript,
     msg_label: &[u8],
     chal_label: &[u8],
@@ -427,7 +427,7 @@ pub(crate) fn rw_sumcheck_address_rounds(
         checked(vtab.store_range(start, &buf[..n]), "vtab store_range");
         start += n;
     }
-    for (ai, &k) in log.active.iter().enumerate() {
+    for (ai, &k) in log.active().iter().enumerate() {
         checked(vtab.set(k as usize, log.v_group_active(ai, 0)), "vtab active set");
     }
     // hist starts zero-filled (sparse file); active entries are in ascending

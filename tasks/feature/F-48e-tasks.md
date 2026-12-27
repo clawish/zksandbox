@@ -391,6 +391,58 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   (`shout.rs` additions appended at EOF under `cfg(feature = "prover")`;
   `verifier.wasm` `3e1f19c3…` unchanged). Heavy phase-timing/gate measurement
   deferred to a quiet box window; F-48e stays OPEN.
+- **Slice-3c register-twist T-linear temporaries — DONE 2026-12-27 (branch
+  `f48e-slice-3c`, off `origin/develop 9653b7a`/`1916173`).** Prover-only
+  `zks-memcheck` (`twist_prover.rs`, `paged.rs`): added
+  `PagedWriteLog` (`grp: PagedTable<u32>`, `v_avg`/`v_after: PagedTable<K>` in
+  the proof's own `PagingPlan.store`), `stream_cycle0` + `stream_cycle0_bind`
+  (no `aval0` 48 MiB / `inc_val` 16 MiB materialisation at batch T=2^20,
+  np=3), `bind_csr` + `rw_bind_in_place` (reuses `eq`/`inc`/`aval` buffers),
+  and `rw_sumcheck_cycle_rounds_paged` entered at the *start* of
+  `rw_sumcheck_sparse` when the explicit plan matches `A` (so the dense
+  `WriteLog` cycle temporaries are never built and transcript state matches
+  dense exactly). Logical bytes avoided at batch: `aval0` 48 MiB, `inc_val`
+  16 MiB; paged (released after cycle rounds): `v_avg` 16 MiB, `v_after`
+  16 MiB, `grp` 4 MiB (plus 4 MiB transient `grp_scratch` binary-search
+  buffer). `LogGroups` trait lets `paged::rw_sumcheck_address_rounds` consume
+  either dense `WriteLog` or `PagedWriteLog`; dense fallback (`A<24` / no
+  plan / `ZKS_PAGED_TEST_DISABLE=1`) is unchanged. New
+  `paged_cycle_rounds_tests` asserts full twist proof+claims byte equality,
+  cycle-round and write-log bind equality, paged-`m0` path,
+  `store.active_tables()==0` and tagged backing fd count `== 0`. VPS verify
+  green: `cargo test -p zks-memcheck --features prover`,
+  `-p zks-prover --lib` (16), `-p zks-pcs --features paged`,
+  `-p zks-paged`, `cargo check -p zks-verifier`; `verifier.wasm`
+  `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`
+  unchanged. Single runs `--ram 512m --scratch 2g`: CT
+  `0e70358d…fe9985` (467,670 B), RSS peak 624.9 MiB, wall 52.53 s,
+  `register twist` phase heap peak 511.7 MiB (baseline 712.0 MiB); batch
+  `6dab3860…38ea` (569,414 B), RSS peak 829.9 MiB, wall 152.45 s,
+  `register twist` phase heap peak 753.0 MiB (baseline 950.1 MiB). No hard
+  cap claim; F-48e stays OPEN.
+- **Slice-3d — OPEN (next): CT `spartan` + component-witness live set.**
+  After 3c, CT overall RSS peak moved to `spartan` (heap phase peak 762.3 MiB
+  at gate setting) and batch to `register twist` (now reduced to 753.0 MiB).
+  Investigate CT Spartan pass temporaries and component-witness live set;
+  no box work or F-48e.5 in this slice.
+- **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
+  `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
+  refused by admission (CT estimated footprint 1,543,503,872 B; batch
+  2,147,483,648 B > 536,870,912 B pool), so the two measured configurations
+  are the gate setting (`--ram 512m --scratch 2g`) and the **spill-off**
+  setting (`--ram 2g --scratch 0m`). Overall RSS is `/usr/bin/time` max RSS;
+  phase numbers are `ZKS_TRACE` heap phase peaks (different accounting, so a
+  phase peak can exceed overall RSS).
+
+  | Case | Gate `512m/2g`: overall RSS / phase heap peak | Spill-off `2g/0m`: overall RSS / phase heap peak |
+  | --- | --- | --- |
+  | CT (T=262,144) | 677.0 MiB / `spartan` 762.3 MiB (`register twist` 712.0 MiB) | 2213.6 MiB / `spartan` 2304.9 MiB (`register twist` 2248.3 MiB) |
+  | batch (T=2^20) | 899.0 MiB / `register twist` 950.1 MiB | 2440.4 MiB / `register twist` 2486.4 MiB |
+
+  Ranking held for batch (`register twist`); CT peak had moved to `spartan`,
+  so 3c targeted batch register-twist temporaries and 3d opens CT Spartan.
+  Proof hashes pinned throughout: CT `0e70358d…fe9985`,
+  batch `6dab3860…38ea`.
 - **Slice-4 `hostmem` anonymous-mmap default — DONE 2026-12-27:** >=1 MiB global allocations use direct `MAP_PRIVATE|MAP_ANONYMOUS` mmap/mremap/munmap; `MAP_SHARED` spill only via explicit `ZKS_HOSTMEM_LEGACY_POOL=1` opt-in; `<1 MiB` accounted under fixed floor; `anon_*` stats appended. Hashes unchanged, fast battery green, local RSS CT @256/512 507.3/766.6 -> 424.3/689.5 MiB and batch 721.2/895.8 -> 645.2/893.1 MiB. Hard cap still NOT met.
 - **Lean keygen/execution — DONE 2026-12-27 (`zks_prover::lean`):** exact ROM/`upc_of_pc` built once via public APIs, no `VMResult.ram` clone, `zks-sdk` routed through `derived_and_execute_lean`; hashes unchanged, @256 MiB RSS CT 424.3→417.5 / batch 645.2→636.1 MiB.
 - **Budget model + AddressSorted default at 256/448/512 — DONE 2026-12-27:** 192 MiB floor + 64 MiB streams + `PINNED_MODE_MIN_RAM_BYTES = 1 GiB` + shared `effective_random_access_mode` across admission/plan/doctor; `logical_paged_scratch_bytes` multi-stream checklist; `hard resident cap: WARN` retained. Local no-cgroup RSS @256/448/512 CT 373.2/568.4/619.2 MiB, batch 574.5/771.3/834.6 MiB, hashes unchanged. Gate allowances tightened to residual+32 MiB.
