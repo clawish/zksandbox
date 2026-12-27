@@ -1588,32 +1588,35 @@ placement.
   interim until F-48e.4/.5).** `ram = X` is the target **total process resident**
   budget, partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
   `X = fixed_floor + pinned_random_window + cache_streams`:
-  `fixed_floor = 16 MiB` (non-paged fixed/metadata overhead target; also covers
-  `m0_list` for A<=20);
+  `fixed_floor = 192 MiB` (non-paged fixed/metadata overhead: vk/code maps,
+  `upc_of_pc`, ROM, `rom_fields`, `rels`, `<1 MiB` glibc allocations; also
+  covers `m0_list` for A<=20);
   `pinned_random_window = 8 * 2^A` bytes for A in 21..=28 under raw random
   `m0_list` access (`m0_list` is `Vec<u64>` of `2^A` entries,
   `engine/crates/zks-prover/src/prove.rs`: A=22 32 MiB, A=23 64 MiB, A=24
   128 MiB, A=25 256 MiB, A=28 2 GiB), 0 for A<=20 or address-sorted/chunked
   access; A>28 is refused explicitly as outside the model;
-  `cache_streams = X - fixed_floor - pinned_random_window >= 112 MiB`
-  (`twist >= 64 MiB`, `other witness/commit/PCS streams >= 48 MiB`, with
-  `twist = clamp(2/3 * cache_streams, 64 MiB, cache_streams - 48 MiB)`).
-  Minimum `ram` is therefore `128 MiB + 8 * 2^A` (256 MiB at A=24, 2176 MiB at
-  A=28) under pinned random access, or 128 MiB under address-sorted access.
+  `cache_streams = X - fixed_floor - pinned_random_window >= 64 MiB`
+  (`twist >= 32 MiB`, `other witness/commit/PCS streams >= 32 MiB`, with
+  `twist = clamp(2/3 * cache_streams, 32 MiB, cache_streams - 32 MiB)`).
+  Minimum `ram` is therefore `256 MiB + 8 * 2^A` (384 MiB at A=24, 2304 MiB at
+  A=28) under pinned random access, or 256 MiB under address-sorted access.
+  `Pinned` applies only when `ram >= 1 GiB` (`PINNED_MODE_MIN_RAM_BYTES`);
+  256/448/512 MiB use `AddressSorted` (no resident pinned window).
   Recommended `ram` for padded trace length `T` is
-  `128 MiB + 8 * 2^A + 48 MiB * max(0, log2(T) - 16)` under pinned random
-  access, giving 256 MiB at A=24/T=2^16 and 448 MiB at A=24/T=2^20 (P-11
-  range; 320 MiB at A=24/T=2^20 and 2368 MiB at A=28/T=2^20 under
+  `256 MiB + 8 * 2^A + 48 MiB * max(0, log2(T) - 16)` under pinned random
+  access, giving 384 MiB at A=24/T=2^16 and 576 MiB at A=24/T=2^20
+  (448 MiB at A=24/T=2^20 and 2304 MiB at A=28/T=2^20 under
   address-sorted access). `zks-paged::Config.cache_bytes` corresponds to
   `cache_streams`, **not** total `ram`; disk `scratch` is paging backing and
   cannot satisfy a resident pinned window or streaming cache.
   **F-48e.3 migration (A>=24, bounded production paging; current production):** the dense A=24
   twist `hist`/`vtab` tables (768 MiB) are `zks-paged::PagedTable<K>` over the
   shared bounded CLOCK/prefetch-2 store whose `cache_bytes` is derived from the
-  F-48e.2 partition (`cache_streams`, 112 MiB at ram=256 MiB), never a
+  F-48e.4 partition (`cache_streams`, 64 MiB at ram=256 MiB), never a
   hard-coded 256 MiB; `m0_list` policy is `Pinned` (dense resident `Vec<u64>`,
-  exactly the 128 MiB pinned window) when `ram` holds
-  `floor + 8*2^A + 112 MiB` (A=24: >=256 MiB), else `AddressSorted`: `m0_list`
+  exactly the 128 MiB pinned window) when `ram >= 1 GiB` and holds
+  `floor + 8*2^A + 64 MiB` (A=24: >=384 MiB), else `AddressSorted`: `m0_list`
   is a bounded `PagedTable<u64>` (16 MiB streaming cache + twist gets the rest
   of `cache_streams`) and every read is replayed in ascending key order
   (`WriteLog`, witness Inc replay, sorted M_0 evaluation) so no random-read

@@ -106,6 +106,13 @@ pub fn lean_program(code: &BTreeMap<u64, u32>, entry_pc: u64) -> Program {
         upc_of_pc,
         entry_pc,
         entry_upc,
+        // The prover VM reads only `program.rom` and `program.upc_of_pc`
+        // (`VirtualMachine::step` / `lean_vm_run`); the dense `expand` code
+        // map and `cycles_of_pc` counts are never read on the prover path
+        // (verified by grepping `zks-prover`, `zks-sdk` and `zks-isa::bytecode`:
+        // only `expand` writes them; the only reads are in bytecode tests).
+        // Leaving them empty
+        // avoids cloning the entire VK code map once per proof.
         code: BTreeMap::new(),
         cycles_of_pc: BTreeMap::new(),
     }
@@ -283,5 +290,54 @@ mod tests {
         assert_eq!(got.upc_of_pc, expected.upc_of_pc);
         assert_eq!(got.entry_upc, expected.entry_upc);
         assert_eq!(got.entry_pc, expected.entry_pc);
+    }
+
+    /// Embedded `ZKSV` verifying keys from the real program suites under
+    /// `examples/*/*.vk` (sha384 profile, A=24). Parsed with `decode_vk` so
+    /// the differential covers real code images, not synthetic encodings.
+    const SUITE_VKS: &[(&str, &[u8])] = &[
+        (
+            "credit-transfer",
+            include_bytes!("../../../../examples/credit-transfer/credit-transfer.vk"),
+        ),
+        (
+            "credit-transfer-batch",
+            include_bytes!("../../../../examples/credit-transfer-batch/credit-transfer-batch.vk"),
+        ),
+        ("echo", include_bytes!("../../../../examples/echo/echo.vk")),
+        (
+            "json-greeting",
+            include_bytes!("../../../../examples/json-greeting/json-greeting.vk"),
+        ),
+        ("seed", include_bytes!("../../../../examples/seed/seed.vk")),
+        ("sha256", include_bytes!("../../../../examples/sha256/sha256.vk")),
+    ];
+
+    #[test]
+    fn lean_matches_expand_and_derived_on_real_program_vks() {
+        for &(name, bytes) in SUITE_VKS {
+            let vk = zks_format::decode_vk(bytes)
+                .unwrap_or_else(|e| panic!("{name}: decode_vk failed: {e}"));
+            let expected = expand(&vk.code, vk.entry_pc);
+            let got = lean_program(&vk.code, vk.entry_pc);
+            assert_eq!(got.rom, expected.rom, "{name}: lean_program rom != expand rom");
+            assert_eq!(got.upc_of_pc, expected.upc_of_pc, "{name}: upc_of_pc mismatch");
+            assert_eq!(got.entry_upc, expected.entry_upc, "{name}: entry_upc mismatch");
+            assert_eq!(got.entry_pc, expected.entry_pc, "{name}: entry_pc mismatch");
+            drop(expected);
+
+            let dense = Derived::new(&vk);
+            let lean = derived_from_lean_parts(&vk, got);
+            assert_eq!(lean.rom, dense.rom, "{name}: Derived.rom mismatch");
+            assert_eq!(lean.rom_fields, dense.rom_fields, "{name}: Derived.rom_fields mismatch");
+            assert_eq!(lean.segments, dense.segments, "{name}: Derived.segments mismatch");
+            assert_eq!(lean.rho, dense.rho, "{name}: Derived.rho mismatch");
+            assert_eq!(lean.nu, dense.nu, "{name}: Derived.nu mismatch");
+            assert_eq!(lean.rels, dense.rels, "{name}: Derived.rels mismatch");
+            assert_eq!(
+                lean.spartan_segments, dense.spartan_segments,
+                "{name}: Derived.spartan_segments mismatch"
+            );
+        }
     }
 }

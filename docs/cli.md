@@ -269,17 +269,18 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   required and never auto-runs.
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
   source (flag/file/default), scratch free space, pool capacity, the target
-  F-48e.2/.3 `ram` budget partition (`fixed floor 16 MiB + pinned m0_list
+  F-48e.4 `ram` budget partition (`fixed floor 192 MiB + pinned m0_list
   window 8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor;
-  A>28 refused) + cache/streams >= 64 MiB twist + 48 MiB other`; the
+  A>28 refused) + cache/streams >= 64 MiB (32 MiB twist + 32 MiB other)`; the
   twist/m0 split shown is a virtual telemetry partition over one shared
   cache), the effective access mode, an explicit interim `hard resident cap:
   WARN`, a derived
   recommended minimum pool for the active/default image (footprint model at
   the smallest padded `T`), and live/peak bytes. At A=24 the pinned mode needs
-  `ram >= 256 MiB`; below that (down to 128 MiB) F-48e.3 switches `m0_list` to
+  `ram >= 1 GiB` (pinned window 128 MiB + 192 MiB floor + 64 MiB streams);
+  below that (minimum `ram` 256 MiB) F-48e.4 switches `m0_list` to
   address-sorted/chunked paging with no pinned window (16 MiB `m0` streaming
-  cache + 96 MiB twist cache at 128 MiB). If `ram + scratch` is below the
+  cache + 48 MiB twist cache at 256 MiB). If `ram + scratch` is below the
   recommended minimum, or `ram` is below the active partition minimum, it
   prints a non-fatal WARN (sizes + hint to increase `[memory] ram` or reduce
   RAM needs); runs may refuse before proving, and that admission refusal
@@ -291,15 +292,15 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 - **Admission:** a run is admitted when it fits `ram + scratch` **and** `ram`
   can hold the active partition (fixed floor + pinned random window when it
   fits + minimum streams; otherwise the address-sorted minimum of fixed floor
-  + streams, 128 MiB at A=24); disk `scratch` cannot back a resident pinned
+  + streams, 256 MiB at A=24); disk `scratch` cannot back a resident pinned
   window. A genuinely too-small pool or RAM partition refuses cleanly as an
   out-of-model host failure (no proof, instance or receipt).
 - **F-48e.3/.4 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list` + Shout
   plan columns; current production):** the dense A=24 twist tables (768 MiB) are paged through
   `zks-paged` (`PagedTable<K>`, 256 KiB blocks, CLOCK, prefetch 2) with
-  `cache_bytes` derived from the `ram` partition (`ram - 16 MiB floor - pinned
+  `cache_bytes` derived from the `ram` partition (`ram - 192 MiB floor - pinned
   window`), never a fixed 256 MiB default. `m0_list` stays resident (128 MiB
-  pinned window) when `ram >= 256 MiB`; otherwise it is paged and read
+  pinned window) when `ram >= 1 GiB`; otherwise it is paged and read
   address-sorted (no 34 GB random-read thrash). All paged tables now share ONE
   bounded store/cache across phases, including the 31 Shout plan columns
   (paged instead of a dense 496 MiB table); `twist_cache_bytes` /

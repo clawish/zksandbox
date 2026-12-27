@@ -109,13 +109,33 @@ const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 // This is a REGRESSION gate only, NOT a hard-cap claim (F-48e stays OPEN).
 const CT_SORTED_RESIDUAL_ALLOWANCE = 154 * MIB;
 const BATCH_SORTED_RESIDUAL_ALLOWANCE = 356 * MIB;
+// Pinned @1024 MiB (cache_streams 704 MiB): measured residual CT -17.0 MiB
+// (1007.0 MiB RSS), batch +193.8 MiB (1217.8 MiB RSS). Allowances = residual
+// + ~64/62 MiB margin.
+const CT_PINNED_RESIDUAL_ALLOWANCE = 64 * MIB;
+const BATCH_PINNED_RESIDUAL_ALLOWANCE = 256 * MIB;
 const RSS_REGRESSION_MARGIN = 48 * MIB;
 const PREV_RSS_MIB = {
   'ct-sorted256': 373.2, 'ct-sorted448': 568.4, 'ct-sorted512': 619.2,
   'batch-sorted256': 574.5, 'batch-sorted448': 771.3, 'batch-sorted512': 834.6,
+  'ct-p1024': 1007.0, 'batch-p1024': 1217.8,
+};
+// Per-row logical store bytes_read ceilings (first [zks-paged] telemetry line),
+// measured on this host for each cache configuration, ceiling = measured * 1.5
+// rounded up to whole GiB. Documented measured values (GiB, first telemetry
+// line in the gate run):
+//   cache 48  MiB (ram 256):  ct 6.0,  batch 38.6
+//   cache 240 MiB (ram 448):  ct 2.8,  batch 9.7
+//   cache 304 MiB (ram 512):  ct 2.6,  batch 5.4
+//   cache 704 MiB (ram 1024, Pinned): ct 1.7, batch 2.4
+const IO_CEILING_GIB = {
+  'ct-sorted256': 10, 'ct-sorted448': 5, 'ct-sorted512': 5,
+  'batch-sorted256': 58, 'batch-sorted448': 15, 'batch-sorted512': 9,
+  'ct-p1024': 3, 'batch-p1024': 4,
 };
 const rows = [];
 function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0Sorted) {
+  let ioGib = NaN;
   if (res.hash !== baseline.hash) fail(`${label}: proof hash ${res.hash} != in-memory ${baseline.hash}`);
   const s = res.stats;
   requireToken(s, `[zks-paged] mode=${expectMode} ram_bytes=${ram_bytes}`, label);
@@ -129,6 +149,16 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   requireToken(s, 'dirty_writebacks=', label);
   const ev = /evictions=(\d+)/.exec(s);
   if (!ev || Number(ev[1]) === 0) fail(`${label}: expected nonzero store evictions`);
+  // Per-row I/O guard: sequential paged Shout/Twist folds re-read unlinked
+  // backing files (mostly served from kernel page cache); each row's ceiling
+  // is 1.5x its measured bytes_read (IO_CEILING_GIB above).
+  const br = /tag=twist [^\n]*bytes_read=(\d+)/.exec(s);
+  const ioBytes = br ? Number(br[1]) : NaN;
+  const ioCeiling = IO_CEILING_GIB[label] * 1024 * MIB;
+  if (!Number.isFinite(ioBytes) || ioBytes > ioCeiling) {
+    fail(`${label}: shared-store I/O ceiling ${(ioCeiling / 1024 / MIB).toFixed(0)} GiB exceeded (bytes_read=${br ? br[1] : '?'})`);
+  }
+  ioGib = ioBytes / 1024 / MIB;
   // `log_stats` emits store telemetry twice: inside the RAM twist rw sumcheck
   // (3 twist tables + sorted m0 if AddressSorted + the live paged level-0 PCS
   // tree from commit) and after Shout (twist + sorted m0 released; Shout plan's
@@ -165,19 +195,10 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
     requireToken(s, 'pinned_window_bytes=0', label);
     if (m0Sorted !== true) fail(`${label}: expected sorted-m0 coverage`);
     if (first.active < 4 + 2) fail(`${label}: sorted active tables at twist=${first.active} (want >=6: 3 twist + m0 + PCS tree layers)`);
-    // F-48e.4: with a 64 MiB shared cache at ram=256 MiB, sequential paged
-    // Shout/Twist folds re-read unlinked backing files (~40 GiB logical pread
-    // bytes at batch, mostly served from kernel page cache; wall 164.7 s).
-    // Guard only against pathological random-thrash (>64 GiB); process RSS
-    // and wall ceilings below are the authoritative bounds.
-    const br = /tag=twist [^\n]*bytes_read=(\d+)/.exec(s);
-    if (!br || Number(br[1]) >= 64 * 1024 * MIB) {
-      fail(`${label}: shared-store read thrash guard failed (bytes_read=${br ? br[1] : '?'})`);
-    }
   }
-  const allowance = label.startsWith('ct')
-    ? CT_SORTED_RESIDUAL_ALLOWANCE
-    : BATCH_SORTED_RESIDUAL_ALLOWANCE;
+  const allowance = expectMode === 'Pinned'
+    ? (label.startsWith('ct') ? CT_PINNED_RESIDUAL_ALLOWANCE : BATCH_PINNED_RESIDUAL_ALLOWANCE)
+    : (label.startsWith('ct') ? CT_SORTED_RESIDUAL_ALLOWANCE : BATCH_SORTED_RESIDUAL_ALLOWANCE);
   const ceiling = ram_bytes + allowance;
   const rss_bytes = res.rss_kb * 1024;
   const rss_mib = rss_bytes / MIB;
@@ -195,9 +216,17 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   rows.push({ label, mode: expectMode, ram_mib: ram_bytes / MIB,
     twist_cache_mib: expectTwistCache / MIB, rss_mib: rss_mib.toFixed(1),
     residual_mib: (rss_mib - ram_bytes / MIB).toFixed(1),
-    wall: res.wall.toFixed(2), proof: res.hash.slice(0, 16) });
+    wall: res.wall.toFixed(2), io_gib: ioGib.toFixed(1),
+    proof: res.hash.slice(0, 16) });
 }
 
+// Pinned m0 policy at the default ram=1g: cache_streams = 1024 - 192 - 128 = 704 MiB.
+for (const [ram, cache] of [[1024, 704]]) {
+  const ct = prove(`ct-p${ram}`, CT, CT_IN, `${ram}m`);
+  check(`ct-p${ram}`, ct, ctBase, ram * MIB, 'Pinned', cache * MIB, false);
+  const b = prove(`batch-p${ram}`, BATCH, BATCH_IN, `${ram}m`);
+  check(`batch-p${ram}`, b, batchBase, ram * MIB, 'Pinned', cache * MIB, false);
+}
 // F-48e.4 AddressSorted m0 policy for 256/448/512 MiB (Pinned only at >=1 GiB):
 // no pinned 128 MiB window, one shared cache = ram - 192 MiB floor, of which
 // 16 MiB is the virtual m0 sorted stream and the rest the virtual twist cache.
@@ -216,6 +245,6 @@ verifyRun('ct-sorted256-verify', CT, CT_IN, '256m');
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {}
 console.log('F48E3 PAGING PASS:');
 for (const r of rows) {
-  console.log(`  ${r.label}: mode=${r.mode} ram=${r.ram_mib}MiB twist_cache=${r.twist_cache_mib}MiB peak_rss=${r.rss_mib}MiB residual=${r.residual_mib}MiB wall=${r.wall}s proof=${r.proof}…`);
+  console.log(`  ${r.label}: mode=${r.mode} ram=${r.ram_mib}MiB twist_cache=${r.twist_cache_mib}MiB peak_rss=${r.rss_mib}MiB residual=${r.residual_mib}MiB io=${r.io_gib}GiB wall=${r.wall}s proof=${r.proof}…`);
 }
 console.log(`  in-memory baselines: ct=${ctBase.hash.slice(0, 16)}… batch=${batchBase.hash.slice(0, 16)}… full_verify=OK`);
