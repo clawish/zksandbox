@@ -32,12 +32,14 @@ pub mod common;
 mod gbits;
 pub mod hostmem;
 pub mod keygen;
+pub mod lean;
 pub mod memtrace;
 pub mod params;
 pub mod prove;
 mod shout_plan;
 mod witness_rows;
 
+pub use lean::derived_and_execute_lean;
 pub use keygen::{
     Derived, Instance, KeyError, LOG_CYCLES, MAX_LOG_T, REG_A, REG_D, REG_P, VK_VERSION, WORD_BITS,
     keygen, keygen_default, keygen_from_elf,

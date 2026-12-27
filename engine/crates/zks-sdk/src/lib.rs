@@ -435,9 +435,8 @@ pub fn preflight_memory_pool(a: u32, t: u64) -> Result<(), SdkError> {
     // switches m0_list to address-sorted/chunked access (RandomAccessMode::
     // AddressSorted, pinned=0) and admission uses that partition instead. Disk
     // scratch cannot back a resident pinned window or streaming cache.
-    use zkvm_receipt::prover_budget::{RamBudgetPartition, RandomAccessMode};
-    let pinned = RamBudgetPartition::new(info.ram_bytes, a, RandomAccessMode::Pinned);
-    let mode = if pinned.fits { RandomAccessMode::Pinned } else { RandomAccessMode::AddressSorted };
+    use zkvm_receipt::prover_budget::{RamBudgetPartition, effective_random_access_mode};
+    let mode = effective_random_access_mode(a, info.ram_bytes);
     RamBudgetPartition::new(info.ram_bytes, a, mode)
         .check_admission(t)
         .map_err(|e| SdkError::Resource(e.failure_log()))?;
@@ -476,8 +475,7 @@ pub fn prove_with_pool_limits(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let derived = zks_prover::Derived::new(vk);
-        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
         let t = ex.instance.t;
         if let Some(cap) = max_t {
             if t > cap {
@@ -507,10 +505,9 @@ pub fn prove_with_budget(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let ex = zks_prover::execute(vk, input)?;
+        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
         let t = ex.instance.t;
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
-        let derived = zks_prover::Derived::new(vk);
         let (instance, proof) = zks_prover::prove_execution(&derived, ex, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
@@ -533,8 +530,7 @@ pub fn prove_with_max_t(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let derived = zks_prover::Derived::new(vk);
-        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
         let t = ex.instance.t;
         if t > max_t {
             return Err(SdkError::CostCap { t, max_t });
@@ -562,8 +558,7 @@ pub fn prove_with_limits(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let derived = zks_prover::Derived::new(vk);
-        let ex = zks_prover::execute_with_derived(&derived, input)?;
+        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
         let t = ex.instance.t;
         if let Some(cap) = max_t {
             if t > cap {
