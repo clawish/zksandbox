@@ -404,6 +404,7 @@ mod tests {
     use super::*;
     use std::sync::Arc as StdArc;
     use zks_circuit::circuit::witness_packed;
+    use zks_field::K;
     use zks_isa::bytecode::Row;
     use zks_paged::{Config, Policy};
     use zks_spartan::r1cs::{RelationField, R1CS, SparseMatrix};
@@ -411,10 +412,14 @@ mod tests {
     use zks_transcript::Transcript;
 
     fn toy_trace_seeded(seed: u64) -> (Vec<TraceRecord>, Params) {
+        toy_trace_instances(seed, 2)
+    }
+
+    fn toy_trace_instances(seed: u64, instances: u64) -> (Vec<TraceRecord>, Params) {
         let params = Params { ram_log_words: 4, log_cycles: 2 };
         let mix = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut trace = Vec::new();
-        for j in 0..2u64 {
+        for j in 0..instances {
             for t in 0..4u64 {
                 trace.push(TraceRecord {
                     rom: StdArc::new(Row::default()),
@@ -506,6 +511,56 @@ mod tests {
         let sp_dense = prove(&rels, &dense, &[], &mut tr_dense, b"vsp", None, None, None, true);
         let sp_paged = prove(&rels, &handles, &[], &mut tr_paged, b"vsp", None, None, None, true);
         assert_eq!(sp_dense, sp_paged, "Spartan proof bytes must match");
+        drop(handles);
+        drop(paged);
+        assert_eq!(store.active_tables(), 0, "paged w table released");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paged_w_spartan_fold_and_pair_sums_match_dense_with_paged_tables_released() {
+        // F-48e.4 slice-3d: exercises the bounded-accumulator `fold_witness`
+        // and row-round `pair_sums` paths with non-empty sparse matrices and
+        // 32 paged instances, asserting dense paged BitRow proof+claims
+        // byte equality and that all paged tables are released on return.
+        let (trace, params) = toy_trace_instances(19, 32);
+        let dense = witness_packed(&trace, &params, Some(7));
+        let (store, dir) = test_store("w-3d-spartan-test", "zks-w-3d-spartan-test");
+        let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
+        let handles = paged.row_handles();
+        let rho = 4usize;
+        let nu = (paged.row_bits().ilog2() as usize) + 1;
+        let entries = |salt: u64| -> Vec<((usize, usize), K)> {
+            (0..(1usize << rho))
+                .map(|r| {
+                    let c = ((r as u64 * 7 + salt * 13) % (1u64 << nu)) as usize;
+                    ((r, c), K::from_u128((r as u64 + salt + 1) as u128))
+                })
+                .collect()
+        };
+        let rels = [
+            R1CS::new(
+                RelationField::K,
+                rho,
+                nu,
+                SparseMatrix::new(rho, nu, entries(1)),
+                SparseMatrix::new(rho, nu, entries(2)),
+                SparseMatrix::new(rho, nu, entries(3)),
+            ),
+            R1CS::new(
+                RelationField::K,
+                rho,
+                nu,
+                SparseMatrix::new(rho, nu, entries(4)),
+                SparseMatrix::new(rho, nu, entries(5)),
+                SparseMatrix::new(rho, nu, entries(6)),
+            ),
+        ];
+        let mut tr_dense = Transcript::new(b"3d-spartan-test", zks_transcript::Hasher::Sha256);
+        let mut tr_paged = Transcript::new(b"3d-spartan-test", zks_transcript::Hasher::Sha256);
+        let sp_dense = prove(&rels, &dense, &[], &mut tr_dense, b"vsp", None, None, None, true);
+        let sp_paged = prove(&rels, &handles, &[], &mut tr_paged, b"vsp", None, None, None, true);
+        assert_eq!(sp_dense, sp_paged, "Spartan proof+claims must match dense");
         drop(handles);
         drop(paged);
         assert_eq!(store.active_tables(), 0, "paged w table released");
