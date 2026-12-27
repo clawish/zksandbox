@@ -448,7 +448,7 @@ struct OuterRel {
 /// for `c < half`, given `eqi = eq(r_inst, .)`. Instances are folded
 /// in parallel chunks; each slot is a XOR-sum, so the result is exact.
 fn fold_witness<R: BitRow>(w: &[R], eqi: &[K], half: usize) -> Vec<K> {
-    // F-48e.4 slice-3d: fold reuses one accumulator per worker (bounded).
+    // F-48e.4 slice-3d: fold reuses a bounded number of accumulators (per split/task).
     let chunk = w.len().div_ceil(rayon::current_num_threads().max(1)).max(1);
     w.par_chunks(chunk)
         .zip(eqi.par_chunks(chunk))
@@ -1329,7 +1329,7 @@ pub fn prove<R: BitRow>(
             .into_par_iter()
             .chunks(chunk)
             .fold(init_sums, |mut acc, us| {
-                // Reuse one accumulator per worker across its chunks.
+                // Reuse one accumulator per fold split/task across its chunks.
                 for u in us {
                     let wu = &w[u];
                     let words_opt = wu.packed_words();
