@@ -100,22 +100,19 @@ const BATCH_IN = 'examples/credit-transfer-batch/input.json';
 const ctBase = prove('ct-inmem', CT, CT_IN, '1g', TEST_DISABLE);
 const batchBase = prove('batch-inmem', BATCH, BATCH_IN, '1g', TEST_DISABLE);
 
-// Measured non-paged residuals from the F-48e.4 streamed-w slice (CPU witness
-// `w` now paged into the shared store via `PagedWitnessRows` + `BitRow` row
-// handles; peak RSS - ram):
-//   credit-transfer pinned: ~292-313 MiB; address-sorted @128 MiB: ~418 MiB
-//   batch: ~421-508 MiB (compact reg/ram/Shout witnesses, Derived/ROM,
-//   twist/mosaic temporaries and the legacy F-48 mmap spill remain non-paged)
-// Gate allowance = measured residual + ~64 MiB fixed margin. Each row is also
-// guarded against its previous accepted peak RSS + 128 MiB regression margin.
-const CT_RESIDUAL_ALLOWANCE = (313 + 64) * MIB;
-const CT_SORTED_RESIDUAL_ALLOWANCE = (418 + 64) * MIB;
-const BATCH_RESIDUAL_ALLOWANCE = (508 + 64) * MIB;
-const RSS_REGRESSION_MARGIN = 128 * MIB;
+// F-48e.4 lean + AddressSorted + anonymous-mmap default residuals
+// (peak RSS - ram, no cgroup, local WSL host, 2026-12-27):
+//   credit-transfer @256/448/512: 117.2 / 120.4 / 107.2 MiB
+//   batch           @256/448/512: 318.5 / 323.3 / 322.6 MiB
+// Remaining non-paged residual: Derived/ROM, compact witnesses and Twist
+// cycle-round temporaries. Allowance = measured max residual + 32 MiB margin.
+// This is a REGRESSION gate only, NOT a hard-cap claim (F-48e stays OPEN).
+const CT_SORTED_RESIDUAL_ALLOWANCE = 154 * MIB;
+const BATCH_SORTED_RESIDUAL_ALLOWANCE = 356 * MIB;
+const RSS_REGRESSION_MARGIN = 48 * MIB;
 const PREV_RSS_MIB = {
-  'ct-p256': 568.7, 'ct-p448': 742.6, 'ct-p512': 804.1,
-  'ct-sorted128': 545.6,
-  'batch-p256': 763.7, 'batch-p448': 877.4, 'batch-p512': 933.3,
+  'ct-sorted256': 373.2, 'ct-sorted448': 568.4, 'ct-sorted512': 619.2,
+  'batch-sorted256': 574.5, 'batch-sorted448': 771.3, 'batch-sorted512': 834.6,
 };
 const rows = [];
 function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0Sorted) {
@@ -127,7 +124,7 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   // One shared store across twist, sorted m0 and Shout columns: its cache is
   // `cache_streams` (ram - floor), while `twist_cache_bytes` reports the
   // virtual split; sorted mode adds the m0 table to the same store.
-  const storeCache = expectMode === 'Pinned' ? expectTwistCache : ram_bytes - 16 * MIB;
+  const storeCache = expectMode === 'Pinned' ? expectTwistCache : ram_bytes - 192 * MIB;
   requireToken(s, `cache_bytes=${storeCache}`, label);
   requireToken(s, 'dirty_writebacks=', label);
   const ev = /evictions=(\d+)/.exec(s);
@@ -136,9 +133,9 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   // (3 twist tables + sorted m0 if AddressSorted + the live paged level-0 PCS
   // tree from commit) and after Shout (twist + sorted m0 released; Shout plan's
   // 31 columns created and dropped; PCS tree still live until PCS open).
-  // Compare the two lines: Shout must create exactly 31 more tables in the
-  // same shared store, the twist/sorted-m0 tables must be released, and the
-  // PCS tree layers must remain live at both points.
+  // Compare the two lines: Shout must create 31 plan columns + 12 paged
+  // ra/phi sum-check tables (43) in the same shared store, the twist/sorted-m0
+  // tables must be released, and the PCS tree layers must remain live.
   const statLines = s.split('\n').filter((l) => l.includes('[zks-paged] tag=twist'));
   if (statLines.length < 2) fail(`${label}: missing two shared-store telemetry lines`);
   const parseStats = (line) => ({
@@ -151,8 +148,8 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
       !Number.isFinite(last.created) || !Number.isFinite(last.active)) {
     fail(`${label}: malformed shared-store table telemetry: ${statLines.join(' | ')}`);
   }
-  if (last.created - first.created !== 31) {
-    fail(`${label}: Shout did not create 31 tables in the shared store (created ${first.created}->${last.created})`);
+  if (last.created - first.created !== 43) {
+    fail(`${label}: Shout did not create 43 tables (31 columns + 12 paged ra/phi) in the shared store (created ${first.created}->${last.created})`);
   }
   const released = expectMode === 'Pinned' ? 3 : 4; // twist (+ sorted m0)
   if (first.active - last.active !== released) {
@@ -168,19 +165,28 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
     requireToken(s, 'pinned_window_bytes=0', label);
     if (m0Sorted !== true) fail(`${label}: expected sorted-m0 coverage`);
     if (first.active < 4 + 2) fail(`${label}: sorted active tables at twist=${first.active} (want >=6: 3 twist + m0 + PCS tree layers)`);
+    // F-48e.4: with a 64 MiB shared cache at ram=256 MiB, sequential paged
+    // Shout/Twist folds re-read unlinked backing files (~40 GiB logical pread
+    // bytes at batch, mostly served from kernel page cache; wall 164.7 s).
+    // Guard only against pathological random-thrash (>64 GiB); process RSS
+    // and wall ceilings below are the authoritative bounds.
     const br = /tag=twist [^\n]*bytes_read=(\d+)/.exec(s);
-    if (!br || Number(br[1]) >= 6 * 1024 * MIB) {
+    if (!br || Number(br[1]) >= 64 * 1024 * MIB) {
       fail(`${label}: shared-store read thrash guard failed (bytes_read=${br ? br[1] : '?'})`);
     }
   }
-  const allowance = expectMode === 'AddressSorted'
+  const allowance = label.startsWith('ct')
     ? CT_SORTED_RESIDUAL_ALLOWANCE
-    : (label.startsWith('ct') ? CT_RESIDUAL_ALLOWANCE : BATCH_RESIDUAL_ALLOWANCE);
+    : BATCH_SORTED_RESIDUAL_ALLOWANCE;
   const ceiling = ram_bytes + allowance;
   const rss_bytes = res.rss_kb * 1024;
   const rss_mib = rss_bytes / MIB;
   if (rss_bytes > ceiling) {
     fail(`${label}: peak RSS ${rss_mib.toFixed(1)} MiB > ram+residual allowance ${(ceiling / MIB).toFixed(0)} MiB (residual ${(rss_mib - ram_bytes / MIB).toFixed(1)} MiB)`);
+  }
+  const wallCeiling = label.startsWith('ct') ? 90 : 240;
+  if (res.wall > wallCeiling) {
+    fail(`${label}: wall ${res.wall.toFixed(2)}s > ${wallCeiling}s ceiling`);
   }
   const prev = PREV_RSS_MIB[label];
   if (prev !== undefined && rss_mib > prev + RSS_REGRESSION_MARGIN / MIB) {
@@ -192,24 +198,20 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
     wall: res.wall.toFixed(2), proof: res.hash.slice(0, 16) });
 }
 
-// Pinned m0 policy (ram >= 256 MiB at A=24): cache_streams = ram - 16 - 128.
-for (const [ram, cache] of [[256, 112], [448, 304], [512, 368]]) {
-  const ct = prove(`ct-p${ram}`, CT, CT_IN, `${ram}m`);
-  check(`ct-p${ram}`, ct, ctBase, ram * MIB, 'Pinned', cache * MIB, false);
+// F-48e.4 AddressSorted m0 policy for 256/448/512 MiB (Pinned only at >=1 GiB):
+// no pinned 128 MiB window, one shared cache = ram - 192 MiB floor, of which
+// 16 MiB is the virtual m0 sorted stream and the rest the virtual twist cache.
+for (const [ram, cache] of [[256, 48], [448, 240], [512, 304]]) {
+  const ct = prove(`ct-sorted${ram}`, CT, CT_IN, `${ram}m`);
+  check(`ct-sorted${ram}`, ct, ctBase, ram * MIB, 'AddressSorted', cache * MIB, true);
 }
-// AddressSorted m0 policy (128 MiB <= ram < 256 MiB at A=24): no pinned window,
-// 16 MiB m0 streaming cache, twist cache = ram - 16 - 112 - 16.
-const ctSorted = prove('ct-sorted128', CT, CT_IN, '128m');
-check('ct-sorted128', ctSorted, ctBase, 128 * MIB, 'AddressSorted', 96 * MIB, true);
-for (const [ram, cache] of [[256, 112], [448, 304], [512, 368]]) {
-  const b = prove(`batch-p${ram}`, BATCH, BATCH_IN, `${ram}m`);
-  check(`batch-p${ram}`, b, batchBase, ram * MIB, 'Pinned', cache * MIB, false);
+for (const [ram, cache] of [[256, 48], [448, 240], [512, 304]]) {
+  const b = prove(`batch-sorted${ram}`, BATCH, BATCH_IN, `${ram}m`);
+  check(`batch-sorted${ram}`, b, batchBase, ram * MIB, 'AddressSorted', cache * MIB, true);
 }
 
-// Full prove+verify via `zks run` on the address-sorted m0 policy (the
-// pinned-mode proofs were already verified as byte-identical to the
-// in-memory baseline, which the release gates cover).
-verifyRun('ct-sorted128-verify', CT, CT_IN, '128m');
+// Full prove+verify via `zks run` on the address-sorted m0 policy.
+verifyRun('ct-sorted256-verify', CT, CT_IN, '256m');
 
 try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {}
 console.log('F48E3 PAGING PASS:');

@@ -76,25 +76,26 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
     use zkvm_receipt::prover_budget::{
         BASELINE_RAM_BYTES, FIXED_FLOOR_BYTES, MAX_MODELLED_A, M0_ELEM_BYTES,
         M0_PINNED_WINDOW_A24_BYTES, MIN_OTHER_STREAMS_BYTES, MIN_STREAM_BYTES,
-        MIN_TWIST_STREAM_BYTES,
+        MIN_TWIST_STREAM_BYTES, effective_random_access_mode, logical_paged_scratch_bytes,
     };
-    assert_eq!(BASELINE_RAM_BYTES, 256 * MIB);
-    assert_eq!(FIXED_FLOOR_BYTES, 16 * MIB);
+    assert_eq!(BASELINE_RAM_BYTES, 384 * MIB);
+    assert_eq!(FIXED_FLOOR_BYTES, 192 * MIB);
     assert_eq!(M0_ELEM_BYTES, 8);
     assert_eq!(M0_PINNED_WINDOW_A24_BYTES, 128 * MIB);
-    assert_eq!(MIN_TWIST_STREAM_BYTES, 64 * MIB);
-    assert_eq!(MIN_OTHER_STREAMS_BYTES, 48 * MIB);
-    assert_eq!(MIN_STREAM_BYTES, 112 * MIB);
+    assert_eq!(MIN_TWIST_STREAM_BYTES, 32 * MIB);
+    assert_eq!(MIN_OTHER_STREAMS_BYTES, 32 * MIB);
+    assert_eq!(MIN_STREAM_BYTES, 64 * MIB);
 
-    // P-11 baseline A=24 raw random: 16 + 128 + 64 twist + 48 other = 256 MiB.
+    // F-48e.4 baseline A=24 raw random: 192 floor + 128 pinned + 64 streams
+    // (32 twist + 32 other) = 384 MiB.
     let base = RamBudgetPartition::new(BASELINE_RAM_BYTES, 24, RandomAccessMode::Pinned);
     assert!(base.fits);
     assert_eq!(base.min_ram_bytes, BASELINE_RAM_BYTES);
-    assert_eq!(base.fixed_floor_bytes, 16 * MIB);
+    assert_eq!(base.fixed_floor_bytes, 192 * MIB);
     assert_eq!(base.pinned_window_bytes, 128 * MIB);
-    assert_eq!(base.cache_streams_bytes, 112 * MIB);
-    assert_eq!(base.twist_streams_bytes, 64 * MIB);
-    assert_eq!(base.other_streams_bytes, 48 * MIB);
+    assert_eq!(base.cache_streams_bytes, 64 * MIB);
+    assert_eq!(base.twist_streams_bytes, 32 * MIB);
+    assert_eq!(base.other_streams_bytes, 32 * MIB);
     assert_eq!(base.fixed_floor_bytes + base.pinned_window_bytes + base.cache_streams_bytes, base.ram_bytes);
     assert_eq!(base.twist_streams_bytes + base.other_streams_bytes, base.cache_streams_bytes);
     assert!(base.check_admission(1 << 16).is_ok());
@@ -125,16 +126,21 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
             .check_admission(1 << 16)
             .is_err(), "A={a} one byte short must refuse");
     }
-    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::Pinned), 448 * MIB);
-    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::AddressSorted), 320 * MIB);
-    assert_eq!(recommended_ram_bytes(1 << 20, 28, RandomAccessMode::Pinned), 2368 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::Pinned), 576 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 24, RandomAccessMode::AddressSorted), 448 * MIB);
+    assert_eq!(recommended_ram_bytes(1 << 20, 28, RandomAccessMode::Pinned), 2496 * MIB);
 
-    // Address-sorted access removes the pinned window; minimum 128 MiB.
-    let sorted = RamBudgetPartition::new(128 * MIB, 24, RandomAccessMode::AddressSorted);
+    // Address-sorted access removes the pinned window; minimum 256 MiB.
+    let sorted = RamBudgetPartition::new(256 * MIB, 24, RandomAccessMode::AddressSorted);
     assert!(sorted.fits);
     assert_eq!(sorted.pinned_window_bytes, 0);
-    assert_eq!(sorted.min_ram_bytes, 128 * MIB);
-    assert_eq!(sorted.cache_streams_bytes, 112 * MIB);
+    assert_eq!(sorted.min_ram_bytes, 256 * MIB);
+    assert_eq!(sorted.cache_streams_bytes, 64 * MIB);
+
+    // F-48e.4 mode selection: pinned only at >=1 GiB.
+    assert_eq!(effective_random_access_mode(24, 512 * MIB), RandomAccessMode::AddressSorted);
+    assert_eq!(effective_random_access_mode(24, 1 << 30), RandomAccessMode::Pinned);
+    assert!(logical_paged_scratch_bytes(24, 20) > 700 * MIB);
 
     // Scaling stays within twist/other minimums and sums exactly.
     for ram in [448 * MIB, 512 * MIB, 1 << 30] {

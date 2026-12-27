@@ -209,7 +209,7 @@ pub fn gate_prover(a: u32, t: u64, max_memory_bytes: u64) -> Result<ProverAdmiss
 // `zks doctor`.
 
 pub const MIB: u64 = 1 << 20;
-pub const FIXED_FLOOR_BYTES: u64 = 16 * MIB;
+pub const FIXED_FLOOR_BYTES: u64 = 192 * MIB;
 pub const M0_ELEM_BYTES: u64 = 8;
 /// m0_list for A<=20 is <=8 MiB and folded into the fixed floor.
 pub const M0_PINNED_MIN_A: u32 = 21;
@@ -217,8 +217,8 @@ pub const M0_PINNED_MIN_A: u32 = 21;
 /// `HostProverConfig::estimate_footprint_bytes`). A>28 is refused, not clamped.
 pub const MAX_MODELLED_A: u32 = 28;
 pub const M0_PINNED_WINDOW_A24_BYTES: u64 = (1u64 << 24) * M0_ELEM_BYTES; // 128 MiB
-pub const MIN_TWIST_STREAM_BYTES: u64 = 64 * MIB;
-pub const MIN_OTHER_STREAMS_BYTES: u64 = 48 * MIB;
+pub const MIN_TWIST_STREAM_BYTES: u64 = 32 * MIB;
+pub const MIN_OTHER_STREAMS_BYTES: u64 = 32 * MIB;
 pub const MIN_STREAM_BYTES: u64 = MIN_TWIST_STREAM_BYTES + MIN_OTHER_STREAMS_BYTES;
 pub const BASELINE_RAM_BYTES: u64 = FIXED_FLOOR_BYTES + M0_PINNED_WINDOW_A24_BYTES + MIN_STREAM_BYTES;
 pub const RECOMMENDED_T_LOG2_BASE: u32 = 16;
@@ -356,4 +356,45 @@ impl RamBudgetPartition {
             log: message,
         })
     }
+}
+
+// ---- F-48e.4 mode selection (appended: no line shift in wasm tree) --------
+
+/// `Pinned` `m0_list` is only used when `ram` can also hold the non-paged
+/// fixed floor, the pinned window and the shared cache with headroom (1 GiB).
+/// Below this, `AddressSorted` keeps the 128 MiB `m0_list` in the bounded
+/// shared store (one cache, no resident pinned window) on 256/448/512 MiB.
+pub const PINNED_MODE_MIN_RAM_BYTES: u64 = 1 << 30;
+
+/// Shared mode decision for admission (`zks-sdk`), paging plan
+/// (`zks-memcheck::paged`) and `zks doctor`. Returns `RandomAccessMode::Pinned`
+/// only at >= `PINNED_MODE_MIN_RAM_BYTES` where the pinned window fits;
+/// otherwise `AddressSorted` (admission checks its separate partition).
+pub fn effective_random_access_mode(a: u32, ram_bytes: u64) -> RandomAccessMode {
+    let pinned = RamBudgetPartition::new(ram_bytes, a, RandomAccessMode::Pinned);
+    if ram_bytes >= PINNED_MODE_MIN_RAM_BYTES && pinned.fits {
+        RandomAccessMode::Pinned
+    } else {
+        RandomAccessMode::AddressSorted
+    }
+}
+
+/// Logical paged scratch checklist (F-48e.5): the coexisting streams in the
+/// one shared store. Cache residency is bounded by `cache_streams_bytes`, but
+/// admission/doctor must not count only one stream. All figures are logical
+/// upper bounds at padded `t = 2^log2_t` and image profile `a`.
+pub fn logical_paged_scratch_bytes(a: u32, log2_t: u32) -> u64 {
+    let log2_t = log2_t.clamp(6, 40);
+    let a = a.min(MAX_MODELLED_A);
+    let t = 1u64 << log2_t;
+    // w-bits: q rows * 2048 u64 (q = t / 64), 8 bytes/word.
+    let w_bits = (t / 64).saturating_mul(2048 * 8);
+    // g-bits, PCS level-0 packed f: 1 << log2_t bits / 8 and 1 << a K words.
+    // For A=24 and T=2^20: 256 MiB (w) + 128 MiB (g) + 256 MiB (f).
+    let g_bits = t / 8;
+    let pcs_f = (1u64 << a) * 16;
+    // PCS Merkle layers are ~48 B/digest over 2^(a+1) leaves, bounded by
+    // ~2x the leaf level; level >=1 stays small dense.
+    let merkle = (1u64 << a) * 48 * 2;
+    w_bits.saturating_add(g_bits).saturating_add(pcs_f).saturating_add(merkle)
 }

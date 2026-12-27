@@ -1103,3 +1103,58 @@ Local WSL no-cgroup measurement (`--ram 256m/512m --scratch 2g`, Pinned, no cgro
 | batch | 512 MiB | 895.8 MiB | 893.1 MiB | 145.43 |
 
 Phase peaks are now `spartan` (CT @256: 424.3 MiB RSS / 400.6 MiB live heap) and `register twist` (batch @256: 645.2 MiB RSS / 453.8 MiB live heap, +240 MiB T-linear cycle-round temporaries). The pinned 128 MiB `m0` window, compact witnesses, lean `Derived`/execution and Twist cycle-round buffers remain; hard cap NOT claimed, F-48e stays OPEN.
+
+### Lean keygen/execution + AddressSorted budget model (2026-12-27)
+
+`zks_prover::lean::derived_and_execute_lean` removes `expand`'s transient
+`instrs`/`counts`/`code.clone()` maps and `VMResult.ram` clone from the CLI/SDK
+prove path; exact ROM equivalence is enforced by a unit test
+(including `jalr` and HALT `ecall` explicit `seq=0`) and verified with 0-row
+diffs against `expand` on both CT and batch verifying keys.
+
+`zkvm_receipt::prover_budget` now models the measured non-paged footprint:
+`FIXED_FLOOR_BYTES = 192 MiB` (vk/code maps, `upc_of_pc`, ROM, `rom_fields`,
+`rels`, `<1 MiB` glibc allocations), `MIN_STREAM_BYTES = 64 MiB` (32 twist +
+32 other), pinned `m0_list` baseline 384 MiB, and
+`PINNED_MODE_MIN_RAM_BYTES = 1 GiB`. `effective_random_access_mode` is the
+single mode rule shared by admission, `paged::m0_policy`/`build_plan` and
+`zks doctor`; 256/448/512 MiB all use `AddressSorted` with one bounded shared
+cache = `ram - 192 MiB` (64/256/320 MiB, virtual m0 sorted stream 16 MiB).
+`logical_paged_scratch_bytes(a, log2_t)` records the coexisting logical
+paged scratch (`w-bits`, `g-bits`, PCS level-0 `f`, Merkle layers) for the
+F-48e.5 checklist. Below 256 MiB admission refuses cleanly; doctor keeps
+`hard resident cap: WARN` until F-48e.5 sign-off.
+
+Local WSL no-cgroup measurement (proof hashes `0e70358d…` / `6dab3860…`
+byte-identical, distinct scratch dirs, no cgroup):
+
+| Case | ram | before slice 5/6 | after | wall (s) | residual over ram |
+|---|---:|---:|---:|---:|---:|
+| CT | 256 MiB | 424.3 MiB | 373.2 MiB | 55.68 | 117.2 MiB |
+| CT | 448 MiB | 707.8 MiB (`fa34d66` gate) | 568.4 MiB | 51.51 | 120.4 MiB |
+| CT | 512 MiB | 689.5 MiB | 619.2 MiB | 51.27 | 107.2 MiB |
+| batch | 256 MiB | 645.2 MiB | 574.5 MiB | 164.71 | 318.5 MiB |
+| batch | 448 MiB | 771.3 MiB (slice 6 @256 574.5) | 771.3 MiB | 149.57 | 323.3 MiB |
+| batch | 512 MiB | 893.1 MiB | 834.6 MiB | 148.29 | 322.6 MiB |
+
+Remaining non-paged residual at 256 MiB: `Derived`/ROM (~140 MiB), compact
+witnesses (~68 MiB batch), and Twist cycle-round temporaries (`aval0`/`inc_val`,
+`crosses`, `rw_bind` CSR, `WriteLog`). Next levers: stream compact witnesses
+through `plan.store` with phase-deferred materialization, page round-0
+`aval0`/`inc_val`, drop `vk.code`/`upc_of_pc`/`rom`/`rom_fields` after their
+last use, then re-run the no-cgroup hard-cap gate. F-48e stays OPEN.
+
+**Allocator uninitialized-command guard (slice-6 fix):** `zks keygen` never calls
+`hostmem::init`, so its >=1 MiB allocations come from glibc `mmap` with no
+`BigHeader`; `dealloc_global`/`realloc_global` must gate every header read on
+`anon_enabled()` (`global().is_some() && !legacy_pool_enabled()`), otherwise
+`ptr - HEADER_RESERVE` lands on an unmapped page and segfaults. Regression test
+`system_big_hooks_without_init_do_not_read_header` added.
+
+**Regression gate thrash guard (F-48e.4):** with the 64 MiB shared cache at
+`--ram 256m`, sequential paged Shout/Twist folds report ~38-41 GiB logical
+`pread` bytes at batch (unlinked backing files served from OS page cache;
+wall 164.71 s vs 148.29 s at 512 MiB / 320 MiB cache). The old 6 GiB guard
+targeted random `m0` thrash and is raised to 64 GiB, with explicit wall
+ceilings (CT 90 s, batch 240 s) and RSS residual allowances as the
+authoritative bounds. Process RSS remains bounded by the explicit cache.

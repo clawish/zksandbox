@@ -1380,33 +1380,33 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(out.status.success(), "doctor default: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
     assert!(so.contains("budget partition: PASS ram=1.00 GiB"), "{so}");
-    assert!(so.contains("fixed floor 16.00 MiB + pinned m0_list window 128.00 MiB + cache/streams 880.00 MiB"), "{so}");
-    assert!(so.contains("twist 586.67 MiB + other 293.33 MiB"), "{so}");
-    assert!(so.contains("minimum ram 256.00 MiB"), "{so}");
+    assert!(so.contains("fixed floor 192.00 MiB + pinned m0_list window 128.00 MiB + cache/streams 704.00 MiB"), "{so}");
+    assert!(so.contains("twist 469.33 MiB + other 234.67 MiB"), "{so}");
+    assert!(so.contains("minimum ram 384.00 MiB"), "{so}");
     assert!(so.contains("hard resident cap: WARN"), "{so}");
-    assert!(so.contains("Shout plan columns are paged in one shared cache"), "{so}");
+    assert!(so.contains("Shout ra/phi/columns are paged in one shared cache"), "{so}");
     assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
     assert!(so.contains("result: PASS"), "{so}");
 
-    // 128 MiB RAM: F-48e.3 address-sorted m0_list mode fits (no pinned window;
-    // 16 MiB m0 streaming cache + 96 MiB twist cache).
-    let out = zks_in(&cwd, &["doctor", "--ram", "128m", "--scratch", "2g"], &envs);
-    assert!(out.status.success(), "doctor 128m: {}", String::from_utf8_lossy(&out.stderr));
+    // 256 MiB RAM: F-48e.4 address-sorted m0_list mode fits (no pinned window;
+    // 16 MiB m0 streaming cache + 48 MiB twist cache, one shared 64 MiB cache).
+    let out = zks_in(&cwd, &["doctor", "--ram", "256m", "--scratch", "2g"], &envs);
+    assert!(out.status.success(), "doctor 256m: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
-    assert!(so.contains("budget partition: PASS ram=128.00 MiB (A=24, access=address-sorted)"), "{so}");
-    assert!(so.contains("pinned m0_list window 0 B + cache/streams 112.00 MiB"), "{so}");
-    assert!(so.contains("twist 96.00 MiB + m0 sorted stream 16.00 MiB"), "{so}");
+    assert!(so.contains("budget partition: PASS ram=256.00 MiB (A=24, access=address-sorted)"), "{so}");
+    assert!(so.contains("pinned m0_list window 0 B + cache/streams 64.00 MiB"), "{so}");
+    assert!(so.contains("twist 48.00 MiB + m0 sorted stream 16.00 MiB"), "{so}");
     assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
-    assert!(so.contains("minimum ram 128.00 MiB"), "{so}");
+    assert!(so.contains("minimum ram 256.00 MiB"), "{so}");
 
-    // 64 MiB RAM is below even address-sorted minimum (128 MiB): WARN.
-    let out = zks_in(&cwd, &["doctor", "--ram", "64m", "--scratch", "2g"], &envs);
-    assert!(out.status.success(), "doctor 64m must not fail: {}", String::from_utf8_lossy(&out.stderr));
+    // 128 MiB RAM is below the F-48e.4 address-sorted minimum (256 MiB): WARN.
+    let out = zks_in(&cwd, &["doctor", "--ram", "128m", "--scratch", "2g"], &envs);
+    assert!(out.status.success(), "doctor 128m must not fail: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
     assert!(so.contains("budget partition: WARN"), "{so}");
-    assert!(so.contains("below minimum 128.00 MiB"), "{so}");
+    assert!(so.contains("below minimum 256.00 MiB"), "{so}");
     assert!(so.contains("increase [memory] ram or reduce RAM needs"), "{so}");
-    assert!(so.contains("address-sorted mode (pinned m0_list mode needs 256.00 MiB)"), "{so}");
+    assert!(so.contains("address-sorted mode (pinned m0_list mode needs 384.00 MiB)"), "{so}");
 
     // Config precedence: project config 768m, exact --config 256m, --ram 384m
     // wins over all of them (partition reflects the effective RAM).

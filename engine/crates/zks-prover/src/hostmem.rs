@@ -844,6 +844,14 @@ fn legacy_pool_enabled() -> bool {
     *LEGACY.get_or_init(|| std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some())
 }
 
+/// True only after `init` installed the F-48e.4 default anonymous-mmap
+/// allocator. Commands that never call `init` (e.g. `zks keygen`) keep all
+/// allocations on `System`; their >=1 MiB `mmap` pointers have no `BigHeader`,
+/// so `dealloc_global`/`realloc_global` must never read one here.
+fn anon_enabled() -> bool {
+    global().is_some() && !legacy_pool_enabled()
+}
+
 #[cfg(target_os = "linux")]
 fn anon_map_len(size: usize, align: usize) -> Option<usize> {
     let page = page_size();
@@ -971,7 +979,7 @@ unsafe fn anon_realloc(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8
 
 /// Internal allocator hooks used by [`super::memtrace::CountingAlloc`].
 pub(crate) unsafe fn alloc_global(layout: Layout, zeroed: bool) -> *mut u8 {
-    if global().is_some() && layout.size() >= THRESHOLD_BYTES && !legacy_pool_enabled() {
+    if anon_enabled() && layout.size() >= THRESHOLD_BYTES {
         #[cfg(target_os = "linux")]
         {
             return unsafe { anon_alloc(layout, zeroed) };
@@ -987,7 +995,7 @@ pub(crate) unsafe fn alloc_global(layout: Layout, zeroed: bool) -> *mut u8 {
 }
 
 pub(crate) unsafe fn dealloc_global(ptr: *mut u8, layout: Layout) {
-    if layout.size() >= THRESHOLD_BYTES && !legacy_pool_enabled() {
+    if anon_enabled() && layout.size() >= THRESHOLD_BYTES {
         #[cfg(target_os = "linux")]
         {
             unsafe {
@@ -1011,7 +1019,7 @@ pub(crate) unsafe fn dealloc_global(ptr: *mut u8, layout: Layout) {
 pub(crate) unsafe fn realloc_global(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
     let old_big = layout.size() >= THRESHOLD_BYTES;
     let new_big = new_size >= THRESHOLD_BYTES;
-    if !legacy_pool_enabled() {
+    if anon_enabled() {
         #[cfg(target_os = "linux")]
         {
             if old_big {
@@ -1094,6 +1102,27 @@ mod tests {
     }
 
     const MIB: u64 = 1 << 20;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn system_big_hooks_without_init_do_not_read_header() {
+        // Commands that never call `hostmem::init` (e.g. `zks keygen`) allocate
+        // >=1 MiB via glibc mmap. Realloc/free must pass through System without
+        // inspecting a BigHeader before the pointer (unmapped page -> SIGSEGV).
+        if global().is_some() {
+            return;
+        }
+        unsafe {
+            let l = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            let p = System.alloc(l);
+            assert!(!p.is_null());
+            write_pattern(p, 4096);
+            let q = realloc_global(p, l, 3 * MIB as usize);
+            assert!(!q.is_null());
+            check_pattern(q, 4096);
+            dealloc_global(q, Layout::from_size_align(3 * MIB as usize, 64).unwrap());
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

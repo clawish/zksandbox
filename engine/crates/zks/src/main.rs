@@ -2039,18 +2039,16 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             gib(mx.saturating_sub(ccur.unwrap_or(0)))
         );
     }
-    // F-48e.2/.3: target `[memory] ram` partition (Option C) for A=24.
-    // F-48e.3 implements both modes: `Pinned` when the RAM budget holds the
-    // 8*2^24 = 128 MiB pinned m0_list window + floor + 112 MiB streams
-    // (>=256 MiB), else `AddressSorted` (no pinned window; m0_list is a
-    // bounded paged table read in ascending key order; >=128 MiB minimum).
-    use zkvm_receipt::prover_budget::{RandomAccessMode, RamBudgetPartition};
+    // F-48e.4: target `[memory] ram` partition (Option C) for A=24.
+    // `Pinned` only at >=1 GiB; 256/448/512 MiB use `AddressSorted` (no
+    // resident 128 MiB pinned m0_list window; one bounded shared cache).
+    use zkvm_receipt::prover_budget::{RandomAccessMode, RamBudgetPartition, effective_random_access_mode};
     let pinned = RamBudgetPartition::new(resolved.ram_bytes, 24, RandomAccessMode::Pinned);
-    let (budget, access) = if pinned.fits {
-        (pinned, "raw-random")
-    } else {
-        (RamBudgetPartition::new(resolved.ram_bytes, 24, RandomAccessMode::AddressSorted), "address-sorted")
-    };
+    let mode = effective_random_access_mode(24, resolved.ram_bytes);
+    let (budget, access) = (
+        RamBudgetPartition::new(resolved.ram_bytes, 24, mode),
+        if mode == RandomAccessMode::Pinned { "raw-random" } else { "address-sorted" },
+    );
     let rec_ram = zkvm_receipt::prover_budget::recommended_ram_bytes(
         DOCTOR_MIN_PADDED_T,
         24,
@@ -2103,7 +2101,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         warnings += 1;
     }
     println!(
-        "hard resident cap: WARN (interim: twist hist/vtab, sorted m0_list and Shout plan columns are paged in one shared cache, but trace/w/g/commit and PCS open tables plus the F-48 mmap spill are still non-paged (F-48e.4 open), so ram is not yet a total process resident cap; use cgroup MemoryMax if a total-host cap is needed)"
+        "hard resident cap: WARN (interim: PCS/tree, w/g witness, twist hist/vtab, sorted m0_list and Shout ra/phi/columns are paged in one shared cache and the F-48 MAP_SHARED spill is retired, but Derived/ROM, compact witnesses and Twist cycle-round temporaries still leave a non-paged residual; ram is not yet a total process resident cap until F-48e.4/.5 sign-off; use cgroup MemoryMax if a total-host cap is needed)"
     );
     warnings += 1;
     let recommended = find_repo_root()

@@ -253,25 +253,27 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
         return None;
     }
     let cfg = zks_paged::prover_config()?;
-    let pinned = RamBudgetPartition::new(cfg.ram_bytes, a, RandomAccessMode::Pinned);
+    let mode = zkvm_receipt::prover_budget::effective_random_access_mode(a, cfg.ram_bytes);
     let dir: PathBuf = cfg.scratch_dir.join("zks-paged");
-    if pinned.fits {
+    if mode == RandomAccessMode::Pinned {
+        let pinned = RamBudgetPartition::new(cfg.ram_bytes, a, mode);
+        if !pinned.fits {
+            return None;
+        }
         let store = make_store(pinned.cache_streams_bytes, &dir, "twist");
         replace_shared_store(&store, a);
         return Some(PagingPlan {
-            mode: RandomAccessMode::Pinned,
+            mode,
             partition: pinned,
             store,
             twist_cache_bytes: pinned.cache_streams_bytes,
             m0_cache_bytes: (1u64 << a) * M0_ELEM_BYTES,
         });
     }
-    let sorted = RamBudgetPartition::new(cfg.ram_bytes, a, RandomAccessMode::AddressSorted);
-    assert!(
-        sorted.fits,
-        "ram={} cannot hold F-48e.2 address-sorted minimum {} (A={})",
-        cfg.ram_bytes, sorted.min_ram_bytes, a
-    );
+    let sorted = RamBudgetPartition::new(cfg.ram_bytes, a, mode);
+    if !sorted.fits {
+        return None;
+    }
     // One shared bounded store: the sorted stream share is a virtual
     // telemetry partition of the same cache, never a second stacked cache.
     // The sorted `m0_list` table itself is created per proof and released at
@@ -572,14 +574,10 @@ pub fn for_each_word_in_key_order(m0: &M0Source<'_>, keys: &[u32], mut visit: im
 
 /// Check the F-48e.2 partition constants are consistent with the derived A.
 pub fn m0_policy(a: u32, ram_bytes: u64) -> (RandomAccessMode, u64) {
-    let pinned = pinned_window_bytes(a, RandomAccessMode::Pinned);
-    let min_pinned_ram = FIXED_FLOOR_BYTES.saturating_add(pinned).saturating_add(MIN_STREAM_BYTES);
+    let mode = zkvm_receipt::prover_budget::effective_random_access_mode(a, ram_bytes);
+    let pinned = pinned_window_bytes(a, mode);
     let _ = M0_PINNED_MIN_A; // A<=20 folds into the fixed floor (pinned=0).
-    if pinned != u64::MAX && ram_bytes >= min_pinned_ram {
-        (RandomAccessMode::Pinned, pinned)
-    } else {
-        (RandomAccessMode::AddressSorted, 0)
-    }
+    (mode, pinned)
 }
 
 /// Re-export stream minimums for regression assertions.
@@ -592,16 +590,18 @@ mod tests {
     #[test]
     fn f48e3_m0_policy_matches_f48e2_partition_thresholds() {
         let mib = MIB;
-        // A=24 pinned window is 128 MiB -> requires 256 MiB total ram.
-        assert_eq!(m0_policy(24, 256 * mib), (RandomAccessMode::Pinned, 128 * mib));
-        assert_eq!(m0_policy(24, 256 * mib - 1), (RandomAccessMode::AddressSorted, 0));
-        // A=22/23/25/28 derived from 8 * 2^A.
-        assert_eq!(m0_policy(22, 160 * mib), (RandomAccessMode::Pinned, 32 * mib));
-        assert_eq!(m0_policy(23, 192 * mib), (RandomAccessMode::Pinned, 64 * mib));
-        assert_eq!(m0_policy(25, 384 * mib), (RandomAccessMode::Pinned, 256 * mib));
-        assert_eq!(m0_policy(28, 2176 * mib), (RandomAccessMode::Pinned, 2 * 1024 * mib));
+        // F-48e.4: pinned m0_list requires >= 1 GiB; 256/448/512 MiB use
+        // AddressSorted (no 128 MiB resident pinned window).
+        assert_eq!(m0_policy(24, 512 * mib), (RandomAccessMode::AddressSorted, 0));
+        assert_eq!(m0_policy(24, 1 << 30), (RandomAccessMode::Pinned, 128 * mib));
+        assert_eq!(m0_policy(24, (1 << 30) - 1), (RandomAccessMode::AddressSorted, 0));
+        // A=22/23/25/28 pinned windows derived from 8 * 2^A at 1 GiB+.
+        assert_eq!(m0_policy(22, 1 << 30), (RandomAccessMode::Pinned, 32 * mib));
+        assert_eq!(m0_policy(23, 1 << 30), (RandomAccessMode::Pinned, 64 * mib));
+        assert_eq!(m0_policy(25, 1 << 30), (RandomAccessMode::Pinned, 256 * mib));
+        assert_eq!(m0_policy(28, 3 << 30), (RandomAccessMode::Pinned, 2 * 1024 * mib));
         // A<=20 folded into fixed floor; A>28 refused (sorted mode, pinned=0).
-        assert_eq!(m0_policy(20, 128 * mib), (RandomAccessMode::Pinned, 0));
+        assert_eq!(m0_policy(20, 1 << 30), (RandomAccessMode::Pinned, 0));
         assert_eq!(m0_policy(29, 8 << 30), (RandomAccessMode::AddressSorted, 0));
     }
 
@@ -610,13 +610,13 @@ mod tests {
     static PAGED_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Shared test configuration: first-call-wins process-global config with
-    /// ram=256 MiB (A=24 pinned). Both paged tests use it; the scratch dir
-    /// stays alive (all backing files are unlinked at creation).
+    /// ram=2 GiB (A=24/25 pinned under the F-48e.4 >=1 GiB pinned rule). The
+    /// scratch dir stays alive (all backing files are unlinked at creation).
     fn test_plan(a: u32) -> Option<Arc<PagingPlan>> {
         let dir = std::env::temp_dir().join(format!("zks-memcheck-paged-shared-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let _ = zks_paged::configure_prover(zks_paged::ProverPagingConfig {
-            ram_bytes: 256 << 20,
+            ram_bytes: 2 << 30,
             scratch_dir: dir,
         });
         plan(a)
@@ -696,7 +696,7 @@ mod tests {
         assert!(plan(20).is_none());
         let p24 = test_plan(24).expect("A=24 plan after A=20");
         assert_eq!(p24.mode, RandomAccessMode::Pinned);
-        assert_eq!(p24.twist_cache_bytes, 112 << 20);
+        assert_eq!(p24.twist_cache_bytes, 1728 << 20);
         assert_eq!(p24.m0_cache_bytes, 128 << 20);
         let p24_cfg = p24.store.config();
         // Repeated A=24 calls reuse the same cached active plan.
@@ -704,16 +704,17 @@ mod tests {
         assert!(Arc::ptr_eq(&p24, &p24_again));
         drop(p24_again);
         let p24_weak = Arc::downgrade(&p24);
-        // PCS's shared store is the active plan's store (A=24 cache = 112 MiB).
+        // PCS's shared store is the active plan's store (A=24 cache = 1728 MiB).
         let shared24 = zks_paged::shared_store().expect("A=24 shared store");
         assert_eq!(shared24.config().cache_bytes, p24_cfg.cache_bytes);
 
-        // A=25 at 256 MiB cannot pin 256 MiB -> address-sorted plan; switching
-        // A must evict the old plan and drop its store/cache, not retain both.
+        // Switching A=24 -> A=25 must evict the old plan and drop its
+        // store/cache, not retain both (A=25 pinned window is 256 MiB).
         drop(p24);
         let p25 = plan(25).expect("A=25 plan");
-        assert_eq!(p25.mode, RandomAccessMode::AddressSorted);
-        assert_eq!(p25.twist_cache_bytes, (240 << 20) - (16 << 20));
+        assert_eq!(p25.mode, RandomAccessMode::Pinned);
+        assert_eq!(p25.twist_cache_bytes, 1600 << 20);
+        assert_eq!(p25.m0_cache_bytes, 256 << 20);
         assert!(
             p24_weak.upgrade().is_none(),
             "A=25 must evict/drop the old A=24 PagingPlan and its BlockStore cache"
@@ -737,7 +738,7 @@ mod tests {
         drop(p25);
         let p24_b = plan(24).expect("A=24 rebuilt after A=25");
         assert_eq!(p24_b.mode, RandomAccessMode::Pinned);
-        assert_eq!(p24_b.twist_cache_bytes, 112 << 20);
+        assert_eq!(p24_b.twist_cache_bytes, 1728 << 20);
         assert_eq!(p24_b.m0_cache_bytes, 128 << 20);
         assert!(p25_weak.upgrade().is_none(), "A=24 must evict/drop the old A=25 plan");
         assert_eq!(
