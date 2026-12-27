@@ -858,6 +858,7 @@ mod paged_shout_tests {
 
     #[test]
     fn paged_shout_matches_dense_proof_and_claims_byte_for_byte() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Existing 1 MiB cache case (2 groups, one partial column subset).
         run_case(8, 2, 4, &[vec![0, 1, 2, 3, 4], vec![0, 2, 4]], 1 << 20);
         // Shape matrix: 1 group at a=12,d=4,n=8 forced through a 2-block

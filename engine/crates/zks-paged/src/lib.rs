@@ -249,12 +249,26 @@ impl Drop for AlignedBuf {
 struct Slot {
     table: u32,
     block: u64,
-    buf: AlignedBuf,
+    /// Allocated lazily on first block load and released when the owning
+    /// table drops, so unused/freed cache capacity costs no resident memory
+    /// while `capacity_blocks()`/`cache_bytes` still bound the working set.
+    buf: Option<AlignedBuf>,
     dirty: bool,
     refbit: bool,
     prefetched: bool,
     stamp: u64,
     valid: bool,
+}
+
+impl Slot {
+    /// Only valid (loaded) slots have a buffer; `access` always loads a block
+    /// into a slot before returning its index.
+    fn buf(&self) -> &AlignedBuf {
+        self.buf.as_ref().expect("loaded cache slot has a buffer")
+    }
+    fn buf_mut(&mut self) -> &mut AlignedBuf {
+        self.buf.as_mut().expect("loaded cache slot has a buffer")
+    }
 }
 
 struct TableFile {
@@ -327,10 +341,10 @@ impl Inner {
             let Some(tf) = self.tables.get(tid).and_then(|t| t.as_ref()) else {
                 return Err(PagedError::refusal("dirty block references missing table"));
             };
-            write_at(&tf.file, self.slots[idx].buf.as_slice(), off)?;
+            write_at(&tf.file, self.slots[idx].buf().as_slice(), off)?;
             self.stats.dirty_writebacks += 1;
             self.stats.block_writes += 1;
-            self.stats.bytes_written += self.slots[idx].buf.len as u64;
+            self.stats.bytes_written += self.cfg.block_bytes as u64;
         }
         let s = &mut self.slots[idx];
         self.index.remove(&(s.table, s.block));
@@ -358,11 +372,14 @@ impl Inner {
         let want = block_bytes.min(tf.file_bytes.saturating_sub(off) as usize);
         {
             let slot = &mut self.slots[slot_idx];
+            if slot.buf.is_none() {
+                slot.buf = Some(AlignedBuf::new(block_bytes)?);
+            }
             if want > 0 {
-                read_at(&tf.file, &mut slot.buf.as_mut_slice()[..want], off)?;
+                read_at(&tf.file, &mut slot.buf_mut().as_mut_slice()[..want], off)?;
             }
             if want < block_bytes {
-                slot.buf.as_mut_slice()[want..].fill(0);
+                slot.buf_mut().as_mut_slice()[want..].fill(0);
             }
             slot.table = tid;
             slot.block = block;
@@ -503,7 +520,7 @@ impl BlockStore {
             slots.push(Slot {
                 table: 0,
                 block: 0,
-                buf: AlignedBuf::new(cfg.block_bytes)?,
+                buf: None,
                 dirty: false,
                 refbit: false,
                 prefetched: false,
@@ -576,6 +593,7 @@ impl BlockStore {
             s.dirty = false;
             s.refbit = false;
             s.prefetched = false;
+            s.buf = None;
             g.index.remove(&(tid, block));
             g.free.push(i);
         }
@@ -748,7 +766,7 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
         let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
         let slot = g.access(self.tid, block, write)?;
         let eb = Self::elem_bytes();
-        Ok(f(&mut g.slots[slot].buf.as_mut_slice()[off..off + eb]))
+        Ok(f(&mut g.slots[slot].buf_mut().as_mut_slice()[off..off + eb]))
     }
 
     pub fn get(&self, idx: usize) -> Result<T, PagedError> {
@@ -787,7 +805,7 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
             let take = take_bytes / eb;
             let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
             let slot = g.access(self.tid, block, false)?;
-            let src = &g.slots[slot].buf.as_slice()[block_off..block_off + take_bytes];
+            let src = &g.slots[slot].buf().as_slice()[block_off..block_off + take_bytes];
             // SAFETY: `out[done..done + take]` holds `take * size_of::<T>() ==
             // take_bytes` initialized bytes of T; reinterpreting as u8 with the
             // same length is valid and the mutable borrow ends after this copy.
@@ -819,7 +837,7 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
             let take = take_bytes / eb;
             let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
             let slot = g.access(self.tid, block, true)?;
-            let dst = &mut g.slots[slot].buf.as_mut_slice()[block_off..block_off + take_bytes];
+            let dst = &mut g.slots[slot].buf_mut().as_mut_slice()[block_off..block_off + take_bytes];
             // SAFETY: `src[done..done + take]` holds `take * size_of::<T>() ==
             // take_bytes` initialized bytes of T; reinterpreting as u8 with the
             // same length is valid for the duration of this copy.
@@ -981,6 +999,50 @@ pub fn shared_store() -> Option<BlockStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_cache_buffers_allocate_on_demand_and_release_with_table() {
+        let dir = std::env::temp_dir().join(format!("zks-paged-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BlockStore::new(Config {
+            cache_bytes: 64 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "lazy".into(),
+        })
+        .unwrap();
+        let allocated = || {
+            store
+                .inner
+                .lock()
+                .unwrap()
+                .slots
+                .iter()
+                .filter(|s| s.buf.is_some())
+                .count()
+        };
+        // Capacity is reserved, but cache buffers are not materialized up front.
+        assert_eq!(store.capacity_blocks(), 64);
+        assert_eq!(allocated(), 0);
+        let t = store.table::<u64>(64 * 512, "lazy").unwrap();
+        assert_eq!(allocated(), 0);
+        for b in 0..32usize {
+            t.set(b * 512, b as u64 + 7).unwrap();
+        }
+        assert_eq!(store.cached_blocks(), 32);
+        assert_eq!(allocated(), 32);
+        for b in 0..32usize {
+            assert_eq!(t.get(b * 512).unwrap(), b as u64 + 7);
+        }
+        store.drop_table(t.tid()).unwrap();
+        assert_eq!(store.cached_blocks(), 0);
+        assert_eq!(allocated(), 0);
+        assert_eq!(store.capacity_blocks(), 64);
+        drop(t);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn drop_table_releases_file_cache_and_reuses_tid() {
