@@ -10,7 +10,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -34,7 +34,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -67,7 +67,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -100,7 +100,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -128,7 +128,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
@@ -144,7 +144,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -162,7 +162,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.1'
@@ -198,7 +198,7 @@ jobs:
     steps:
       - name: Checkout (SHA-256 repository)
         run: |
-          git clone --depth 1 --branch "${{ github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
+          git clone --depth 1 --branch "${{ github.head_ref || github.ref_name }}" "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" .
       - uses: actions/setup-node@v4
         with:
           node-version: '26.12.1'
