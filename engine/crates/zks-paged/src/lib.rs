@@ -900,6 +900,46 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
         Ok(())
     }
 
+    /// Bulk sequential write directly to the backing file, bypassing the
+    /// bounded cache. Only valid for freshly created tables whose blocks have
+    /// no cached/dirty slots (one-time staging of source data while the dense
+    /// source is still resident). Process RSS is bounded by `src.len()` rather
+    /// than filling `cache_bytes` with staged blocks; subsequent reads
+    /// populate the cache normally on demand.
+    pub fn store_range_direct(&self, start: usize, src: &[T]) -> Result<(), PagedError> {
+        let end = start.checked_add(src.len())
+            .ok_or_else(|| PagedError::refusal("store_range_direct end overflow"))?;
+        if end > self.len_elems {
+            return Err(PagedError::refusal("store_range_direct out of range"));
+        }
+        if src.is_empty() { return Ok(()); }
+        let cfg = self.store.config();
+        let eb = Self::elem_bytes();
+        let mut g = self.store.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        let tid = self.tid as usize;
+        let mut done = 0usize;
+        while done < src.len() {
+            let abs = start + done;
+            let block = abs / (cfg.block_bytes / eb);
+            let block_off = (abs % (cfg.block_bytes / eb)) * eb;
+            let take_bytes = (cfg.block_bytes - block_off).min((src.len() - done) * eb);
+            let take = take_bytes / eb;
+            let s = unsafe {
+                std::slice::from_raw_parts(src[done..done + take].as_ptr() as *const u8, take_bytes)
+            };
+            let file = &g.tables[tid]
+                .as_ref()
+                .ok_or_else(|| PagedError::refusal("direct write to released table"))?
+                .file;
+            write_at(file, s, (block as u64) * (cfg.block_bytes as u64) + block_off as u64)?;
+            g.stats.element_writes += take as u64;
+            g.stats.block_writes += 1;
+            done += take;
+        }
+        g.stats.bytes_written += (src.len() * eb) as u64;
+        Ok(())
+    }
+
     /// Streaming in-place fold: `out[i] = f(in[2i], in[2i+1])`, halving the
     /// logical length. Scratch buffers are bounded to <= 1.5 * block_bytes
     /// outside the cache budget. Requires an all-zero-bit valid `T`.
@@ -1048,6 +1088,38 @@ pub fn shared_store() -> Option<BlockStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_range_direct_bypasses_cache_and_preserves_contents() {
+        let dir = std::env::temp_dir().join(format!("zks-paged-direct-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 4 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "direct".into(),
+        })
+        .unwrap();
+        let t = store.table::<u64>(9 * 512, "direct").unwrap();
+        let src: Vec<u64> = (0..t.len()).map(|i| i as u64 * 13 + 1).collect();
+        // Span 19 blocks (> cache capacity) across two chunks.
+        for (start, chunk) in [(0usize, &src[..2500]), (2500usize, &src[2500..])] {
+            t.store_range_direct(start, chunk).unwrap();
+        }
+        assert_eq!(store.cached_blocks(), 0, "direct staging must not fill cache");
+        assert_eq!(store.allocated_buffers(), 0);
+        let mut out = vec![0u64; t.len()];
+        t.load_range(0, &mut out).unwrap();
+        assert_eq!(out, src);
+        store.drop_table(t.tid()).unwrap();
+        assert_eq!(store.active_tables(), 0);
+        drop(t);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn lazy_cache_buffers_allocate_on_demand_and_release_with_table() {

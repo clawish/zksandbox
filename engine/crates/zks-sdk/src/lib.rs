@@ -475,15 +475,15 @@ pub fn prove_with_pool_limits(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
-        let t = ex.instance.t;
+        let (derived, staged) = zks_prover::derive_and_stage_execution(vk, input)?;
+        let t = staged.instance.t;
         if let Some(cap) = max_t {
             if t > cap {
                 return Err(SdkError::CostCap { t, max_t: cap });
             }
         }
         preflight_memory_pool(vk.abi.ram_log_words, t)?;
-        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -505,10 +505,10 @@ pub fn prove_with_budget(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
-        let t = ex.instance.t;
+        let (derived, staged) = zks_prover::derive_and_stage_execution(vk, input)?;
+        let t = staged.instance.t;
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
-        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -530,12 +530,12 @@ pub fn prove_with_max_t(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
-        let t = ex.instance.t;
+        let (derived, staged) = zks_prover::derive_and_stage_execution(vk, input)?;
+        let t = staged.instance.t;
         if t > max_t {
             return Err(SdkError::CostCap { t, max_t });
         }
-        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }
@@ -558,15 +558,15 @@ pub fn prove_with_limits(
     guard(|| {
         check_vk(vk)?;
         check_elf_matches(vk, elf_bytes)?;
-        let (derived, ex) = zks_prover::derived_and_execute_lean(vk, input)?;
-        let t = ex.instance.t;
+        let (derived, staged) = zks_prover::derive_and_stage_execution(vk, input)?;
+        let t = staged.instance.t;
         if let Some(cap) = max_t {
             if t > cap {
                 return Err(SdkError::CostCap { t, max_t: cap });
             }
         }
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
-        let (instance, proof) = zks_prover::prove_execution_owned(derived, ex, &mut None)?;
+        let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
         Ok((instance, zks_format::encode_proof(vk, &proof)))
     })
 }

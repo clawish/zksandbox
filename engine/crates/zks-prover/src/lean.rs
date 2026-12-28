@@ -26,7 +26,7 @@ use zks_spartan::spartan::Segment as SpartanSegment;
 
 use crate::common::m0_words;
 use crate::keygen::{Derived, LOG_CYCLES, WORD_BITS};
-use crate::prove::{Execution, ProverError};
+use crate::prove::{Execution, ProverError, StagedExecution};
 
 /// Host-side trace storage guard; mirrors .
 const TRACE_STORAGE_GUARD: usize = 1 << 26;
@@ -234,6 +234,94 @@ fn lean_vm_run(
             m0: m0.clone(),
         },
         program,
+    ))
+}
+
+/// Run `program` with packed trace records streamed straight into the proof's
+/// single shared `BlockStore` (no dense `Vec<TraceRecord>`, no per-record
+/// `Arc<Row>`). Returns the exact `PublicInstance` and `Program` produced by
+/// [`lean_vm_run`].
+fn lean_vm_run_staged(
+    vk: &VerifyingKey,
+    program: Program,
+    m0: &BTreeMap<usize, u64>,
+    public_input: &[u8],
+    builder: &mut crate::paged_trace::PagedTraceBuilder,
+) -> Result<(PublicInstance, Program), ProverError> {
+    let mut vm = VirtualMachine::new(program, m0, vk.abi.ram_log_words);
+    loop {
+        let row = vm.program.rom[vm.upc as usize];
+        if row.halted {
+            break;
+        }
+        if builder.len() >= TRACE_STORAGE_GUARD {
+            return Err(zks_isa::riscv::Trap::MaxCyclesExceeded.into());
+        }
+        builder.push(vm.step_packed(&row)?);
+    }
+    let min_t = (1usize << LOG_CYCLES).max(4);
+    let mut t = min_t;
+    while t < builder.len() + 1 {
+        t *= 2;
+    }
+    while builder.len() < t {
+        let halted = vm.program.rom[HALTED_UPC as usize];
+        builder.push(vm.step_packed(&halted)?);
+    }
+    let output = extract_output(&vm.ram, &vk.abi)?;
+    let exit_code = vm.regs[10];
+    let program = vm.program;
+    Ok((
+        PublicInstance {
+            t: builder.len() as u64,
+            input: public_input.to_vec(),
+            output,
+            exit_code,
+        },
+        program,
+    ))
+}
+
+/// Build lean `Derived` + a staged execution. When the proof has an explicit
+/// `PagingPlan`, the VM emits 7-u64 packed trace records directly into the
+/// proof's shared `BlockStore`, and `Derived.rom`/`Derived.rels` are staged in
+/// the same store immediately (no dense O(T) trace or 38 MiB ROM Arc coexists
+/// with `vm.ram`). When no plan is active (A<24 / test-disable), the dense
+/// fallback is unchanged.
+pub fn derive_and_stage_execution(
+    vk: &VerifyingKey,
+    public_input: &[u8],
+) -> Result<(Derived, StagedExecution), ProverError> {
+    let paging = zks_memcheck::paged::plan(vk.ram_ad().0 as u32);
+    let Some(plan) = paging.as_deref() else {
+        let (derived, ex) = derived_and_execute_lean(vk, public_input)?;
+        return Ok((derived, StagedExecution::from_execution(ex)));
+    };
+    let m0 = m0_words(vk, public_input)?;
+    let program = lean_program(&vk.code, vk.entry_pc);
+    let mut builder = crate::paged_trace::PagedTraceBuilder::new(&plan.store, TRACE_STORAGE_GUARD);
+    let (instance, program) = lean_vm_run_staged(vk, program, &m0, public_input, &mut builder)?;
+    let paged_trace = builder.finish();
+    let mut derived = derived_from_lean_parts(vk, program);
+    // `rom_fields` is recomputed at the Shout plan builder (slice-3g), so
+    // never hold the dense 26.8 MiB copy on the paged path.
+    drop(std::mem::take(&mut derived.rom_fields));
+    let paged_rom = crate::paged_rom::PagedRom::from_rows(&plan.store, &derived.rom);
+    drop(std::mem::take(&mut derived.rom));
+    drop(std::mem::take(&mut derived.program.rom));
+    let paged_rels = crate::paged_rels::PagedRels::from_rels(&plan.store, &derived.rels);
+    drop(std::mem::take(&mut derived.rels));
+    Ok((
+        derived,
+        StagedExecution {
+            exit_code: instance.exit_code,
+            m0,
+            instance,
+            dense_trace: None,
+            paged_trace: Some(paged_trace),
+            paged_rom: Some(paged_rom),
+            paged_rels: Some(paged_rels),
+        },
     ))
 }
 

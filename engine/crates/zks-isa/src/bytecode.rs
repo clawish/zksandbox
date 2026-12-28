@@ -1569,6 +1569,23 @@ impl TraceRecord {
     pub fn take(&self) -> bool { self.dp().take }
 }
 
+/// Scalar per-cycle datapath results shared by `TraceRecord` and the
+/// prover-only packed trace record.
+#[derive(Debug, Clone, Copy)]
+struct CycleScalars {
+    v1: u64,
+    v2: u64,
+    rd_val: u64,
+    ram_old: u64,
+    upc: u32,
+    ram_idx: u32,
+    dynu: u32,
+    next_upc: u32,
+    rs1: u8,
+    rs2: u8,
+    rd: u8,
+}
+
 /// Result of a virtual execution (Python `VMResult`). `regs` has 64
 /// entries (32 architectural + 32 virtual); `instret` counts RV64I
 /// instructions retired (heads executed, HALT included).
@@ -1665,6 +1682,55 @@ impl VirtualMachine {
 
     /// Execute one virtual cycle for `row` (Python `VirtualMachine.step`).
     pub fn step(&mut self, row: &Row) -> Result<TraceRecord, Trap> {
+        let s = self.step_scalars(row)?;
+        let row_upc = s.upc as usize;
+        let rom = if row_upc < self.row_arcs.len() {
+            if let Some(a) = &self.row_arcs[row_upc] {
+                a.clone()
+            } else {
+                let a = Arc::new(*row);
+                self.row_arcs[row_upc] = Some(a.clone());
+                a
+            }
+        } else {
+            Arc::new(*row)
+        };
+        Ok(TraceRecord {
+            rom,
+            v1: s.v1,
+            v2: s.v2,
+            rd_val: s.rd_val,
+            ram_old: s.ram_old,
+            upc: s.upc,
+            ram_idx: s.ram_idx,
+            dynu: s.dynu,
+            next_upc: s.next_upc,
+            rs1: s.rs1,
+            rs2: s.rs2,
+            rd: s.rd,
+        })
+    }
+
+    /// Prover-only packed cycle step: the same scalar datapath as [`Self::step`]
+    /// encoded into the 7-`u64` `PagedTrace` record layout, without building a
+    /// `TraceRecord` or retaining a per-upc `Arc<Row>` in `row_arcs`.
+    #[cfg(feature = "prover")]
+    pub fn step_packed(&mut self, row: &Row) -> Result<[u64; 7], Trap> {
+        let s = self.step_scalars(row)?;
+        Ok([
+            s.v1,
+            s.v2,
+            s.rd_val,
+            s.ram_old,
+            u64::from(s.upc) | (u64::from(s.ram_idx) << 32),
+            u64::from(s.dynu) | (u64::from(s.next_upc) << 32),
+            u64::from(s.rs1) | (u64::from(s.rs2) << 8) | (u64::from(s.rd) << 16),
+        ])
+    }
+
+    /// Pure scalar state transition shared by `step` and `step_packed`.
+    #[inline]
+    fn step_scalars(&mut self, row: &Row) -> Result<CycleScalars, Trap> {
         let row = *row;
         if row.trap {
             return Err(Trap::TrapRow);
@@ -1734,20 +1800,8 @@ impl VirtualMachine {
         } else {
             (0, if d.take { row.tgt } else { row.seq })
         };
-        let row_upc = row.upc as usize;
-        let rom = if row_upc < self.row_arcs.len() {
-            if let Some(a) = &self.row_arcs[row_upc] {
-                a.clone()
-            } else {
-                let a = Arc::new(row);
-                self.row_arcs[row_upc] = Some(a.clone());
-                a
-            }
-        } else {
-            Arc::new(row)
-        };
-        let rec = TraceRecord {
-            rom,
+        self.upc = nxt;
+        Ok(CycleScalars {
             v1,
             v2,
             rd_val: rdv,
@@ -1759,9 +1813,7 @@ impl VirtualMachine {
             rs1: row.rs1,
             rs2: row.rs2,
             rd,
-        };
-        self.upc = nxt;
-        Ok(rec)
+        })
     }
 }
 

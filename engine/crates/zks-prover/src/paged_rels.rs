@@ -51,7 +51,7 @@ impl PagedRels {
                         buf.push(raw as u64);
                         buf.push((raw >> 64) as u64);
                     }
-                    checked(table.store_range(start, &buf));
+                    checked(table.store_range_direct(start, &buf));
                     start += buf.len();
                 }
                 mats.push(PagedMatrix {

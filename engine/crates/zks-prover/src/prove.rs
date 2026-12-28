@@ -330,7 +330,7 @@ fn prove_instance_inner(
     let mut derived = Derived::new(vk);
     let ex = execute_with_derived(&derived, public_input)?;
     crate::memtrace::mark("execute");
-    prove_execution_impl(&mut derived, ex, &mut hook)
+    prove_execution_impl(&mut derived, StagedExecution::from_execution(ex), &mut hook)
 }
 
 /// Prove an already-obtained [`Execution`] (the body of
@@ -349,7 +349,7 @@ pub fn prove_execution(
     // Backward-compatible borrowed API: the owned path in `zks-sdk` avoids
     // this clone and releases `Derived`/`Execution` fields after last use.
     let mut owned = clone_derived(derived);
-    prove_execution_impl(&mut owned, ex, hook)
+    prove_execution_impl(&mut owned, StagedExecution::from_execution(ex), hook)
 }
 
 /// Field-wise clone of `Derived` (the verifier-shared struct has no `Clone`);
@@ -385,17 +385,53 @@ fn clone_derived(d: &Derived) -> Derived {
 ///
 /// # Errors
 /// As [`prove_execution`].
+/// An execution whose trace is either staged in the proof's single shared
+/// `BlockStore` (paged path) or held dense (fallback / test hooks).
+pub struct StagedExecution {
+    pub instance: PublicInstance,
+    pub exit_code: u64,
+    pub m0: BTreeMap<usize, u64>,
+    pub(crate) dense_trace: Option<Vec<TraceRecord>>,
+    pub(crate) paged_trace: Option<crate::paged_trace::PagedTrace>,
+    pub(crate) paged_rom: Option<crate::paged_rom::PagedRom>,
+    pub(crate) paged_rels: Option<crate::paged_rels::PagedRels>,
+}
+
+impl StagedExecution {
+    pub(crate) fn from_execution(ex: Execution) -> Self {
+        Self {
+            instance: ex.instance,
+            exit_code: ex.exit_code,
+            m0: ex.m0,
+            dense_trace: Some(ex.trace),
+            paged_trace: None,
+            paged_rom: None,
+            paged_rels: None,
+        }
+    }
+}
+
 pub fn prove_execution_owned(
     mut derived: Derived,
     ex: Execution,
     hook: &mut Option<&mut TraceHook<'_>>,
 ) -> Result<(PublicInstance, Proof), ProverError> {
-    prove_execution_impl(&mut derived, ex, hook)
+    prove_execution_impl(&mut derived, StagedExecution::from_execution(ex), hook)
+}
+
+/// Prove from a staged execution (streamed VM trace + staged ROM/rels).
+/// Dense fallback and test hooks keep the original behavior unchanged.
+pub fn prove_execution_staged(
+    mut derived: Derived,
+    staged: StagedExecution,
+    hook: &mut Option<&mut TraceHook<'_>>,
+) -> Result<(PublicInstance, Proof), ProverError> {
+    prove_execution_impl(&mut derived, staged, hook)
 }
 
 fn prove_execution_impl(
     derived: &mut Derived,
-    ex: Execution,
+    staged: StagedExecution,
     hook: &mut Option<&mut TraceHook<'_>>,
 ) -> Result<(PublicInstance, Proof), ProverError> {
     // F-48e.4 slice-3e: `Derived.program.upc_of_pc` is never read by the
@@ -408,7 +444,15 @@ fn prove_execution_impl(
     // Recompute it from `derived.rom` right before that builder instead of
     // carrying it from keygen through the peak phases.
     drop(std::mem::take(&mut derived.rom_fields));
-    let Execution { instance: inst, trace: mut owned_trace, exit_code, m0 } = ex;
+    let StagedExecution {
+        instance: inst,
+        exit_code,
+        m0,
+        dense_trace: mut owned_trace,
+        paged_trace,
+        paged_rom: staged_rom,
+        paged_rels: staged_rels,
+    } = staged;
     let (pcs_mode, hasher, output_log_words) = (
         derived.vk.pcs,
         derived.vk.hasher(),
@@ -423,27 +467,46 @@ fn prove_execution_impl(
     // F-48e.4 slice-3g: stage `Derived.rom` (shared with `program.rom`) in
     // this proof's single shared store and release the dense Arc until the
     // bytecode Shout plan builder needs it. Dense fallback is untouched.
-    let mut paged_rom = paging.as_deref().map(|plan| {
-        let staged = crate::paged_rom::PagedRom::from_rows(&plan.store, &derived.rom);
-        drop(std::mem::take(&mut derived.rom));
-        drop(std::mem::take(&mut derived.program.rom));
-        staged
+    let mut paged_rom = staged_rom.or_else(|| {
+        paging.as_deref().map(|plan| {
+            let staged = crate::paged_rom::PagedRom::from_rows(&plan.store, &derived.rom);
+            drop(std::mem::take(&mut derived.rom));
+            drop(std::mem::take(&mut derived.program.rom));
+            staged
+        })
     });
-    let mut paged_rels = paging.as_deref().map(|plan| {
-        let staged = crate::paged_rels::PagedRels::from_rels(&plan.store, &derived.rels);
-        drop(std::mem::take(&mut derived.rels));
-        staged
+    let mut paged_rels = staged_rels.or_else(|| {
+        paging.as_deref().map(|plan| {
+            let staged = crate::paged_rels::PagedRels::from_rels(&plan.store, &derived.rels);
+            drop(std::mem::take(&mut derived.rels));
+            staged
+        })
     });
     let unchecked = hook.is_some();
     if let Some(h) = hook.as_deref_mut() {
-        h(&mut owned_trace);
+        if let Some(t) = owned_trace.as_mut() {
+            h(t);
+        }
     }
-    let trace = &owned_trace;
+    // F-48e.4 slice-3h: on the paged path the dense `Vec<TraceRecord>` and its
+    // per-record `Arc<Row>` heap never exist; `PagedTrace` was streamed
+    // straight from the VM into this proof's shared store, and `PagedRom`
+    // supplies rows on demand through a bounded `Arc<Row>` cache.
+    let mut rom_cache = if paged_trace.is_some() {
+        paged_rom
+            .as_ref()
+            .map(|rom| crate::paged_trace::RomRowCache::new(rom, 4096))
+    } else {
+        None
+    };
+    let trace = owned_trace.as_deref().unwrap_or(&[]);
     let public = cpu::public_inputs(&derived.program, exit_code);
-    let w_source = if let Some(plan) = paging.as_deref() {
-        WitnessSource::Paged(PagedWitnessRows::build(
+    let w_source = if let (Some(plan), Some(pt)) = (paging.as_deref(), paged_trace.as_ref()) {
+        let cache = rom_cache.as_mut().expect("paged ROM cache");
+        WitnessSource::Paged(PagedWitnessRows::build_from_paged(
             &plan.store,
-            trace,
+            pt,
+            &mut |upc| cache.row(upc),
             &derived.cpu_params,
             exit_code,
         ))
@@ -461,13 +524,15 @@ fn prove_execution_impl(
     // sparse VM map immediately.
     drop(m0);
     let m0_list = m0_storage.as_source();
-    let mut compact = if let Some(plan) = paging.as_deref() {
-        // F-48e.4 slice-3f: stream compact witnesses straight into this proof's
+    let mut compact = if let (Some(plan), Some(pt)) = (paging.as_deref(), paged_trace.as_ref()) {
+        // F-48e.4 slice-3f/3h: stream compact witnesses straight into this proof's
         // single shared store in bounded chunks; no dense O(T) compact witness
         // vector is materialized or retained across phases.
-        CompactWitness::Paged(crate::compact_pages::PagedCompact::stream_from_trace(
+        let cache = rom_cache.as_mut().expect("paged ROM cache");
+        CompactWitness::Paged(crate::compact_pages::PagedCompact::stream_from_paged(
             &plan.store,
-            trace,
+            pt,
+            &mut |upc| cache.row(upc),
             &m0_list,
             &di.reg,
             &di.ram,
@@ -529,8 +594,13 @@ fn prove_execution_impl(
         };
         CompactWitness::from_dense(reg_wit, ram_wit, sh_comps, sh_wit, st_wit)
     };
-    // The trace (hundreds of bytes per cycle) is freed before G is built.
-    drop(std::mem::take(&mut owned_trace));
+    // Release any dense trace (fallback/hooks) and the bounded ROM-row cache
+    // before G is built; `PagedRom` stays staged until the Shout plan builder.
+    drop(owned_trace);
+    drop(rom_cache);
+    if let Some(pt) = paged_trace {
+        pt.release();
+    }
     crate::memtrace::mark("component witnesses");
 
     let g = compact.with_g_inputs(|reg_wit, ram_wit, sh_comps| {

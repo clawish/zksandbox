@@ -769,6 +769,74 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   per-record `Arc<Row>` with a ROM-index reference) to close the last
   witness-phase floor; only then does `VmHWM <= ram` at 256/448/512 qualify
   F-48e.5. Hard cap NOT met, F-48e.4 and F-48e OPEN, no box work.
+- **Slice-3h staged execution trace + no per-record `Arc<Row>` (branch
+  `work/f48e.4-3h` off `4224992`; PR against `develop`).** VPS-only.
+  Step 0 on `4224992` at batch `--ram 256m --scratch 2g` (temporary smaps/owner
+  probes removed before commit): overall `296.9 MiB` / `186.30 s`, peak already
+  reached in the `witness` phase (`rss peak 296.9 MiB`, phase heap peak
+  `247.4 MiB`, heap live `123.1 MiB`). Owner probe at `witness`:
+  `trace_len=1048576 vec=64.0 MiB unique_arc_rows=59904 arc_heap~5.5 MiB
+  store_cached=64.0 MiB`; smaps `VmRSS 250768 kB`, `RssAnon 246288 kB`, largest
+  maps `[heap] 89.7 MiB`, anonymous `64.0 / 56.0 / 19.2 / 6.0 / 3.5 MiB`. By
+  `component witnesses`, `[heap]` falls to `57.3 MiB` and by `build G` to
+  `28.7 MiB`; `VmHWM=304088 kB` was already reached before post-execution dense
+  trace staging, so avoiding the dense `Vec<TraceRecord>` during VM execution
+  (not staging it afterwards) was the necessary cut.
+  Changes: `zks-isa::VirtualMachine` gained shared `step_scalars` and prover-only
+  `step_packed` (`[u64; 7]`), leaving `TraceRecord` shape and `step` unchanged;
+  `zks-paged::PagedTable::store_range_direct` writes one-time staging data
+  straight to the backing file without filling the bounded cache (new test);
+  new `zks-prover::paged_trace` packs 7 `u64`/record (`56 B`, ~58.7 MiB logical
+  at `T=2^20`) into one `pv-trace` table of the proof's shared store via
+  `PagedTraceBuilder` (`STAGE_CHUNK=4096`), with a bounded `RomRowCache`
+  (4096 rows) over `PagedRom` reconstructing `Arc<Row>` only in witness builders;
+  `PagedRom::load_row` + `store_range_direct` for `pv-rom`/`pv-rel-*` staging;
+  `PagedWitnessRows::build_from_paged` and `PagedCompact::stream_from_paged`
+  consume bounded reconstructed chunks (new dense/paged equivalence test);
+  `derive_and_stage_execution`, `StagedExecution`, `prove_execution_staged` route
+  all four `zks-sdk` prove paths through staged execution. Dense fallback
+  (`A<24`, no plan, `test-policy-switch`, trace hooks) and `prove_execution_owned`
+  remain dense and unchanged in proof bytes.
+
+  Same-session interleaved A/B (parent `4224992` vs branch release binaries,
+  `--scratch 2g`, `ZKS_TRACE=1`):
+
+  | Case | ram | Parent RSS / wall | Branch RSS / wall | Delta RSS | Branch residual over ram |
+  | --- | ---: | --- | --- | ---: | ---: |
+  | CT (T=262,144) | 256 MiB | 226.6 MiB / 61.02 s | 221.1 MiB / 60.51 s | -5.5 MiB | -34.9 MiB |
+  | CT | 448 MiB | 401.7 MiB / 53.26 s | 414.0 MiB / 60.10 s | +12.3 MiB | -34.0 MiB |
+  | CT | 512 MiB | 463.4 MiB / 56.27 s | 473.3 MiB / 54.67 s | +9.9 MiB | -38.7 MiB |
+  | batch (T=2^20) | 256 MiB | 296.9 MiB / 186.30 s | 276.1 MiB / 185.71 s | -20.8 MiB | +20.1 MiB |
+  | batch | 448 MiB | 437.7 MiB / 157.42 s | 414.7 MiB / 156.95 s | -23.0 MiB | -33.3 MiB |
+  | batch | 512 MiB | 502.0 MiB / 163.28 s | 483.5 MiB / 157.29 s | -18.5 MiB | -28.5 MiB |
+
+  Batch@256 phase peaks: parent `witness 296.9 MiB` (heap phase peak `247.4`,
+  heap live `123.1`) -> branch `witness 190.3 MiB` (phase peak `177.9`, heap
+  live `54.3`), `component witnesses 190.3`, `build G 190.3`, `commit 190.3`,
+  `spartan 224.0`, `register twist 276.1`, `ram twist 276.1`, `pcs open 276.1`.
+  The witness-phase dense trace/`Arc<Row>` floor is gone (-106.6 MiB witness
+  RSS); the branch maximum has moved into Twist cycle rounds. CT@448/512's
+  small +12.3/+9.9 MiB rise is cache/arena residency with the newly staged
+  tables (both remain >34 MiB under ram); wall deltas are not attributed
+  causally (host drift). Proof hashes byte-identical: CT `0e70358d…fe9985`
+  (467,670 B), batch `6dab3860…38ea` (569,414 B); echo proof equal;
+  `zks run verify OK`; `verifier.wasm` deterministic rebuild unchanged
+  `3e1f19c3…`; `cargo check -p zks-verifier` and dep-check/bundle-scan PASS.
+  VPS verify green: `zks-memcheck --features prover`, `zks-prover --lib` +
+  `owned_drop_floor`, `zks-paged`, `zks-pcs --features paged`, `zks-spartan`,
+  `zks-isa`; `f48e3-paging-gate.mjs` PASS (ct/batch pinned 760.9/874.2 MiB,
+  sorted 225.8/408.5/471.0 and 278.6/425.9/489.4 MiB, `full_verify=OK`,
+  all `bytes_read` ceilings pass).
+  **Recommendation (go/no-go): NO-GO for the strict F-48e.5 hard-cap gate yet.**
+  Batch@256 still peaks at `276.1 MiB (+20.1 MiB over ram)` in
+  `rw_sumcheck_cycle_rounds_paged`: the 64 MiB bounded BlockStore cache
+  co-resides with the first cycle-round `crosses` (`half*np*16 B`, ~48 MiB) and
+  `stream_cycle0_bind`'s `RwView::Csr` `aval`/`eq`/`inc`/CSR arrays (~64 MiB
+  combined). Streaming `crosses` into the proof's shared store in bounded
+  chunks (as slice-3g did for `PagedWriteLog::bind`) should recover ~20-32 MiB
+  and bring batch@256 at/under `ram`; that is the estimated remaining work for
+  one more slice before F-48e.5 opens. Hard cap NOT met, F-48e.4 and F-48e
+  remain OPEN, no box work.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch
