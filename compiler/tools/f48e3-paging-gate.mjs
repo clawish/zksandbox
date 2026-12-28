@@ -181,9 +181,17 @@ function check(label, res, baseline, ram_bytes, expectMode, expectTwistCache, m0
   if (last.created - first.created !== 43) {
     fail(`${label}: Shout did not create 43 tables (31 columns + 12 paged ra/phi) in the shared store (created ${first.created}->${last.created})`);
   }
-  const released = expectMode === 'Pinned' ? 3 : 4; // twist (+ sorted m0)
+  // Tables released between the RAM-twist telemetry line and the post-Shout
+  // line: twist (3) + sorted m0 (1 when AddressSorted) + 15 compact witness
+  // tables (`PagedCompact`, released after Shout) + 1 `pv-rom` table staged
+  // by slice-3g (released at the Shout plan builder). `Derived.rels` (6
+  // `pv-rel-*` tables) is released at Virtual Spartan, before the RAM-twist
+  // telemetry line, so it is not in this delta. The base 3/4 assertion was
+  // stale after slice-3f introduced paged compact witnesses (parent
+  // 93aa80e already released 18/19).
+  const released = (expectMode === 'Pinned' ? 3 : 4) + 15 + 1;
   if (first.active - last.active !== released) {
-    fail(`${label}: expected ${released} twist/sorted-m0 tables released after twist (active ${first.active}->${last.active})`);
+    fail(`${label}: expected ${released} twist/sorted-m0 + compact + staged ROM tables released after twist (active ${first.active}->${last.active})`);
   }
   if (last.active < 2) {
     fail(`${label}: paged PCS tree layers not live in shared store after Shout (active=${last.active})`);

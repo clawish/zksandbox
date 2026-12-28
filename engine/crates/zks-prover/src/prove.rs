@@ -403,6 +403,11 @@ fn prove_execution_impl(
     // only `entry_upc`). Destructure `Execution` so its instance/trace/m0
     // can be released independently at their last use with no clones.
     drop(std::mem::take(&mut derived.program.upc_of_pc));
+    // F-48e.4 slice-3g: `rom_fields` is only read by the bytecode Shout
+    // plan builder (after G, commit, Spartan and both Twist phases).
+    // Recompute it from `derived.rom` right before that builder instead of
+    // carrying it from keygen through the peak phases.
+    drop(std::mem::take(&mut derived.rom_fields));
     let Execution { instance: inst, trace: mut owned_trace, exit_code, m0 } = ex;
     let (pcs_mode, hasher, output_log_words) = (
         derived.vk.pcs,
@@ -415,6 +420,20 @@ fn prove_execution_impl(
     // explicitly to every paged phase; never re-read the process-global store
     // per phase (another proof with a different A may replace it concurrently).
     let paging = paged::plan(derived.ram_a as u32);
+    // F-48e.4 slice-3g: stage `Derived.rom` (shared with `program.rom`) in
+    // this proof's single shared store and release the dense Arc until the
+    // bytecode Shout plan builder needs it. Dense fallback is untouched.
+    let mut paged_rom = paging.as_deref().map(|plan| {
+        let staged = crate::paged_rom::PagedRom::from_rows(&plan.store, &derived.rom);
+        drop(std::mem::take(&mut derived.rom));
+        drop(std::mem::take(&mut derived.program.rom));
+        staged
+    });
+    let mut paged_rels = paging.as_deref().map(|plan| {
+        let staged = crate::paged_rels::PagedRels::from_rels(&plan.store, &derived.rels);
+        drop(std::mem::take(&mut derived.rels));
+        staged
+    });
     let unchecked = hook.is_some();
     if let Some(h) = hook.as_deref_mut() {
         h(&mut owned_trace);
@@ -615,6 +634,9 @@ fn prove_execution_impl(
     crate::memtrace::mark("commit");
 
     // Step 2: Virtual Spartan.
+    if let Some(staged) = paged_rels.as_ref() {
+        derived.rels = staged.materialize();
+    }
     let cross = CrossStep {
         in_id: derived.seg_id["S_in"],
         out_id: derived.seg_id["S_out"],
@@ -649,6 +671,9 @@ fn prove_execution_impl(
     // `rels` and `spartan_segments` are only consumed by Virtual Spartan;
     // release before Twist/PCS.
     drop(std::mem::take(&mut derived.rels));
+    if let Some(staged) = paged_rels.take() {
+        staged.release();
+    }
     drop(std::mem::take(&mut derived.spartan_segments));
     crate::memtrace::mark("spartan");
     let (virt, direct, xs) = seg_claims(derived, &sp_claims)?;
@@ -742,6 +767,11 @@ fn prove_execution_impl(
 
     // Step 6: bytecode Shout.
     let sh_comps = compact.sh_comps();
+    if let Some(staged) = paged_rom.as_ref() {
+        derived.rom = std::sync::Arc::new(staged.materialize());
+        derived.program.rom = derived.rom.clone();
+    }
+    derived.rom_fields = derived.rom.iter().map(cpu::rom_fields).collect();
     let plan = crate::shout_plan::build_shout_plan(
         derived,
         n,
@@ -751,6 +781,15 @@ fn prove_execution_impl(
         &st_claims[1],
         paging.as_deref(),
     )?;
+    // Bytecode Shout was the last reader of the ROM and ROM field tables;
+    // `derived.rom` and `derived.program.rom` share the same Arc, so release
+    // all three now (before Shout sumcheck) instead of after it.
+    drop(std::mem::take(&mut derived.rom_fields));
+    drop(std::mem::take(&mut derived.rom));
+    drop(std::mem::take(&mut derived.program.rom));
+    if let Some(staged) = paged_rom.take() {
+        staged.release();
+    }
     let (shout_proof, shout_claims) = if let Some(p) = paging.as_deref() {
         zks_memcheck::shout::shout_prove_paged_with(
             &plan.params,
@@ -774,12 +813,6 @@ fn prove_execution_impl(
     drop(sh_comps);
     drop(compact);
     drop(plan);
-    // Bytecode Shout was the last reader of the ROM and ROM field tables;
-    // both `derived.rom` and `derived.program.rom` share the same Arc, so
-    // release both to free the underlying allocation.
-    drop(std::mem::take(&mut derived.rom));
-    drop(std::mem::take(&mut derived.program.rom));
-    drop(std::mem::take(&mut derived.rom_fields));
     if let Some(p) = paging.as_deref() {
         paged::log_stats(p);
     }
