@@ -25,6 +25,7 @@ use zks_spartan::spartan::{CrossStep, segment_table_packed};
 use zks_sumcheck::{PackedBits, VerificationError};
 use zks_transcript::Transcript;
 
+use crate::compact_pages::CompactWitness;
 use crate::common::{
     LABEL, absorb_commitment, absorb_statement, m0_words, mosaic_claims, same_point,
     seg_claims, transparent_root_packed,
@@ -435,141 +436,156 @@ fn prove_execution_impl(
         ))
     };
     crate::memtrace::mark("witness");
-    // Twist witnesses in compact form (one address per access and one
-    // Inc word per cycle, spec 07 §7.10).
-    let reg_wit = tw::build_witness_lean(
-        &di.reg,
-        &[0u64; 64],
-        vec![
-            trace.iter().map(|r| u32::from(r.rs1)).collect(),
-            trace.iter().map(|r| u32::from(r.rs2)).collect(),
-        ],
-        trace.iter().map(|r| u32::from(r.rd)).collect(),
-        &trace.iter().map(|r| r.rd_val).collect::<Vec<_>>(),
-    );
     let ram_a = derived.ram_a;
     let m0_storage = make_m0_storage(ram_a, &m0, paging.as_deref());
     // `m0_storage` owns a copy (pinned Vec or sorted paged table); drop the
     // sparse VM map immediately.
     drop(m0);
     let m0_list = m0_storage.as_source();
-    let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
-    let ram_wit = tw::build_witness_lean_paged(
-        &di.ram,
-        &m0_list,
-        vec![ridx.clone()],
-        ridx,
-        &trace.iter().map(|r| r.ram_new()).collect::<Vec<_>>(),
-    );
-    let sh_comps = AddrComps::from_addrs(
-        trace.iter().map(|r| r.upc).collect(),
-        derived.rom_a,
-        derived.rom_d,
-    );
-    // Compact router witnesses (words and selector bytes per cycle).
-    let sh_wit = rt::ShiftCompact {
-        src: trace.iter().map(|r| r.shift_src()).collect(),
-        amt: trace
-            .iter()
-            .map(|r| match (r.shift_amt(), r.shift_kind()) {
-                (Some(amt), Some(_)) => amt,
-                _ => rt::NO_ROUTE,
-            })
-            .collect(),
-        kind: trace
-            .iter()
-            .map(|r| match (r.shift_amt(), r.shift_kind()) {
-                (Some(_), Some(kind)) => kind,
-                _ => rt::NO_ROUTE,
-            })
-            .collect(),
+    let mut compact = if let Some(plan) = paging.as_deref() {
+        // F-48e.4 slice-3f: stream compact witnesses straight into this proof's
+        // single shared store in bounded chunks; no dense O(T) compact witness
+        // vector is materialized or retained across phases.
+        CompactWitness::Paged(crate::compact_pages::PagedCompact::stream_from_trace(
+            &plan.store,
+            trace,
+            &m0_list,
+            &di.reg,
+            &di.ram,
+            derived.rom_a,
+            derived.rom_d,
+        ))
+    } else {
+        let reg_wit = tw::build_witness_lean(
+            &di.reg,
+            &[0u64; 64],
+            vec![
+                trace.iter().map(|r| u32::from(r.rs1)).collect(),
+                trace.iter().map(|r| u32::from(r.rs2)).collect(),
+            ],
+            trace.iter().map(|r| u32::from(r.rd)).collect(),
+            &trace.iter().map(|r| r.rd_val).collect::<Vec<_>>(),
+        );
+        let ridx: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
+        let ram_wit = tw::build_witness_lean_paged(
+            &di.ram,
+            &m0_list,
+            vec![ridx.clone()],
+            ridx,
+            &trace.iter().map(|r| r.ram_new()).collect::<Vec<_>>(),
+        );
+        let sh_comps = AddrComps::from_addrs(
+            trace.iter().map(|r| r.upc).collect(),
+            derived.rom_a,
+            derived.rom_d,
+        );
+        // Compact router witnesses (words and selector bytes per cycle).
+        let sh_wit = rt::ShiftCompact {
+            src: trace.iter().map(|r| r.shift_src()).collect(),
+            amt: trace
+                .iter()
+                .map(|r| match (r.shift_amt(), r.shift_kind()) {
+                    (Some(amt), Some(_)) => amt,
+                    _ => rt::NO_ROUTE,
+                })
+                .collect(),
+            kind: trace
+                .iter()
+                .map(|r| match (r.shift_amt(), r.shift_kind()) {
+                    (Some(_), Some(kind)) => kind,
+                    _ => rt::NO_ROUTE,
+                })
+                .collect(),
+        };
+        // The offset bits are the circuit's `off` segment, defined on
+        // every cycle (not only on stores).
+        let st_wit = rt::StoreCompact {
+            old: trace.iter().map(|r| r.ram_old).collect(),
+            src: trace.iter().map(|r| r.store_src()).collect(),
+            width: trace
+                .iter()
+                .map(|r| r.store_width().unwrap_or(rt::NO_ROUTE))
+                .collect(),
+            off: trace.iter().map(|r| r.store_off()).collect(),
+        };
+        CompactWitness::from_dense(reg_wit, ram_wit, sh_comps, sh_wit, st_wit)
     };
-    // The offset bits are the circuit's `off` segment, defined on
-    // every cycle (not only on stores).
-    let st_wit = rt::StoreCompact {
-        old: trace.iter().map(|r| r.ram_old).collect(),
-        src: trace.iter().map(|r| r.store_src()).collect(),
-        width: trace
-            .iter()
-            .map(|r| r.store_width().unwrap_or(rt::NO_ROUTE))
-            .collect(),
-        off: trace.iter().map(|r| r.store_off()).collect(),
-    };
-    // Everything later reads the compact witnesses above; the trace
-    // (hundreds of bytes per cycle) is freed before G is built.
+    // The trace (hundreds of bytes per cycle) is freed before G is built.
     drop(std::mem::take(&mut owned_trace));
     crate::memtrace::mark("component witnesses");
 
-    let g = if let Some(plan) = paging.as_deref() {
-        // Stream the committed witness bits directly from the compact witnesses
-        // into this proof's shared bounded store (no flat `PackedBits` g and no
-        // per-segment temp tables). Sources remain compact and are not cloned;
-        // later Spartan/Twist/Shout phases still consume them.
-        let paged = crate::gbits::build_paged_g(
-            &plan.store,
-            &di.layout,
-            &di.ids,
-            &derived.spartan_segments,
-            &w_source,
-            &reg_wit,
-            &ram_wit,
-            &sh_comps,
-            di.reg.ell,
-            di.ram.ell,
-        );
-        ProverBits::Paged(paged)
-    } else {
-        let w = w_source.dense().expect("dense g needs dense w");
-        let mut g = PackedBits::zero(1usize << di.layout.ell);
-        for (i, sg) in derived.spartan_segments.iter().enumerate() {
-            if sg.kind == SegmentKind::Direct {
-                let seg_tab = segment_table_packed(w, sg);
-                place_in_g_packed(&mut g, &di.layout, i as i64, &seg_tab);
+    let g = compact.with_g_inputs(|reg_wit, ram_wit, sh_comps| {
+    if let Some(plan) = paging.as_deref() {
+            // Stream the committed witness bits directly from the compact witnesses
+            // into this proof's shared bounded store (no flat `PackedBits` g and no
+            // per-segment temp tables). Sources remain compact and are not cloned;
+            // later Spartan/Twist/Shout phases still consume them.
+            let paged = crate::gbits::build_paged_g(
+                &plan.store,
+                &di.layout,
+                &di.ids,
+                &derived.spartan_segments,
+                &w_source,
+                reg_wit,
+                ram_wit,
+                sh_comps,
+                di.reg.ell,
+                di.ram.ell,
+            );
+            ProverBits::Paged(paged)
+        } else {
+            let w = w_source.dense().expect("dense g needs dense w");
+            let mut g = PackedBits::zero(1usize << di.layout.ell);
+            for (i, sg) in derived.spartan_segments.iter().enumerate() {
+                if sg.kind == SegmentKind::Direct {
+                    let seg_tab = segment_table_packed(w, sg);
+                    place_in_g_packed(&mut g, &di.layout, i as i64, &seg_tab);
+                }
             }
-        }
-        for (x, comps) in [
-            ("ra0", &reg_wit.ra[0]),
-            ("ra1", &reg_wit.ra[1]),
-            ("wa", &reg_wit.wa),
-        ] {
-            for i in 0..comps.d() {
-                let tab = comps.packed(i);
+            for (x, comps) in [
+                ("ra0", &reg_wit.ra[0]),
+                ("ra1", &reg_wit.ra[1]),
+                ("wa", &reg_wit.wa),
+            ] {
+                for i in 0..comps.d() {
+                    let tab = comps.packed(i);
+                    place_in_g_packed(
+                        &mut g,
+                        &di.layout,
+                        di.ids[&format!("twist/reg/{x}/{}", i + 1)],
+                        &tab,
+                    );
+                }
+            }
+            {
+                let tab = reg_wit.inc_packed(di.reg.ell);
+                place_in_g_packed(&mut g, &di.layout, di.ids["twist/reg/inc"], &tab);
+            }
+            for i in 0..ram_wit.ra[0].d() {
+                let tab = ram_wit.ra[0].packed(i);
                 place_in_g_packed(
                     &mut g,
                     &di.layout,
-                    di.ids[&format!("twist/reg/{x}/{}", i + 1)],
+                    di.ids[&format!("twist/ram/ra0/{}", i + 1)],
                     &tab,
                 );
             }
+            {
+                let tab = ram_wit.inc_packed(di.ram.ell);
+                place_in_g_packed(&mut g, &di.layout, di.ids["twist/ram/inc"], &tab);
+            }
+            for i in 0..sh_comps.d() {
+                let tab = sh_comps.packed(i);
+                place_in_g_packed(
+                    &mut g,
+                    &di.layout,
+                    di.ids[&format!("shout/bytecode/ra/{}", i + 1)],
+                    &tab,
+                );
+            }
+            ProverBits::Dense(g)
         }
-        {
-            let tab = reg_wit.inc_packed(di.reg.ell);
-            place_in_g_packed(&mut g, &di.layout, di.ids["twist/reg/inc"], &tab);
-        }
-        for i in 0..ram_wit.ra[0].d() {
-            let tab = ram_wit.ra[0].packed(i);
-            place_in_g_packed(
-                &mut g,
-                &di.layout,
-                di.ids[&format!("twist/ram/ra0/{}", i + 1)],
-                &tab,
-            );
-        }
-        {
-            let tab = ram_wit.inc_packed(di.ram.ell);
-            place_in_g_packed(&mut g, &di.layout, di.ids["twist/ram/inc"], &tab);
-        }
-        for i in 0..sh_comps.d() {
-            let tab = sh_comps.packed(i);
-            place_in_g_packed(
-                &mut g,
-                &di.layout,
-                di.ids[&format!("shout/bytecode/ra/{}", i + 1)],
-                &tab,
-            );
-        }
-        ProverBits::Dense(g)
-    };
+    });
     crate::memtrace::mark("build G");
 
     // Step 1: statement, commitment.
@@ -639,6 +655,7 @@ fn prove_execution_impl(
 
     // Step 3: register Twist.
     let (r_o, r_c) = same_point(&virt, &["v1", "v2", "rdv"], 6)?;
+    let reg_wit = compact.reg_wit();
     let honest_bits = tw::addr_bit_claims(&di.reg, &reg_wit, &r_c);
     let reg_bits: Vec<_> = honest_bits.iter().flatten().copied().collect();
     let reg_claims = TwistClaims {
@@ -664,6 +681,7 @@ fn prove_execution_impl(
 
     // Step 4: RAM Twist with final memory; Inc claim at the Spartan point.
     let (r_or, r_cr) = same_point(&virt, &["rw", "ridx"], 6)?;
+    let ram_wit = compact.ram_wit();
     let ram_bits: Vec<_> = ram_wit.ra[0].bit_evals(ram_a, &r_cr);
     let y0 = tw::word_mle_eval(&ram_wit.inc, &r_or, &r_cr);
     tr.absorb_k(b"twist/ram/incwv", y0);
@@ -696,6 +714,7 @@ fn prove_execution_impl(
 
     // Step 5: routers.
     let (r_oy, r_cy) = same_point(&virt, &["Y"], 6)?;
+    let sh_wit = compact.sh_wit();
     let (sh_proof, sh_claims) = rt::shift_prove_compact(
         n,
         &sh_wit,
@@ -707,6 +726,7 @@ fn prove_execution_impl(
         WORD_BITS,
     );
     drop(sh_wit);
+    let st_wit = compact.st_wit();
     let (st_proof, st_claims) = rt::store_prove_compact(
         n,
         &st_wit,
@@ -721,6 +741,7 @@ fn prove_execution_impl(
     crate::memtrace::mark("routers");
 
     // Step 6: bytecode Shout.
+    let sh_comps = compact.sh_comps();
     let plan = crate::shout_plan::build_shout_plan(
         derived,
         n,
@@ -751,6 +772,7 @@ fn prove_execution_impl(
         )
     };
     drop(sh_comps);
+    drop(compact);
     drop(plan);
     // Bytecode Shout was the last reader of the ROM and ROM field tables;
     // both `derived.rom` and `derived.program.rom` share the same Arc, so

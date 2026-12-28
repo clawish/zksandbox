@@ -137,6 +137,15 @@ fn peak_mib() -> f64 {
 
 /// Print one phase line if tracing is enabled.
 pub fn mark(phase: &str) {
+    // Release glibc arena high-water pages between prover phases. Large paged
+    // buffers use direct anonymous mappings, but small temporary allocations
+    // (sparse R1CS entries, transcript buffers, router tables) leave freed
+    // pages in the main arena that would otherwise inflate peak RSS across
+    // phases. This is a pure allocator hint: no proof or receipt bytes change.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
     if let Some(start) = enabled() {
         const MIB: f64 = 1024.0 * 1024.0;
         let heap = if COUNTING.load(Ordering::Relaxed) {

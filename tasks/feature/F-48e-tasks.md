@@ -604,6 +604,87 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   Residual: CT ~473.5 MiB / batch ~781.9 MiB at ram=512 MiB (final binary); compact
   witnesses (68.6 MiB batch), full cache working set and Twist cycle-round
   temporaries remain; hard cap NOT met, F-48e OPEN, F-48e.5 untouched.
+- **Slice-3f compact witnesses + twist/Mosaic temp floor; legacy spill retirement
+  (branch `work/f48e.4-3f`, off `origin/develop eb45e5b`; F-48e.4 and F-48e
+  stay OPEN, no hard-cap claim).** Step 0 (`--ram 512m --scratch 2g`, temporary
+  `ZKS_FLOOR_TRACE` + `ZKS_TRACE` + `/proc/self/smaps` probes removed before
+  commit): CT spartan-entry owner probe showed `BlockStore` bounded cache
+  320.0 MiB (166.5 MiB cached), `Derived` ROM 31.1 + `rom_fields` 21.8 +
+  `rels` 9.4 + `vk.code` 0.3 MiB, `Execution`+`m0_list` 128 MiB, compact
+  witnesses 17.2 MiB (`reg_wit` 5.0, `ram_wit` 4.0, `sh_wit` 2.5, `st_wit` 4.5,
+  `sh_comps` 1.0) and other ~6 MiB. Batch spartan-entry probe showed cache
+  320.0 MiB (64.0 MiB cached), `Derived` ROM 38.3 + `rom_fields` 26.8 +
+  `rels` 9.4 + `vk.code` 0.4 MiB, `m0_list` 128 MiB, compact witnesses 68.6 MiB
+  (`reg_wit` 20.0, `ram_wit` 16.0, `st_wit` 18.0, `sh_wit` 10.0, `sh_comps` 4.0).
+  Batch peak RSS 784.4 MiB occurred at ram twist; smaps attributed ~341 MiB to
+  glibc `[heap]` high-water retained from 256 KiB `AlignedBuf` cache-buffer
+  churn and compact-witness construction, plus ~65 MiB `Derived` ROM/rom_fields,
+  ~68.6 MiB compact witnesses and twist/Mosaic temporaries (phase heap peaks:
+  witness 457.8, component witnesses 520.8, spartan 577.1, ram twist 512.8,
+  shout 440.5, mosaic batch 357.3, pcs open 392.3 MiB). Top reducible owners:
+  glibc arena retention from cache buffers, dense compact witnesses, and
+  phase-boundary heap high-water.
+  Step 1 implemented:
+  - `zks-paged`: Linux `AlignedBuf` uses a direct anonymous `mmap`/`munmap` per
+    block (page-aligned 256 KiB, zeroed by kernel), replacing `<1 MiB` glibc
+    `alloc_zeroed` that pinned freed buffers in the main arena across phases;
+    lazy on-demand allocation and `capacity_blocks()`/`cache_bytes` unchanged;
+    added `allocated_buffers()` diagnostic and extended the lazy-buffer test.
+  - `zks-prover::compact_pages`: `PagedCompact::stream_from_trace` streams all
+    five compact witnesses straight from `trace` into the proof's single shared
+    `BlockStore` in 16,384-cycle chunks (register/rAM `Inc` replay matches
+    `tw::build_witness_lean` / `build_witness_lean_paged`), so no dense O(T)
+    compact witness vector is retained. `CompactWitness` materializes only the
+    phase-needed structures (G inputs, register Twist, RAM Twist, routers,
+    Shout) and releases them immediately; dense fallback keeps the original
+    builders (moved, no clone).
+  - `zks-prover::memtrace::mark`: Linux `malloc_trim(0)` phase-boundary arena
+    hint returning freed small-allocation pages to the OS; pure allocator hint,
+    no proof/receipt bytes change.
+  - `zks-prover::hostmem`: legacy `MAP_SHARED` scratch spill was already retired
+    as the default bound in `6d21d59` (anonymous `MAP_PRIVATE|MAP_ANONYMOUS`
+    `mmap` default; `ZKS_HOSTMEM_LEGACY_POOL=1` opt-in/test only); added
+    `legacy_shared_spill_is_opt_in_only_not_a_default_bound` regression test.
+  New tests: `compact_pages::tests::streamed_compact_witnesses_match_dense_builders`
+  (echo trace > `STREAM_CHUNK`, all five compact witnesses equal to dense
+  builders, `active_tables()==0`, `/proc/self/fd` unchanged), lazy-buffer
+  `allocated_buffers()` + `mapped` assertion, hostmem legacy-opt-in test;
+  `owned_drop_floor` proof equality + `active_tables()==0` + fd check passes.
+  Same-session interleaved A/B (parent `eb45e5b` vs branch release binaries,
+  parent/branch/branch/parent order per ram, `--scratch 2g`):
+
+  | Case | ram | Parent RSS / wall | Branch RSS / wall | Delta RSS | Branch residual over ram |
+  | --- | ---: | --- | --- | ---: | ---: |
+  | CT (T=262,144) | 256 MiB | 322.3 MiB / 62.39 s | 266.5 MiB / 58.64 s | -55.8 MiB | +10.5 MiB |
+  | CT | 448 MiB | 460.3 MiB / 56.04 s | 452.1 MiB / 55.34 s | -8.2 MiB | +4.1 MiB |
+  | CT | 512 MiB | 477.2 MiB / 61.56 s | 454.6 MiB / 56.21 s | -22.6 MiB | -57.4 MiB |
+  | batch (T=2^20) | 256 MiB | 514.0 MiB / 194.50 s | 341.0 MiB / 183.29 s | -173.0 MiB | +85.0 MiB |
+  | batch | 448 MiB | 761.5 MiB / 186.15 s | 515.7 MiB / 163.16 s | -245.8 MiB | +67.7 MiB |
+  | batch | 512 MiB | 792.8 MiB / 180.44 s | 551.0 MiB / 160.38 s | -241.8 MiB | +39.0 MiB |
+
+  Clean `ZKS_TRACE` phase heap peaks at ram=512 (parent -> branch, MiB):
+  CT witness 194.1->173.3, commit 354.2->114.6, spartan 416.6->169.1,
+  register twist 311.6->124.1, ram twist 424.7->135.5, shout 418.5->107.3,
+  pcs open 228.9->77.6; batch witness 457.8->247.4, component witnesses
+  520.8->200.8, build G 513.0->165.0, commit 525.0->137.0, spartan
+  577.1->189.1, register twist 417.4->269.4, ram twist 512.8->316.7,
+  routers 143.5->126.8, shout 440.5->195.4, mosaic batch 357.3->101.3,
+  pcs open 392.3->118.0. Wall deltas are not attributed causally to this slice
+  (host drift; see 3d chunk-factor note).
+  Proof hashes byte-identical: CT `0e70358d…fe9985` (467,670 B), batch
+  `6dab3860…38ea` (569,414 B); `zks run` full verify OK. VPS verify green:
+  `zks-memcheck --features prover` (12+9+10+22+8), `zks-prover` (19 lib +
+  1 `owned_drop_floor` + 18 + 1), `zks-paged` (5+12), `zks-pcs --features
+  paged`, `zks-spartan`, `cargo check -p zks-verifier`,
+  `./verifier/check-deterministic.sh` PASS; `verifier.wasm` `3e1f19c3…`
+  unchanged. Residual: batch still +85.0/+67.7/+39.0 MiB over ram at
+  256/448/512; CT +10.5/+4.1/-57.4 MiB. Remaining mass: 320 MiB bounded
+  cache working set (64/240/304 MiB at 256/448/512), Twist cycle-round
+  temporaries (`crosses`, `eq`/`inc_v`/`aval`), non-paged `Derived`/ROM and
+  glibc arena fragments. An experimental chunked `PagedWriteLog::bind` broke
+  the rw claim (`g(0)+g(1) != claim`) and was reverted; Twist temporary paging
+  is left for a follow-up slice. Hard cap NOT met, F-48e.4 and F-48e OPEN,
+  F-48e.5 untouched, no box work.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch
