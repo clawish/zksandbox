@@ -685,6 +685,90 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   the rw claim (`g(0)+g(1) != claim`) and was reverted; Twist temporary paging
   is left for a follow-up slice. Hard cap NOT met, F-48e.4 and F-48e OPEN,
   F-48e.5 untouched, no box work.
+- **Slice-3g bounded Twist bind + staged Derived ROM/rels (branch
+  `work/f48e.4-3g`, off `origin/develop 93aa80e`; F-48e.4 and F-48e stay
+  OPEN, no hard-cap claim).** Step 0 (`--ram 512m/256m --scratch 2g`, temporary
+  owner/heap/smaps/Twist probes removed before commit): at 512/256 MiB parent
+  CT peak RSS 456.3/274.2 MiB (`+18.2 MiB` at 256), batch 551.9/346.3 MiB
+  (`+39.9/+90.3 MiB` over ram). Batch-512 owner breakdown: shared store
+  `cache_bytes=320 MiB` (`store_cached=320` at component witnesses/build G,
+  235 at commit, 64 at spartan, 84/139 at reg/RAM twist, 28 at routers, 256
+  at mosaic batch, 64 at pcs open); non-paged `Derived.rom` Arc 38.3 MiB,
+  `rom_fields` 26.8 MiB, `rels` 9.4 MiB, `vk.code` 0.4 MiB resident through
+  the peak phases. Twist `cycle0-bind` spikes (VmRSS, parent): batch-512
+  register twist 285.3 -> 381.7 MiB (`+96.4`), RAM twist 301.0 -> 366.0
+  (`+65.0`); batch-256 register 223.9 -> 319.9, RAM 228.0 -> 293.3. Smaps
+  at witness: bounded cache + ~56 MiB `[heap]` + trace `Vec<TraceRecord>`
+  (~84 MiB at T=2^20) and per-record `Arc<Row>` (~38 MiB) plus `Cols::new`
+  transient allocations. Exact residual accounting: bounded paged cache
+  working set (48/240/304/704 MiB by ram), Twist cycle-round temporaries,
+  non-paged Derived ROM/rom_fields/rels, dense execution trace, and glibc
+  arena fragments.
+
+  Step 1 changes (all paged paths use the proof's single shared
+  `BlockStore`/one active `PagingPlan`; dense fallback unchanged):
+  - `zks-memcheck::twist_prover::PagedWriteLog::bind`: bounded `CHUNK = 1<<14`
+    compaction with separate input/output buffers; chunk boundary cuts before
+    an even `gl` marker so a `(gl, gr)` pair is never split, and cumulative
+    output offset `w_total <= r_start` cannot overwrite unread chunk inputs.
+    New test `paged_write_log_bind_chunk_boundaries_match_dense` (>2 chunks on
+    one hot address, 4 successive binds, every field compared to dense
+    `WriteLog::bind`, `active_tables()==0`, fd check), plus existing
+    `paged_write_log_bind_matches_dense` and full paged/dense byte-for-byte
+    twist proof tests validate round claims and transcript.
+  - `zks-prover::prove`: drop `derived.rom_fields` at entry and recompute from
+    `derived.rom` only at the bytecode Shout plan builder; release
+    `rom_fields`/`rom`/`program.rom` immediately after `build_shout_plan`
+    (before Shout sumcheck).
+  - `zks-prover::paged_rom` (new): stage `Derived.rom` (41 `COLUMNS` values +
+    `pmul8` = 42 `u64`/row) into the shared store in 4096-row chunks, release
+    the dense `Arc` before witness, materialize for the Shout plan, release
+    table. Roundtrip test over all row fields + `active_tables()==0` + fd.
+  - `zks-prover::paged_rels` (new): stage `Derived.rels` sparse entries
+    `(row, col, K)` as 4 `u64` words in 4096-entry chunks, release dense
+    `Vec<R1CS>` before witness, materialize before Virtual Spartan, release
+    tables. Roundtrip test + `active_tables()==0` + fd.
+  - `compiler/tools/f48e3-paging-gate.mjs`: fix stale `released` table-delta
+    assertion (parent `93aa80e` already released 18/19 tables between the
+    RAM-twist and post-Shout telemetry lines after slice-3f's 15 compact
+    witness tables; slice-3g adds 1 staged `pv-rom` table released at the
+    Shout plan; `pv-rel-*` tables release at Spartan before the first line).
+
+  Same-session interleaved A/B (parent `93aa80e` vs branch release binaries,
+  `--scratch 2g`, `ZKS_TRACE=1`):
+
+  | Case | ram | Parent RSS / wall | Branch RSS / wall | Delta RSS | Branch residual over ram |
+  | --- | ---: | --- | --- | ---: | ---: |
+  | CT (T=262,144) | 256 MiB | 276.6 MiB / 56.92 s | 226.5 MiB / 60.10 s | -50.1 MiB | -29.5 MiB |
+  | CT | 448 MiB | 448.6 MiB / 63.29 s | 402.2 MiB / 58.62 s | -46.4 MiB | -45.8 MiB |
+  | CT | 512 MiB | 457.4 MiB / 58.18 s | 466.7 MiB / 52.76 s | +9.3 MiB | -45.3 MiB |
+  | batch (T=2^20) | 256 MiB | 346.4 MiB / 177.80 s | 297.0 MiB / 193.79 s | -49.4 MiB | +41.0 MiB |
+  | batch | 448 MiB | 515.6 MiB / 159.63 s | 438.1 MiB / 163.96 s | -77.5 MiB | -9.9 MiB |
+  | batch | 512 MiB | 546.3 MiB / 166.59 s | 501.8 MiB / 169.59 s | -44.5 MiB | -10.2 MiB |
+
+  CT-512's +9.3 MiB is cache residency of the newly staged tables when the
+  320 MiB cache has spare capacity (heap live 81.1 -> 28.2 MiB, but cached
+  staged tables fill cache); it stays 45.3 MiB under ram. Batch-256 peak
+  (297.0 MiB) occurs in the witness phase: 64 MiB bounded cache + ~123 MiB
+  dense trace/`Arc<Row>` + glibc `[heap]`/Cols transient; Twist/ROM are no
+  longer its cause. Wall deltas are not attributed causally (host drift).
+  Proof hashes byte-identical: CT `0e70358d…fe9985` (467,670 B), batch
+  `6dab3860…38ea` (569,414 B); echo proof equality via `owned_drop_floor`;
+  `zks run verify OK`; `verifier.wasm` `3e1f19c3…` unchanged;
+  `cargo check -p zks-verifier` PASS. VPS verify green: `zks-memcheck
+  --features prover` (13+9+10+22+8), `zks-prover` (21 lib + 1
+  `owned_drop_floor` + 18 + 1), `zks-paged` (5+12), `zks-pcs --features
+  paged`, `zks-spartan`, clippy/fmt on new files clean; `f48e3-paging-gate.mjs`
+  PASS (ct/batch pinned 763.9/874.4 MiB, sorted 226.9/404.7/464.6 and
+  297.2/438.1/501.9 MiB, `full_verify=OK`, all `bytes_read` guard rows pass).
+  **Recommendation:** do **not** open the strict F-48e.5 hard-cap gate yet —
+  batch at 256 MiB still has +41.0 MiB residual, now entirely witness-phase
+  dense `Vec<TraceRecord>` (~84 MiB) + per-record `Arc<Row>` (~38 MiB) +
+  `Cols::new` transient and glibc `[heap]` on top of the 64 MiB bounded
+  cache. Next slice should page/stream the execution trace (or replace
+  per-record `Arc<Row>` with a ROM-index reference) to close the last
+  witness-phase floor; only then does `VmHWM <= ram` at 256/448/512 qualify
+  F-48e.5. Hard cap NOT met, F-48e.4 and F-48e OPEN, no box work.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch

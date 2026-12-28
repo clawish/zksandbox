@@ -29,6 +29,8 @@
 //!   compatibility.
 
 mod compact_pages;
+mod paged_rom;
+mod paged_rels;
 pub mod common;
 mod gbits;
 pub mod hostmem;

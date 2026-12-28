@@ -965,66 +965,94 @@ impl PagedWriteLog {
     /// (same algebra as `WriteLog::bind`, on paged arrays).
     fn bind(&mut self, chal: K) {
         let (c0, c1) = (K::ONE + chal, chal);
-        let mut av_buf: Vec<K> = Vec::new();
-        let mut af_buf: Vec<K> = Vec::new();
+        // F-48e.4 slice-3g: compact in bounded chunks with separate input and
+        // output buffers, so a hot address with many writes never forces two
+        // `n_k`-sized `Vec<K>` allocations. Chunk boundaries never split a
+        // `(gl, gr)` pair: if the boundary lands right after an even `gl`,
+        // step back so `gl` starts the next chunk with its `gr`. Each chunk
+        // shrinks (`done <= cnt`), so cumulative output offset `w_total <=
+        // r_start` and storing to `[lo + w_total, ..]` cannot overwrite inputs
+        // of later chunks (`[lo + r_end, ..)`).
+        const CHUNK: usize = 1 << 14;
+        let mut g_in: Vec<u32> = Vec::new();
+        let mut av_in: Vec<K> = Vec::new();
+        let mut af_in: Vec<K> = Vec::new();
+        let mut g_out: Vec<u32> = Vec::new();
+        let mut av_out: Vec<K> = Vec::new();
+        let mut af_out: Vec<K> = Vec::new();
         for ai in 0..self.active.len() {
             let lo = self.off[ai] as usize;
             let n_k = self.len[ai] as usize;
             if n_k == 0 {
                 continue;
             }
-            av_buf.resize(n_k, K::ZERO);
-            af_buf.resize(n_k, K::ZERO);
-            paged::checked(
-                self.v_avg.load_range(lo, &mut av_buf[..n_k]),
-                "tw-v-avg load_range",
-            );
-            paged::checked(
-                self.v_after.load_range(lo, &mut af_buf[..n_k]),
-                "tw-v-after load_range",
-            );
             let mut prev_after = self.base[ai];
-            let mut r_idx = 0usize;
-            let mut w_idx = 0usize;
-            while r_idx < n_k {
-                let m = self.grp_scratch[lo + r_idx] >> 1;
-                let gl = m << 1;
-                let gr = gl | 1;
-                let (avg_l, after_l) = if self.grp_scratch[lo + r_idx] == gl {
-                    let a = av_buf[r_idx];
-                    let f = af_buf[r_idx];
-                    r_idx += 1;
-                    (a, f)
-                } else {
-                    (prev_after, prev_after)
-                };
-                let (avg_r, after_r) = if r_idx < n_k && self.grp_scratch[lo + r_idx] == gr {
-                    let a = av_buf[r_idx];
-                    let f = af_buf[r_idx];
-                    r_idx += 1;
-                    (a, f)
-                } else {
-                    (after_l, after_l)
-                };
-                self.grp_scratch[lo + w_idx] = m;
-                av_buf[w_idx] = c0 * avg_l + c1 * avg_r;
-                af_buf[w_idx] = after_r;
-                prev_after = after_r;
-                w_idx += 1;
+            let mut w_total = 0usize;
+            let mut r_start = 0usize;
+            while r_start < n_k {
+                let mut r_end = (r_start + CHUNK).min(n_k);
+                if r_end < n_k && (self.grp_scratch[lo + r_end - 1] & 1) == 0 {
+                    r_end -= 1;
+                }
+                let cnt = r_end - r_start;
+                g_in.clear();
+                g_in.extend_from_slice(&self.grp_scratch[lo + r_start..lo + r_end]);
+                av_in.resize(cnt, K::ZERO);
+                af_in.resize(cnt, K::ZERO);
+                paged::checked(
+                    self.v_avg.load_range(lo + r_start, &mut av_in[..cnt]),
+                    "tw-v-avg load_range",
+                );
+                paged::checked(
+                    self.v_after.load_range(lo + r_start, &mut af_in[..cnt]),
+                    "tw-v-after load_range",
+                );
+                g_out.clear();
+                av_out.clear();
+                af_out.clear();
+                let mut r_idx = 0usize;
+                while r_idx < cnt {
+                    let m = g_in[r_idx] >> 1;
+                    let gl = m << 1;
+                    let gr = gl | 1;
+                    let (avg_l, after_l) = if g_in[r_idx] == gl {
+                        let a = av_in[r_idx];
+                        let f = af_in[r_idx];
+                        r_idx += 1;
+                        (a, f)
+                    } else {
+                        (prev_after, prev_after)
+                    };
+                    let (avg_r, after_r) = if r_idx < cnt && g_in[r_idx] == gr {
+                        let a = av_in[r_idx];
+                        let f = af_in[r_idx];
+                        r_idx += 1;
+                        (a, f)
+                    } else {
+                        (after_l, after_l)
+                    };
+                    g_out.push(m);
+                    av_out.push(c0 * avg_l + c1 * avg_r);
+                    af_out.push(after_r);
+                    prev_after = after_r;
+                }
+                let done = g_out.len();
+                paged::checked(
+                    self.grp.store_range(lo + w_total, &g_out),
+                    "tw-grp store_range",
+                );
+                paged::checked(
+                    self.v_avg.store_range(lo + w_total, &av_out),
+                    "tw-v-avg store_range",
+                );
+                paged::checked(
+                    self.v_after.store_range(lo + w_total, &af_out),
+                    "tw-v-after store_range",
+                );
+                w_total += done;
+                r_start = r_end;
             }
-            paged::checked(
-                self.grp.store_range(lo, &self.grp_scratch[lo..lo + w_idx]),
-                "tw-grp store_range",
-            );
-            paged::checked(
-                self.v_avg.store_range(lo, &av_buf[..w_idx]),
-                "tw-v-avg store_range",
-            );
-            paged::checked(
-                self.v_after.store_range(lo, &af_buf[..w_idx]),
-                "tw-v-after store_range",
-            );
-            self.len[ai] = w_idx as u32;
+            self.len[ai] = w_total as u32;
         }
         self.refresh_grp();
     }
@@ -2918,6 +2946,60 @@ mod paged_cycle_rounds_tests {
         }
         drop(paged);
         assert_eq!(plan.store.active_tables(), 0);
+        assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+        drop(plan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paged_write_log_bind_chunk_boundaries_match_dense() {
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // One hot address with > 2 chunks of writes so every bind crosses a
+        // CHUNK boundary, including boundaries landing right after an even
+        // (`gl`) group marker. Multiple binds shrink `len` each round.
+        const T: usize = (1 << 14) * 2 + 7;
+        let m0 = vec![7u64; 4];
+        let mut state = 0x9e3779b97f4a7c15u64;
+        let mut writes = Vec::with_capacity(T);
+        let mut inc = Vec::with_capacity(T);
+        for _ in 0..T {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            writes.push(if (state >> 33).is_multiple_of(10) { 1 } else { 0 });
+            inc.push((state >> 40) & 0xffff);
+        }
+        let ie = WordEval::new(&[K::ONE; 4]);
+        let addrs: [&[u32]; 2] = [&writes, &writes];
+        let (mut dense, _, _) = WriteLog::new(&M0Source::Slice(&m0), &addrs, &inc, &ie);
+        let (plan, dir, tag) = test_plan(4, 1 << 20, RandomAccessMode::Pinned);
+        let mut paged = PagedWriteLog::new(&plan, &M0Source::Slice(&m0), &addrs, &inc, &ie);
+        assert_eq!(dense.active, paged.active);
+        assert_eq!(dense.off, paged.off);
+        assert_eq!(dense.len, paged.len);
+        for round in 0..4 {
+            let chal = K::from_u128(3 + round as u128);
+            dense.bind(chal);
+            paged.bind(chal);
+            assert_eq!(dense.len, paged.len, "round {round} post-bind len");
+            for ai in 0..dense.active.len() {
+                let lo = dense.off[ai] as usize;
+                let hi = lo + dense.len[ai] as usize;
+                for idx in lo..hi {
+                    assert_eq!(dense.grp[idx], paged.grp_scratch[idx], "round {round} grp idx={idx}");
+                    assert_eq!(
+                        dense.v_avg[idx],
+                        paged.v_avg.get(idx).unwrap(),
+                        "round {round} v_avg idx={idx}"
+                    );
+                    assert_eq!(
+                        dense.v_after[idx],
+                        paged.v_after.get(idx).unwrap(),
+                        "round {round} v_after idx={idx}"
+                    );
+                }
+            }
+        }
+        drop(paged);
+        assert_eq!(plan.store.active_tables(), 0, "paged tables not released");
         assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
         drop(plan);
         let _ = std::fs::remove_dir_all(&dir);
