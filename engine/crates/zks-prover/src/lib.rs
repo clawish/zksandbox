@@ -30,6 +30,7 @@
 
 mod compact_pages;
 mod paged_rom;
+mod paged_trace;
 mod paged_rels;
 pub mod common;
 mod gbits;
@@ -42,13 +43,13 @@ pub mod prove;
 mod shout_plan;
 mod witness_rows;
 
-pub use lean::derived_and_execute_lean;
+pub use lean::{derived_and_execute_lean, derive_and_stage_execution};
 pub use keygen::{
     Derived, Instance, KeyError, LOG_CYCLES, MAX_LOG_T, REG_A, REG_D, REG_P, VK_VERSION, WORD_BITS,
     keygen, keygen_default, keygen_from_elf,
 };
 pub use prove::{
-    Execution, ProverError, TraceHook, execute, execute_with_derived, prove,
-    prove_execution, prove_execution_owned, prove_instance,
+    Execution, ProverError, StagedExecution, TraceHook, execute, execute_with_derived, prove,
+    prove_execution, prove_execution_owned, prove_execution_staged, prove_instance,
     prove_instance_with_trace_hook,
 };

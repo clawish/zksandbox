@@ -78,9 +78,11 @@ pub(crate) struct PagedCompact {
 }
 
 impl PagedCompact {
-    /// Stream every compact witness straight from `trace` into `store` without
-    /// materializing any O(T) dense witness vector. The register/r AM `Inc`
-    /// replay matches `tw::build_witness_lean` / `tw::build_witness_lean_paged`.
+    /// Stream every compact witness straight from a dense `trace` into `store`
+    /// (dense-vs-paged equivalence tests); production uses `stream_from_paged`.
+    /// The register/r AM `Inc` replay matches `tw::build_witness_lean` /
+    /// `tw::build_witness_lean_paged`.
+    #[cfg(test)]
     pub(crate) fn stream_from_trace(
         store: &BlockStore,
         trace: &[TraceRecord],
@@ -90,7 +92,58 @@ impl PagedCompact {
         rom_a: usize,
         rom_d: usize,
     ) -> Self {
-        let t = trace.len();
+        Self::stream_from_chunks(
+            store,
+            trace.len(),
+            m0,
+            di_reg,
+            di_ram,
+            rom_a,
+            rom_d,
+            &mut |chunk, f| {
+                for start in (0..trace.len()).step_by(chunk) {
+                    let end = (start + chunk).min(trace.len());
+                    f(start, &trace[start..end]);
+                }
+            },
+        )
+    }
+
+    /// Same witnesses, streamed from the proof's paged trace without a dense
+    /// `Vec<TraceRecord>` resident. `row_of` resolves each record's `Arc<Row>`
+    /// from a bounded cache over the staged `PagedRom`.
+    pub(crate) fn stream_from_paged(
+        store: &BlockStore,
+        trace: &crate::paged_trace::PagedTrace,
+        row_of: &mut impl FnMut(u32) -> std::sync::Arc<zks_isa::bytecode::Row>,
+        m0: &M0Source<'_>,
+        di_reg: &TwistParams,
+        di_ram: &TwistParams,
+        rom_a: usize,
+        rom_d: usize,
+    ) -> Self {
+        Self::stream_from_chunks(
+            store,
+            trace.len(),
+            m0,
+            di_reg,
+            di_ram,
+            rom_a,
+            rom_d,
+            &mut |chunk, f| trace.for_each_chunk(chunk, row_of, f),
+        )
+    }
+
+    fn stream_from_chunks(
+        store: &BlockStore,
+        t: usize,
+        m0: &M0Source<'_>,
+        di_reg: &TwistParams,
+        di_ram: &TwistParams,
+        rom_a: usize,
+        rom_d: usize,
+        visit_chunks: &mut dyn FnMut(usize, &mut dyn FnMut(usize, &[TraceRecord])),
+    ) -> Self {
         assert_eq!(di_reg.p, 2, "paged compact witness expects 2 register reads");
         assert_eq!(di_ram.p, 1, "paged compact witness expects 1 RAM read");
         let cw = Self {
@@ -122,7 +175,10 @@ impl PagedCompact {
         let mut reg_state = vec![0u64; 1usize << di_reg.a];
         // RAM Twist: load only the initial words of touched addresses in
         // ascending key order (same as `build_witness_lean_paged`).
-        let mut keys: Vec<u32> = trace.iter().map(|r| r.ram_idx).collect();
+        let mut keys: Vec<u32> = Vec::new();
+        visit_chunks(STREAM_CHUNK, &mut |_, chunk| {
+            keys.extend(chunk.iter().map(|r| r.ram_idx));
+        });
         keys.sort_unstable();
         keys.dedup();
         let mut ram_state: HashMap<u32, u64> = HashMap::with_capacity(keys.len());
@@ -154,8 +210,7 @@ impl PagedCompact {
             Vec::with_capacity(STREAM_CHUNK),
             Vec::with_capacity(STREAM_CHUNK),
         );
-        for start in (0..t).step_by(STREAM_CHUNK) {
-            let end = (start + STREAM_CHUNK).min(t);
+        visit_chunks(STREAM_CHUNK, &mut |start, chunk| {
             ra0.clear();
             ra1.clear();
             rwa.clear();
@@ -171,7 +226,7 @@ impl PagedCompact {
             st_src.clear();
             st_width.clear();
             st_off.clear();
-            for r in &trace[start..end] {
+            for r in chunk {
                 // Register Twist
                 let k = usize::from(r.rs1);
                 ra0.push(k as u32);
@@ -219,7 +274,7 @@ impl PagedCompact {
             cw.st_src.store_range(start, &st_src);
             cw.st_width.store_range(start, &st_width);
             cw.st_off.store_range(start, &st_off);
-        }
+        });
         cw
     }
 

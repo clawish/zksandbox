@@ -37,10 +37,19 @@ impl PagedRom {
                 buf.extend_from_slice(&row.values());
                 buf.push(u64::from(row.pmul8));
             }
-            checked(table.store_range(start, &buf));
+            checked(table.store_range_direct(start, &buf));
             start += buf.len();
         }
         Self { table }
+    }
+
+    /// Load one ROM row by its `upc` index (bounded single-row read).
+    pub(crate) fn load_row(&self, upc: usize) -> Row {
+        let start = upc * WORDS_PER_ROW;
+        assert!(start + WORDS_PER_ROW <= self.table.len(), "ROM upc out of range");
+        let mut buf = [0u64; WORDS_PER_ROW];
+        checked(self.table.load_range(start, &mut buf));
+        row_from_words(&buf)
     }
 
     pub(crate) fn materialize(&self) -> Vec<Row> {

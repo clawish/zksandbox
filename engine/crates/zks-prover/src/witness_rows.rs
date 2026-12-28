@@ -106,9 +106,9 @@ pub(crate) struct PagedWitnessRows {
 }
 
 impl PagedWitnessRows {
-    /// Stream `w` out of `trace` in bounded row chunks. The trace is already
-    /// live at this point in `prove_execution` (compact witnesses are built
-    /// from it immediately afterwards), so this does not extend trace lifetime.
+    /// Stream `w` out of a dense `trace` in bounded row chunks (used by dense
+    /// equivalence tests; production uses `build_from_paged`).
+    #[cfg(test)]
     pub(crate) fn build(
         store: &BlockStore,
         trace: &[TraceRecord],
@@ -118,7 +118,7 @@ impl PagedWitnessRows {
         let cc = zks_circuit::circuit::Cols::new(params);
         let n = params.cycles();
         assert!(
-            !trace.is_empty() && trace.len().is_multiple_of(n),
+            trace.len() > 0 && trace.len().is_multiple_of(n),
             "trace length must be a nonzero multiple of 2^c"
         );
         let q = trace.len() / n;
@@ -139,6 +139,85 @@ impl PagedWitnessRows {
                     Some(exit_code),
                     &mut buf[k * wpr..(k + 1) * wpr],
                 );
+            }
+            ok(table.store_range(start * wpr, &buf[..count * wpr]));
+        }
+        PagedWitnessRows { table, table_id, q, bits, wpr }
+    }
+
+    /// Same `w` rows as `build`, streamed from the proof's paged trace so the
+    /// dense `Vec<TraceRecord>` never needs to be resident. Each row's
+    /// `2^log_cycles` records (plus the previous row's last record for
+    /// `state_in_words`) are reconstructed into a small bounded buffer using
+    /// `row_of` (a bounded `Arc<Row>` cache over `PagedRom`).
+    pub(crate) fn build_from_paged(
+        store: &BlockStore,
+        trace: &crate::paged_trace::PagedTrace,
+        row_of: &mut impl FnMut(u32) -> std::sync::Arc<zks_isa::bytecode::Row>,
+        params: &Params,
+        exit_code: u64,
+    ) -> Self {
+        let cc = zks_circuit::circuit::Cols::new(params);
+        let n = params.cycles();
+        assert!(
+            trace.len() > 0 && trace.len().is_multiple_of(n),
+            "trace length must be a nonzero multiple of 2^c"
+        );
+        let q = trace.len() / n;
+        let bits = cc.nw;
+        let wpr = bits.div_ceil(64);
+        let table = Arc::new(ok(store.table(q * wpr, "w-bits")));
+        let table_id = NEXT_TABLE_ID.fetch_add(1, Ordering::Relaxed);
+        // ~1 MiB row-slab per chunk, capped at 64 rows (bounded fixed buffer).
+        let chunk_rows = ((1usize << 20) / (wpr * 8).max(1)).clamp(1, 64);
+        let mut buf = vec![0u64; chunk_rows * wpr];
+        let mut recs = Vec::with_capacity((chunk_rows + 1) * n);
+        let mut row_slice = vec![
+            TraceRecord {
+                rom: std::sync::Arc::new(zks_isa::bytecode::Row::default()),
+                v1: 0, v2: 0, rd_val: 0, ram_old: 0,
+                upc: 0, ram_idx: 0, dynu: 0, next_upc: 0,
+                rs1: 0, rs2: 0, rd: 0,
+            };
+            2 * n
+        ];
+        for start in (0..q).step_by(chunk_rows) {
+            let count = (q - start).min(chunk_rows);
+            let load_from = if start == 0 { 0 } else { start * n - 1 };
+            let hi = (start + count) * n;
+            recs.clear();
+            trace.load_chunk(load_from, hi - load_from, &mut recs, row_of);
+            for (k, j) in (start..start + count).enumerate() {
+                let base = j * n - load_from;
+                if j == 0 {
+                    row_slice[0..n].clone_from_slice(&recs[base..base + n]);
+                    witness_packed_row_words(
+                        &row_slice[0..n],
+                        0,
+                        params,
+                        Some(exit_code),
+                        &mut buf[k * wpr..(k + 1) * wpr],
+                    );
+                } else {
+                    // `j=1` on a `2*n` slice: `state_in_words` reads
+                    // `slice[n-1] = recs[base-1]`, cycle fields read
+                    // `slice[n..2n] = recs[base..base+n]`, and
+                    // `state_out_words` reads `slice[2n-1]`. `slice[0..n-1]`
+                    // is never read.
+                    let fill = recs[base - 1].clone();
+                    for slot in &mut row_slice[0..n] {
+                        *slot = fill.clone();
+                    }
+                    row_slice[n - 1] = recs[base - 1].clone();
+                    row_slice[n..2 * n].clone_from_slice(&recs[base..base + n]);
+                    witness_packed_row_words(
+                        &row_slice,
+                        1,
+                        params,
+                        Some(exit_code),
+                        &mut buf[k * wpr..(k + 1) * wpr],
+                    );
+                }
             }
             ok(table.store_range(start * wpr, &buf[..count * wpr]));
         }
@@ -514,6 +593,65 @@ mod tests {
         drop(handles);
         drop(paged);
         assert_eq!(store.active_tables(), 0, "paged w table released");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paged_w_from_paged_trace_matches_dense() {
+        let params = Params { ram_log_words: 4, log_cycles: 2 };
+        let n = params.cycles();
+        let rows: Vec<StdArc<Row>> = (0..4)
+            .map(|i| {
+                let mut row = Row::default();
+                row.upc = i;
+                row.rs1 = (i + 1) as u8;
+                row.rpc = i as u64 * 7;
+                StdArc::new(row)
+            })
+            .collect();
+        let trace: Vec<TraceRecord> = (0..(8 * n))
+            .map(|i| {
+                let upc = (i % rows.len()) as u32;
+                TraceRecord {
+                    rom: StdArc::clone(&rows[upc as usize]),
+                    v1: i as u64 * 3 + 1,
+                    v2: i as u64 * 5 + 7,
+                    rd_val: i as u64 * 11 + 13,
+                    ram_old: i as u64 * 17 + 19,
+                    upc,
+                    ram_idx: (i % 16) as u32,
+                    dynu: (i % 3) as u32,
+                    next_upc: ((i + 1) % rows.len()) as u32,
+                    rs1: (i % 31) as u8,
+                    rs2: ((i / 3) % 31) as u8,
+                    rd: ((i * 7) % 31) as u8,
+                }
+            })
+            .collect();
+        let dense = witness_packed(&trace, &params, Some(7));
+        let (store, dir) = test_store("w-rows-paged-trace-test", "zks-w-paged-trace-test");
+        let from_dense = PagedWitnessRows::build(&store, &trace, &params, 7);
+        let staged = crate::paged_trace::PagedTrace::from_dense(&store, &trace);
+        let from_paged = PagedWitnessRows::build_from_paged(
+            &store,
+            &staged,
+            &mut |upc| StdArc::clone(&rows[upc as usize]),
+            &params,
+            7,
+        );
+        let wpr = from_dense.row_words_len();
+        let mut a = vec![0u64; wpr];
+        let mut b = vec![0u64; wpr];
+        for u in 0..dense.len() {
+            from_dense.load_row_words(u, &mut a);
+            from_paged.load_row_words(u, &mut b);
+            assert_eq!(a, b, "w row {u} from paged trace");
+            assert_eq!(a.as_slice(), dense[u].words(), "w row {u} vs dense");
+        }
+        staged.release();
+        drop((from_dense, from_paged));
+        assert_eq!(store.active_tables(), 0);
+        drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
