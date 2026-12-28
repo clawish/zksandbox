@@ -35,7 +35,9 @@
 //!   see the `m0_random_access_needs_pinned_window` test and `src/bin/access_model.rs`.
 //! - Windows `FileExt` support is deferred to F-42; see `read_at`/`write_at`.
 
-use std::alloc::{Layout, alloc_zeroed, dealloc};
+use std::alloc::{Layout, dealloc};
+#[cfg(not(target_os = "linux"))]
+use std::alloc::alloc_zeroed;
 use std::collections::HashMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -205,20 +207,52 @@ fn write_at(_file: &File, _buf: &[u8], _off: u64) -> Result<(), PagedError> {
 struct AlignedBuf {
     ptr: *mut u8,
     len: usize,
+    /// True when `ptr` came from `mmap` (and must be released with `munmap`).
+    mapped: bool,
 }
 
 impl AlignedBuf {
     fn new(len: usize) -> Result<Self, PagedError> {
+        #[cfg(not(target_os = "linux"))]
         let layout = Layout::from_size_align(len, 64)
             .map_err(|_| PagedError::refusal("invalid aligned block layout"))?;
-        // SAFETY: `layout` is non-zero-sized (block_bytes >= 4096) with a
-        // power-of-two alignment; `alloc_zeroed` returns null on failure,
-        // checked immediately below.
-        let ptr = unsafe { alloc_zeroed(layout) };
-        if ptr.is_null() {
-            return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
-        }
-        Ok(Self { ptr, len })
+        // On Linux, a direct anonymous mapping of one block releases its
+        // resident pages immediately on `munmap`. Routing 256 KiB block
+        // buffers through glibc instead pins them in the main arena high-water
+        // mark across phases (F-48e.4 slice-3f), inflating peak RSS well above
+        // the bounded cache working set even though `cached_blocks()` is low.
+        #[cfg(target_os = "linux")]
+        let ptr = {
+            // `block_bytes` is a power of two >= 4096, hence page-aligned.
+            let p = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if p == libc::MAP_FAILED {
+                return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
+            }
+            p as *mut u8
+        };
+        #[cfg(not(target_os = "linux"))]
+        let ptr = {
+            // SAFETY: `layout` is non-zero-sized with power-of-two alignment.
+            let p = unsafe { alloc_zeroed(layout) };
+            if p.is_null() {
+                return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
+            }
+            p
+        };
+        Ok(Self {
+            ptr,
+            len,
+            mapped: cfg!(target_os = "linux"),
+        })
     }
     fn as_slice(&self) -> &[u8] {
         // SAFETY: `ptr` is a live, 64-byte-aligned allocation of `len`
@@ -238,6 +272,15 @@ unsafe impl Send for AlignedBuf {}
 unsafe impl Sync for AlignedBuf {}
 impl Drop for AlignedBuf {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.mapped {
+            // SAFETY: `self.ptr`/`self.len` came from `mmap` with this exact
+            // length and is never released elsewhere; Drop runs once.
+            unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.len); }
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = self.mapped;
         // SAFETY: `self.ptr` came from `alloc_zeroed` with this exact layout
         // and is never deallocated elsewhere; Drop runs once.
         if let Ok(layout) = Layout::from_size_align(self.len, 64) {
@@ -552,6 +595,12 @@ impl BlockStore {
     pub fn capacity_blocks(&self) -> usize {
         self.inner.lock().map(|g| g.slots.len()).unwrap_or(0)
     }
+    /// Number of slot buffers currently allocated (diagnostics).
+    pub fn allocated_buffers(&self) -> usize {
+        let g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned")).unwrap();
+        g.slots.iter().filter(|s| s.buf.is_some()).count()
+    }
+
     pub fn cached_blocks(&self) -> usize {
         self.inner.lock().map(|g| g.index.len()).unwrap_or(0)
     }
@@ -1013,16 +1062,10 @@ mod tests {
             tag: "lazy".into(),
         })
         .unwrap();
-        let allocated = || {
-            store
-                .inner
-                .lock()
-                .unwrap()
-                .slots
-                .iter()
-                .filter(|s| s.buf.is_some())
-                .count()
-        };
+        let allocated = || store.allocated_buffers();
+        // On Linux, buffers are direct anonymous mappings (released on drop).
+        #[cfg(target_os = "linux")]
+        assert!(AlignedBuf::new(4096).unwrap().mapped);
         // Capacity is reserved, but cache buffers are not materialized up front.
         assert_eq!(store.capacity_blocks(), 64);
         assert_eq!(allocated(), 0);

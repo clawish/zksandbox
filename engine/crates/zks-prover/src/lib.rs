@@ -28,6 +28,7 @@
 //!   `params`) live in `zks-protocol`; this crate re-exports them for API
 //!   compatibility.
 
+mod compact_pages;
 pub mod common;
 mod gbits;
 pub mod hostmem;

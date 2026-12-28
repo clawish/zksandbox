@@ -1383,4 +1383,15 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn legacy_shared_spill_is_opt_in_only_not_a_default_bound() {
+        if std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some() {
+            return;
+        }
+        assert!(!legacy_pool_enabled(), "default builds never enable the legacy pool");
+        // Without `init` (keygen-like commands), the global hooks keep all
+        // allocations on `System` and never read a `BigHeader`.
+        assert!(!anon_enabled());
+    }
 }
