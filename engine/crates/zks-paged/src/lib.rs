@@ -773,6 +773,19 @@ pub struct PagedTable<T: Copy + Send + Sync + 'static> {
     _marker: std::marker::PhantomData<T>,
 }
 
+// Cloning a handle shares the same logical table (and backing file); the slot
+// is released only when the last handle drops.
+impl<T: Copy + Send + Sync + 'static> Clone for PagedTable<T> {
+    fn clone(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            tid: self.tid,
+            len_elems: self.len_elems,
+            _marker: std::marker::PhantomData,
+        }
+    }
+}
+
 impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
     pub fn len(&self) -> usize { self.len_elems }
     pub fn is_empty(&self) -> bool { self.len_elems == 0 }
