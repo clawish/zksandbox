@@ -1091,7 +1091,15 @@ change, no proof/receipt/wire/image change.
      check (`want="$REL"` for `0::/f48e5-ct-256`) and added `--preserve-env`;
      kernel 6.8 compatibility fix removed the `echo reset > memory.peak` write
      (read-only 444, EINVAL) in both wrapper and gate, replacing it with cgroup
-     recreation per run.
+     recreation per run. Box A/B then exposed a legacy allocator hang at 0% CPU
+     in futex_wait with `ZKS_HOSTMEM_LEGACY_POOL=1`: `legacy_pool_enabled()`
+     called allocating `std::env::var_os` inside `OnceLock::get_or_init` (re-entering
+     itself via `CountingAlloc`), and `alloc_global` had no legacy branch while
+     dealloc/realloc used the Manager. Fixed with allocation-free `libc::getenv`
+     and matching `Manager::alloc` routing; regression test
+     `zks-prover/tests/legacy_hostmem_pool.rs` + VPS `zks prove` smoke with the
+     legacy env pass with pinned proof hashes. Box A/B must be rerun with the
+     unchanged gate env logic.
   **Blocker (F-05b cross-host image/record, unresolved on VPS side):** box
   custom image `00272503…` (official `images/js-v1` manifest/ELF stale after
   the F-16 GC commits; see `spec/notes/p13-spartan-probe.md`) produces CT
