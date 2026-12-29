@@ -15,7 +15,7 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 - 🧩 **Provable-language sandbox.** Runs JavaScript and other language subsets, returning output with a cryptographic proof.
 - 🔐 **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
 - 🎯 **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
-- 💾 **Low-memory proofs.** Runs on ordinary CPU with no GPU; the host memory manager pools RAM and disk scratch automatically, and proofs can run on machines with as little as 512 MiB RAM.
+- 💾 **Low-memory proofs.** Runs on ordinary CPU with no GPU; the host admits runs against `[memory] ram`/`scratch` budgets and uses explicit bounded paging plus direct anonymous mappings, and proofs can run on machines with as little as 512 MiB RAM.
 - 🔄 **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 - 🌐 **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 - 🔌 **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
@@ -81,7 +81,7 @@ and custom/local builds are never forced through the registry. See [`docs/cli.md
 
 ### 3. Run
 
-Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity/live accounting, the `js-v1` image, and compile tools:
+Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity and live anonymous-mmap counters, the `js-v1` image, and compile tools:
 
 ```sh
 zks doctor
@@ -98,7 +98,7 @@ zks prerun echo.zks --input "hello world"
 
 `zks run --max-t <n>` caps the proof cost: after tracing, a run whose cost in cycles exceeds `n` is refused before proving (no proof or receipt).
 
-`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The host memory manager is always part of the host and reads two budgets from an optional `.zksandbox/config.toml` (or `~/.zksandbox/config.toml`): `[memory] ram` (default `1g`) and `scratch` (default `2g`; `0` = pure RAM), with `scratch_dir` default `~/.zksandbox/tmp`; override per run with `--ram`/`--scratch` or `--config <path>`, and optionally write a template with `zks init`. Zero config works. `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
+`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The host memory manager is always part of the host and reads two budgets from an optional `.zksandbox/config.toml` (or `~/.zksandbox/config.toml`) for admission and explicit paging backing: `[memory] ram` (default `1g`) and `scratch` (default `2g`; `0` = pure RAM), with `scratch_dir` default `~/.zksandbox/tmp`; override per run with `--ram`/`--scratch` or `--config <path>`, and optionally write a template with `zks init`. Zero config works. `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
 
 ### 4. Verify
 

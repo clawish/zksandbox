@@ -53,11 +53,12 @@ documented/visible and committed in the receipt.
 ### 1.2 Boundary rejects
 
 **Host proving configuration (outside the receipt).** The host memory manager is
-always part of the host (`spec/TERMS.md`): it owns one RAM+disk working pool
-configured by two host-scoped budgets — `ram` (default `1g`) and explicit disk
-`scratch` (default `2g`; `0` = pure RAM) — plus `scratch_dir` (default
-`~/.zksandbox/tmp`, a real disk, not tmpfs). Total working capacity is
-`ram + scratch`. These are operational capacity limits, **not** language/runtime
+always part of the host (`spec/TERMS.md`): it is configured by two host-scoped
+budgets — `ram` (default `1g`) and explicit disk `scratch` (default `2g`;
+`0` = pure RAM) — plus `scratch_dir` (default `~/.zksandbox/tmp`, a real disk,
+not tmpfs), used for pre-proof admission and backing the explicit `zks-paged`
+store; allocations >= 1 MiB use direct anonymous mappings. Total working
+capacity for admission is `ram + scratch`. These are operational capacity limits, **not** language/runtime
 memory limits and **not** receipt fields: they do not bound the runtime's linear
 memory (`run_memory_limit`) and are never committed. The host executes/traces
 first; that yields the real trace length and its padded `T` (the cost unit).
@@ -72,8 +73,9 @@ guest address space. The prover allocates and frees ordinary memory and MUST
 NOT branch on placement; proof bytes, receipts and `T` MUST NOT depend on where
 pages were placed. An exhausted pool is an out-of-model host failure (no
 receipt, no forged status), never a guest status. Disk-backed **prover scratch**
-is the store the manager provides; client-side lifetime/access discipline stays
-in the prover (§9.3, F-40). **No guest-side cycle/step meter exists**; `T` is
+is the directory backing the explicit `zks-paged` store (F-48e); client-side
+lifetime/access discipline stays in the prover (§9.3, F-40; §9.3, F-48e).
+**No guest-side cycle/step meter exists**; `T` is
 public in the proof (`log_t`) and is the verifiable cost/proof-size parameter.
 
 **Scope of the host pool (clarification, 2026-12-24).** The manager is a
@@ -86,7 +88,13 @@ below the threshold remain on the system heap. Data held by earlier phases
 run: phases share the pool, peaks stack, and there is no phase reset.
 Placement between RAM and scratch is invisible and never changes proof bytes or
 `T`. The guest's `run_memory_limit` remains a separate attested semantic limit
-inside the computation: host capacity never raises it.
+inside the computation: host capacity never raises it. **Superseded by F-48e
+explicit paging (owner ruling, 2026-12-29):** the F-40 managed RAM/scratch
+allocator pool and its counters are retired; allocations ≥1 MiB use direct
+anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with `mremap`, `scratch` is
+admission and explicit-paging backing rather than an allocator spill target,
+and live telemetry is `anon_*`. The paragraph above is kept as historical
+context for the 0.2 host-memory manager design.
 
 **Transitional note (F-48e, 2026-12-25; partition published by F-48e.2).** Owner
 ruling: the target contract is `ram` = a hard **process resident-memory** budget
@@ -99,17 +107,20 @@ pre-proof RAM-partition admission and `zks doctor`, and keeps the legacy
 bounded paging cache + non-paged live data + small fixed overhead (and pinned
 random-access windows); **OS page cache for file-backed paging I/O is
 kernel-managed, reclaimable memory outside `ram`** (a host-level cgroup may
-bound total host memory if desired). The current F-48 manager (mmap file-backed
-scratch) is **interim**: only its >=1 MiB anonymous-RAM tier is budgeted; mmap
-scratch page cache and <1 MiB allocations are not bounded by `ram`, so without
-an external cgroup limit it is not a total RSS cap. Do not present `ram` as a
+bound total host memory if desired). The F-48e.4 host allocator routes >=1 MiB
+allocations to direct anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with
+`mremap` (`anon_*` counters); `scratch` is admission and explicit-paging
+backing, not an allocator spill target. Non-paged prover data and `<1 MiB`
+allocations are still not bounded by `ram`, so without an external cgroup
+limit it is not a total RSS cap. Do not present `ram` as a
 hard resident cap until F-48e.4/.5 lands. **Gate vs cap (PCS paging slice,
-2026-12-26):** `f48e3-paging-gate.mjs` PASS is a **regression gate only**, not
-the hard-cap acceptance; the hard-cap target is **NOT met** — batch at
-`ram=512 MiB` still peaks at 1,443 MiB (931 MiB residual, ~2.8× the budget)
-and CT at ~910 MiB (398 MiB residual) because witness `w`/`g`, `Derived`/ROM,
-component witnesses, dense twist/mosaic temporaries and the legacy
-`MAP_SHARED` spill remain non-paged. F-48e stays OPEN until F-48e.4/.5 close
+2026-12-26, historical):** `f48e3-paging-gate.mjs` PASS is a **regression gate
+only**, not the hard-cap acceptance; at that point the hard-cap target was
+**NOT met** — batch at `ram=512 MiB` peaked at 1,443 MiB (931 MiB residual,
+~2.8× the budget) and CT at ~910 MiB (398 MiB residual) because witness
+`w`/`g`, `Derived`/ROM, component witnesses and dense twist/mosaic temporaries
+were non-paged. Those tables were migrated in F-48e.4 and the legacy
+file-backed allocator spill was retired; F-48e stays OPEN until F-48e.5 closes
 with `VmHWM <= ram + small fixed allowance`.
 
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
@@ -851,7 +862,8 @@ How one run actually happens — the mechanics the rest of the spec assumes:
    memory/scratch budget. If no admissible combination fits, the host refuses before
    proving and reports an out-of-model host failure (no receipt, no forged status) —
    another host with enough memory/scratch can prove the same run. A host memory
-   manager (§1.2) may serve this budget from a RAM+disk pool; admission and refusal
+   manager (§1.2) backs explicit paged tables over `scratch_dir` and uses direct
+   anonymous mappings for large non-paged allocations; admission and refusal
    semantics are unchanged. `T` is the verifiable proof-cost unit; an optional
    verifier policy cap is `T ≤ policy_max_T`.
 4. **Limits kept in the runtime.** Only semantic, cheap limits remain guest-enforced:
@@ -1580,9 +1592,10 @@ placement.
   accept workloads that fit the configured `ram + scratch` pool (the old
   conservative footprint estimate must not refuse a fitting T=2^20 run) and
   still refuse cleanly as an out-of-model host failure when the pool is too
-  small. `scratch=0` disables spilling and is byte-identical to pure RAM.
+  small. `scratch=0` selects pure RAM with no explicit paged backing and is
+  byte-identical to a scratch-backed run.
   `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
-  free space and live/peak accounting.
+  free space and live anonymous-mmap allocator counters.
 
   **F-48e.2/.3 target `ram` partition and migrated paging (2026-12-25, Option C;
   interim until F-48e.4/.5).** `ram = X` is the target **total process resident**
@@ -1630,11 +1643,13 @@ placement.
   only virtual telemetry partitions of it, not separate caches. Backing tables
   are released at phase end (`PagedTable::release`/`Drop`,
   `BlockStore::drop_table`, slot reuse; covered by an in-process multi-round
-  table/fd regression test). Measured same-binary proof-identical residuals above `ram`: CT
-  pinned ~607–610 MiB, CT address-sorted 128 MiB ~748 MiB, batch ~1,914–1,949
-  MiB. Trace/w/g/commit/PCS and the F-48 mmap spill remain non-paged
-  (F-48e.4 open), so peak RSS is still above `ram`; the batch peak is dominated
-  by PCS open/commit tables and overlaps the legacy mmap spill. Admission still checks the calibrated `ram + scratch` logical
+  table/fd regression test). Historical same-binary proof-identical residuals
+  above `ram` from those slices: CT pinned ~607–610 MiB, CT address-sorted
+  128 MiB ~748 MiB, batch ~1,914–1,949 MiB. Trace/w/g/commit/PCS were migrated
+  later in F-48e.4 and the legacy file-backed allocator spill is retired; the
+  remaining non-paged residual (Derived/ROM, compact witnesses, Twist
+  cycle-round temporaries) still keeps peak RSS above `ram`, with F-48e.5 box
+  A/B rerun pending. Admission still checks the calibrated `ram + scratch` logical
   footprint and the RAM partition (`Pinned` if it fits, else `AddressSorted`;
   out-of-model refusal, no proof/receipt). The in-memory A/B switch
   (`ZKS_PAGED_TEST_DISABLE`) exists only under the non-default

@@ -12,10 +12,10 @@
 //! are deterministic functions of the cache layout and access order: no wall
 //! clock, address-dependent ordering, or hash iteration order participates.
 //!
-//! F-48e.3 wires this crate into the production prover for the dense A=24
-//! twist `hist`/`vtab` tables and (when needed) `m0_list`; trace/w/commit/PCS
-//! and retiring the F-48 mmap spill remain for F-48e.4. No receipt/claim/wire/
-//! T/image change is made here.
+//! F-48e.3-.4 wire this crate into the production prover across twist `hist`/
+//! `vtab`, `m0_list`, trace/w/g, Shout, PCS and Twist cycle-round tables; the
+//! legacy file-backed allocator spill is retired, and F-48e.5 box A/B sign-off
+//! remains. No receipt/claim/wire/T/image change is made here.
 //!
 //! Caveats (see `spec/notes/p11-explicit-paging.md`):
 //! - `pread`/`pwrite` still pass through the OS page cache. This bounds the

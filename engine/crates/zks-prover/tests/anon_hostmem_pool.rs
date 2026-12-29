@@ -32,8 +32,16 @@ fn anon_global_allocator_crosses_threshold_and_returns_to_baseline() {
     });
     assert!(hostmem::is_active());
     let stats_line = hostmem::format_stats_line();
-    assert!(stats_line.contains("file_allocs=0"), "{stats_line}");
-    assert!(stats_line.contains("ram_allocs=0"), "{stats_line}");
+    assert!(stats_line.contains("pool_capacity_bytes="), "{stats_line}");
+    assert_eq!(token(&stats_line, "anon_allocs"), 0, "{stats_line}");
+    assert_eq!(token(&stats_line, "anon_failures"), 0, "{stats_line}");
+    assert!(
+        !stats_line.contains("file_allocs=")
+            && !stats_line.contains("ram_allocs=")
+            && !stats_line.contains(" live_bytes=")
+            && !stats_line.contains(" failures="),
+        "no inert legacy counter tokens: {stats_line}"
+    );
     let base_live = token(&stats_line, "anon_live_bytes");
 
     // >1 MiB zeroed allocation uses anonymous mmap through CountingAlloc.
@@ -74,6 +82,6 @@ fn anon_global_allocator_crosses_threshold_and_returns_to_baseline() {
     let line = hostmem::format_stats_line();
     assert!(token(&line, "anon_live_bytes") <= base_live, "{line}");
     assert_eq!(token(&line, "anon_failures"), 0, "{line}");
-    assert_eq!(token(&line, "failures"), 0, "{line}");
+    assert!(!line.contains(" failures="), "no inert failure token: {line}");
     let _ = std::fs::remove_dir_all(&tmp);
 }

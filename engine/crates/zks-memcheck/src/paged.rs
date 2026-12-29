@@ -5,9 +5,9 @@
 //! `[memory] ram` partition) with unlinked backing files in the configured
 //! scratch dir, 256 KiB blocks, CLOCK eviction and sequential prefetch depth 2.
 //! All field arithmetic, the transcript, and proof bytes are identical to the
-//! in-memory path. Remaining large tables (trace/w/g/commit/Shout/PCS) and
-//! retiring the F-48 mmap spill stay for F-48e.4; `ram` is still not a total
-//! hard RSS cap until F-48e.4/.5.
+//! in-memory path. Large tables were migrated in F-48e.4 and the legacy
+//! file-backed allocator spill is retired; `ram` is still not a total hard
+//! RSS cap until F-48e.5 closes.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

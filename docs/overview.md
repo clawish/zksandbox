@@ -103,12 +103,13 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   and `divrempair` (fused quotient/remainder, 840 slots) are gadgets proven inside the
   backend circuit, not host calls.
 - **Dynamic memory management (0.2, host-side).** The host memory manager is always part
-  of the host: it serves working tables from a RAM + disk scratch pool configured by
-  `[memory] ram/scratch` budgets (defaults `1g`/`2g`; `scratch=0` = pure RAM) in
-  `.zksandbox/config.toml` or `~/.zksandbox/config.toml`, with `--config`/`--ram`/
-  `--scratch` overrides and an optional `zks init` template. Clients allocate ordinary
-  memory, proofs stay byte-identical, and the verifier is unchanged. This is a 0.2
-  feature, not part of 0.1.x default behavior.
+  of the host: `[memory] ram/scratch` budgets (defaults `1g`/`2g`; `scratch=0` = pure
+  RAM) in `.zksandbox/config.toml` or `~/.zksandbox/config.toml` govern admission and
+  explicit paged table backing in `scratch_dir`, while allocations ≥1 MiB use direct
+  anonymous mappings. CLI overrides `--config`/`--ram`/`--scratch` and an optional
+  `zks init` template are available. Clients allocate ordinary memory, proofs stay
+  byte-identical, and the verifier is unchanged. This is a 0.2 feature, not part of
+  0.1.x default behavior.
 - **Official images are versioned; custom builds are valid images.** The official
   reference image identity is tracked in `images/OFFICIAL_IMAGES.md` /
   `images/official-images.json` (`js-v1@0.1.0`, intrinsic `image_id=4004b3f9…e28a`).
@@ -129,8 +130,9 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   confidentiality belongs to a separate application layer.
 - **One VM, one thread.** The guest is a single-threaded RV64IM machine with no OS, no
   atomics, no hardware floating point (floats are exact software IEEE-754).
-- **Prover memory is host-side; placement is not protocol.** A host may use a host memory
-  manager (RAM + disk pool); proofs are byte-identical regardless of where pages live.
+- **Prover memory is host-side; placement is not protocol.** A host may use bounded
+  paging (`zks-paged`) over `scratch_dir` and direct anonymous mappings; proofs are
+  byte-identical regardless of where pages live.
 
 ## Current status
 

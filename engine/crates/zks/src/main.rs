@@ -2190,21 +2190,14 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             );
         }
         println!(
-            "host memory manager: PASS ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} ram_live_bytes={} ram_peak_live_bytes={} scratch_live_bytes={} scratch_peak_live_bytes={} live_bytes={} peak_live_bytes={} file_allocs={} failures={}",
+            "host memory manager: PASS ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} {}",
             info.ram_bytes,
             info.scratch_bytes,
             info.scratch_dir.display(),
             info.dir_free_bytes
                 .map_or_else(|| "unknown".into(), |v| v.to_string()),
             capacity,
-            info.stats.ram_live_bytes,
-            info.stats.ram_peak_live_bytes,
-            info.stats.scratch_live_bytes,
-            info.stats.scratch_peak_live_bytes,
-            info.stats.live_bytes,
-            info.stats.peak_live_bytes,
-            info.stats.file_allocs,
-            info.stats.failures,
+            zks_sdk::hostmem::anon_stats_suffix(),
         );
         if resolved.scratch_bytes > 0 {
             if let Some(free) = info.dir_free_bytes {
@@ -2221,12 +2214,11 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
     } else {
         println!("memory fit: WARN (could not read scratch directory free space; pool capacity unknown)");
         println!(
-            "host memory manager: WARN ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes=unknown pool_capacity_bytes=unknown live_bytes={} peak_live_bytes={}",
+            "host memory manager: WARN ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes=unknown pool_capacity_bytes=unknown {}",
             info.ram_bytes,
             info.scratch_bytes,
             info.scratch_dir.display(),
-            info.stats.live_bytes,
-            info.stats.peak_live_bytes
+            zks_sdk::hostmem::anon_stats_suffix(),
         );
         warnings += 1;
     }

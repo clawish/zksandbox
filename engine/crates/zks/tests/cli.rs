@@ -520,7 +520,7 @@ fn host_memory_config_proof_identity_stats_and_doctor() {
     assert!(out.status.success(), "prove defaults: {}", String::from_utf8_lossy(&out.stderr));
     let a_bytes = std::fs::read(&proof_a).expect("proof a");
 
-    // Pure RAM (scratch=0) is byte-identical and reports manager accounting.
+    // Pure RAM (scratch=0) is byte-identical and reports live anon accounting.
     let out = zks(&[
         "prove", "--vk", vk, "--elf", elf, "--out", b, "--instance", inst,
         "--ram", "512m", "--scratch", "0", "--memory-stats",
@@ -533,13 +533,18 @@ fn host_memory_config_proof_identity_stats_and_doctor() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("[host-memory] ram_bytes=536870912 scratch_bytes=0"), "{err}");
     assert!(err.contains("pool_capacity_bytes=536870912"), "{err}");
-    assert!(err.contains("file_allocs=0"), "{err}");
-    assert!(err.contains("ram_live_bytes=0"), "{err}");
-    assert!(err.contains("live_bytes=0"), "{err}");
-    assert!(err.contains("peak_live_bytes="), "{err}");
+    assert!(err.contains("anon_allocs=") && err.contains("anon_live_bytes="), "{err}");
+    assert!(err.contains("anon_peak_live_bytes=") && err.contains("anon_failures="), "{err}");
+    assert!(
+        !err.contains("file_allocs=")
+            && !err.contains("ram_live_bytes=")
+            && !err.contains(" live_bytes=")
+            && !err.contains(" failures="),
+        "no inert legacy counter tokens: {err}"
+    );
 
     // Doctor reports effective config/source, scratch free/pool capacity and
-    // live/peak accounting.
+    // live anonymous-mmap accounting.
     let out = zks(&[
         "doctor", "--ram", "512m", "--scratch", "1g",
     ]);
@@ -555,8 +560,16 @@ fn host_memory_config_proof_identity_stats_and_doctor() {
     assert!(so.contains("memory config: scratch_dir=") && so.contains("source=default"), "{so}");
     assert!(so.contains("memory pool capacity: "), "{so}");
     assert!(so.contains("host memory manager: PASS"), "{so}");
-    assert!(so.contains("pool_capacity_bytes=") && so.contains("ram_live_bytes=") && so.contains("scratch_live_bytes="), "{so}");
-    assert!(so.contains("live_bytes=0") && so.contains("peak_live_bytes="), "{so}");
+    assert!(so.contains("pool_capacity_bytes=") && so.contains("anon_allocs=") && so.contains("anon_live_bytes="), "{so}");
+    assert!(so.contains("anon_peak_live_bytes=") && so.contains("anon_failures="), "{so}");
+    assert!(
+        !so.contains("file_allocs=")
+            && !so.contains("ram_live_bytes=")
+            && !so.contains("scratch_live_bytes=")
+            && !so.contains(" live_bytes=")
+            && !so.contains(" failures="),
+        "no inert legacy counter tokens: {so}"
+    );
 
     // A tmpfs scratch dir is refused clearly by doctor (nonzero, FAIL).
     let shm = std::path::Path::new("/dev/shm");
