@@ -1649,7 +1649,10 @@ placement.
   later in F-48e.4 and the legacy file-backed allocator spill is retired; the
   remaining non-paged residual (Derived/ROM, compact witnesses, Twist
   cycle-round temporaries) still keeps peak RSS above `ram`, with F-48e.5 box
-  A/B rerun pending. Admission still checks the calibrated `ram + scratch` logical
+  A/B rerun pending. F-48e.5 acceptance is the memory cap + byte-identical
+  proof identity only (owner ruling 2026-12-30): wall time and wall ratios are
+  informational, and prover speed optimization is deferred to F-56/F-57.
+  Admission still checks the calibrated `ram + scratch` logical
   footprint and the RAM partition (`Pinned` if it fits, else `AddressSorted`;
   out-of-model refusal, no proof/receipt). The in-memory A/B switch
   (`ZKS_PAGED_TEST_DISABLE`) exists only under the non-default
