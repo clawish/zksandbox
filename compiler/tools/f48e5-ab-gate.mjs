@@ -175,14 +175,17 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
 4. Manual cgroup v2 setup + 600 MiB enforcement check (once on the box).
    ONE concrete mechanism for both invocation and peak measurement:
    compiler/tools/f48e5-cgroup-run.sh (run via sudo). It enables 'memory' in
-   the parent cgroup.subtree_control, creates the per-run cgroup, sets
-   memory.max = {ram} MiB, resets memory.peak, writes its PID to cgroup.procs,
-   verifies membership, then execs /usr/bin/time -> zks (same PID, so the
-   cgroup peak is for that exact run). --cgroup-prefix calls this wrapper with
-   /sys/fs/cgroup/f48e5-{case}-{ram} and {ram}; --cgroup-peak-file points at
-   THAT SAME directory's memory.peak. {case} and {ram} (MiB number) are
-   expanded per run by the gate. sudo's default env_reset strips the gate's
-   ZKS_* variables, so --preserve-env must list them explicitly (see step 5).
+   the parent cgroup.subtree_control, recreates the per-run cgroup (rmdir then
+   mkdir so a fresh cgroup starts memory.peak at 0), sets memory.max = {ram}
+   MiB, writes its PID to cgroup.procs, verifies membership, then execs
+   /usr/bin/time -> zks (same PID, so the cgroup peak is for that exact run).
+   memory.peak is read-only (mode 444) on kernel 6.8: writing "reset" to it
+   fails EINVAL, so neither the wrapper nor the gate writes to it.
+   --cgroup-prefix calls this wrapper with /sys/fs/cgroup/f48e5-{case}-{ram}
+   and {ram}; --cgroup-peak-file points at THAT SAME directory's memory.peak.
+   {case} and {ram} (MiB number) are expanded per run by the gate. sudo's
+   default env_reset strips the gate's ZKS_* variables, so --preserve-env must
+   list them explicitly (see step 5).
    # a) cgroup v2 memory controller + enablement in the parent
    cat /sys/fs/cgroup/cgroup.controllers | tr ' ' '\\n' | grep -qx memory
    echo +memory | sudo tee /sys/fs/cgroup/cgroup.subtree_control
@@ -190,17 +193,13 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    sudo bash "$PWD/compiler/tools/f48e5-cgroup-run.sh" \\
      /sys/fs/cgroup/f48e5-enforcement-check 512 \\
      python3 -c 'bytearray(600*1024*1024); print("UNEXPECTED SUCCESS")'
-   # expected: nonzero exit (OOM-killed / MemoryError), NOT "UNEXPECTED SUCCESS"
-   cat /sys/fs/cgroup/f48e5-enforcement-check/memory.peak  # <= 536870912 bytes
+   # expected: nonzero exit / SIGKILL (MemoryError), NOT "UNEXPECTED SUCCESS"
+   cat /sys/fs/cgroup/f48e5-enforcement-check/memory.peak  # <= 536870912 bytes (536870912 exact on kernel 6.8)
    sudo rmdir /sys/fs/cgroup/f48e5-enforcement-check
-   # c) pre-create per-run cgroups for the gate user (peak reset falls back to
-   #    sudo when the control file is root-owned)
-   for c in ct batch gc-pressure gc-decision; do
-     for r in 256 448 512; do
-       CG="/sys/fs/cgroup/f48e5-\${c}-\${r}"
-       sudo mkdir -p "$CG" && sudo chown "$USER:$USER" "$CG"
-     done
-   done
+   # c) Optional: pre-creating per-run cgroups is NOT needed. The wrapper
+   #    deletes and recreates /sys/fs/cgroup/f48e5-{case}-{ram} on each run,
+   #    so any pre-created cgroup will be removed and recreated. memory.peak
+   #    is world-readable (444) and needs no chown or reset write.
 
 5. Run the full A/B with the SAME wrapper + peak file (manual cgroup v2):
    CG_BIN="$PWD/compiler/tools/f48e5-cgroup-run.sh"
@@ -243,20 +242,10 @@ function run(cmd, args, env = {}, timeoutMs = 900_000) {
     timeout: timeoutMs, env: { ...process.env, ...env },
   });
 }
-function resetCgroupPeak(peakPath, label) {
-  try { fs.writeFileSync(peakPath, 'reset\n'); return; }
-  catch (e) {
-    if (e.code !== 'EACCES' && e.code !== 'EPERM') {
-      fail(`${label}: cannot reset cgroup memory.peak ${peakPath}: ${e.message}`);
-    }
-  }
-  // cgroupfs control files can be root-owned even when the runbook creates the
-  // cgroup for the gate user; retry with sudo (same privilege as the wrapper).
-  const r = spawnSync('sudo', ['sh', '-c', 'echo reset > "$1"', 'sh', peakPath], { encoding: 'utf8' });
-  if (r.status !== 0) {
-    fail(`${label}: cannot reset cgroup memory.peak ${peakPath}: ${(r.stderr || r.stdout || '').trim()}`);
-  }
-}
+// Per-run peak reset is handled by f48e5-cgroup-run.sh recreating the cgroup
+// (rmdir + mkdir), not by writing to memory.peak: on kernel 6.8 memory.peak is
+// read-only (mode 444) and `echo reset > memory.peak` fails EINVAL. A fresh
+// cgroup starts memory.peak at 0, so no control-file write is attempted here.
 function expandPlaceholders(s, cname, ram) {
   const mib = String(ram).replace(/[a-zA-Z]/g, '');
   return s.replaceAll('{case}', cname).replaceAll('{ram}', mib);
@@ -483,14 +472,11 @@ function main() {
         const cmd = [...cgroupPrefix, TIME, '-f', 'WALL=%e RSSKB=%M', bin, ...argvProve];
         const commandLine = [...cgroupPrefix, bin, ...argvProve].join(' ');
         // cgroup peak is read from a user-supplied cgroup v2 memory.peak path
-        // after the run; reset it before the run so each entry is per-run.
+        // after the run; the wrapper recreates the cgroup before the run, so
+        // memory.peak is already fresh (never write to read-only memory.peak).
         const peakPath = o.cgroupPeakFile
           ? expandPlaceholders(o.cgroupPeakFile, cname, ram)
           : '';
-        if (peakPath && fs.existsSync(peakPath)) {
-          if (peakPath.endsWith('memory.peak')) resetCgroupPeak(peakPath, label);
-          else fs.rmSync(peakPath, { force: true });
-        }
         const started = Date.now();
         const r = run(cmd[0], cmd.slice(1), env,
           (c.decisionOnly ? (o.gcDecisionTimeout + 120) * 1000 : 900_000));
