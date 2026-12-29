@@ -2100,6 +2100,37 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         );
         warnings += 1;
     }
+    // F-48e.5 slice-1: logical paged-scratch accounting for the shared store.
+    // Cache residency is bounded once by `cache_streams_bytes`; every logical
+    // paged stream (w-bits, g-bits, PCS f/a/Merkle, twist, m0, ROM, trace,
+    // compact) is counted at its phase peak against `ram + scratch`.
+    let pool_capacity = zks_sdk::hostmem::pool_info().pool_capacity_bytes.unwrap_or(0);
+    for (label, log2_t) in [("CT (T=2^18)", 18u32), ("batch (T=2^20)", 20u32)] {
+        let b = zkvm_receipt::logical_paged_scratch_breakdown(24, log2_t);
+        let fit = if pool_capacity > 0 {
+            if b.total <= pool_capacity { "PASS" } else { "WARN" }
+        } else {
+            "unknown pool"
+        };
+        println!(
+            "logical paged scratch {}: {} ({} bytes; w-bits {} + g-bits {} + PCS f/a/Merkle {}/{}/{} + twist {} + m0 {} + pv-rom {} + other {}; phase peak of witness/Twist/PCS-open, cache residency {} counted once; pool {}: {})",
+            label,
+            human_size(b.total),
+            b.total,
+            human_size(b.w_bits),
+            human_size(b.g_bits),
+            human_size(b.pcs_f),
+            human_size(b.pcs_a),
+            human_size(b.pcs_merkle),
+            human_size(b.twist_tables),
+            human_size(b.sorted_m0),
+            human_size(b.pv_rom),
+            human_size(b.other_paged),
+            human_size(budget.cache_streams_bytes),
+            if pool_capacity > 0 { human_size(pool_capacity) } else { "unknown".into() },
+            fit,
+        );
+    }
     println!(
         "hard resident cap: WARN (interim: PCS/tree, w/g witness, twist hist/vtab, sorted m0_list and Shout ra/phi/columns are paged in one shared cache and the F-48 MAP_SHARED spill is retired, but Derived/ROM, compact witnesses and Twist cycle-round temporaries still leave a non-paged residual; ram is not yet a total process resident cap until F-48e.4/.5 sign-off; use cgroup MemoryMax if a total-host cap is needed)"
     );

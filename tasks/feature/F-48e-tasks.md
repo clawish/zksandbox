@@ -969,6 +969,138 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   honest residuals (OS page cache still used by pread/pwrite for file pages, but
   process RSS bounded; small allocations; Windows file-ext path left to F-42).
 
+#### Slice 1 — VPS preparation (logical scratch accounting + same-box A/B harness), 2026-12-29 — **VPS prep DONE; box A/B pending Arche**
+Base `origin/develop 2ece8b9` (PR #10, CI run `52433431329` green), branch
+`work/f48e.5-accounting`, worktree `~/zksandbox-f48e-5a`. F-48e and F-48e.4
+remain **OPEN**; no box work, no hard-cap claim, no README/docs final wording
+change, no proof/receipt/wire/image change.
+
+- **Measured logical backing telemetry (`active_logical_bytes`):** added to
+  `zks-paged::Stats` (sum of live tables' `file_bytes`; decremented on
+  `force_release`), plus regression test
+  `active_logical_bytes_tracks_live_tables_and_release`. On real proofs at
+  `--ram 256m --scratch 2g`, peak telemetry line CT `1265369088` B →
+  `170917888` B after release, batch `1652293632` B → `472907776` B after
+  release. A temporary per-tag table dump (removed before commit) confirmed
+  CT peak includes `hist0/hist1/vtab` 768 MiB, `pv-rom` 137 MiB, `m0_list`
+  128 MiB, `g-bits` 64 MiB, `pcs-leaves` 48 MiB, `pcs-node` ~47 MiB and
+  compact `cw-*`; second line `g-bits` + `pcs-leaves`/`pcs-node`.
+- **Derived logical scratch model (`zkvm-receipt::prover_budget`):** replaced
+  the old `g = T/8` (128 KiB at batch) / `pcs-f = 2^A*16` estimate with terms
+  derived from real table allocations and `layout.ell = log2_t + 11`
+  (`ELL_OFFSET`), `p.n = ell - 7` (`KAPPA`), `r0 = 2`, `dsz = 48` (sha384):
+  `w-bits = 256*T`, `g-bits = 2^(log2_t+11)/8 = 256*T` (256 MiB at batch), `pcs-f`/`pcs-a`/`pcs-cols-f` =
+  `2^(ell-7)*16`, `pcs-merkle <= 2*n_cw*48` with
+  `n_cw = 2^(p.n - k0 + 2)` and `k0 = ceil((p.n-6)/ceil((p.n-6)/5))`,
+  `twist = 3*2^A*16`, `sorted-m0 = 2^A*8`, `pv-rom = 501444*42*8`,
+  `other = T*(56+64+16)`. Phase peaks (witness/Spartan, Twist, PCS open) are
+  maxed so mutually exclusive streams are not double-counted; bounded cache
+  residency (`cache_streams_bytes`) is counted once and never multiplied.
+  Exact expected values in `tests/prover_budget.rs` for A=24:
+  CT `T=2^18` (`ell=29`, `p.n=22`): `w=64`, `g=64`, `pcs-f=64`, `pcs-a=64`,
+  `pcs-merkle=96`, `twist=768`, `m0=128`, `pv-rom=160.68`, `other=34` MiB →
+  **`1311433024` B (1.22 GiB)**; batch `T=2^20` (`ell=31`, `p.n=24`):
+  `w=256`, `g=256`, `pcs-f=256`, `pcs-a=256`, `pcs-merkle=192`, `twist=768`,
+  `m0=128`, `pv-rom=160.68`, `other=136` MiB → **`1720377664` B (1.60 GiB)**.
+  Verified `ell=29/31/34` and `p.n=22/24/27` at `T=2^18/2^20/2^23`.
+- **Admission + doctor:** `check_logical_scratch_admission` is wired into
+  `zks-sdk::preflight_memory_pool` after the RAM partition; over-pool
+  (`ram+scratch`) returns `Out-ofModelHostFailure` with named terms and
+  `"no proof and no receipt produced"`. `zks doctor` prints the exact CT and
+  batch logical scratch breakdowns with pool fit (`2.25 GiB` PASS at
+  `--ram 256m --scratch 2g`) and retains `hard resident cap: WARN`.
+  Verifier-wasm line-metadata rule honored: `logical_paged_scratch_bytes`
+  replaced by a one-line body, all helpers appended at EOF; deterministic
+  `verifier/build.sh` rebuild unchanged
+  `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`.
+- **Same-box A/B harness (`compiler/tools/f48e5-ab-gate.mjs`):** arms
+  `inmem` (`ZKS_PAGED_TEST_DISABLE=1`, test-policy-switch build, `--ram 1g
+  --scratch 2g`, same pool admission as `f48e3-paging-gate.mjs` with paging
+  disabled), `mmap-cgroup` (`ZKS_HOSTMEM_LEGACY_POOL=1`, documented
+  F-40 legacy manager path retained opt-in since slice-3f, `--ram 512m
+  --scratch 2g` under external cgroup `MemoryMax`), and `option-c`
+  (`--ram 256m|448m|512m --scratch 2g`, no cgroup). Cases: `ct` (`T=2^18`),
+  `batch` (`T=2^20`), `gc-pressure` (real gc image pressure vector), and
+  `gc-decision` (`images/js-v1-gc/script.js` at `T=2^23`, ~7.78 GB; records
+  `proof`/`clean_refusal`/`oom`/`timeout` for owner ruling, no cap claim).
+  Captures wall, `VmHWM`, cgroup peak when provided, cumulative IO bytes,
+  `active_logical_bytes`, proof sha256/bytes, `zks verify` (VK extracted from
+  the exact `.zks` bundle), scratch-leftover check, `image_id`, padded `T`,
+  toolchain/verifier.wasm SHA; asserts cross-arm proof equality, pinned proof
+  hashes, `verify=OK`, no OOM, `VmHWM <= ram + 32 MiB` (configurable), and
+  Option C wall `<= 2x` reference. Emits JSON + readable summary;
+  `--print-runbook` prints the exact Arche 8 GB box commands.
+- **VPS smoke (one quick case, no box claims):** `--case smoke --arm option-c`,
+  CT@256: `proof`, wall `91.76 s` (host contention with concurrent cargo
+  tests; no wall claim), RSS `218.0 MiB`, IO `11.0 GiB`, proof
+  `0e70358d…fe9985` (467,670 B), `verify=OK`, `image_id=13472f0ce0813348`,
+  `scratch=0`, `checks=8 failures=0`. Earlier three-RAM smoke also passed
+  (`13 checks, 0 failures`; `220.5/411.7/469.2 MiB` at `256/448/512 MiB`).
+- **Tests:** compiler `cargo test --offline -p zkvm-receipt` (4 budget + 8
+  receipt + 1 boundary fuzz + lib tests) PASS; engine `zks-paged` (11+12),
+  `zks-memcheck --features prover` (14+9+10+22+8), `zks-prover --lib` (23),
+  `zks-prover --test owned_drop_floor` (1), `zks-pcs --features paged`
+  (9+7+1+1+1+8+4), `zks-spartan` (1+22+3), `zks-isa` (6+24) PASS;
+  `cargo check -p zks-verifier` PASS; `verifier/build.sh` deterministic rebuild
+  and `dep-check`/`bundle-scan` PASS. `f48e3-paging-gate.mjs` PASS (8 cases):
+  `ct-p1024` `772.2 MiB` (`-251.8`), `batch-p1024` `868.6` (`-155.4`),
+  CT sorted `222.0/411.4/470.5 MiB` (`-34.0/-36.6/-41.5`), batch sorted
+  `224.5/425.4/486.5 MiB` (`-31.5/-22.6/-25.5`); pinned proof hashes,
+  `full_verify=OK`.
+- **Remaining for final closure:** Arche runs the 8 GB box A/B and
+  `gc-decision` mode with the runbook and records results; only after box
+  acceptance may `hard resident cap: WARN` / README/docs/spec/changelog
+  wording be promoted and F-48e.4 / F-48e marked DONE.
+- **PR #11 review fixes (2026-12-29; accounting model unchanged):**
+  1. `f48e5-ab-gate.mjs` / runbook: plain and `--features test-policy-switch`
+     builds now use separate `CARGO_TARGET_DIR`s (`engine/target/f48e5-plain`
+     and `engine/target/f48e5-switch`); `--zks-inmem` is mandatory for the
+     inmem arm (no fallback to `--zks`), and the gate fails immediately if
+     `[zks-paged]` table telemetry appears on the inmem quick case
+     (`ZKS_PAGED_TEST_DISABLE` not honored / wrong binary).
+  2. Honest legacy reference: `mmap-cgroup` now uses the switch-enabled
+     `--zks-inmem` binary with BOTH `ZKS_HOSTMEM_LEGACY_POOL=1` and
+     `ZKS_PAGED_TEST_DISABLE=1` under external cgroup `MemoryMax`, requires
+     `--cgroup-prefix` and `--cgroup-peak-file` (with `{case}`/`{ram}`
+     placeholders), fails if cgroup peak is unavailable, and runs at the same
+     `256/448/512m` points as Option C. `ZKS_HOSTMEM_LEGACY_POOL=1` alone
+     only moves allocator placement and still pages, so it is not a legacy
+     reference. OOM/clean refusal under the cgroup limit is recorded honestly.
+  3. F-05b pinned-hash preflight: before any arm, CT/batch are proved on
+     `--zks` at `--ram 256m`; `image_id`, `padded T`, expected/actual proof
+     hashes and `verifier.wasm` sha256 are written to JSON, and a mismatch
+     fails with `box image does not reproduce pinned CT/batch hash (F-05b)`
+     plus the VPS pinned image/verifier context instead of generic per-run
+     mismatches. Pinned assertions remain the acceptance target.
+  4. `g-bits = 2^(log2_t+11)/8 = 256*T` (256 MiB at batch), fixing the
+     `32*T` comment/task typo; numeric model and tests unchanged.
+  5. Cgroup runbook consistency (runbook-only; accounting untouched): replaced
+     the mismatched `systemd-run --scope` + manual-cgroup peak path with ONE
+     executable manual cgroup v2 mechanism — helper script
+     `compiler/tools/f48e5-cgroup-run.sh` enables `memory` in the parent
+     `cgroup.subtree_control`, creates `/sys/fs/cgroup/f48e5-{case}-{ram}`,
+     sets `memory.max = {ram} MiB`, resets `memory.peak`, writes its PID to
+     `cgroup.procs`, verifies membership, then `exec`s `/usr/bin/time -> zks`.
+     `--cgroup-prefix` calls that wrapper as root with
+     `sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL`
+     (so sudo env_reset does not strip the legacy allocator/paging switches),
+     and `--cgroup-peak-file` reads that same cgroup's `memory.peak`; peak
+     reset falls back to `sudo` when control files are root-owned. Runbook
+     includes the memory-controller enablement and 600 MiB enforcement check
+     through the exact wrapper. Follow-up: fixed the single-slash membership
+     check (`want="$REL"` for `0::/f48e5-ct-256`) and added `--preserve-env`.
+  **Blocker (F-05b cross-host image/record, unresolved on VPS side):** box
+  custom image `00272503…` (official `images/js-v1` manifest/ELF stale after
+  the F-16 GC commits; see `spec/notes/p13-spartan-probe.md`) produces CT
+  `60e56afc1bc2a494…` / batch `0cfd2a06e3ceed63…`, while the VPS pinned
+  image `13472f0ce0813348` with the same `verifier.wasm 3e1f19c3…` produces
+  `0e70358d…fe9985` / `6dab3860…38ea`. The gate cannot make a custom box
+  image reproduce VPS-pinned hashes; the concrete VPS-side path is to copy
+  VPS-built `.zks` bundles to the box and pass `--ct-bundle`/`--batch-bundle`
+  (or reproduce the official image under the pinned toolchain,
+  `OFFICIAL_IMAGE_BUILD=1`). Full cross-host image reproducibility remains an
+  F-05b/backend toolchain issue, not caused by F-48e.5 paging.
+
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the
   current baselines (`0e70358d…` CT, 467,670 B; `6dab3860…` batch, 569,414 B —

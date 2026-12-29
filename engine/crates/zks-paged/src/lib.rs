@@ -154,6 +154,10 @@ pub struct Stats {
     /// Prefetch attempts skipped because no free/disposable slot existed.
     pub prefetch_dropped: u64,
     pub tables_created: u64,
+    /// Sum of `file_bytes` of all currently active logical tables (disk
+    /// backing footprint, rounded up to block boundaries). Distinct from
+    /// cache residency: cache is bounded by `cache_bytes` and counted once.
+    pub active_logical_bytes: u64,
 }
 
 impl Stats {
@@ -545,7 +549,10 @@ impl Inner {
             return Ok(());
         }
         // Drop the TableFile (closes the backing file descriptor).
-        self.tables[idx] = None;
+        if let Some(tf) = self.tables[idx].take() {
+            self.stats.active_logical_bytes = self.stats.active_logical_bytes
+                .saturating_sub(tf.file_bytes);
+        }
         // Any handle of this generation is now stale. Keep `generation` unchanged so
         // late drops of those handles never affect the future occupant of tid.
         self.table_slots[idx].handles = 0;
@@ -735,7 +742,7 @@ impl BlockStore {
         let cached = g.index.len();
         let active = g.tables.iter().filter(|t| t.is_some()).count();
         Ok(format!(
-            "[zks-paged] tag={} block_bytes={} cache_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={} active_tables={}",
+            "[zks-paged] tag={} block_bytes={} cache_bytes={} capacity_blocks={} cached_blocks={} policy={:?} prefetch={} elem_reads={} elem_writes={} block_reads={} block_writes={} bytes_read={} bytes_written={} hits={} misses={} prefetch_hits={} hit_rate={:.6} evictions={} dirty_writebacks={} prefetch_issues={} prefetch_dropped={} tables_created={} active_tables={} active_logical_bytes={}",
             g.cfg.tag,
             g.cfg.block_bytes,
             cap * g.cfg.block_bytes,
@@ -759,6 +766,7 @@ impl BlockStore {
             s.prefetch_dropped,
             s.tables_created,
             active,
+            s.active_logical_bytes,
         ))
     }
 
@@ -826,6 +834,8 @@ impl BlockStore {
             return Err(PagedError::from_io("set_len", e));
         }
         g.stats.tables_created += 1;
+        g.stats.active_logical_bytes = g.stats.active_logical_bytes
+            .saturating_add(file_bytes);
         let generation = g.next_generation;
         g.next_generation = g.next_generation.checked_add(1)
             .ok_or_else(|| PagedError::refusal("table generation overflow"))?;
@@ -1193,6 +1203,33 @@ pub fn shared_store() -> Option<BlockStore> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_logical_bytes_tracks_live_tables_and_release() {
+        let dir = std::env::temp_dir().join(format!("zks-paged-logical-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 4 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: "logical".into(),
+        })
+        .unwrap();
+        let a = store.table::<u64>(512, "a").unwrap();
+        assert!(store.try_stats_line().unwrap().contains("active_logical_bytes=4096"));
+        let b = store.table::<u64>(512, "b").unwrap();
+        assert!(store.try_stats_line().unwrap().contains("active_logical_bytes=8192"));
+        store.drop_table(a.tid()).unwrap();
+        assert!(store.try_stats_line().unwrap().contains("active_logical_bytes=4096"));
+        store.drop_table(b.tid()).unwrap();
+        assert!(store.try_stats_line().unwrap().contains("active_logical_bytes=0"));
+        drop((a, b));
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn store_range_direct_bypasses_cache_and_preserves_contents() {

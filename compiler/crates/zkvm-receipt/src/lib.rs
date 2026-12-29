@@ -629,3 +629,6 @@ pub fn verify_receipt_with_policy(
     }
     Ok(receipt)
 }
+
+// F-48e.5 slice-1 (appended: no line shift in verifier tree)
+pub use prover_budget::{check_logical_scratch_admission, logical_paged_scratch_breakdown, LogicalScratchBreakdown};
