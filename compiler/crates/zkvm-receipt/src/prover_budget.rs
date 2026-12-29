@@ -379,22 +379,166 @@ pub fn effective_random_access_mode(a: u32, ram_bytes: u64) -> RandomAccessMode 
     }
 }
 
-/// Logical paged scratch checklist (F-48e.5): the coexisting streams in the
-/// one shared store. Cache residency is bounded by `cache_streams_bytes`, but
-/// admission/doctor must not count only one stream. All figures are logical
-/// upper bounds at padded `t = 2^log2_t` and image profile `a`.
+/// Logical paged scratch checklist (F-48e.5): all coexisting paged tables
+/// in the proof's single shared `BlockStore`, derived from actual table
+/// allocations and `layout.ell`. Cache residency is bounded once by
+/// `cache_streams_bytes`; logical backing bytes are counted per stream.
+///
+/// The `w-bits` term is `q * NW / 8` = `256 * T` bytes (q = T / 2^LOG_CYCLES,
+/// NW = 131,072 bits); `g-bits` is `2^ell / 8` = `32 * T` bytes with
+/// `ell = log2_t + ELL_OFFSET(11)` verified against `Derived::instance(t)`
+/// (ell = 29/31/34 at T = 2^18/2^20/2^23). `pcs-f`, `pcs-a` and
+/// `pcs-cols-f` are `2^(ell - KAPPA(7)) * 16` = `256 * T` bytes each
+/// (256 MiB at batch), not `T / 8` = 128 KiB; Merkle layers, twist
+/// `hist0`/`hist1`/`vtab`, sorted `m0_list`, staged ROM and compact/trace
+/// tables are derived in `logical_paged_scratch_breakdown` at EOF. Phase
+/// peaks (witness/Spartan, Twist, PCS open) are maxed so mutually exclusive
+/// streams are not double-counted. This body keeps its exact line count for
+/// the verifier-wasm line-metadata rule.
 pub fn logical_paged_scratch_bytes(a: u32, log2_t: u32) -> u64 {
+    logical_paged_scratch_breakdown(a, log2_t).total
+}
+
+// ---- F-48e.5 slice-1: derived logical paged scratch (appended: no line shift) ----
+//
+// Every term below is derived from an actual `zks-paged::BlockStore::table`
+// allocation in the prover (validated against `active_logical_bytes` telemetry
+// on real CT/batch proofs), not from cache residency:
+//
+//   * `w_bits` (`witness_rows.rs`): q = T / 2^LOG_CYCLES rows, NW = 131,072 bits
+//     per row (2048 u64), so `q * NW / 8 = 256 * T` bytes.
+//   * `g_bits` (`gbits.rs`): `PagedBits<u64>` of `1 << layout.ell` bits, rounded
+//     up to 64-bit words; `layout.ell = log2_t + ELL_OFFSET` (11) for the A=24
+//     production VK (verified ell = 29/31/34 at T = 2^18/2^20/2^23), so
+//     `2^ell / 8 = 32 * T` bytes (64 / 256 / 2048 MiB).
+//   * `pcs_f` (`zks-pcs::paged::commit_packed_paged` / `columns_consuming_paged`):
+//     `pcs-f` and `pcs-cols-f` each hold `1 << p.n` K field elements (16 B),
+//     where `p.n = ell - KAPPA` (7); `pcs_a` (`pcs-a`) has the same size.
+//     At batch (ell=31, p.n=24) each is 256 MiB; not 128 KiB (`T/8`).
+//   * `pcs_merkle`: `PagedTree` level-0 leaves `n_cw * dsz` with
+//     `n_cw = 2^(p.n - k0 + r0)`, `k0 = ceil((p.n - 6) / ceil((p.n - 6) / 5))`
+//     (`schedule_with` final=6, max_k=5), `r0 = 2` (provable-120 default),
+//     `dsz = 48` (sha384). Node layers form a geometric series < the leaf
+//     layer, so peak leaf + node residency is bounded by `2 * n_cw * dsz`.
+//   * `twist_tables`: `hist0`, `hist1`, `vtab` each hold `2^A` K elements
+//     (16 B), i.e. `3 * 2^A * 16` (768 MiB at A=24).
+//   * `sorted_m0`: `m0_list` address-sorted table `2^A` u64 (128 MiB at A=24;
+//     0 under Pinned mode, included here as the worst-case AddressSorted bound).
+//   * `pv_rom`: staged `Derived.rom` (`42 * 8` B/row); max 501,444 rows on the
+//     A=24 program suite (~160.7 MiB, vs 130.7 MiB on CT).
+//   * `pv_trace`, `compact` and other per-cycle tables: `pv-trace` is
+//     7 u64/cycle (56 B), `PagedCompact` cw-* tables are ~64 B/cycle at batch,
+//     plus a 16 B/cycle allowance for `pv-rel-*`, Twist crosses/CSR and small
+//     sumcheck tables.
+
+/// Constants used by the derived logical-scratch model (see comment above).
+pub const PCS_ELL_OFFSET: u32 = 11; // zks-protocol::params::ELL_OFFSET
+pub const PCS_KAPPA: u32 = 7; // zks-pcs::ring_switch::KAPPA
+pub const LOG_CYCLES: u32 = 6; // zks-circuit::Params.log_cycles
+pub const W_BITS_PER_ROW: u64 = 131_072; // zks-circuit::Cols::nw
+pub const K_ELEM_BYTES: u64 = 16; // size_of::<K>()
+pub const SHA384_DIGEST_BYTES: u64 = 48;
+pub const TWIST_TABLES: u64 = 3; // hist0, hist1, vtab
+pub const PV_ROM_ROWS_MAX_A24: u64 = 501_444; // max Derived.rom.len() on A=24 suite
+pub const PV_ROM_WORDS_PER_ROW: u64 = 42; // paged_rom.rs (41 COLUMNS + pmul8)
+pub const PV_TRACE_BYTES_PER_CYCLE: u64 = 7 * 8; // paged_trace.rs
+pub const COMPACT_BYTES_PER_CYCLE: u64 = 64; // compact_pages.rs cw-* tables
+pub const OTHER_BYTES_PER_CYCLE: u64 = 16; // pv-rel, crosses, CSR, sumcheck scratch
+
+/// Named logical paged-scratch terms and phase peaks (bytes) for one proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogicalScratchBreakdown {
+    pub a: u32,
+    pub log2_t: u32,
+    pub ell: u32,
+    pub p_n: u32,
+    pub w_bits: u64,
+    pub g_bits: u64,
+    pub pcs_f: u64,
+    pub pcs_a: u64,
+    pub pcs_merkle: u64,
+    pub twist_tables: u64,
+    pub sorted_m0: u64,
+    pub pv_rom: u64,
+    pub other_paged: u64,
+    /// Peak logical backing bytes across the witness/Spartan, Twist and PCS
+    /// open phases (mutually exclusive streams are not double-counted).
+    pub total: u64,
+    /// Bounded cache residency, accounted once (not part of `total`).
+    pub cache_streams_bytes: u64,
+}
+
+/// Derive the exact logical paged-scratch terms for image profile `a` and
+/// padded trace `t = 2^log2_t`. `cache_streams_bytes` is the caller's bounded
+/// shared cache (0 when unknown) and never multiplies the logical streams.
+pub fn logical_paged_scratch_breakdown(a: u32, log2_t: u32) -> LogicalScratchBreakdown {
     let log2_t = log2_t.clamp(6, 40);
     let a = a.min(MAX_MODELLED_A);
+    let ell = log2_t + PCS_ELL_OFFSET;
+    let p_n = ell - PCS_KAPPA;
     let t = 1u64 << log2_t;
-    // w-bits: q rows * 2048 u64 (q = t / 64), 8 bytes/word.
-    let w_bits = (t / 64).saturating_mul(2048 * 8);
-    // g-bits, PCS level-0 packed f: 1 << log2_t bits / 8 and 1 << a K words.
-    // For A=24 and T=2^20: 256 MiB (w) + 128 MiB (g) + 256 MiB (f).
-    let g_bits = t / 8;
-    let pcs_f = (1u64 << a) * 16;
-    // PCS Merkle layers are ~48 B/digest over 2^(a+1) leaves, bounded by
-    // ~2x the leaf level; level >=1 stays small dense.
-    let merkle = (1u64 << a) * 48 * 2;
-    w_bits.saturating_add(g_bits).saturating_add(pcs_f).saturating_add(merkle)
+    // schedule_with(p_n, final=6, max_k=5): k0 is the first fold arity.
+    let levels = (p_n - 6).div_ceil(5).max(1);
+    let k0 = (p_n - 6).div_ceil(levels);
+    let n_cw = 1u64 << (p_n - k0 + 2); // r0 = 2 (provable-120 pcs_r)
+    let w_bits = (t >> LOG_CYCLES) * (W_BITS_PER_ROW / 8);
+    let g_bits = (1u64 << ell) / 8;
+    let pcs_f = (1u64 << p_n) * K_ELEM_BYTES;
+    let pcs_a = pcs_f;
+    let pcs_merkle = 2 * n_cw * SHA384_DIGEST_BYTES; // leaf + upper node layers
+    let twist_tables = TWIST_TABLES * (1u64 << a) * K_ELEM_BYTES;
+    let sorted_m0 = (1u64 << a) * M0_ELEM_BYTES;
+    let pv_rom = PV_ROM_ROWS_MAX_A24 * PV_ROM_WORDS_PER_ROW * 8;
+    let other_paged = t * (PV_TRACE_BYTES_PER_CYCLE + COMPACT_BYTES_PER_CYCLE + OTHER_BYTES_PER_CYCLE);
+    // Mutually exclusive phase peaks:
+    // 1. witness / Spartan / commit: w-bits, g-bits, pcs-f, Merkle, staged
+    //    ROM, trace/compact/other and the address-sorted m0 table.
+    let phase_witness = w_bits + g_bits + pcs_f + pcs_merkle + pv_rom + other_paged + sorted_m0;
+    // 2. Twist cycle/address rounds: hist0/hist1/vtab, g-bits, Merkle,
+    //    staged ROM, compact/other and the address-sorted m0 table.
+    let phase_twist = twist_tables + g_bits + pcs_merkle + pv_rom + other_paged + sorted_m0;
+    // 3. PCS open: pcs-cols-f, pcs-a, g-bits and Merkle layers.
+    let phase_pcs = pcs_f + pcs_a + g_bits + pcs_merkle;
+    let total = phase_witness.max(phase_twist).max(phase_pcs);
+    LogicalScratchBreakdown {
+        a, log2_t, ell, p_n, w_bits, g_bits, pcs_f, pcs_a, pcs_merkle,
+        twist_tables, sorted_m0, pv_rom, other_paged, total, cache_streams_bytes: 0,
+    }
+}
+
+/// Check that the derived logical paged scratch fits the host memory pool
+/// (`ram + scratch`). Refusal is an out-of-model host failure with no proof
+/// and no receipt; disk scratch capacity must hold every logical stream, while
+/// bounded cache residency is checked separately against `ram`.
+pub fn check_logical_scratch_admission(
+    a: u32,
+    t: u64,
+    pool_capacity_bytes: u64,
+    ram_bytes: u64,
+) -> Result<LogicalScratchBreakdown, ProverGateError> {
+    if t == 0 || !t.is_power_of_two() {
+        return Err(ProverGateError::InvalidTrace(format!(
+            "F-48e.5 logical paged scratch admission requires a positive power-of-two padded T, got T={t}"
+        )));
+    }
+    let log2_t = t.trailing_zeros();
+    let mode = effective_random_access_mode(a, ram_bytes);
+    let cache = RamBudgetPartition::new(ram_bytes, a, mode).cache_streams_bytes;
+    let mut b = logical_paged_scratch_breakdown(a, log2_t);
+    b.cache_streams_bytes = cache;
+    if b.total > pool_capacity_bytes {
+        return Err(ProverGateError::OutOfModelHostFailure {
+            a,
+            t,
+            estimated_bytes: b.total,
+            max_memory_bytes: pool_capacity_bytes,
+            log: format!(
+                "out-of-model host failure: logical paged scratch too large before proving: image A={}, padded T={}, peak logical scratch {} bytes (w-bits {}, g-bits {}, pcs-f {}, pcs-a {}, pcs-merkle {}, twist {}, sorted-m0 {}, pv-rom {}, other {}, cache residency {} counted once) > pool capacity {} bytes (ram {} + scratch); no proof and no receipt produced",
+                b.a, t, b.total, b.w_bits, b.g_bits, b.pcs_f, b.pcs_a,
+                b.pcs_merkle, b.twist_tables, b.sorted_m0, b.pv_rom,
+                b.other_paged, b.cache_streams_bytes, pool_capacity_bytes, ram_bytes
+            ),
+        });
+    }
+    Ok(b)
 }

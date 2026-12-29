@@ -440,6 +440,11 @@ pub fn preflight_memory_pool(a: u32, t: u64) -> Result<(), SdkError> {
     RamBudgetPartition::new(info.ram_bytes, a, mode)
         .check_admission(t)
         .map_err(|e| SdkError::Resource(e.failure_log()))?;
+    // F-48e.5 slice-1: the shared store's logical backing footprint must also
+    // fit the pool (w-bits + g-bits + PCS level-0 f/a/Merkle + twist tables +
+    // staged ROM/m0/trace/compact streams; bounded cache counted once).
+    zkvm_receipt::check_logical_scratch_admission(a, t, capacity, info.ram_bytes)
+        .map_err(|e| SdkError::Resource(e.failure_log()))?;
     Ok(())
 }
 

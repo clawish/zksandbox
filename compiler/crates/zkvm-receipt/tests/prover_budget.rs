@@ -140,7 +140,33 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
     // F-48e.4 mode selection: pinned only at >=1 GiB.
     assert_eq!(effective_random_access_mode(24, 512 * MIB), RandomAccessMode::AddressSorted);
     assert_eq!(effective_random_access_mode(24, 1 << 30), RandomAccessMode::Pinned);
-    assert!(logical_paged_scratch_bytes(24, 20) > 700 * MIB);
+    // F-48e.5 exact derived logical paged scratch (A=24, CT T=2^18 / batch T=2^20).
+    // Verified against `active_logical_bytes` telemetry on real proofs
+    // (CT 1,265,369,088 B; batch 1,652,293,632 B at ram=256m/scratch=2g).
+    let ct = zkvm_receipt::logical_paged_scratch_breakdown(24, 18);
+    assert_eq!((ct.ell, ct.p_n), (29, 22));
+    assert_eq!(ct.w_bits, 64 * MIB);
+    assert_eq!(ct.g_bits, 64 * MIB);
+    assert_eq!(ct.pcs_f, 64 * MIB);
+    assert_eq!(ct.pcs_a, 64 * MIB);
+    assert_eq!(ct.pcs_merkle, 96 * MIB);
+    assert_eq!(ct.twist_tables, 768 * MIB);
+    assert_eq!(ct.sorted_m0, 128 * MIB);
+    assert_eq!(ct.pv_rom, 501_444 * 42 * 8);
+    assert_eq!(ct.other_paged, 34 * MIB);
+    assert_eq!(logical_paged_scratch_bytes(24, 18), 1_311_433_024);
+    let batch = zkvm_receipt::logical_paged_scratch_breakdown(24, 20);
+    assert_eq!((batch.ell, batch.p_n), (31, 24));
+    assert_eq!(batch.w_bits, 256 * MIB);
+    assert_eq!(batch.g_bits, 256 * MIB);
+    assert_eq!(batch.pcs_f, 256 * MIB);
+    assert_eq!(batch.pcs_a, 256 * MIB);
+    assert_eq!(batch.pcs_merkle, 192 * MIB);
+    assert_eq!(batch.twist_tables, 768 * MIB);
+    assert_eq!(batch.sorted_m0, 128 * MIB);
+    assert_eq!(batch.pv_rom, 501_444 * 42 * 8);
+    assert_eq!(batch.other_paged, 136 * MIB);
+    assert_eq!(logical_paged_scratch_bytes(24, 20), 1_720_377_664);
 
     // Scaling stays within twist/other minimums and sums exactly.
     for ram in [448 * MIB, 512 * MIB, 1 << 30] {
@@ -176,4 +202,22 @@ fn f48e2_ram_budget_partition_formulas_and_refusals() {
     assert!(!invalid_a.is_out_of_model_host_failure());
     assert!(invalid_a.failure_log().contains("above the F-48e.2 ram budget model"), "{}", invalid_a.failure_log());
     assert_eq!(recommended_ram_bytes(1 << 16, MAX_MODELLED_A + 1, RandomAccessMode::Pinned), u64::MAX);
+}
+
+#[test]
+fn logical_paged_scratch_admission_fits_gate_pool_and_refuses_gc_decision() {
+    use zkvm_receipt::check_logical_scratch_admission;
+    let pool = 256 * MIB + 2 * (1u64 << 30); // --ram 256m --scratch 2g
+    let ct = check_logical_scratch_admission(24, 1 << 18, pool, 256 * MIB).unwrap();
+    assert_eq!(ct.total, 1_311_433_024);
+    assert_eq!(ct.cache_streams_bytes, 64 * MIB);
+    let batch = check_logical_scratch_admission(24, 1 << 20, pool, 256 * MIB).unwrap();
+    assert_eq!(batch.total, 1_720_377_664);
+    let gc = check_logical_scratch_admission(24, 1 << 23, pool, 256 * MIB).unwrap_err();
+    assert!(gc.is_out_of_model_host_failure());
+    assert!(gc.failure_log().contains("logical paged scratch too large"));
+    assert!(gc.failure_log().contains("no proof and no receipt produced"));
+    assert!(gc.failure_log().contains("w-bits"));
+    assert!(gc.failure_log().contains("g-bits"));
+    assert!(gc.failure_log().contains("pcs-f"));
 }
