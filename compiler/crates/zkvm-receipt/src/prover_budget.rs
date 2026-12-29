@@ -385,7 +385,7 @@ pub fn effective_random_access_mode(a: u32, ram_bytes: u64) -> RandomAccessMode 
 /// `cache_streams_bytes`; logical backing bytes are counted per stream.
 ///
 /// The `w-bits` term is `q * NW / 8` = `256 * T` bytes (q = T / 2^LOG_CYCLES,
-/// NW = 131,072 bits); `g-bits` is `2^ell / 8` = `32 * T` bytes with
+/// NW = 131,072 bits); `g-bits` is `2^ell / 8` = `256 * T` bytes with
 /// `ell = log2_t + ELL_OFFSET(11)` verified against `Derived::instance(t)`
 /// (ell = 29/31/34 at T = 2^18/2^20/2^23). `pcs-f`, `pcs-a` and
 /// `pcs-cols-f` are `2^(ell - KAPPA(7)) * 16` = `256 * T` bytes each
@@ -410,7 +410,7 @@ pub fn logical_paged_scratch_bytes(a: u32, log2_t: u32) -> u64 {
 //   * `g_bits` (`gbits.rs`): `PagedBits<u64>` of `1 << layout.ell` bits, rounded
 //     up to 64-bit words; `layout.ell = log2_t + ELL_OFFSET` (11) for the A=24
 //     production VK (verified ell = 29/31/34 at T = 2^18/2^20/2^23), so
-//     `2^ell / 8 = 32 * T` bytes (64 / 256 / 2048 MiB).
+//     `2^ell / 8 = 256 * T` bytes (64 / 256 / 2048 MiB).
 //   * `pcs_f` (`zks-pcs::paged::commit_packed_paged` / `columns_consuming_paged`):
 //     `pcs-f` and `pcs-cols-f` each hold `1 << p.n` K field elements (16 B),
 //     where `p.n = ell - KAPPA` (7); `pcs_a` (`pcs-a`) has the same size.

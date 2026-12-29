@@ -989,7 +989,7 @@ change, no proof/receipt/wire/image change.
   the old `g = T/8` (128 KiB at batch) / `pcs-f = 2^A*16` estimate with terms
   derived from real table allocations and `layout.ell = log2_t + 11`
   (`ELL_OFFSET`), `p.n = ell - 7` (`KAPPA`), `r0 = 2`, `dsz = 48` (sha384):
-  `w-bits = 256*T`, `g-bits = 32*T`, `pcs-f`/`pcs-a`/`pcs-cols-f` =
+  `w-bits = 256*T`, `g-bits = 2^(log2_t+11)/8 = 256*T` (256 MiB at batch), `pcs-f`/`pcs-a`/`pcs-cols-f` =
   `2^(ell-7)*16`, `pcs-merkle <= 2*n_cw*48` with
   `n_cw = 2^(p.n - k0 + 2)` and `k0 = ceil((p.n-6)/ceil((p.n-6)/5))`,
   `twist = 3*2^A*16`, `sorted-m0 = 2^A*8`, `pv-rom = 501444*42*8`,
@@ -1051,6 +1051,40 @@ change, no proof/receipt/wire/image change.
   `gc-decision` mode with the runbook and records results; only after box
   acceptance may `hard resident cap: WARN` / README/docs/spec/changelog
   wording be promoted and F-48e.4 / F-48e marked DONE.
+- **PR #11 review fixes (2026-12-29; accounting model unchanged):**
+  1. `f48e5-ab-gate.mjs` / runbook: plain and `--features test-policy-switch`
+     builds now use separate `CARGO_TARGET_DIR`s (`engine/target/f48e5-plain`
+     and `engine/target/f48e5-switch`); `--zks-inmem` is mandatory for the
+     inmem arm (no fallback to `--zks`), and the gate fails immediately if
+     `[zks-paged]` table telemetry appears on the inmem quick case
+     (`ZKS_PAGED_TEST_DISABLE` not honored / wrong binary).
+  2. Honest legacy reference: `mmap-cgroup` now uses the switch-enabled
+     `--zks-inmem` binary with BOTH `ZKS_HOSTMEM_LEGACY_POOL=1` and
+     `ZKS_PAGED_TEST_DISABLE=1` under external cgroup `MemoryMax`, requires
+     `--cgroup-prefix` and `--cgroup-peak-file` (with `{case}`/`{ram}`
+     placeholders), fails if cgroup peak is unavailable, and runs at the same
+     `256/448/512m` points as Option C. `ZKS_HOSTMEM_LEGACY_POOL=1` alone
+     only moves allocator placement and still pages, so it is not a legacy
+     reference. OOM/clean refusal under the cgroup limit is recorded honestly.
+  3. F-05b pinned-hash preflight: before any arm, CT/batch are proved on
+     `--zks` at `--ram 256m`; `image_id`, `padded T`, expected/actual proof
+     hashes and `verifier.wasm` sha256 are written to JSON, and a mismatch
+     fails with `box image does not reproduce pinned CT/batch hash (F-05b)`
+     plus the VPS pinned image/verifier context instead of generic per-run
+     mismatches. Pinned assertions remain the acceptance target.
+  4. `g-bits = 2^(log2_t+11)/8 = 256*T` (256 MiB at batch), fixing the
+     `32*T` comment/task typo; numeric model and tests unchanged.
+  **Blocker (F-05b cross-host image/record, unresolved on VPS side):** box
+  custom image `00272503…` (official `images/js-v1` manifest/ELF stale after
+  the F-16 GC commits; see `spec/notes/p13-spartan-probe.md`) produces CT
+  `60e56afc1bc2a494…` / batch `0cfd2a06e3ceed63…`, while the VPS pinned
+  image `13472f0ce0813348` with the same `verifier.wasm 3e1f19c3…` produces
+  `0e70358d…fe9985` / `6dab3860…38ea`. The gate cannot make a custom box
+  image reproduce VPS-pinned hashes; the concrete VPS-side path is to copy
+  VPS-built `.zks` bundles to the box and pass `--ct-bundle`/`--batch-bundle`
+  (or reproduce the official image under the pinned toolchain,
+  `OFFICIAL_IMAGE_BUILD=1`). Full cross-host image reproducibility remains an
+  F-05b/backend toolchain issue, not caused by F-48e.5 paging.
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the
