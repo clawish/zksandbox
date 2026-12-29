@@ -841,7 +841,23 @@ static ANON_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 fn legacy_pool_enabled() -> bool {
     static LEGACY: OnceLock<bool> = OnceLock::new();
-    *LEGACY.get_or_init(|| std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some())
+    *LEGACY.get_or_init(|| {
+        // Must not allocate here: `std::env::var_os` allocates through the
+        // process global allocator, which re-enters `legacy_pool_enabled()` via
+        // `alloc_global`/`anon_enabled` while this OnceLock is initializing,
+        // self-deadlocking in futex_wait (0% CPU) with the legacy env set.
+        #[cfg(unix)]
+        {
+            const KEY: &[u8] = b"ZKS_HOSTMEM_LEGACY_POOL\0";
+            // SAFETY: KEY is a valid NUL-terminated C string; getenv returns a
+            // borrowed pointer to the environment without allocating.
+            unsafe { !libc::getenv(KEY.as_ptr() as *const libc::c_char).is_null() }
+        }
+        #[cfg(not(unix))]
+        {
+            std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some()
+        }
+    })
 }
 
 /// True only after `init` installed the F-48e.4 default anonymous-mmap
@@ -983,6 +999,16 @@ pub(crate) unsafe fn alloc_global(layout: Layout, zeroed: bool) -> *mut u8 {
         #[cfg(target_os = "linux")]
         {
             return unsafe { anon_alloc(layout, zeroed) };
+        }
+    }
+    // Legacy F-40 opt-in: dealloc_global/realloc_global already route through
+    // the global Manager when this env var is set, so alloc_global must use the
+    // same Manager (it forwards <1 MiB to System internally). Otherwise large
+    // blocks come from System while their free/realloc reads a BigHeader from
+    // the Manager path, corrupting accounting or hanging in futex_wait.
+    if legacy_pool_enabled() {
+        if let Some(m) = global() {
+            return unsafe { m.alloc(layout, zeroed) };
         }
     }
     unsafe {
