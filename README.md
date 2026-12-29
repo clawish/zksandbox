@@ -15,7 +15,7 @@ the proof is hash-based (SHA-384 commitments and binary-field arithmetic).
 - 🧩 **Provable-language sandbox.** Runs JavaScript and other language subsets, returning output with a cryptographic proof.
 - 🔐 **Post-quantum security.** Proofs are based on SHA-384 hashes and binary-field arithmetic, with no elliptic curves, lattices, or unproven assumptions.
 - 🎯 **Deterministic execution.** Same input always produces the same output on any machine, anywhere.
-- 💾 **Low-memory proofs.** Runs on ordinary CPU with no GPU; the host admits runs against `[memory] ram`/`scratch` budgets and uses explicit bounded paging plus direct anonymous mappings, and proofs can run on machines with as little as 512 MiB RAM.
+- 💾 **Low-memory proofs.** Runs on ordinary CPU with no GPU; the host admits runs against `[memory] ram`/`scratch` budgets and uses explicit bounded paging plus direct anonymous mappings, and proofs can run on machines with as little as 512 MiB RAM. For A=24 credit-transfer/batch runs, `[memory] ram` is the total process resident-memory cap: peak RSS/VmHWM stays <= `ram` + 32 MiB documented fixed allowance, OS page cache is outside `ram`, `scratch` is disk capacity, and no cgroup is required.
 - 🔄 **Swappable proof engine.** Prover and verifier module is replaceable; every proof receipt stays pinned to its original image and remains verifiable.
 - 🌐 **Multi-language support.** Provable JavaScript runtime ready, with WASM, Rust, Python and other languages supportable as subset interpreters for coding in familiar syntax.
 - 🔌 **Host-agnostic execution.** Standalone package can be embedded into any host system such as server, browser, wallet, CLI and more.
@@ -81,7 +81,7 @@ and custom/local builds are never forced through the registry. See [`docs/cli.md
 
 ### 3. Run
 
-Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity and live anonymous-mmap counters, the `js-v1` image, and compile tools:
+Check the host first — `zks doctor` reports host memory, the effective `[memory]` config (`ram`/`scratch`/`scratch_dir` and source), pool capacity, the `ram` budget partition and `hard resident cap: PASS` status, and live anonymous-mmap counters, the `js-v1` image, and compile tools:
 
 ```sh
 zks doctor
@@ -98,7 +98,7 @@ zks prerun echo.zks --input "hello world"
 
 `zks run --max-t <n>` caps the proof cost: after tracing, a run whose cost in cycles exceeds `n` is refused before proving (no proof or receipt).
 
-`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The host memory manager is always part of the host and reads two budgets from an optional `.zksandbox/config.toml` (or `~/.zksandbox/config.toml`) for admission and explicit paging backing: `[memory] ram` (default `1g`) and `scratch` (default `2g`; `0` = pure RAM), with `scratch_dir` default `~/.zksandbox/tmp`; override per run with `--ram`/`--scratch` or `--config <path>`, and optionally write a template with `zks init`. Zero config works. `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
+`zks run` accepts exactly one source (a `.zks` bundle or a `.js` script) and proves/verifies by default; `zks prerun` takes the same source/input options and stops after execution/tracing. Inputs: `--input <text>` (UTF-8), `--input-file <path>` (raw bytes), `--seed-hex <64hex>`. The host memory manager is always part of the host and reads two budgets from an optional `.zksandbox/config.toml` (or `~/.zksandbox/config.toml`) for admission and explicit paging backing: `[memory] ram` (default `1g`; total process resident-memory cap for A=24 CT/batch: peak RSS/VmHWM <= `ram` + 32 MiB documented fixed allowance, OS page cache outside `ram`, no cgroup required) and `scratch` (default `2g`; `0` = pure RAM; disk capacity for explicit paging backing), with `scratch_dir` default `~/.zksandbox/tmp`; override per run with `--ram`/`--scratch` or `--config <path>`, and optionally write a template with `zks init`. Zero config works. `--max-t <n>` caps the cycle cost accepted for proving. The raw engine verbs (`zks keygen`, `zks prove --vk ... --elf ...`, `zks run --elf ...`) remain as a development escape hatch (`zks verify` is the single verify form for either flow). Full reference: [`docs/cli.md`](docs/cli.md).
 
 ### 4. Verify
 
@@ -139,23 +139,41 @@ Measured on an 8 GB, 4-vCPU Linux x64 machine with the production `js-v1` image 
 | [`credit-transfer`](examples/credit-transfer) | `[alice 75, bob 65, carol 7]` + outbound request | 262,144 | 0.6 s | 40.5 s | 1.3 s | 473.8 KB | 948.2 KB | 48 B |
 | [`credit-transfer-batch`](examples/credit-transfer-batch) | 8 accounts / 8 transfers + batch outbound summary | 1,048,576 | 1.31 s | 141.17 s† | 1.89 s | 569.1 KB | 1,138.9 KB (not committed) | 48 B |
 
-† `credit-transfer-batch` measured on the 12 GiB/12-vCPU WSL host used for F-44:
-manager-off in-memory 141.17 s / 2002.1 MiB peak RSS; manager-on under a 512 MiB
-cgroup cap 228.13 s / 511.6 MiB peak RSS (same proof, `zks verify` OK). See
-[`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md).
+† `credit-transfer-batch` timing from the 12 GiB/12-vCPU WSL host used for F-44
+(see [`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md));
+F-48e.5 Option C box numbers are in the table below.
 
-### Full memory vs memory + scratch
+### Full memory vs bounded paging (Option C)
 
-Measured on the 8 GB / 4-vCPU box, single-threaded, fixed seed, with **swap 0 B** (no OS swap); manager-on runs under cgroup caps (`MemoryMax`). The proof is byte-identical between the two modes within each row and verifies `OK`; the scratch directory is empty after each run. Proof hashes/sizes are host-local (see the F-45 caveat); scratch peak is the manager's peak live mapped bytes.
+Measured on the 8 GB / 4-vCPU box, single-threaded, fixed seed, with **swap 0 B**,
+no cgroup, on develop `de3dcce` binaries (F-48e.5). `in-memory` disables paging
+only on the test-policy-switch build; Option C is the plain release binary. The
+proof is byte-identical across arms in each row and verifies `OK`; the scratch
+directory is empty after each run.
 
-| Transfer case | Mode | Peak RSS | Scratch peak live | Swap used | Prove time |
-|---|---|---:|---:|---:|---:|
-| `credit-transfer` (T=262,144) | full in-memory | 1,414 MiB | — | 0 B | 40.61 s |
-| `credit-transfer` (T=262,144) | memory + scratch @450 MiB cap | **449 MiB** | 1,263 MiB | 0 B | 55.34 s |
-| `credit-transfer-batch` (T=1,048,576) | full in-memory | 2,002 MiB | — | 0 B | 115.96 s |
-| `credit-transfer-batch` (T=1,048,576) | memory + scratch @512 MiB cap | **513 MiB** | 1,703 MiB | 0 B | 194.18 s |
+| Transfer case | Mode | Peak RSS | Wall (informational) | Proof |
+|---|---|---:|---:|---|
+| `credit-transfer` (T=2^18) | in-memory | 1,015.3 MiB | 16.20 s | `0e70358d…fe9985` |
+| `credit-transfer` (T=2^18) | Option C `ram=256m` | 178.0 MiB | 32.28 s | `0e70358d…fe9985` |
+| `credit-transfer` (T=2^18) | Option C `ram=448m` | 374.2 MiB | 31.27 s | `0e70358d…fe9985` |
+| `credit-transfer` (T=2^18) | Option C `ram=512m` | 434.1 MiB | 30.93 s | `0e70358d…fe9985` |
+| `credit-transfer-batch` (T=2^20) | in-memory | 1,558.6 MiB | 37.54 s | `6dab3860…38ea` |
+| `credit-transfer-batch` (T=2^20) | Option C `ram=256m` | 241.3 MiB | 94.36 s | `6dab3860…38ea` |
+| `credit-transfer-batch` (T=2^20) | Option C `ram=448m` | 433.8 MiB | 85.15 s | `6dab3860…38ea` |
+| `credit-transfer-batch` (T=2^20) | Option C `ram=512m` | 494.8 MiB | 88.54 s | `6dab3860…38ea` |
 
-The smaller `credit-transfer` case shows the same trade at 1/4 the trace length. No swap is touched: the disk-backed working store is explicit host memory manager scratch, not OS swap. See [`spec/notes/f25-host-memory-manager.md`](spec/notes/f25-host-memory-manager.md), [`spec/notes/f40-tenant-housekeeping.md`](spec/notes/f40-tenant-housekeeping.md) and [`spec/notes/f44-large-example.md`](spec/notes/f44-large-example.md).
+For A=24 CT/batch, `[memory] ram` is the total process resident-memory cap:
+Option C peak RSS/VmHWM stays ≤ `ram` + 32 MiB documented fixed allowance at all
+three points, with no cgroup and no swap. OS page cache for paged I/O is
+outside `ram`; `scratch` is disk capacity. Wall time and wall ratios are
+informational only (no wall-time acceptance limit; optimization deferred to
+F-56/F-57). The default gc-script proof (T=2^23) at `ram=512m/scratch=10g`
+completed and verified (`zks verify OK`, 748,926 B sha256 `6e566991…`); the gc
+pressure workload clean-refuses at 2g scratch while its in-memory reference OOMs
+at 5g/10g. See [`spec/notes/p11-explicit-paging.md`](spec/notes/p11-explicit-paging.md)
+and [`tasks/feature/F-48e-tasks.md`](tasks/feature/F-48e-tasks.md). Historical
+F-25/F-40 cgroup/mmap reference numbers live in notes only (the legacy path is
+retired).
 
 The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, so its file size is about 2× the proof plus ~0.6 KB of fields. For a ledger, store the small part — a receipt digest (48 B SHA-384) or the receipt fields without the seal — and keep the seal in evidence storage (see [`docs/zk-primer.md`](docs/zk-primer.md) §6). Proving is the heavy step; anyone can verify a proof without re-executing the program. Use `zks prerun` (or `zks run --max-t <n>`) to see and cap the cost in cycles before proving. See [`examples/README.md`](examples/README.md) for outputs and reproduction commands.
 
@@ -188,13 +206,13 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## Status
 
-**0.2.1** — memory and release-hardening release (patch: image version-label docs + release-workflow token fallback). The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`, official record `js-v1@0.1.0`), deterministic verifier wasm, and 102-case conformance corpus are implemented. 0.2 adds the host memory manager (host `[memory] ram`/`scratch` budgets, defaults 1g/2g; A=24 proofs in a few hundred MiB via RAM+disk scratch, proofs byte-identical), prover tenant housekeeping (smaller spill volume/wall), the `credit-transfer-batch` large example (T=2^20 at a 512 MiB cap), reproducible image-build toolchain pinning + two-checkout check, and the versioned official image record/release; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
+**0.2.1** — memory and release-hardening release (patch: image version-label docs + release-workflow token fallback). The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`, official record `js-v1@0.1.0`), deterministic verifier wasm, and 102-case conformance corpus are implemented. 0.2 adds the host memory manager (host `[memory] ram`/`scratch` budgets, defaults 1g/2g; A=24 proofs in a few hundred MiB via RAM+disk scratch, proofs byte-identical), prover tenant housekeeping (smaller spill volume/wall), the `credit-transfer-batch` large example (T=2^20 at a 512 MiB cap), reproducible image-build toolchain pinning + two-checkout check, and the versioned official image record/release; F-48e (closed 2026-12-30) makes `[memory] ram` the total process resident-memory cap for A=24 CT/batch via explicit bounded paging; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
 
 - **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length (cost in cycles); measured A=24 production evidence is recorded in `spec/notes/`.
 - **Integrity, not confidentiality.** The proof attests what ran and what it produced; inputs are public. Privacy belongs to an application layer.
 - **Unaudited proof engine.** The proving code is research code: internally hardened (F-49, 2026-12-24) but **not independently audited**. Production reliance waits for the audit gate (`spec/zksandbox.md` §8); lineage/attribution is recorded in [`engine/PROVENANCE.md`](engine/PROVENANCE.md).
 - **CI** workflows cover the compiler/verifier, V-01/V-05 release gates, and vector gates.
-- **Roadmap.** **0.3.0 feature scope DONE 2026-12-24:** guest deterministic GC (F-16, AOT script-heap bridge + real gc image; pressure-vector gc proof verified on 8 GB box, default-script proof deferred to F-48e.5) and `zks image` manager + official image index (F-47). F-49 internal backend hardening **DONE 2026-12-24** (not an audit); **F-52 real-image closure bug DONE 2026-12-25 (V-05 gate now 11/11); P-12 sparse Twist probe GO 2026-12-26 (not yet production; F-55 queued after F-48e.5); next:** F-48e .4 remainder + .5 explicit bounded paging (`ram` hard-cap target; F-48e.5 acceptance is the memory cap + proof identity only — wall time is informational, optimization deferred to F-56/F-57), then F-55 sparse Twist production migration, F-53 run timeout, then 0.3.0 release cut (F-54), then F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register, before F-50. F-56 (prover speed follow-ups: CPU parallelism, 128-bit field math, Shout/Spartan/witness profiling) and F-57 (dedicated PCS/Ligerito commit/open performance; working note `spec/notes/prover-speed-levers-2026-12-26.md`) are queued as backlog after F-55/cut. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
+- **Roadmap.** **0.3.0 feature scope DONE 2026-12-24:** guest deterministic GC (F-16, AOT script-heap bridge + real gc image; pressure-vector gc proof verified on 8 GB box, default-script proof completed under F-48e.5 at 512m/10g: 748,926 B sha256 `6e566991…`, `zks verify OK`) and `zks image` manager + official image index (F-47). F-49 internal backend hardening **DONE 2026-12-24** (not an audit); **F-52 real-image closure bug DONE 2026-12-25 (V-05 gate now 11/11); P-12 sparse Twist probe GO 2026-12-26 (not yet production; F-55 queued after F-48e.5); F-48e .1–.5 DONE 2026-12-30** (explicit bounded paging; `[memory] ram` is the total process resident-memory cap for A=24 CT/batch: peak RSS/VmHWM ≤ `ram` + 32 MiB fixed allowance, OS page cache outside `ram`, `scratch` is disk capacity, no cgroup required; 8 GB box A/B proofs byte-identical + verify OK; acceptance = memory cap + proof identity only, wall time informational, optimization deferred to F-56/F-57); **next:** F-55 sparse Twist production migration, F-53 run timeout, then 0.3.0 release cut (F-54), then F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register, before F-50. F-56 (prover speed follow-ups: CPU parallelism, 128-bit field math, Shout/Spartan/witness profiling) and F-57 (dedicated PCS/Ligerito commit/open performance; working note `spec/notes/prover-speed-levers-2026-12-26.md`) are queued as backlog after F-55/cut. 0.4.0: WASM source image (F-41). On hold / later: independent audit (F-50), Windows native (F-42), GPU prover acceleration (F-43), Rust image, private mode (F-36); F-13 parked. F-05b done (F-45/F-46).
 
 ## References
 

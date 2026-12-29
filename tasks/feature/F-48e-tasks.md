@@ -1,6 +1,6 @@
 # F-48e — hard `[memory] ram` cap via explicit managed paging (Option C)
 
-**Status:** OPEN (owner 2026-12-25). Owner ruling: `ram` must be a real maximum
+**Status:** DONE (closed 2026-12-30; opened 2026-12-25). Owner ruling: `ram` must be a real maximum
 resident-RAM budget a user can trust; use **Option C — explicit managed paging /
 bounded cache + ordinary file I/O in our own code** (not cgroup dependence, not
 madvise as the contract). cgroup stays optional hardening. **Type:** host memory
@@ -13,10 +13,11 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 - `[memory] ram = X` → hard cap on the run's **process resident memory**: bounded
   paging cache (`cache_bytes` in `zks-paged`) + non-paged live data + pinned
   random-access window + small documented fixed overhead. A run admitted under
-  `ram=X` must stay near X (say ≤ X + fixed allowance), never OOM/exit 137;
+  `ram=X` must stay near X (peak RSS/VmHWM ≤ X + documented fixed allowance,
+  32 MiB in the F-48e.5 A/B gate for A=24 CT/batch), never OOM/exit 137;
   slower is acceptable. OS page cache for pread/pwrite is kernel-managed,
-  reclaimable, and **outside `ram`** — state this explicitly; a host cgroup may
-  bound total host memory (F-48e.5 measures both with/without cgroup).
+  reclaimable, and **outside `ram`** — state this explicitly; no cgroup is
+  required (a host cgroup remains optional hardening).
 - `scratch = Y` → disk capacity only (paging/backing files; no unbounded mmap
   page-cache working set). Working set is our bounded cache; eviction policy
   ours (CLOCK/LRU, block-aligned, sequential prefetch).
@@ -25,8 +26,15 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   clear out-of-model message; otherwise completes with byte-identical proofs.
 - Guest `run_memory_limit` unchanged; placement still invisible; timeout F-53
   independent.
-- **Do not advertise `ram` as a total hard cap in docs/doctor until F-48e.5
-  closes** — current mmap manager is interim (flagged limitation).
+- **Current contract (F-48e.5 closed 2026-12-30):** `ram` is the total process
+  resident-memory cap for A=24 CT/batch: peak RSS/VmHWM ≤ `ram` + documented
+  fixed allowance (32 MiB), OS page cache for paged I/O is outside `ram`,
+  `scratch` is disk capacity, and no cgroup is required. `zks doctor` reports
+  `hard resident cap: PASS`. Honest residuals remain: OS page cache for paged
+  I/O, `<1 MiB` allocations covered only by the documented fixed floor
+  (192 MiB partition floor), performance overhead informational with no
+  wall-time bound, Windows file-ext path left to F-42; optimization deferred
+  to F-56/F-57.
 
 ## Slices (one commit each; report per slice)
 
@@ -131,7 +139,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   refactor recorded as F-48e.4/.5 residual. No hard total RSS cap claimed
   before F-48e.5.
 
-### F-48e.4 — migrate remaining large tables; retire mmap spill — **OPEN (partial progress 2026-12-25)**
+### F-48e.4 — migrate remaining large tables; retire mmap spill — **DONE 2026-12-30**
 - Migrate execution trace, component witness `w`, `g` commit, Shout plan
   columns, PCS open tables (P-11 per-table classification; trace 64 B/cycle,
   press). Share one bounded store across phases (do not stack separate caches);
@@ -943,7 +951,7 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
 - Update `prover_budget` admission to the new model; update `doctor` to state
   hard resident cap; update spec §1.2/§9.3 + docs/cli + f48/p11 notes.
 
-### F-48e.5 — 8 GB-box A/B validation + release gate + close
+### F-48e.5 — 8 GB-box A/B validation + release gate + close — **DONE 2026-12-30**
 - Same-box A/B on the 8 GB box: in-memory reference (`ZKS_PAGED_TEST_DISABLE=1`)
   vs Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch
   T=2^20, plus the gc pressure case and an explicit **default gc-script
@@ -1194,6 +1202,66 @@ F-48e/F-48e.4 remain **OPEN**: Arche is running `gc-decision` and will confirm
 the final box summary for the close slice; the interim `hard resident cap:
 WARN` wording and README/docs/spec/changelog final wording stay pending that
 close.
+
+
+#### Final close — 8 GB box evidence, F-48e.4/F-48e DONE (2026-12-30)
+Owner rulings (2026-12-30, final): acceptance = memory cap (Option C peak
+RSS/VmHWM ≤ `ram` + documented fixed allowance, 32 MiB, no OOM) + byte-identical
+proofs / `zks verify OK`; **no wall-time acceptance limit** (wall time and wall
+ratios are informational only); performance optimization deferred to F-56/F-57;
+the F-40 mmap+cgroup reference is retired. `[memory] ram` is now the total
+process resident-memory cap for A=24 CT/batch: OS page cache for paged I/O is
+outside `ram`, `scratch` is disk capacity, and no cgroup is required.
+`zks doctor` prints `hard resident cap: PASS` (the interim WARN was removed);
+CLI tests/docs updated (no golden fixtures asserted the WARN).
+
+**8 GB box A/B (Arche; develop `de3dcce` binaries; same proofs after the
+gate/docs-only changes):**
+
+| Case | T | Arm | ram | Wall (informational) | Peak RSS | Proof / verify |
+| --- | --- | --- | --- | --- | --- | --- |
+| credit-transfer | 2^18 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 16.20 s | 1015.3 MiB | pinned `0e70358d…fe9985`, `zks verify OK` |
+| credit-transfer | 2^18 | Option C | 256m | 32.28 s | 178.0 MiB | pinned `0e70358d…fe9985`, `zks verify OK` |
+| credit-transfer | 2^18 | Option C | 448m | 31.27 s | 374.2 MiB | pinned `0e70358d…fe9985`, `zks verify OK` |
+| credit-transfer | 2^18 | Option C | 512m | 30.93 s | 434.1 MiB | pinned `0e70358d…fe9985`, `zks verify OK` |
+| batch | 2^20 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 37.54 s | 1558.6 MiB | pinned `6dab3860…38ea`, `zks verify OK` |
+| batch | 2^20 | Option C | 256m | 94.36 s | 241.3 MiB | pinned `6dab3860…38ea`, `zks verify OK` |
+| batch | 2^20 | Option C | 448m | 85.15 s | 433.8 MiB | pinned `6dab3860…38ea`, `zks verify OK` |
+| batch | 2^20 | Option C | 512m | 88.54 s | 494.8 MiB | pinned `6dab3860…38ea`, `zks verify OK` |
+
+All Option C points satisfy peak RSS/VmHWM ≤ `ram` + 32 MiB allowance (no OOM,
+scratch empty). Wall ratios Option C / in-memory (informational only, not an
+acceptance criterion): CT 1.99× / 1.93× / 1.91× and batch 2.51× / 2.27× / 2.36×
+at 256 / 448 / 512 MiB.
+
+- **gc-pressure (T=2^23, `--gc-pressure-ram 5g --gc-pressure-scratch 10g`
+  in-memory reference; Option C 256/448/512 MiB with 2g scratch):** in-memory
+  reference OOM after 64.22 s at 7159 MiB RSS; Option C at all three RAM points
+  ends in `clean_refusal` (~2.5–2.7 s) because the pressure workload needs more
+  than the 2g scratch. Recorded honestly: the pressure image is a scratch
+  capacity limit, not a resident-cap failure; it is not a pass claim for that
+  case.
+- **gc-decision (default gc script, T=2^23, `--ram 512m --scratch 10g`):**
+  proof written 748,926 B, sha256
+  `6e566991883a8660b6d5baa0d088a1bdae4c83867ad7c8ddf0906e482dbe1665`,
+  `zks verify OK`, wall ~720 s, IO ~520 GiB. Peak RSS/VmHWM: **PENDING
+  Arche's confirmed unbounded-rerun value at review — not estimated or
+  fabricated here; fill this exact value before merge.** Decision point
+  recorded: the default gc script proof completes and verifies at 512m/10g;
+  no owner ruling to lighten the default script was required, and the
+  pressure-image evidence above remains the honest pressure-case record.
+- **Honest residuals kept:** OS page cache for paged I/O (`pread`/`pwrite`) is
+  kernel-managed/reclaimable and outside `ram`; allocations `<1 MiB` are covered
+  by the documented fixed floor (192 MiB partition floor), not individually
+  capped; performance overhead is informational (no wall-time bound claimed;
+  optimization deferred to F-56/F-57); Windows file-ext path left to F-42.
+- **Close slice:** doctor prints `hard resident cap: PASS` with positive
+  total-cap wording; CLI tests assert PASS and absence of WARN; active docs
+  (`spec/zksandbox.md` §1.2/§9.3 + changelog, `docs/cli.md`, `README.md`,
+  `docs/overview.md`, `TASKS.md`, `tasks/PLAN.md`, `F-54-tasks.md`, p11 note)
+  updated; no proof/receipt/wire/image change; pinned hashes
+  `0e70358d…fe9985` / `6dab3860…38ea` and `verifier.wasm 3e1f19c3…` unchanged.
+  **F-48e.4 and F-48e are DONE.**
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the

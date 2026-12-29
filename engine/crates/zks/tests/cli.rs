@@ -1388,7 +1388,7 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     let repo_s = repo_root().to_str().unwrap().to_string();
     let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
 
-    // Default 1g RAM: target partition PASS, interim hard-cap WARN (non-fatal).
+    // Default 1g RAM: target partition PASS and total resident-cap PASS.
     let out = zks_in(&cwd, &["doctor"], &envs);
     assert!(out.status.success(), "doctor default: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
@@ -1396,7 +1396,9 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(so.contains("fixed floor 192.00 MiB + pinned m0_list window 128.00 MiB + cache/streams 704.00 MiB"), "{so}");
     assert!(so.contains("twist 469.33 MiB + other 234.67 MiB"), "{so}");
     assert!(so.contains("minimum ram 384.00 MiB"), "{so}");
-    assert!(so.contains("hard resident cap: WARN"), "{so}");
+    assert!(so.contains("hard resident cap: PASS"), "{so}");
+    assert!(!so.contains("hard resident cap: WARN"), "{so}");
+    assert!(so.contains("ram is the total process resident-memory budget for A=24 CT/batch"), "{so}");
     assert!(so.contains("Shout ra/phi/columns are paged in one shared cache"), "{so}");
     assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
     assert!(so.contains("result: PASS"), "{so}");

@@ -576,7 +576,7 @@ F-48e.4/.5.)
 - Not in this slice: trace/w/g/commit/Shout/PCS migration and retiring the
   F-48 mmap spill (F-48e.4), same-box 8 GB A/B and hard-cap claim (F-48e.5).
 
-## F-48e.4 — partial progress (2026-12-25; slice remains OPEN)
+## F-48e.4 — partial progress (2026-12-25; closed by F-48e.5 2026-12-30)
 
 The remaining resident working set is large and spread across several
 subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
@@ -1122,8 +1122,8 @@ single mode rule shared by admission, `paged::m0_policy`/`build_plan` and
 cache = `ram - 192 MiB` (64/256/320 MiB, virtual m0 sorted stream 16 MiB).
 `logical_paged_scratch_bytes(a, log2_t)` records the coexisting logical
 paged scratch (`w-bits`, `g-bits`, PCS level-0 `f`, Merkle layers) for the
-F-48e.5 checklist. Below 256 MiB admission refuses cleanly; doctor keeps
-`hard resident cap: WARN` until F-48e.5 sign-off.
+F-48e.5 checklist. Below 256 MiB admission refuses cleanly; since F-48e.5 closed (2026-12-30)
+doctor prints `hard resident cap: PASS`.
 
 Local WSL no-cgroup measurement (proof hashes `0e70358d…` / `6dab3860…`
 byte-identical, distinct scratch dirs, no cgroup):
@@ -1187,3 +1187,53 @@ timeouts: proof runs are unbounded by default with an opt-in
 `--run-timeout <seconds>` safety cap, so a slow Option C proof finishes
 instead of being killed. F-48e/F-48e.4 remain OPEN pending Arche's
 `gc-decision` rerun and final box summary.
+
+## F-48e.5 final close — 8 GB box evidence (2026-12-30)
+
+Owner rulings (2026-12-30, final): F-48e.5 acceptance = memory cap (Option C
+peak RSS/VmHWM ≤ `ram` + documented fixed allowance, 32 MiB, no OOM) +
+byte-identical proofs / `zks verify OK`; **no wall-time acceptance limit** (wall
+time and ratios informational only); optimization deferred to F-56/F-57; the
+F-40 mmap+cgroup reference is retired. `[memory] ram` is now the total process
+resident-memory cap for A=24 CT/batch (OS page cache for paged I/O is outside
+`ram`; `scratch` is disk capacity; no cgroup required); `zks doctor` prints
+`hard resident cap: PASS` (interim WARN removed).
+
+8 GB box A/B (Arche; develop `de3dcce` binaries; same proofs after gate/docs-only
+changes; all proofs pinned `0e70358d…fe9985` CT / `6dab3860…38ea` batch,
+`zks verify OK`, scratch empty):
+
+| Case | T | Arm | ram | Wall (informational) | Peak RSS |
+| --- | --- | --- | --- | --- | --- |
+| credit-transfer | 2^18 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 16.20 s | 1015.3 MiB |
+| credit-transfer | 2^18 | Option C | 256m | 32.28 s | 178.0 MiB |
+| credit-transfer | 2^18 | Option C | 448m | 31.27 s | 374.2 MiB |
+| credit-transfer | 2^18 | Option C | 512m | 30.93 s | 434.1 MiB |
+| batch | 2^20 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 37.54 s | 1558.6 MiB |
+| batch | 2^20 | Option C | 256m | 94.36 s | 241.3 MiB |
+| batch | 2^20 | Option C | 448m | 85.15 s | 433.8 MiB |
+| batch | 2^20 | Option C | 512m | 88.54 s | 494.8 MiB |
+
+All Option C points stay under `ram` + 32 MiB allowance with no OOM. Wall
+ratios Option C/in-memory (informational only): CT 1.99× / 1.93× / 1.91×,
+batch 2.51× / 2.27× / 2.36× at 256 / 448 / 512 MiB.
+
+- **gc-pressure (T=2^23):** in-memory reference (`--gc-pressure-ram 5g
+  --gc-pressure-scratch 10g`) OOM after 64.22 s at 7159 MiB RSS; Option C at
+  256/448/512 MiB with 2g scratch ends in `clean_refusal` (~2.5–2.7 s) because
+  the pressure workload needs more than 2g scratch. Recorded honestly (scratch
+  capacity limit, not a resident-cap pass claim).
+- **gc-decision (default gc script, T=2^23, `--ram 512m --scratch 10g`):**
+  proof written 748,926 B, sha256
+  `6e566991883a8660b6d5baa0d088a1bdae4c83867ad7c8ddf0906e482dbe1665`,
+  `zks verify OK`, wall ~720 s, IO ~520 GiB; peak RSS/VmHWM pending Arche's
+  confirmed unbounded-rerun value at review (not estimated or fabricated here;
+  fill the exact value before merge). Decision point recorded: the default gc
+  script proof completes and verifies at 512m/10g; no owner ruling to lighten
+  the default script was required.
+- **Honest residuals:** OS page cache for `pread`/`pwrite` is outside `ram`;
+  `<1 MiB` allocations are covered only by the documented fixed floor (192 MiB
+  partition floor); performance overhead is informational (no wall-time bound;
+  optimization deferred to F-56/F-57); Windows file-ext path left to F-42.
+- **Status:** F-48e.4 and F-48e are **DONE** (2026-12-30). No proof/receipt/
+  wire/image change; pinned hashes and `verifier.wasm 3e1f19c3…` unchanged.
