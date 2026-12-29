@@ -172,20 +172,40 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    engine/target/release/zks compile examples/credit-transfer-batch/script.js -o /tmp/f48e5-batch.zks
    # copy both .zks files to the box and pass --ct-bundle / --batch-bundle below.
 
-4. Determine the cgroup invocation that actually enforces MemoryMax on this box.
-   --cgroup-prefix accepts {ram} (MiB number) and {case}; --cgroup-peak-file
-   accepts the same placeholders and must point at cgroup v2 memory.peak:
-   # systemd v2 (delegated): systemd-run --user --scope -p MemoryMax={ram}M --
-   # root systemd:           sudo systemd-run --scope -p MemoryMax={ram}M --
-   # manual v2:              sudo mkdir -p /sys/fs/cgroup/f48e5-{case}-{ram} && \\
-   #                          echo $(({ram}*1048576)) | sudo tee /sys/fs/cgroup/f48e5-{case}-{ram}/memory.max
-   # peak file example: /sys/fs/cgroup/f48e5-{case}-{ram}/memory.peak
-   Verify enforcement with a 600 MiB allocation before trusting any cgroup result.
+4. Manual cgroup v2 setup + 600 MiB enforcement check (once on the box).
+   ONE concrete mechanism for both invocation and peak measurement:
+   compiler/tools/f48e5-cgroup-run.sh (run via sudo). It enables 'memory' in
+   the parent cgroup.subtree_control, creates the per-run cgroup, sets
+   memory.max = {ram} MiB, resets memory.peak, writes its PID to cgroup.procs,
+   verifies membership, then execs /usr/bin/time -> zks (same PID, so the
+   cgroup peak is for that exact run). --cgroup-prefix calls this wrapper with
+   /sys/fs/cgroup/f48e5-{case}-{ram} and {ram}; --cgroup-peak-file points at
+   THAT SAME directory's memory.peak. {case} and {ram} (MiB number) are
+   expanded per run by the gate.
+   # a) cgroup v2 memory controller + enablement in the parent
+   cat /sys/fs/cgroup/cgroup.controllers | tr ' ' '\\n' | grep -qx memory
+   echo +memory | sudo tee /sys/fs/cgroup/cgroup.subtree_control
+   # b) 600 MiB enforcement check through the exact wrapper (512 MiB limit)
+   sudo bash "$PWD/compiler/tools/f48e5-cgroup-run.sh" \\
+     /sys/fs/cgroup/f48e5-enforcement-check 512 \\
+     python3 -c 'bytearray(600*1024*1024); print("UNEXPECTED SUCCESS")'
+   # expected: nonzero exit (OOM-killed / MemoryError), NOT "UNEXPECTED SUCCESS"
+   cat /sys/fs/cgroup/f48e5-enforcement-check/memory.peak  # <= 536870912 bytes
+   sudo rmdir /sys/fs/cgroup/f48e5-enforcement-check
+   # c) pre-create per-run cgroups for the gate user (peak reset falls back to
+   #    sudo when the control file is root-owned)
+   for c in ct batch gc-pressure gc-decision; do
+     for r in 256 448 512; do
+       CG="/sys/fs/cgroup/f48e5-\${c}-\${r}"
+       sudo mkdir -p "$CG" && sudo chown "$USER:$USER" "$CG"
+     done
+   done
 
-5. Run the full A/B (example with sudo systemd-run; adjust --cgroup-prefix):
+5. Run the full A/B with the SAME wrapper + peak file (manual cgroup v2):
+   CG_BIN="$PWD/compiler/tools/f48e5-cgroup-run.sh"
    node compiler/tools/f48e5-ab-gate.mjs \\
      --zks "$ZKS" --zks-inmem "$ZKS_INMEM" \\
-     --cgroup-prefix "sudo systemd-run --scope -p MemoryMax={ram}M --" \\
+     --cgroup-prefix "sudo bash $CG_BIN /sys/fs/cgroup/f48e5-{case}-{ram} {ram}" \\
      --cgroup-peak-file "/sys/fs/cgroup/f48e5-{case}-{ram}/memory.peak" \\
      --ct-bundle /tmp/f48e5-ct.zks --batch-bundle /tmp/f48e5-batch.zks \\
      --gc-pressure-dir /tmp/f48e5-gc-pressure \\
@@ -218,6 +238,20 @@ function run(cmd, args, env = {}, timeoutMs = 900_000) {
     cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 96 << 20,
     timeout: timeoutMs, env: { ...process.env, ...env },
   });
+}
+function resetCgroupPeak(peakPath, label) {
+  try { fs.writeFileSync(peakPath, 'reset\n'); return; }
+  catch (e) {
+    if (e.code !== 'EACCES' && e.code !== 'EPERM') {
+      fail(`${label}: cannot reset cgroup memory.peak ${peakPath}: ${e.message}`);
+    }
+  }
+  // cgroupfs control files can be root-owned even when the runbook creates the
+  // cgroup for the gate user; retry with sudo (same privilege as the wrapper).
+  const r = spawnSync('sudo', ['sh', '-c', 'echo reset > "$1"', 'sh', peakPath], { encoding: 'utf8' });
+  if (r.status !== 0) {
+    fail(`${label}: cannot reset cgroup memory.peak ${peakPath}: ${(r.stderr || r.stdout || '').trim()}`);
+  }
 }
 function expandPlaceholders(s, cname, ram) {
   const mib = String(ram).replace(/[a-zA-Z]/g, '');
@@ -450,10 +484,8 @@ function main() {
           ? expandPlaceholders(o.cgroupPeakFile, cname, ram)
           : '';
         if (peakPath && fs.existsSync(peakPath)) {
-          if (peakPath.endsWith('memory.peak')) {
-            try { fs.writeFileSync(peakPath, 'reset\n'); }
-            catch (e) { fail(`${label}: cannot reset cgroup memory.peak ${peakPath}: ${e.message}`); }
-          } else fs.rmSync(peakPath, { force: true });
+          if (peakPath.endsWith('memory.peak')) resetCgroupPeak(peakPath, label);
+          else fs.rmSync(peakPath, { force: true });
         }
         const started = Date.now();
         const r = run(cmd[0], cmd.slice(1), env,
