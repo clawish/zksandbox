@@ -181,7 +181,8 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    cgroup peak is for that exact run). --cgroup-prefix calls this wrapper with
    /sys/fs/cgroup/f48e5-{case}-{ram} and {ram}; --cgroup-peak-file points at
    THAT SAME directory's memory.peak. {case} and {ram} (MiB number) are
-   expanded per run by the gate.
+   expanded per run by the gate. sudo's default env_reset strips the gate's
+   ZKS_* variables, so --preserve-env must list them explicitly (see step 5).
    # a) cgroup v2 memory controller + enablement in the parent
    cat /sys/fs/cgroup/cgroup.controllers | tr ' ' '\\n' | grep -qx memory
    echo +memory | sudo tee /sys/fs/cgroup/cgroup.subtree_control
@@ -205,7 +206,7 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    CG_BIN="$PWD/compiler/tools/f48e5-cgroup-run.sh"
    node compiler/tools/f48e5-ab-gate.mjs \\
      --zks "$ZKS" --zks-inmem "$ZKS_INMEM" \\
-     --cgroup-prefix "sudo bash $CG_BIN /sys/fs/cgroup/f48e5-{case}-{ram} {ram}" \\
+     --cgroup-prefix "sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL bash $CG_BIN /sys/fs/cgroup/f48e5-{case}-{ram} {ram}" \\
      --cgroup-peak-file "/sys/fs/cgroup/f48e5-{case}-{ram}/memory.peak" \\
      --ct-bundle /tmp/f48e5-ct.zks --batch-bundle /tmp/f48e5-batch.zks \\
      --gc-pressure-dir /tmp/f48e5-gc-pressure \\
@@ -224,7 +225,10 @@ Notes:
   ZKS_HOSTMEM_LEGACY_POOL=1 AND ZKS_PAGED_TEST_DISABLE=1 under external cgroup
   MemoryMax at 256/448/512m: ZKS_HOSTMEM_LEGACY_POOL=1 alone only changes
   allocator placement and still runs Option C paging, so it is NOT a legacy
-  reference. cgroup peak is required; OOM/refusal is recorded, not hidden.
+  reference. sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL
+  is required in --cgroup-prefix so sudo's env_reset does not strip the legacy
+  allocator/paging switches before the wrapper execs zks. cgroup peak is
+  required; OOM/refusal is recorded, not hidden.
 - option-c arms use the plain (switch-free) --zks binary with
   --ram 256m|448m|512m --scratch 2g without any cgroup.
 - gc-decision mode records the measured outcome (proof / clean refusal / OOM / timeout)

@@ -37,8 +37,8 @@ echo reset > "$CG/memory.peak"
 echo "f48e5-cgroup: cg=$CG memory.max=$(cat "$CG/memory.max")" >&2
 
 echo $$ > "$CG/cgroup.procs"
-REL="${CG#/sys/fs/cgroup}"
-awk -F: -v want="/$REL" '$3 == want { found = 1 } END { exit !found }' /proc/self/cgroup || {
+REL="${CG#/sys/fs/cgroup}" # already starts with "/" (e.g. /f48e5-ct-256)
+awk -F: -v want="$REL" '$3 == want { found = 1 } END { exit !found }' /proc/self/cgroup || {
   echo "f48e5-cgroup: failed to enter $CG (see /proc/self/cgroup)" >&2
   exit 2
 }
