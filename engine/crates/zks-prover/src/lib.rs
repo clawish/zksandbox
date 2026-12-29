@@ -23,7 +23,7 @@
 //!   still panic, matching the other `zks-*` crates.
 //! - Python's test-only `hooks={"trace": fn}` is
 //!   [`prove::prove_instance_with_trace_hook`] / the `hook` argument
-//!   of [`prove::prove_execution`].
+//!   of [`prove::prove_execution_owned`].
 //! - The verifier-safe derivation/shared helpers (`common`, `keygen`,
 //!   `params`) live in `zks-protocol`; this crate re-exports them for API
 //!   compatibility.
@@ -50,6 +50,6 @@ pub use keygen::{
 };
 pub use prove::{
     Execution, ProverError, StagedExecution, TraceHook, execute, execute_with_derived, prove,
-    prove_execution, prove_execution_owned, prove_execution_staged, prove_instance,
+    prove_execution_owned, prove_execution_staged, prove_instance,
     prove_instance_with_trace_hook,
 };

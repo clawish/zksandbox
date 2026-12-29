@@ -1158,3 +1158,19 @@ wall 164.71 s vs 148.29 s at 512 MiB / 320 MiB cache). The old 6 GiB guard
 targeted random `m0` thrash and is raised to 64 GiB, with explicit wall
 ceilings (CT 90 s, batch 240 s) and RSS residual allowances as the
 authoritative bounds. Process RSS remains bounded by the explicit cache.
+
+**Owner ruling (2026-12-29) — legacy path retired:** the new project does not
+maintain legacy code. The F-40 `MAP_SHARED` / `ZKS_HOSTMEM_LEGACY_POOL`
+manager path, the `mmap+cgroup` A/B reference, and the `zks-paged` process-global
+shared store / `zks-pcs` `commit_packed` compat wrapper were removed from
+`develop` (`1b3b578` base); all historical mmap+cgroup numbers above remain
+as historical notes only. Modern coverage is the direct anonymous-mmap
+allocator (`anon_alloc`/`anon_realloc`/`anon_dealloc`, `CountingAlloc`) and
+explicit per-proof `PagingPlan.store` threading. Measured 8 GB box A/B
+(Arche, pinned hashes `0e70358d…fe9985` CT / `6dab3860…38ea` batch
+byte-identical, `zks verify OK`): Option C vs in-memory wall ratios
+**1.91–2.50×**, peak RSS under `ram + 32 MiB` at all CT/batch points
+(256/448/512 MiB); exact per-point wall/RSS/IO values are in Arche's box JSON.
+`gc-pressure` now uses its own large reference pool (5g/10g) and
+`gc-decision` defaults to `--ram 512m --scratch 10g` so the T=2^23 hard-cap
+run is actually attempted and its outcome recorded for owner ruling.

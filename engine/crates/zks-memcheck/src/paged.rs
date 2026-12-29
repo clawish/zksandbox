@@ -197,21 +197,6 @@ fn make_store(cache_bytes: u64, scratch_dir: &std::path::Path, tag: &str) -> Blo
     )
 }
 
-/// Replace the process-wide shared PCS/table store with this plan's store.
-/// A later `PagingPlan` (e.g. a different image profile `A`) must become the
-/// one shared store for all phases; keeping the first store would split PCS
-/// and twist/Shout onto two caches/budgets. If an older store is returned,
-/// dropping it here releases that store handle (its live tables are unlinked
-/// and close when their owning phase/plan releases them).
-fn replace_shared_store(store: &BlockStore, a: u32) {
-    if let Some(old) = zks_paged::register_shared_store(store.clone()) {
-        eprintln!(
-            "[zks-paged] replaced process shared store with new PagingPlan A={a} (PCS and all phases now share this store)"
-        );
-        drop(old);
-    }
-}
-
 /// Build the F-48e.3 paging plan from the process-wide host config.
 /// - `Pinned` (when `ram >= floor + 8*2^A + 112 MiB`): `m0_list` stays a dense
 ///   resident `Vec<u64>` of exactly `8*2^A` bytes (the pinned random window);
@@ -261,7 +246,6 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
             return None;
         }
         let store = make_store(pinned.cache_streams_bytes, &dir, "twist");
-        replace_shared_store(&store, a);
         return Some(PagingPlan {
             mode,
             partition: pinned,
@@ -281,7 +265,6 @@ fn build_plan(a: u32) -> Option<PagingPlan> {
     let m0_cache = (16 * MIB).min(sorted.cache_streams_bytes / 4).max(2 * BLOCK_BYTES as u64);
     let twist_cache = sorted.cache_streams_bytes.saturating_sub(m0_cache);
     let store = make_store(sorted.cache_streams_bytes, &dir, "twist");
-    replace_shared_store(&store, a);
     Some(PagingPlan {
         mode: RandomAccessMode::AddressSorted,
         partition: sorted,
@@ -706,9 +689,6 @@ pub(crate) mod tests {
         assert!(Arc::ptr_eq(&p24, &p24_again));
         drop(p24_again);
         let p24_weak = Arc::downgrade(&p24);
-        // PCS's shared store is the active plan's store (A=24 cache = 1728 MiB).
-        let shared24 = zks_paged::shared_store().expect("A=24 shared store");
-        assert_eq!(shared24.config().cache_bytes, p24_cfg.cache_bytes);
 
         // Switching A=24 -> A=25 must evict the old plan and drop its
         // store/cache, not retain both (A=25 pinned window is 256 MiB).
@@ -723,13 +703,7 @@ pub(crate) mod tests {
         );
         assert!(Arc::ptr_eq(&p25, &plan(25).expect("A=25 cached")));
         let p25_cfg = p25.store.config();
-        let shared25 = zks_paged::shared_store().expect("A=25 shared store");
-        assert_eq!(
-            shared25.config().cache_bytes, p25_cfg.cache_bytes,
-            "PCS shared store must be the new A=25 store, not the old A=24 store"
-        );
         assert_ne!(p24_cfg.cache_bytes, p25_cfg.cache_bytes);
-        assert_ne!(shared24.config().cache_bytes, shared25.config().cache_bytes);
 
         // A<24 after A>=24 returns None without disturbing the active A=25.
         assert!(plan(23).is_none());
@@ -743,13 +717,7 @@ pub(crate) mod tests {
         assert_eq!(p24_b.twist_cache_bytes, 1728 << 20);
         assert_eq!(p24_b.m0_cache_bytes, 128 << 20);
         assert!(p25_weak.upgrade().is_none(), "A=24 must evict/drop the old A=25 plan");
-        assert_eq!(
-            zks_paged::shared_store()
-                .expect("A=24 rebuilt shared store")
-                .config()
-                .cache_bytes,
-            p24_b.store.config().cache_bytes
-        );
+        assert_eq!(p24_b.store.config().cache_bytes, p24_cfg.cache_bytes);
         // A>28 is outside the model and has no plan.
         assert!(plan(29).is_none());
     }
@@ -761,12 +729,9 @@ pub(crate) mod tests {
         let p24 = test_plan(24).expect("A=24 in-flight plan");
         let p24_weak = Arc::downgrade(&p24);
         let cfg24 = p24.store.config();
-        // Another thread starts A=25: cache evicts A=24 (no cache Arc), and
-        // the legacy shared store is replaced by A=25's store.
+        // Another thread starts A=25: cache evicts A=24 (no cache Arc).
         let p25 = test_plan(25).expect("A=25 concurrent plan");
-        let shared = zks_paged::shared_store().expect("A=25 shared store");
-        assert_eq!(shared.config().cache_bytes, p25.store.config().cache_bytes);
-        assert_ne!(shared.config().cache_bytes, cfg24.cache_bytes);
+        assert_ne!(cfg24.cache_bytes, p25.store.config().cache_bytes);
         // The in-flight proof's Arc keeps its own A=24 plan/store alive and
         // usable; its tables are accounted in A=24's store, not A=25's.
         assert!(p24_weak.upgrade().is_some(), "in-flight Arc keeps old plan alive");

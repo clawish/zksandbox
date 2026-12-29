@@ -1,7 +1,7 @@
-//! F-48e.4 paged PCS equivalence: with a shared `zks-paged` store registered,
-//! `BitPCS::commit_packed` / `open_packed` must produce byte-identical roots
-//! and proofs to the dense path, release every backing table, and follow a
-//! replaced shared store (store A -> store B) instead of staying on the first.
+//! F-48e.4 paged PCS equivalence: with an explicitly supplied `zks-paged`
+//! store, `BitPCS::commit_packed_with_store` / `open_packed` must produce
+//! byte-identical roots and proofs to the dense path, release every backing
+//! table, and use only the caller's store (never a process-global one).
 #![cfg(feature = "paged")]
 
 use zks_field::K;
@@ -46,47 +46,6 @@ fn store_for(tag: &str, dir: &std::path::Path) -> BlockStore {
     .unwrap()
 }
 
-fn run_pair(store: &BlockStore, n: usize, bits: usize, seed: u64) {
-    // n = packed variable count (ell = n + 7), λ=2, two levels, reps=2 on
-    // level 0 (exercises folds, encoding, padded Merkle layers and paged
-    // ring-switch tables).
-    let p = LigeritoParams::new(n, vec![3, 2], vec![2, 1], vec![5, 4]);
-    let mut rng = Rng(seed);
-    let bits_v = rng.packed(1usize << bits);
-    let r = rng.ks(bits);
-
-    // Dense reference (unchanged pre-F-48e.4 path, called directly).
-    let mut tr_d = Transcript::new_default(b"t");
-    let (root_d, st_d) = lg::commit_stripped(&p, Hasher::Sha256, rsw::pack_packed(&bits_v));
-    lg::absorb_setup(&p, &root_d, &mut tr_d);
-    let (rs_d, r_s_d, v_d, y_d) = rsw::rs_prove_packed_value(&bits_v, &r, &mut tr_d);
-    let lig_d = lg::open_owned_repack(&p, Hasher::Sha256, st_d, &r_s_d, v_d, &mut tr_d, &|| {
-        rsw::pack_packed(&bits_v)
-    });
-
-    // Paged path through the currently registered shared store.
-    let key = Commitment {
-        root: root_d.clone(),
-        n,
-    };
-    let pcs = BitPCS::new(p.clone());
-    let mut tr_p = Transcript::new_default(b"t");
-    let (cm_p, st_p) = pcs.commit_packed(&bits_v, &mut tr_p);
-    assert_eq!(cm_p, key, "paged commit root differs from dense");
-    let (y_p, pf_p) = pcs.open_packed(st_p, &bits_v, &r, &mut tr_p);
-    assert_eq!(y_p, y_d, "paged opening value differs");
-    assert_eq!(pf_p.0, rs_d, "paged ring-switch proof differs");
-    assert_eq!(pf_p.1, lig_d, "paged Ligerito proof differs");
-
-    // Verifier accepts the paged proof on a fresh transcript.
-    let mut tv = Transcript::new_default(b"t");
-    pcs.absorb_commitment(&cm_p, &mut tv);
-    pcs.verify(&cm_p, &r, y_p, &pf_p, &mut tv)
-        .expect("paged proof must verify");
-
-    assert_eq!(store.active_tables(), 0, "all paged PCS tables released");
-}
-
 fn run_pair_explicit(store: &BlockStore, n: usize, bits: usize, seed: u64) {
     let p = LigeritoParams::new(n, vec![3, 2], vec![2, 1], vec![5, 4]);
     let mut rng = Rng(seed);
@@ -125,7 +84,7 @@ fn run_pair_explicit(store: &BlockStore, n: usize, bits: usize, seed: u64) {
 }
 
 #[test]
-fn paged_pcs_uses_replaced_store_and_releases_tables() {
+fn paged_pcs_uses_only_explicit_store_and_releases_tables() {
     let base = std::env::temp_dir().join(format!("zks-pcs-paged-test-{}", std::process::id()));
     let dir_a = base.join("a");
     let dir_b = base.join("b");
@@ -135,67 +94,33 @@ fn paged_pcs_uses_replaced_store_and_releases_tables() {
 
     let store_a = store_for("store-a", &dir_a);
     let store_b = store_for("store-b", &dir_b);
-    assert!(
-        zks_paged::shared_store().is_none(),
-        "fresh process has no shared store"
-    );
-    assert!(
-        zks_paged::register_shared_store(store_a.clone()).is_none(),
-        "first registration must not replace anything"
-    );
-    assert_eq!(
-        zks_paged::shared_store().expect("store A").config().tag,
-        "store-a"
-    );
-
-    // Replace store A with store B: the previous store is returned so it can
-    // be dropped/closed explicitly; PCS must now use B, not stay on A.
-    let old = zks_paged::register_shared_store(store_b.clone()).expect("replaced store A");
-    assert_eq!(old.config().tag, "store-a");
-    drop(old);
-    assert_eq!(
-        zks_paged::shared_store().expect("store B").config().tag,
-        "store-b"
-    );
 
     // Small multi-level case, then the larger `r_hi >= 14` ring-switch branch.
-    run_pair(&store_b, 8, 15, 7);
-    run_pair(&store_b, 14, 21, 9);
+    run_pair_explicit(&store_b, 8, 15, 7);
+    run_pair_explicit(&store_b, 14, 21, 9);
     assert!(
         store_b.stats().tables_created > 0,
         "PCS must have used store B"
     );
-    assert_eq!(
-        store_a.stats().tables_created,
-        0,
-        "PCS must not have used the replaced store A"
-    );
+    assert_eq!(store_a.stats().tables_created, 0);
     assert_eq!(store_a.active_tables(), 0);
     assert_eq!(store_b.active_tables(), 0);
 
-    // Explicit-store invariant: while the legacy global/shared store is B
-    // (simulating another thread's newer A=25 plan), a proof that passes its
-    // own store A uses ONLY A; B stays untouched and every table is released.
+    // A second proof on a different explicit store uses only its own store.
     let b_created = store_b.stats().tables_created;
     run_pair_explicit(&store_a, 8, 15, 11);
     assert!(
         store_a.stats().tables_created > 0,
-        "explicit-store PCS must create tables in its own store A"
+        "PCS must create tables in its own store A"
     );
     assert_eq!(
         store_b.stats().tables_created,
         b_created,
-        "explicit-store PCS must not touch the global/shared store B"
+        "PCS must not touch another proof's store B"
     );
     assert_eq!(store_a.active_tables(), 0);
     assert_eq!(store_b.active_tables(), 0);
 
-    // Clearing the shared store drops the static handle; PCS then returns to
-    // the dense path and scratch dirs can be cleaned without live backings.
-    let cleared = zks_paged::clear_shared_store().expect("store B cleared");
-    assert_eq!(cleared.config().tag, "store-b");
-    assert!(zks_paged::shared_store().is_none());
-    drop(cleared);
     drop(store_a);
     drop(store_b);
     let _ = std::fs::remove_dir_all(&base);

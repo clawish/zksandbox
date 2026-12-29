@@ -1,6 +1,5 @@
 //! F-48e.4 concurrency invariant: explicit-store PCS commit/open running in
-//! two threads must each use their own supplied store, never a process-global
-//! store registered/replaced by another thread, and release all tables.
+//! two threads must each use their own supplied store and release all tables.
 #![cfg(feature = "paged")]
 
 use zks_field::K;
@@ -104,24 +103,12 @@ fn run_explicit(store: BlockStore, case: Case) {
 fn concurrent_explicit_store_proofs_use_own_stores() {
     let base = std::env::temp_dir().join(format!("zks-pcs-concurrent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
-    let dirs: Vec<_> = ["a", "b", "global"].iter().map(|d| base.join(d)).collect();
+    let dirs: Vec<_> = ["a", "b"].iter().map(|d| base.join(d)).collect();
     for d in &dirs {
         std::fs::create_dir_all(d).unwrap();
     }
     let store_a = store_for("store-a", &dirs[0]);
     let store_b = store_for("store-b", &dirs[1]);
-    let store_global = store_for("store-global", &dirs[2]);
-    // Simulate another thread having registered/replaced the legacy global
-    // store; the explicit-store threads must never touch it.
-    let old = zks_paged::register_shared_store(store_global.clone());
-    assert!(old.is_none());
-    assert_eq!(
-        zks_paged::shared_store()
-            .expect("global store")
-            .config()
-            .tag,
-        "store-global"
-    );
 
     let case_a = dense_case(8, 15, 21);
     let case_b = dense_case(9, 16, 22);
@@ -158,20 +145,10 @@ fn concurrent_explicit_store_proofs_use_own_stores() {
 
     assert!(store_a.stats().tables_created > 0, "thread A used store A");
     assert!(store_b.stats().tables_created > 0, "thread B used store B");
-    assert_eq!(
-        store_global.stats().tables_created,
-        0,
-        "explicit-store proofs must not use the process-global store"
-    );
     assert_eq!(store_a.active_tables(), 0);
     assert_eq!(store_b.active_tables(), 0);
-    assert_eq!(store_global.active_tables(), 0);
 
-    let cleared = zks_paged::clear_shared_store().expect("global cleared");
-    assert_eq!(cleared.config().tag, "store-global");
-    drop(cleared);
     drop(store_a);
     drop(store_b);
-    drop(store_global);
     let _ = std::fs::remove_dir_all(&base);
 }

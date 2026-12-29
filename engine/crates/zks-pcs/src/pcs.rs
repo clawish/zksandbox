@@ -235,7 +235,8 @@ impl BitPCS {
     /// F-48e.4 `paged` feature: commit level 0 into the explicitly supplied
     /// bounded store (the proof's own `PagingPlan` store), or the unchanged
     /// dense path when `store` is `None`. This is the entry point a running
-    /// proof uses: PCS never reads a process-global store, so a concurrent
+    /// proof uses: PCS never reads a process-global store (the global shared
+    /// store was retired), so a concurrent
     /// proof with another profile/A cannot switch the store under this proof.
     #[cfg(feature = "paged")]
     pub fn commit_packed_with_store(
@@ -266,20 +267,6 @@ impl BitPCS {
             },
             st,
         )
-    }
-
-    /// Compatibility wrapper for tests/external callers: uses the legacy
-    /// process-global shared store when one is registered, else dense. The
-    /// prover's `prove_execution` uses [`Self::commit_packed_with_store`] with
-    /// its own plan store instead.
-    #[cfg(feature = "paged")]
-    pub fn commit_packed(
-        &self,
-        bits: &PackedBits,
-        tr: &mut Transcript,
-    ) -> (Commitment, BitStatePacked) {
-        let store = zks_paged::shared_store();
-        self.commit_packed_with_store(store.as_ref(), bits, tr)
     }
 
     /// The packed counterpart of [`BitPCS::open`]: same transcript

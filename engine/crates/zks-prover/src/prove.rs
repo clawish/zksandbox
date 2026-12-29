@@ -333,58 +333,13 @@ fn prove_instance_inner(
     prove_execution_impl(&mut derived, StagedExecution::from_execution(ex), &mut hook)
 }
 
-/// Prove an already-obtained [`Execution`] (the body of
-/// `prove_instance` after `execute`). Exposed so tests (and the
-/// cheating-prover hook) can mutate the trace between the phases,
-/// exactly as Python's `hooks` do.
+/// Prove an already-obtained [`Execution`] with owned `Derived`, so large
+/// fields can be released at their last use instead of staying resident
+/// through PCS opening. Proof bytes are unchanged.
 ///
 /// # Errors
 /// Returns [`ProverError`] on an inconsistent internal claim or a
 /// PCS/derivation failure.
-pub fn prove_execution(
-    derived: &Derived,
-    ex: Execution,
-    hook: &mut Option<&mut TraceHook<'_>>,
-) -> Result<(PublicInstance, Proof), ProverError> {
-    // Backward-compatible borrowed API: the owned path in `zks-sdk` avoids
-    // this clone and releases `Derived`/`Execution` fields after last use.
-    let mut owned = clone_derived(derived);
-    prove_execution_impl(&mut owned, StagedExecution::from_execution(ex), hook)
-}
-
-/// Field-wise clone of `Derived` (the verifier-shared struct has no `Clone`);
-/// only used by the backward-compatible borrowed [`prove_execution`] API.
-fn clone_derived(d: &Derived) -> Derived {
-    Derived {
-        vk: d.vk.clone(),
-        cpu_params: d.cpu_params,
-        program: d.program.clone(),
-        rom: d.rom.clone(),
-        n_rom: d.n_rom,
-        rom_a: d.rom_a,
-        rom_d: d.rom_d,
-        ram_a: d.ram_a,
-        ram_d: d.ram_d,
-        segments: d.segments.clone(),
-        seg_names: d.seg_names.clone(),
-        seg_id: d.seg_id.clone(),
-        nu: d.nu,
-        rho: d.rho,
-        rels: d.rels.clone(),
-        spartan_segments: d.spartan_segments.clone(),
-        r_sh: d.r_sh.clone(),
-        r_st: d.r_st.clone(),
-        mm: d.mm.clone(),
-        rom_fields: d.rom_fields.clone(),
-    }
-}
-
-/// Owned variant of [`prove_execution`] used by the SDK prover path: takes
-/// `Derived` by value so large fields can be released at their last use
-/// instead of staying resident through PCS opening. Proof bytes are unchanged.
-///
-/// # Errors
-/// As [`prove_execution`].
 /// An execution whose trace is either staged in the proof's single shared
 /// `BlockStore` (paged path) or held dense (fallback / test hooks).
 pub struct StagedExecution {
