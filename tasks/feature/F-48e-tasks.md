@@ -1131,8 +1131,9 @@ and `--cgroup-prefix`/`--cgroup-peak-file` options, `zks-paged` global
 `commit_packed` compat wrapper under `feature="paged"`, `zks-memcheck`
 `replace_shared_store`, and the unused borrowed `zks_prover::prove_execution`
 + `clone_derived`. Modern `anon_*` mmap allocator coverage replaced the
-deleted legacy test; `ManagerStats`/`PoolInfo` fields remain as inert zeros to
-preserve the tested `--memory-stats` / `zks doctor` output contract.
+deleted legacy test; `ManagerStats`/`PoolInfo` fields were initially kept as
+inert zeros to preserve the tested `--memory-stats` / `zks doctor` output
+contract, then fully removed in the post-PR-#14 stats cleanup below.
 
 **8 GB box A/B results already measured (Arche; Option C vs in-memory):**
 
@@ -1151,6 +1152,19 @@ at 1g/2g, and `gc-decision` defaults to `--ram 512m --scratch 10g` so the
 ~8.8 GiB logical paged scratch at T=2^23 passes admission and actually attempts
 the hard-cap run (recording `proof`/`clean_refusal`/`oom`/`timeout` as the
 decision outcome for owner ruling).
+
+#### Post-PR-#14 inert-stats removal (2026-12-29)
+Removed `ManagerStats` (13 zero counters), `PoolInfo.stats`, `Manager::stats`
+and `hostmem::stats`; `--memory-stats` and `zks doctor` now print only config
+(`ram_bytes`, `scratch_bytes`, `scratch_dir`, `scratch_free_bytes`,
+`pool_capacity_bytes`) plus live `anon_allocs`, `anon_live_bytes`,
+`anon_peak_live_bytes`, `anon_failures` (`anon_stats_suffix()`). Updated CLI /
+integration tests to assert anon tokens and the absence of removed tokens,
+and fixed `fatal_allocation_failure` wording to cover anonymous-mmap / system
+heap allocation failure. Active present-tense docs (`docs/cli.md`, `docs/overview.md`,
+`README.md`, normative `spec/zksandbox.md`) updated; historical notes/changelogs
+untouched. Interim `hard resident cap: WARN` kept; F-48e/F-48e.4 remain OPEN,
+box A/B scripts/results untouched pending Arche's rerun.
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the

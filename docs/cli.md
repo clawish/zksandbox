@@ -215,7 +215,8 @@ host memory total/available and cgroup memory headroom if present; the
 effective host memory config (`ram`, `scratch`, `scratch_dir` and each value's
 source: flag, config file or default); scratch free space, effective pool
 capacity `ram + min(scratch, scratch_free)` (or `ram` for pure RAM), and
-live/peak RAM and scratch accounting; the `js-v1` image profile; and the
+live anonymous-mmap allocator counters (`anon_allocs`, `anon_live_bytes`,
+`anon_peak_live_bytes`, `anon_failures`); the `js-v1` image profile; and the
 script-compile toolchain (`node`, `clang-20`, `cargo`, `rustc`), with
 `PASS`/`WARN`/`FAIL` lines and a nonzero exit if a blocking check fails. A
 scratch directory on tmpfs (or an unreadable/uncreatable directory) fails
@@ -229,14 +230,17 @@ There is no separate prover memory budget flag; use `--ram`/`--scratch` or a
 config file.
 
 **Host memory manager (0.2, F-48 — configured by `[memory]`).** The host memory
-manager is always part of the host: it owns one process-wide RAM + disk scratch
-pool for managed allocations (currently >= 1 MiB: trace buffers, guest runtime
-memory on the host, witness tables, prover temporaries — not a prover-only
-budget; smaller allocations stay on the system heap). Clients allocate ordinary
-memory and never see placement. Earlier phases stay live while later phases run
-(trace is retained into proving; peaks stack, no phase reset). This host pool is
-separate from the guest's attested `run_memory_limit`: host capacity never
-raises the guest limit. Configure two host budgets in a
+manager is always part of the host: `[memory] ram` and `scratch` are host-only
+budgets (never part of a receipt) used for pre-proof admission, the
+RAM-partition/`cache_bytes` model, and the directory backing explicit paged
+tables. Allocations at or above an internal 1 MiB threshold are served by direct
+anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with `mremap(MREMAP_MAYMOVE)`
+on resize; smaller allocations stay on the system heap. Clients allocate
+ordinary memory and never see placement. Earlier phases stay live while later
+phases run (trace is retained into proving; peaks stack, no phase reset), and
+large working tables live in the proof-owned bounded `zks-paged` store. This
+host pool is separate from the guest's attested `run_memory_limit`: host
+capacity never raises the guest limit. Configure two host budgets in a
 `.zksandbox/config.toml` file (project) or `~/.zksandbox/config.toml` (user), or
 with `--config <path>`:
 
@@ -276,7 +280,8 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   cache), the effective access mode, an explicit interim `hard resident cap:
   WARN`, a derived
   recommended minimum pool for the active/default image (footprint model at
-  the smallest padded `T`), and live/peak bytes. At A=24 the pinned mode needs
+  the smallest padded `T`), and live anonymous-mmap allocator counters.
+  At A=24 the pinned mode needs
   `ram >= 1 GiB` (pinned window 128 MiB + 192 MiB floor + 64 MiB streams);
   below that (minimum `ram` 256 MiB) F-48e.4 switches `m0_list` to
   address-sorted/chunked paging with no pinned window (16 MiB `m0` streaming
@@ -286,9 +291,9 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   RAM needs); runs may refuse before proving, and that admission refusal
   remains the hard gate (a warning only, since future smaller images may
   legitimately use smaller pools).
-- **No manager env flags:** the legacy environment variables are removed; the
-  manager is always part of the host. `scratch=0` disables spilling and is
-  pure RAM (byte-identical proofs).
+- **No manager env flags:** retired legacy environment variables have no
+  effect; the manager is always part of the host. `scratch=0` selects pure RAM
+  with no explicit paged backing (byte-identical proofs).
 - **Admission:** a run is admitted when it fits `ram + scratch` **and** `ram`
   can hold the active partition (fixed floor + pinned random window when it
   fits + minimum streams; otherwise the address-sorted minimum of fixed floor
@@ -310,24 +315,27 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   store reuses table slots across proofs. `ZKS_PAGED_STATS=1` prints the
   `[zks-paged]` mode/cache/stats lines (after the RAM twist and after Shout).
   **Not yet changed:** the P-12 sparse Twist probe is GO but feature-gated/probe-only; production still uses this paged `hist`/`vtab` path until F-55 (queued after F-48e.5) migrates sparse address rounds.
-  Remaining trace/w/g/commit/PCS tables and the F-48 mmap spill are still
-  non-paged (F-48e.4 part 2), so `ram` is **not yet a hard total RSS cap**
-  (measured residual above `ram`: ~605–614 MiB credit-transfer pinned, ~748–755
-  MiB address-sorted, ~1,914–1,954 MiB batch; batch is dominated by PCS
-  open/commit and overlaps the legacy mmap spill, to be reduced in the rest
-  of F-48e.4/.5).
-- **Current limitation (until F-48e.4/.5):** the manager's `ram` budget still
-  bounds only its ≥1 MiB anonymous-RAM tier for non-migrated tables; mmap
-  file-backed scratch pages (OS page cache) and <1 MiB allocations are not
-  counted, and the trace/w/g/commit/Shout/PCS tables plus the F-48 mmap spill
-  remain non-paged. Without an external cgroup `MemoryMax`, `ram` is therefore
-  **not yet a hard total resident-RAM cap** and a large proof can still be
-  OOM-killed. Owner chose explicit managed paging (Option C; P-11
-  `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a true resident cap; F-48e.3
-  has migrated the dense twist `hist`/`vtab` and `m0_list`, and docs/doctor
-  will advertise `ram` as a hard cap only when F-48e.5 closes. `zks doctor`
-  currently warns when the pool is below the derived admission minimum and
-  always shows the interim `hard resident cap: WARN`. Target semantic (F-48e, Option C): `ram` is the process's
+  Non-paged live data (Derived/ROM, compact witnesses and Twist cycle-round
+  temporaries) still leaves a residual above the bounded cache, so `ram` is
+  **not yet a hard total RSS cap**; the F-48e.3/.4 residuals measured before
+  the remaining migrations were ~605–614 MiB credit-transfer pinned, ~748–755
+  MiB address-sorted and ~1,914–1,954 MiB batch (historical numbers only). The
+  legacy file-backed allocator spill is retired; F-48e.5 box A/B will supply
+  the final hard-cap numbers.
+- **Current limitation (until F-48e.4/.5):** `ram` budgets the bounded paged
+  cache, the direct anonymous-mmap allocator tier for ≥1 MiB allocations, and
+  the fixed floor for `<1 MiB` allocations plus non-paged prover data; OS page
+  cache for explicit paging I/O is kernel-managed/reclaimable and outside
+  `ram`. Without an external cgroup `MemoryMax`, `ram` is therefore **not yet
+  a hard total resident-RAM cap** and a large proof can still be OOM-killed.
+  Owner chose explicit managed paging (Option C; P-11
+  `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a true resident cap; F-48e.3/.4
+  migrated the dense twist `hist`/`vtab`, `m0_list`, trace/w/g, Shout, PCS and
+  Twist cycle-round tables, and docs/doctor will advertise `ram` as a hard cap
+  only when F-48e.5 closes. `zks doctor` prints the effective mode/partition,
+  derived admission minimum and live anonymous-mmap counters; it warns when
+  the pool is below the derived admission minimum and always shows the
+  interim `hard resident cap: WARN`. Target semantic (F-48e, Option C): `ram` is the process's
   resident-memory budget (bounded paging cache + non-paged live data + fixed
   overhead, with a pinned random-access window where required); OS page cache
   for file-backed paging I/O is kernel-managed/reclaimable outside `ram` (use a

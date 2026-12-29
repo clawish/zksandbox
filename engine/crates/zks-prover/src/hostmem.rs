@@ -15,9 +15,8 @@
 //! model. The explicit paging tables (witness, twist, Shout, PCS, Merkle) are
 //! the bounded working set; `scratch` is an admission and explicit-paging
 //! budget, not an allocator spill target. The `Manager` validates the scratch
-//! directory, tmpfs and free space for `pool_info`/admission/doctor; its
-//! accounting fields are retained as inert zeros to keep the tested
-//! `--memory-stats` and `zks doctor` output contract stable.
+//! directory, tmpfs and free space for `pool_info`/admission/doctor; live
+//! allocator telemetry is reported by `anon_*` counters only.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CString;
@@ -56,28 +55,6 @@ pub struct MemoryConfig {
     pub scratch_dir: PathBuf,
 }
 
-/// Manager accounting snapshot. The allocator no longer uses a managed
-/// RAM/scratch pool, so the legacy counter fields stay at zero; total heap
-/// live/peak is in [`super::memtrace`] and anonymous-mmap counters are
-/// appended by [`format_stats_line`]. These fields are kept so the tested
-/// `--memory-stats` / `zks doctor` output contract does not change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ManagerStats {
-    pub ram_allocs: u64,
-    pub ram_bytes: u64,
-    pub ram_live_bytes: u64,
-    pub ram_peak_live_bytes: u64,
-    pub file_allocs: u64,
-    pub file_bytes: u64,
-    pub scratch_live_bytes: u64,
-    pub scratch_peak_live_bytes: u64,
-    pub live_bytes: u64,
-    pub peak_live_bytes: u64,
-    pub failures: u64,
-    pub cap_refusals: u64,
-    pub system_fallbacks: u64,
-}
-
 /// Manager/pool view used by `zks doctor` and admission.
 #[derive(Clone, Debug)]
 pub struct PoolInfo {
@@ -90,7 +67,6 @@ pub struct PoolInfo {
     /// the manager cannot determine capacity (e.g. scratch dir error).
     pub pool_capacity_bytes: Option<u64>,
     pub init_error: Option<String>,
-    pub stats: ManagerStats,
 }
 
 struct Manager {
@@ -135,10 +111,6 @@ impl Manager {
         }
     }
 
-    fn stats(&self) -> ManagerStats {
-        ManagerStats::default()
-    }
-
     fn dir_free_bytes(&self) -> Option<u64> {
         if self.init_error.is_some() || self.scratch_budget == 0 {
             return None;
@@ -168,7 +140,6 @@ impl Manager {
             dir_free_bytes,
             pool_capacity_bytes,
             init_error: self.init_error.clone(),
-            stats: self.stats(),
         }
     }
 }
@@ -269,11 +240,6 @@ pub fn is_active() -> bool {
     global().is_some()
 }
 
-/// Accounting snapshot of the process-wide manager.
-pub fn stats() -> ManagerStats {
-    global().map(Manager::stats).unwrap_or_default()
-}
-
 /// Pool view for the configured host memory budgets.
 pub fn pool_info() -> PoolInfo {
     match global() {
@@ -287,34 +253,10 @@ pub fn pool_info() -> PoolInfo {
     }
 }
 
-/// One-line accounting report for CLI diagnostics/tests.
-pub fn format_stats_line() -> String {
-    let info = pool_info();
-    let s = info.stats;
+/// Live anonymous-mmap allocator counters for CLI diagnostics/tests.
+pub fn anon_stats_suffix() -> String {
     format!(
-        "[host-memory] ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} ram_allocs={} ram_bytes_total={} ram_live_bytes={} ram_peak_live_bytes={} file_allocs={} file_bytes={} scratch_live_bytes={} scratch_peak_live_bytes={} live_bytes={} peak_live_bytes={} failures={} cap_refusals={} system_fallbacks={}",
-        info.ram_bytes,
-        info.scratch_bytes,
-        info.scratch_dir.display(),
-        info.dir_free_bytes
-            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
-        info.pool_capacity_bytes
-            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
-        s.ram_allocs,
-        s.ram_bytes,
-        s.ram_live_bytes,
-        s.ram_peak_live_bytes,
-        s.file_allocs,
-        s.file_bytes,
-        s.scratch_live_bytes,
-        s.scratch_peak_live_bytes,
-        s.live_bytes,
-        s.peak_live_bytes,
-        s.failures,
-        s.cap_refusals,
-        s.system_fallbacks,
-    ) + &format!(
-        " anon_allocs={} anon_live_bytes={} anon_peak_live_bytes={} anon_failures={}",
+        "anon_allocs={} anon_live_bytes={} anon_peak_live_bytes={} anon_failures={}",
         ANON_ALLOCS.load(Ordering::Relaxed),
         ANON_LIVE.load(Ordering::Relaxed),
         ANON_PEAK.load(Ordering::Relaxed),
@@ -322,11 +264,28 @@ pub fn format_stats_line() -> String {
     )
 }
 
+/// One-line accounting report for CLI diagnostics/tests: configured budgets
+/// plus live anonymous-mmap allocator counters (no inert legacy fields).
+pub fn format_stats_line() -> String {
+    let info = pool_info();
+    format!(
+        "[host-memory] ram_bytes={} scratch_bytes={} scratch_dir={} scratch_free_bytes={} pool_capacity_bytes={} {}",
+        info.ram_bytes,
+        info.scratch_bytes,
+        info.scratch_dir.display(),
+        info.dir_free_bytes
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+        info.pool_capacity_bytes
+            .map_or_else(|| "unknown".to_string(), |v| v.to_string()),
+        anon_stats_suffix(),
+    )
+}
+
 /// Clean out-of-model exit when a global allocation fails after admission.
 /// Writes a fixed message with `write(2)` (no allocation) and exits 1; the CLI
 /// has not written any proof/instance/receipt yet at that point.
 pub(crate) fn fatal_allocation_failure() -> ! {
-    const MSG: &[u8] = b"out-of-model host failure: host memory manager could not satisfy an allocation (ram+scratch pool exhausted or scratch I/O); no proof and no receipt produced\n";
+    const MSG: &[u8] = b"out-of-model host failure: host memory manager could not satisfy an allocation (anonymous-mmap or system heap allocation failed); no proof and no receipt produced\n";
     #[cfg(unix)]
     unsafe {
         let _ = libc::write(2, MSG.as_ptr() as *const libc::c_void, MSG.len());
@@ -719,7 +678,6 @@ mod tests {
         assert_eq!(info.pool_capacity_bytes, Some(4 * MIB));
         assert_eq!(info.dir_free_bytes, None);
         assert_eq!(info.init_error, None);
-        assert_eq!(m.stats(), ManagerStats::default());
         assert!(!dir.exists(), "scratch=0 must not create a scratch dir");
         let _ = fs::remove_dir_all(&dir);
         let (bad, _) = manager("zero-ram", 0, 0);
