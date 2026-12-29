@@ -1058,8 +1058,9 @@ impl PagedWriteLog {
     }
 
     /// Stream the first cycle round (r=0) directly from the write/current-value
-    /// state: no `aval0` (T·np·16 B), no `inc_val` (T·16 B), no T-sized `eq`.
-    /// Returns the four round evaluations and the cross terms for binding.
+    /// state: no `aval0` (T·np·16 B), no `inc_val` (T·16 B), no T-sized `eq`,
+    /// and no full-round `crosses` (F-48e.4 slice-3i: written in bounded chunks
+    /// to the proof's shared paged store). Returns the four round evaluations.
     #[allow(clippy::too_many_arguments)]
     fn stream_cycle0(
         &self,
@@ -1072,63 +1073,76 @@ impl PagedWriteLog {
         ts: &[K],
         m0: &M0Source<'_>,
         np: usize,
-    ) -> ([K; 4], Vec<K>) {
+        crosses: &zks_paged::PagedTable<K>,
+    ) -> [K; 4] {
         let t = addrs[np - 1].len();
         let half = t / 2;
         let p = np - 1;
         let bp = beta[p];
-        let mut crosses = vec![K::ZERO; half * np];
         let mut ev = [K::ZERO; 4];
         let mut cur_cell = self.base.clone();
-        for m in 0..half {
-            let (gl, gr) = (2 * m, 2 * m + 1);
-            let (eql, eqr) = (eqc.at(gl), eqc.at(gr));
-            let (il, ir) = (ie.eval(inc[gl]), ie.eval(inc[gr]));
-            let (w_l, w_r) = (addrs[p][gl], addrs[p][gr]);
-            let mut vl = vec![K::ZERO; np];
-            let mut vr = vec![K::ZERO; np];
-            for x in 0..np {
-                vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
-            }
-            self.apply_write(w_l, il, &mut cur_cell);
-            for x in 0..np {
-                vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
-            }
-            self.apply_write(w_r, ir, &mut cur_cell);
-            let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
-            let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
-            for x in 0..np {
-                let (k_l, k_r) = (addrs[x][gl], addrs[x][gr]);
-                let mut cross = vl[x] + vr[x];
-                if k_l == w_l {
-                    cross += il;
+        const CHUNK: usize = 1 << 14;
+        let mut cx = Vec::with_capacity(CHUNK * np);
+        let mut start = 0usize;
+        while start < half {
+            let end = (start + CHUNK).min(half);
+            cx.clear();
+            for m in start..end {
+                let (gl, gr) = (2 * m, 2 * m + 1);
+                let (eql, eqr) = (eqc.at(gl), eqc.at(gr));
+                let (il, ir) = (ie.eval(inc[gl]), ie.eval(inc[gr]));
+                let (w_l, w_r) = (addrs[p][gl], addrs[p][gr]);
+                let mut vl = vec![K::ZERO; np];
+                let mut vr = vec![K::ZERO; np];
+                for x in 0..np {
+                    vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
                 }
-                if k_r == w_l {
-                    cross += il;
+                self.apply_write(w_l, il, &mut cur_cell);
+                for x in 0..np {
+                    vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
                 }
-                crosses[m * np + x] = cross;
-                let bx = beta[x];
-                al_sum += bx * vl[x];
-                ar_sum += bx * vr[x];
-                ac_sum += bx * cross;
-                bl_sum += bx * phis[x].eval(k_l as usize);
-                br_sum += bx * phis[x].eval(k_r as usize);
+                self.apply_write(w_r, ir, &mut cur_cell);
+                let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
+                let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
+                for x in 0..np {
+                    let (k_l, k_r) = (addrs[x][gl], addrs[x][gr]);
+                    let mut cross = vl[x] + vr[x];
+                    if k_l == w_l {
+                        cross += il;
+                    }
+                    if k_r == w_l {
+                        cross += il;
+                    }
+                    cx.push(cross);
+                    let bx = beta[x];
+                    al_sum += bx * vl[x];
+                    ar_sum += bx * vr[x];
+                    ac_sum += bx * cross;
+                    bl_sum += bx * phis[x].eval(k_l as usize);
+                    br_sum += bx * phis[x].eval(k_r as usize);
+                }
+                ev[0] += eql * (al_sum + bl_sum + bp * il);
+                ev[1] += eqr * (ar_sum + br_sum + bp * ir);
+                for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
+                    let (c0, c1) = (K::ONE + tv, tv);
+                    let eq_t = c0 * eql + c1 * eqr;
+                    let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                    let b_t = c0 * bl_sum + c1 * br_sum;
+                    let i_t = bp * (c0 * il + c1 * ir) * (c0 + c1);
+                    *slot += eq_t * (a_t + b_t + i_t);
+                }
             }
-            ev[0] += eql * (al_sum + bl_sum + bp * il);
-            ev[1] += eqr * (ar_sum + br_sum + bp * ir);
-            for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
-                let (c0, c1) = (K::ONE + tv, tv);
-                let eq_t = c0 * eql + c1 * eqr;
-                let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
-                let b_t = c0 * bl_sum + c1 * br_sum;
-                let i_t = bp * (c0 * il + c1 * ir) * (c0 + c1);
-                *slot += eq_t * (a_t + b_t + i_t);
-            }
+            paged::checked(
+                crosses.store_range(start * np, &cx),
+                "tw-crosses store_range",
+            );
+            start = end;
         }
-        (ev, crosses)
+        ev
     }
 
-    /// Fold r=0 into the r=1 CSR view by streaming `Val~` again (no `aval0`).
+    /// Fold r=0 into the r=1 paged CSR view by streaming `Val~` again (no
+    /// `aval0` and no dense `crosses`/`eq`/`inc`/`aval`/CSR arrays).
     #[allow(clippy::too_many_arguments)]
     fn stream_cycle0_bind(
         &self,
@@ -1138,62 +1152,107 @@ impl PagedWriteLog {
         eqc: &SplitEq,
         m0: &M0Source<'_>,
         np: usize,
-        crosses: &[K],
+        plan: &paged::PagingPlan,
+        crosses: &zks_paged::PagedTable<K>,
         chal: K,
-    ) -> RwView<'static> {
+    ) -> PagedCsrView {
         let t = addrs[np - 1].len();
         let half = t / 2;
         let p = np - 1;
         let (c0, c1) = (K::ONE + chal, chal);
-        let mut eq = vec![K::ZERO; half];
-        let mut inc_v = vec![K::ZERO; half];
-        let mut aval = vec![K::ZERO; half * np];
+        let eq: zks_paged::PagedTable<K> =
+            paged::checked(plan.store.table(half, "tw-rv-eq"), "tw-rv-eq table");
+        let inc_t: zks_paged::PagedTable<K> =
+            paged::checked(plan.store.table(half, "tw-rv-inc"), "tw-rv-inc table");
+        let aval: zks_paged::PagedTable<K> = paged::checked(
+            plan.store.table(half * np, "tw-rv-aval"),
+            "tw-rv-aval table",
+        );
+        const CHUNK: usize = 1 << 14;
         let mut cur_cell = self.base.clone();
-        for m in 0..half {
-            let (gl, gr) = (2 * m, 2 * m + 1);
-            eq[m] = c0 * eqc.at(gl) + c1 * eqc.at(gr);
-            inc_v[m] = c0 * ie.eval(inc[gl]) + c1 * ie.eval(inc[gr]);
-            let mut vl = vec![K::ZERO; np];
-            let mut vr = vec![K::ZERO; np];
-            for x in 0..np {
-                vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
+        let mut cx = Vec::with_capacity(CHUNK * np);
+        let mut eq_v = Vec::with_capacity(CHUNK);
+        let mut inc_v = Vec::with_capacity(CHUNK);
+        let mut av = Vec::with_capacity(CHUNK * np);
+        let mut start = 0usize;
+        while start < half {
+            let end = (start + CHUNK).min(half);
+            let cnt = end - start;
+            cx.resize(cnt * np, K::ZERO);
+            paged::checked(
+                crosses.load_range(start * np, &mut cx),
+                "tw-crosses load_range",
+            );
+            eq_v.clear();
+            inc_v.clear();
+            av.clear();
+            for m in start..end {
+                let (gl, gr) = (2 * m, 2 * m + 1);
+                eq_v.push(c0 * eqc.at(gl) + c1 * eqc.at(gr));
+                inc_v.push(c0 * ie.eval(inc[gl]) + c1 * ie.eval(inc[gr]));
+                let mut vl = vec![K::ZERO; np];
+                let mut vr = vec![K::ZERO; np];
+                for x in 0..np {
+                    vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
+                }
+                let il = ie.eval(inc[gl]);
+                self.apply_write(addrs[p][gl], il, &mut cur_cell);
+                for x in 0..np {
+                    vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
+                }
+                self.apply_write(addrs[p][gr], ie.eval(inc[gr]), &mut cur_cell);
+                for x in 0..np {
+                    let i = (m - start) * np + x;
+                    av.push(c0 * c0 * vl[x] + c1 * c1 * vr[x] + c0 * c1 * cx[i]);
+                }
             }
-            let il = ie.eval(inc[gl]);
-            self.apply_write(addrs[p][gl], il, &mut cur_cell);
-            for x in 0..np {
-                vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
-            }
-            self.apply_write(addrs[p][gr], ie.eval(inc[gr]), &mut cur_cell);
-            for x in 0..np {
-                aval[m * np + x] =
-                    c0 * c0 * vl[x] + c1 * c1 * vr[x] + c0 * c1 * crosses[m * np + x];
-            }
+            paged::checked(eq.store_range(start, &eq_v), "tw-rv-eq store_range");
+            paged::checked(inc_t.store_range(start, &inc_v), "tw-rv-inc store_range");
+            paged::checked(aval.store_range(start * np, &av), "tw-rv-aval store_range");
+            start = end;
         }
-        let (off, keys, vals) = bind_csr(
+        let (off, keys, vals, key_base) = paged_bind_csr(
+            plan,
             half,
             np,
-            half >= PAR_THRESHOLD,
-            |m, x| merged_len(&addrs[x][2 * m..2 * m + 1], &addrs[x][2 * m + 1..2 * m + 2]),
-            |m, x, ks, vs| {
-                merge_into(
-                    &addrs[x][2 * m..2 * m + 1],
-                    None,
-                    &addrs[x][2 * m + 1..2 * m + 2],
-                    None,
-                    c0,
-                    c1,
-                    ks,
-                    vs,
-                )
+            "tw-rv",
+            |m0, m1, x| {
+                (m0..m1)
+                    .map(|m| {
+                        merged_len(
+                            &addrs[x][2 * m..2 * m + 1],
+                            &addrs[x][2 * m + 1..2 * m + 2],
+                        )
+                    })
+                    .collect()
+            },
+            |m0, m1, x, local_off, ks, vs| {
+                for j in 0..m1 - m0 {
+                    let m = m0 + j;
+                    let (a, b) = (local_off[j] as usize, local_off[j + 1] as usize);
+                    merge_into(
+                        &addrs[x][2 * m..2 * m + 1],
+                        None,
+                        &addrs[x][2 * m + 1..2 * m + 2],
+                        None,
+                        c0,
+                        c1,
+                        &mut ks[a..b],
+                        &mut vs[a..b],
+                    );
+                }
             },
         );
-        RwView::Csr {
+        PagedCsrView {
+            g: half,
+            np,
             eq,
-            inc: inc_v,
+            inc: inc_t,
             aval,
             off,
             keys,
             vals,
+            key_base,
         }
     }
 }
@@ -1224,6 +1283,493 @@ impl LogGroups for PagedWriteLog {
                 .as_ref()
                 .and_then(|m| m.get(k as u32))
                 .unwrap_or_else(|| we.eval(m0.get(k))),
+        }
+    }
+}
+
+/// F-48e.4 slice-3i: paged counterpart of `RwView::Csr` for the paged cycle
+/// rounds. Every group array and CSR list lives in the proof's single shared
+/// `BlockStore`, so neither `crosses` nor `eq`/`inc`/`aval`/CSR arrays are
+/// materialised densely at any round.
+struct PagedCsrView {
+    /// Number of bound cycle groups.
+    g: usize,
+    np: usize,
+    eq: zks_paged::PagedTable<K>,
+    inc: zks_paged::PagedTable<K>,
+    aval: zks_paged::PagedTable<K>,
+    /// Flat `[np][g+1]` prefix sums; access `x` starts at `x * (g + 1)`.
+    off: zks_paged::PagedTable<u32>,
+    /// Concatenated per-access CSR keys/vals; access `x` starts at `key_base[x]`.
+    keys: zks_paged::PagedTable<u32>,
+    vals: zks_paged::PagedTable<K>,
+    key_base: Vec<usize>,
+}
+
+/// Rebuild a halved CSR view into fresh paged `off`/`keys`/`vals` tables using
+/// bounded pair chunks. `chunk_lens(m0, m1, x)` returns the new group lengths
+/// for pairs `[m0, m1)` of access `x`; `fill_chunk(m0, m1, x, local_off, ks, vs)`
+/// fills the corresponding key/value slice (`local_off[j]..local_off[j+1]` is
+/// pair `m0 + j`).
+#[allow(clippy::too_many_arguments)]
+fn paged_bind_csr(
+    plan: &paged::PagingPlan,
+    half: usize,
+    np: usize,
+    tag: &str,
+    mut chunk_lens: impl FnMut(usize, usize, usize) -> Vec<usize>,
+    mut fill_chunk: impl FnMut(usize, usize, usize, &[u32], &mut [u32], &mut [K]),
+) -> (
+    zks_paged::PagedTable<u32>,
+    zks_paged::PagedTable<u32>,
+    zks_paged::PagedTable<K>,
+    Vec<usize>,
+) {
+    let off_t: zks_paged::PagedTable<u32> = paged::checked(
+        plan.store.table(np * (half + 1), &format!("tw-{tag}-off")),
+        "tw-rv-off table",
+    );
+    const OFF_CHUNK: usize = 1 << 12;
+    let mut totals = Vec::with_capacity(np);
+    for x in 0..np {
+        let mut acc = 0usize;
+        let mut m0 = 0usize;
+        while m0 < half {
+            let m1 = (m0 + OFF_CHUNK).min(half);
+            let lens = chunk_lens(m0, m1, x);
+            debug_assert_eq!(lens.len(), m1 - m0);
+            let mut buf = Vec::with_capacity(m1 - m0);
+            for &len in &lens {
+                acc += len;
+                buf.push(acc as u32);
+            }
+            paged::checked(
+                off_t.store_range(x * (half + 1) + m0 + 1, &buf),
+                "tw-rv-off store_range",
+            );
+            m0 = m1;
+        }
+        totals.push(acc);
+    }
+    let mut key_base = Vec::with_capacity(np + 1);
+    let mut total = 0usize;
+    for &t in &totals {
+        key_base.push(total);
+        total += t;
+    }
+    key_base.push(total);
+    let keys: zks_paged::PagedTable<u32> = paged::checked(
+        plan.store.table(total, &format!("tw-{tag}-keys")),
+        "tw-rv-keys table",
+    );
+    let vals: zks_paged::PagedTable<K> = paged::checked(
+        plan.store.table(total, &format!("tw-{tag}-vals")),
+        "tw-rv-vals table",
+    );
+    const FILL_CHUNK: usize = 1 << 10;
+    for x in 0..np {
+        let mut m0 = 0usize;
+        while m0 < half {
+            let m1 = (m0 + FILL_CHUNK).min(half);
+            let mut ob = vec![0u32; m1 - m0 + 1];
+            paged::checked(
+                off_t.load_range(x * (half + 1) + m0, &mut ob),
+                "tw-rv-off load_range",
+            );
+            let base_off = ob[0] as usize;
+            for v in &mut ob {
+                *v -= base_off as u32;
+            }
+            let sz = ob[m1 - m0] as usize;
+            if sz > 0 {
+                let mut ks = vec![0u32; sz];
+                let mut vs = vec![K::ZERO; sz];
+                fill_chunk(m0, m1, x, &ob, &mut ks, &mut vs);
+                paged::checked(
+                    keys.store_range(key_base[x] + base_off, &ks),
+                    "tw-rv-keys store_range",
+                );
+                paged::checked(
+                    vals.store_range(key_base[x] + base_off, &vs),
+                    "tw-rv-vals store_range",
+                );
+            }
+            m0 = m1;
+        }
+    }
+    (off_t, keys, vals, key_base)
+}
+
+impl PagedCsrView {
+    /// Evaluate one cycle round in bounded pair chunks, streaming `crosses`
+    /// into the shared paged store and returning the four sum-check evals.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_round(
+        &self,
+        log: &PagedWriteLog,
+        m0: &M0Source<'_>,
+        ie: &WordEval,
+        phis: &[PhiEval],
+        beta: &[K],
+        ts: &[K],
+        crosses: &zks_paged::PagedTable<K>,
+    ) -> [K; 4] {
+        const CHUNK: usize = 1 << 12;
+        let np = self.np;
+        let p = np - 1;
+        let bp = beta[p];
+        let ranges: Vec<(usize, usize)> = (0..self.g / 2)
+            .step_by(CHUNK)
+            .map(|start| (start, (start + CHUNK).min(self.g / 2)))
+            .collect();
+        let add4 = |mut a: [K; 4], b: [K; 4]| {
+            for (x, y) in a.iter_mut().zip(b) {
+                *x += y;
+            }
+            a
+        };
+        ranges
+            .into_par_iter()
+            .map(|(start, end)| {
+                let (g0, g1) = (2 * start, 2 * end);
+                let mut eq_buf = vec![K::ZERO; g1 - g0];
+                let mut inc_buf = vec![K::ZERO; g1 - g0];
+                let mut aval_buf = vec![K::ZERO; (g1 - g0) * np];
+                paged::checked(self.eq.load_range(g0, &mut eq_buf), "tw-rv-eq load_range");
+                paged::checked(
+                    self.inc.load_range(g0, &mut inc_buf),
+                    "tw-rv-inc load_range",
+                );
+                paged::checked(
+                    self.aval.load_range(g0 * np, &mut aval_buf),
+                    "tw-rv-aval load_range",
+                );
+                struct XChunk {
+                    ob: Vec<u32>,
+                    ks: Vec<u32>,
+                    vs: Vec<K>,
+                }
+                let mut xs = Vec::with_capacity(np);
+                for x in 0..np {
+                    let mut ob = vec![0u32; g1 - g0 + 1];
+                    paged::checked(
+                        self.off.load_range(x * (self.g + 1) + g0, &mut ob),
+                        "tw-rv-off load_range",
+                    );
+                    let lo = self.key_base[x] + ob[0] as usize;
+                    let hi = self.key_base[x] + ob[g1 - g0] as usize;
+                    let mut ks = vec![0u32; hi - lo];
+                    let mut vs = vec![K::ZERO; hi - lo];
+                    if hi > lo {
+                        paged::checked(self.keys.load_range(lo, &mut ks), "tw-rv-keys load_range");
+                        paged::checked(self.vals.load_range(lo, &mut vs), "tw-rv-vals load_range");
+                    }
+                    let base = ob[0];
+                    for v in &mut ob {
+                        *v -= base;
+                    }
+                    xs.push(XChunk { ob, ks, vs });
+                }
+                let mut cx = vec![K::ZERO; (end - start) * np];
+                let mut ev = [K::ZERO; 4];
+                for m in start..end {
+                    let j = m - start;
+                    let (eql, eqr) = (eq_buf[2 * j], eq_buf[2 * j + 1]);
+                    let (il, ir) = (inc_buf[2 * j], inc_buf[2 * j + 1]);
+                    let (gl, gr) = (2 * m, 2 * m + 1);
+                    let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
+                    let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
+                    let (mut sl, mut sr) = (K::ZERO, K::ZERO);
+                    for x in 0..np {
+                        let xc = &xs[x];
+                        let (lo, mid, hi) = (
+                            xc.ob[2 * j] as usize,
+                            xc.ob[2 * j + 1] as usize,
+                            xc.ob[2 * j + 2] as usize,
+                        );
+                        let mut cross = K::ZERO;
+                        let (mut bl_x, mut br_x) = (K::ZERO, K::ZERO);
+                        for i in lo..mid {
+                            let k = xc.ks[i];
+                            let v = xc.vs[i];
+                            cross += v * LogGroups::v_group(log, k as usize, gr, m0, ie);
+                            bl_x += v * phis[x].eval(k as usize);
+                            if x == p {
+                                sl += v;
+                            }
+                        }
+                        for i in mid..hi {
+                            let k = xc.ks[i];
+                            let v = xc.vs[i];
+                            cross += v * LogGroups::v_group(log, k as usize, gl, m0, ie);
+                            br_x += v * phis[x].eval(k as usize);
+                            if x == p {
+                                sr += v;
+                            }
+                        }
+                        cx[j * np + x] = cross;
+                        let bx = beta[x];
+                        al_sum += bx * aval_buf[2 * j * np + x];
+                        ar_sum += bx * aval_buf[(2 * j + 1) * np + x];
+                        ac_sum += bx * cross;
+                        bl_sum += bx * bl_x;
+                        br_sum += bx * br_x;
+                    }
+                    ev[0] += eql * (al_sum + bl_sum + bp * il * sl);
+                    ev[1] += eqr * (ar_sum + br_sum + bp * ir * sr);
+                    for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
+                        let (c0, c1) = (K::ONE + tv, tv);
+                        let eq_t = c0 * eql + c1 * eqr;
+                        let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                        let b_t = c0 * bl_sum + c1 * br_sum;
+                        let i_t = bp * (c0 * il + c1 * ir) * (c0 * sl + c1 * sr);
+                        *slot += eq_t * (a_t + b_t + i_t);
+                    }
+                }
+                paged::checked(
+                    crosses.store_range(start * np, &cx),
+                    "tw-crosses store_range",
+                );
+                ev
+            })
+            .reduce(|| [K::ZERO; 4], add4)
+    }
+
+    /// Bind `crosses` with `chal`, folding `eq`/`inc`/`aval` in place and
+    /// rebuilding the halved CSR tables in bounded chunks.
+    fn bind(
+        &mut self,
+        plan: &paged::PagingPlan,
+        crosses: &zks_paged::PagedTable<K>,
+        chal: K,
+    ) {
+        let full = self.g;
+        let half = full / 2;
+        let np = self.np;
+        let (c0, c1) = (K::ONE + chal, chal);
+        const CHUNK: usize = 1 << 12;
+        let mut start = 0usize;
+        while start < half {
+            let end = (start + CHUNK).min(half);
+            let (g0, g1) = (2 * start, 2 * end);
+            let mut eq_in = vec![K::ZERO; g1 - g0];
+            let mut inc_in = vec![K::ZERO; g1 - g0];
+            let mut av_in = vec![K::ZERO; (g1 - g0) * np];
+            let mut cx = vec![K::ZERO; (end - start) * np];
+            paged::checked(self.eq.load_range(g0, &mut eq_in), "tw-rv-eq load_range");
+            paged::checked(self.inc.load_range(g0, &mut inc_in), "tw-rv-inc load_range");
+            paged::checked(
+                self.aval.load_range(g0 * np, &mut av_in),
+                "tw-rv-aval load_range",
+            );
+            paged::checked(
+                crosses.load_range(start * np, &mut cx),
+                "tw-crosses load_range",
+            );
+            let mut eq_out = Vec::with_capacity(end - start);
+            let mut inc_out = Vec::with_capacity(end - start);
+            let mut av_out = Vec::with_capacity((end - start) * np);
+            for m in start..end {
+                let j = m - start;
+                eq_out.push(c0 * eq_in[2 * j] + c1 * eq_in[2 * j + 1]);
+                inc_out.push(c0 * inc_in[2 * j] + c1 * inc_in[2 * j + 1]);
+                for x in 0..np {
+                    av_out.push(
+                        c0 * c0 * av_in[2 * j * np + x]
+                            + c1 * c1 * av_in[(2 * j + 1) * np + x]
+                            + c0 * c1 * cx[j * np + x],
+                    );
+                }
+            }
+            paged::checked(
+                self.eq.store_range(start, &eq_out),
+                "tw-rv-eq store_range",
+            );
+            paged::checked(
+                self.inc.store_range(start, &inc_out),
+                "tw-rv-inc store_range",
+            );
+            paged::checked(
+                self.aval.store_range(start * np, &av_out),
+                "tw-rv-aval store_range",
+            );
+            start = end;
+        }
+        let old_g = self.g;
+        let old_off = self.off.clone();
+        let old_keys = self.keys.clone();
+        let old_vals = self.vals.clone();
+        let old_key_base = self.key_base.clone();
+        let (new_off, new_keys, new_vals, new_key_base) = paged_bind_csr(
+            plan,
+            half,
+            np,
+            "tw-rv",
+            |m0, m1, x| {
+                let (g0, g1) = (2 * m0, 2 * m1);
+                let mut ob = vec![0u32; g1 - g0 + 1];
+                paged::checked(
+                    old_off.load_range(x * (old_g + 1) + g0, &mut ob),
+                    "tw-rv-off load_range",
+                );
+                let lo = old_key_base[x] + ob[0] as usize;
+                let hi = old_key_base[x] + ob[g1 - g0] as usize;
+                let mut ks = vec![0u32; hi - lo];
+                if hi > lo {
+                    paged::checked(
+                        old_keys.load_range(lo, &mut ks),
+                        "tw-rv-keys load_range",
+                    );
+                }
+                let base = ob[0];
+                (0..m1 - m0)
+                    .map(|j| {
+                        let (a, b, c) = (
+                            (ob[2 * j] - base) as usize,
+                            (ob[2 * j + 1] - base) as usize,
+                            (ob[2 * j + 2] - base) as usize,
+                        );
+                        merged_len(&ks[a..b], &ks[b..c])
+                    })
+                    .collect()
+            },
+            |m0, m1, x, local_off, out_ks, out_vs| {
+                let (g0, g1) = (2 * m0, 2 * m1);
+                let mut ob = vec![0u32; g1 - g0 + 1];
+                paged::checked(
+                    old_off.load_range(x * (old_g + 1) + g0, &mut ob),
+                    "tw-rv-off load_range",
+                );
+                let lo = old_key_base[x] + ob[0] as usize;
+                let hi = old_key_base[x] + ob[g1 - g0] as usize;
+                let mut ks = vec![0u32; hi - lo];
+                let mut vs = vec![K::ZERO; hi - lo];
+                if hi > lo {
+                    paged::checked(
+                        old_keys.load_range(lo, &mut ks),
+                        "tw-rv-keys load_range",
+                    );
+                    paged::checked(
+                        old_vals.load_range(lo, &mut vs),
+                        "tw-rv-vals load_range",
+                    );
+                }
+                let base = ob[0];
+                for j in 0..m1 - m0 {
+                    let (a, b, c) = (
+                        (ob[2 * j] - base) as usize,
+                        (ob[2 * j + 1] - base) as usize,
+                        (ob[2 * j + 2] - base) as usize,
+                    );
+                    let (na, nb) = (local_off[j] as usize, local_off[j + 1] as usize);
+                    merge_into(
+                        &ks[a..b],
+                        Some(&vs[a..b]),
+                        &ks[b..c],
+                        Some(&vs[b..c]),
+                        c0,
+                        c1,
+                        &mut out_ks[na..nb],
+                        &mut out_vs[na..nb],
+                    );
+                }
+            },
+        );
+        self.g = half;
+        self.off = new_off;
+        self.keys = new_keys;
+        self.vals = new_vals;
+        self.key_base = new_key_base;
+    }
+
+    /// Test-only dense dump of every array for element-for-element comparison
+    /// against the dense `RwView::Csr` path.
+    #[cfg(test)]
+    fn to_dense(&self) -> RwView<'static> {
+        let mut eq = vec![K::ZERO; self.g];
+        let mut inc = vec![K::ZERO; self.g];
+        let mut aval = vec![K::ZERO; self.g * self.np];
+        paged::checked(self.eq.load_range(0, &mut eq), "tw-rv-eq load_range");
+        paged::checked(self.inc.load_range(0, &mut inc), "tw-rv-inc load_range");
+        paged::checked(
+            self.aval.load_range(0, &mut aval),
+            "tw-rv-aval load_range",
+        );
+        let mut off = Vec::with_capacity(self.np);
+        let mut keys = Vec::with_capacity(self.np);
+        let mut vals = Vec::with_capacity(self.np);
+        for x in 0..self.np {
+            let mut o = vec![0u32; self.g + 1];
+            paged::checked(
+                self.off.load_range(x * (self.g + 1), &mut o),
+                "tw-rv-off load_range",
+            );
+            let lo = self.key_base[x];
+            let len = o[self.g] as usize;
+            let mut ks = vec![0u32; len];
+            let mut vs = vec![K::ZERO; len];
+            if len > 0 {
+                paged::checked(self.keys.load_range(lo, &mut ks), "tw-rv-keys load_range");
+                paged::checked(self.vals.load_range(lo, &mut vs), "tw-rv-vals load_range");
+            }
+            off.push(o.into_iter().map(|v| v as usize).collect());
+            keys.push(ks);
+            vals.push(vs);
+        }
+        RwView::Csr {
+            eq,
+            inc,
+            aval,
+            off,
+            keys,
+            vals,
+        }
+    }
+
+    /// Materialise the final single-group view for the address rounds and
+    /// release every paged view table.
+    fn finalize(self) -> RwView<'static> {
+        assert_eq!(self.g, 1, "PagedCsrView::finalize expects one group");
+        let mut eq = [K::ZERO; 1];
+        let mut inc = [K::ZERO; 1];
+        let mut aval = vec![K::ZERO; self.np];
+        paged::checked(self.eq.load_range(0, &mut eq), "tw-rv-eq load_range");
+        paged::checked(self.inc.load_range(0, &mut inc), "tw-rv-inc load_range");
+        paged::checked(self.aval.load_range(0, &mut aval), "tw-rv-aval load_range");
+        let np = self.np;
+        let mut off = Vec::with_capacity(np);
+        let mut keys = Vec::with_capacity(np);
+        let mut vals = Vec::with_capacity(np);
+        for x in 0..np {
+            let mut o = [0u32; 2];
+            paged::checked(
+                self.off.load_range(x * 2, &mut o),
+                "tw-rv-off load_range",
+            );
+            let mut ks = vec![0u32; o[1] as usize];
+            let mut vs = vec![K::ZERO; o[1] as usize];
+            let lo = self.key_base[x];
+            if o[1] > 0 {
+                paged::checked(
+                    self.keys.load_range(lo, &mut ks),
+                    "tw-rv-keys load_range",
+                );
+                paged::checked(
+                    self.vals.load_range(lo, &mut vs),
+                    "tw-rv-vals load_range",
+                );
+            }
+            off.push(vec![o[0] as usize, o[1] as usize]);
+            keys.push(ks);
+            vals.push(vs);
+        }
+        RwView::Csr {
+            eq: eq.to_vec(),
+            inc: inc.to_vec(),
+            aval,
+            off,
+            keys,
+            vals,
         }
     }
 }
@@ -1505,75 +2051,6 @@ fn bind_csr(
     (offs, keys_all, vals_all)
 }
 
-/// In-place variant of `rw_bind` for `RwView::Csr`: folds `eq`/`inc`/`aval`
-/// into their own prefix (no fresh allocations per round), then rebuilds the
-/// halved CSR lists from the previous ones.
-#[cfg(feature = "prover")]
-fn rw_bind_in_place(view: &mut RwView<'_>, crosses: &[K], np: usize, chal: K) {
-    let RwView::Csr {
-        eq,
-        inc,
-        aval,
-        off,
-        keys,
-        vals,
-    } = view
-    else {
-        panic!("rw_bind_in_place requires a Csr view");
-    };
-    let full = eq.len();
-    let half = full / 2;
-    let (c0, c1) = (K::ONE + chal, chal);
-    // Sequential in-place fold into the prefix: pair m reads 2m/2m+1 and
-    // writes m, so no later pair's source is ever overwritten. Reuses the
-    // existing buffers (zero per-round eq/inc/aval allocations).
-    for m in 0..half {
-        let (e_l, e_r) = (eq[2 * m], eq[2 * m + 1]);
-        eq[m] = c0 * e_l + c1 * e_r;
-        let (i_l, i_r) = (inc[2 * m], inc[2 * m + 1]);
-        inc[m] = c0 * i_l + c1 * i_r;
-        for x in 0..np {
-            let (a_l, a_r) = (aval[2 * m * np + x], aval[(2 * m + 1) * np + x]);
-            aval[m * np + x] =
-                c0 * c0 * a_l + c1 * c1 * a_r + c0 * c1 * crosses[m * np + x];
-        }
-    }
-    eq.truncate(half);
-    inc.truncate(half);
-    aval.truncate(half * np);
-    let old_off = std::mem::take(off);
-    let old_keys = std::mem::take(keys);
-    let old_vals = std::mem::take(vals);
-    let (new_off, new_keys, new_vals) = bind_csr(
-        half,
-        np,
-        full >= PAR_THRESHOLD,
-        |m, x| {
-            let o = &old_off[x];
-            let k = &old_keys[x];
-            merged_len(&k[o[2 * m]..o[2 * m + 1]], &k[o[2 * m + 1]..o[2 * m + 2]])
-        },
-        |m, x, ks, vs| {
-            let o = &old_off[x];
-            let k = &old_keys[x];
-            let v = &old_vals[x];
-            merge_into(
-                &k[o[2 * m]..o[2 * m + 1]],
-                Some(&v[o[2 * m]..o[2 * m + 1]]),
-                &k[o[2 * m + 1]..o[2 * m + 2]],
-                Some(&v[o[2 * m + 1]..o[2 * m + 2]]),
-                c0,
-                c1,
-                ks,
-                vs,
-            )
-        },
-    );
-    *off = new_off;
-    *keys = new_keys;
-    *vals = new_vals;
-}
-
 /// F-48e.4 slice-3c (+ scope fix): paged cycle rounds for any Twist instance
 /// when an explicit `PagingPlan` is active. Address rounds are paged only when
 /// `plan.partition.a == a` (A=24 RAM twist); smaller instances such as
@@ -1615,9 +2092,8 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
     let (mut msgs, mut rs): (Vec<Vec<K>>, Vec<K>) = (Vec::new(), Vec::new());
 
     let mut log = PagedWriteLog::new(plan, m0, &addrs, &wit.inc, &ie);
-    let mut view: RwView<'static>;
+    let view: RwView<'static>;
     let mut cur: K;
-
     if n == 0 {
         let mut aval = vec![K::ZERO; np];
         let cur_cell = log.base.clone();
@@ -1648,8 +2124,16 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
         cur = view.eq(0) * inner;
         sumcheck_init(transcript, label, cur, a, 3);
     } else {
-        let (ev, crosses) =
-            log.stream_cycle0(&addrs, &wit.inc, &ie, &eqc, &phis, beta, &ts, m0, np);
+        // F-48e.4 slice-3i: one `crosses` table in the proof's shared store,
+        // overwritten each round in bounded pair chunks (never a dense
+        // half·np·16 B allocation).
+        let crosses: zks_paged::PagedTable<K> = paged::checked(
+            plan.store.table((1usize << (n - 1)) * np, "tw-crosses"),
+            "tw-crosses table",
+        );
+        let ev = log.stream_cycle0(
+            &addrs, &wit.inc, &ie, &eqc, &phis, beta, &ts, m0, np, &crosses,
+        );
         cur = ev[0] + ev[1];
         sumcheck_init(transcript, label, cur, n + a, 3);
         let mut msg = vec![ev[0]];
@@ -1659,78 +2143,12 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
         msgs.push(msg);
         rs.push(chal);
         cur = interpolate_eval(&ev, chal);
-        view = log.stream_cycle0_bind(&addrs, &wit.inc, &ie, &eqc, m0, np, &crosses, chal);
-        drop(crosses);
+        let mut pview = log.stream_cycle0_bind(
+            &addrs, &wit.inc, &ie, &eqc, m0, np, plan, &crosses, chal,
+        );
         log.bind(chal);
-
         for _r in 1..n {
-            let half = view.len() / 2;
-            let par = view.len() >= PAR_THRESHOLD;
-            let mut crosses = vec![K::ZERO; half * np];
-            let pair = |mut ev: [K; 4], (m, cx): (usize, &mut [K])| -> [K; 4] {
-                let (gl, gr) = (2 * m, 2 * m + 1);
-                let (eql, eqr) = (view.eq(gl), view.eq(gr));
-                let (il, ir) = (view.inc(gl), view.inc(gr));
-                let (mut al_sum, mut ar_sum, mut ac_sum) = (K::ZERO, K::ZERO, K::ZERO);
-                let (mut bl_sum, mut br_sum) = (K::ZERO, K::ZERO);
-                let (mut sl, mut sr) = (K::ZERO, K::ZERO);
-                for x in 0..np {
-                    let (lk, lv) = view.entries(gl, x);
-                    let (rk, rv) = view.entries(gr, x);
-                    let mut cross = K::ZERO;
-                    let (mut bl_x, mut br_x) = (K::ZERO, K::ZERO);
-                    for (i, &k) in lk.iter().enumerate() {
-                        let v = entry_val(lv, i);
-                        cross += v * LogGroups::v_group(&log, k as usize, gr, m0, &ie);
-                        bl_x += v * phis[x].eval(k as usize);
-                        if x == p {
-                            sl += v;
-                        }
-                    }
-                    for (i, &k) in rk.iter().enumerate() {
-                        let v = entry_val(rv, i);
-                        cross += v * LogGroups::v_group(&log, k as usize, gl, m0, &ie);
-                        br_x += v * phis[x].eval(k as usize);
-                        if x == p {
-                            sr += v;
-                        }
-                    }
-                    cx[x] = cross;
-                    let bx = beta[x];
-                    al_sum += bx * view.aval(gl, x, np);
-                    ar_sum += bx * view.aval(gr, x, np);
-                    ac_sum += bx * cross;
-                    bl_sum += bx * bl_x;
-                    br_sum += bx * br_x;
-                }
-                let bp = beta[p];
-                ev[0] += eql * (al_sum + bl_sum + bp * il * sl);
-                ev[1] += eqr * (ar_sum + br_sum + bp * ir * sr);
-                for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
-                    let (c0, c1) = (K::ONE + tv, tv);
-                    let eq_t = c0 * eql + c1 * eqr;
-                    let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
-                    let b_t = c0 * bl_sum + c1 * br_sum;
-                    let i_t = bp * (c0 * il + c1 * ir) * (c0 * sl + c1 * sr);
-                    *slot += eq_t * (a_t + b_t + i_t);
-                }
-                ev
-            };
-            let add4 = |mut a: [K; 4], b: [K; 4]| {
-                for (x, y) in a.iter_mut().zip(b) {
-                    *x += y;
-                }
-                a
-            };
-            let ev: [K; 4] = if par {
-                crosses
-                    .par_chunks_mut(np)
-                    .enumerate()
-                    .fold(|| [K::ZERO; 4], pair)
-                    .reduce(|| [K::ZERO; 4], add4)
-            } else {
-                crosses.chunks_mut(np).enumerate().fold([K::ZERO; 4], pair)
-            };
+            let ev = pview.eval_round(&log, m0, &ie, &phis, beta, &ts, &crosses);
             assert_eq!(
                 ev[0] + ev[1],
                 cur,
@@ -1743,10 +2161,11 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             msgs.push(msg);
             rs.push(chal);
             cur = interpolate_eval(&ev, chal);
-            rw_bind_in_place(&mut view, &crosses, np, chal);
-            drop(crosses);
+            pview.bind(plan, &crosses, chal);
             log.bind(chal);
         }
+        drop(crosses);
+        view = pview.finalize();
     }
     if plan.partition.a == a as u32 {
         paged::rw_sumcheck_address_rounds(
@@ -2903,6 +3322,10 @@ mod paged_cycle_rounds_tests {
         }
         let mut tr = Transcript::new(b"3c-rw-test", zks_transcript::Hasher::Sha256);
         let _ = coeffs(&mut tr, b"twist/test", params.p, params.a);
+        let crosses = paged::checked(
+            plan.store.table((wit.inc.len() / 2) * np, "tw-crosses-test"),
+            "tw-crosses test table",
+        );
         let _ = paged.stream_cycle0(
             &addrs,
             &wit.inc,
@@ -2915,7 +3338,9 @@ mod paged_cycle_rounds_tests {
             &[K::ZERO; 4],
             &M0Source::Slice(&m0),
             np,
+            &crosses,
         );
+        drop(crosses);
         let chal = tr.challenge_k(&sublabel(b"twist/test", b"/chal"));
         dense.bind(chal);
         paged.bind(chal);
@@ -3131,15 +3556,192 @@ mod paged_cycle_rounds_tests {
             assert_eq!(d_out.0, p_out.0, "proof mismatch a=6 p={p} n={n}");
             assert_eq!(d_out.1, p_out.1, "claims mismatch a=6 p={p} n={n}");
             let created = plan.store.stats().tables_created - created_before;
+            // 3 write-log tables + 1 crosses + 3 eq/inc/aval + 3 CSR tables
+            // per bind round (r=0 plus n-1 cycle rounds): no hist/vtab because
+            // A=6 takes the dense address rounds.
+            let expect = if n == 0 { 3 } else { 7 + 3 * n as u64 };
             assert_eq!(
-                created, 3,
-                "a=6 with A=24 plan must create only tw-grp/tw-v-avg/tw-v-after (dense address rounds)"
+                created, expect,
+                "a=6 with A=24 plan must use paged cycle tables and dense address rounds"
             );
             assert!(plan.store.stats().element_writes > 0, "paged cycle tables used");
             assert_eq!(plan.store.active_tables(), 0, "paged tables released");
             assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
             drop(plan);
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn paged_crosses_and_csr_view_match_dense_element_for_element() {
+        use std::borrow::Cow;
+        let _guard = crate::paged::tests::PAGED_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (a, p, n, seed) = (4usize, 2usize, 4usize, 23u64);
+        let (_params, m0, wit, _info, claims) = small_case(a, 2, p, n, seed);
+        let np = p + 1;
+        let addr_cows: Vec<Cow<'_, [u32]>> = wit
+            .ra
+            .iter()
+            .chain(std::iter::once(&wit.wa))
+            .map(|c| c.addrs())
+            .collect();
+        let addrs: Vec<&[u32]> = addr_cows.iter().map(|c| &c[..]).collect();
+        let ie = WordEval::new(&claims.r_o);
+        let phis: Vec<PhiEval> = (0..np)
+            .map(|x| {
+                PhiEval::new(
+                    beta_val(x + 1),
+                    &(0..a).map(|i| beta_val(x + 10 + i)).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let beta: Vec<K> = (0..np).map(|x| beta_val(x + 20)).collect();
+        let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
+        let eqc = SplitEq::new(&claims.r_c);
+        let (mut dense_log, aval0, inc_val) =
+            WriteLog::new(&M0Source::Slice(&m0), &addrs, &wit.inc, &ie);
+        let (plan, dir, tag) = test_plan(a as u32, 1 << 18, RandomAccessMode::Pinned);
+        let mut paged_log = PagedWriteLog::new(&plan, &M0Source::Slice(&m0), &addrs, &wit.inc, &ie);
+        let half0 = wit.inc.len() / 2;
+        let crosses: zks_paged::PagedTable<K> = paged::checked(
+            plan.store.table(half0 * np, "tw-crosses-elem-test"),
+            "tw-crosses elem test",
+        );
+        let _ = paged_log.stream_cycle0(
+            &addrs, &wit.inc, &ie, &eqc, &phis, &beta, &ts, &M0Source::Slice(&m0), np, &crosses,
+        );
+        let mut crosses0 = vec![K::ZERO; half0 * np];
+        paged::checked(crosses.load_range(0, &mut crosses0), "crosses load");
+        for m in 0..half0 {
+            let (gl, gr) = (2 * m, 2 * m + 1);
+            let w_l = addrs[np - 1][gl];
+            let il = inc_val[gl];
+            for x in 0..np {
+                let mut want = aval0[gl * np + x] + aval0[gr * np + x];
+                if addrs[x][gl] == w_l {
+                    want += il;
+                }
+                if addrs[x][gr] == w_l {
+                    want += il;
+                }
+                assert_eq!(crosses0[m * np + x], want, "r0 crosses m={m} x={x}");
+            }
+        }
+        let mut tr = Transcript::new(b"3i-elem-test", zks_transcript::Hasher::Sha256);
+        sumcheck_init(&mut tr, b"twist/elem", K::ONE, n + a, 3);
+        let chal0 = tr.challenge_k(&sublabel(b"twist/elem", b"/chal"));
+        dense_log.bind(chal0);
+        let dense_view = rw_bind(
+            &RwView::Cycles {
+                addrs: &addrs,
+                inc_val: inc_val.clone(),
+                aval0: aval0.clone(),
+                eqc: SplitEq::new(&claims.r_c),
+            },
+            &crosses0,
+            np,
+            chal0,
+        );
+        let mut paged_view = paged_log.stream_cycle0_bind(
+            &addrs, &wit.inc, &ie, &eqc, &M0Source::Slice(&m0), np, &plan, &crosses, chal0,
+        );
+        assert_csr_equal(&dense_view, &paged_view.to_dense(), "r0 bind");
+        paged_log.bind(chal0);
+        // r=1 round: compare evals, paged crosses and the bound CSR view.
+        let half1 = dense_view.len() / 2;
+        let mut dense_crosses1 = vec![K::ZERO; half1 * np];
+        let mut dense_ev = [K::ZERO; 4];
+        for m in 0..half1 {
+            let (gl, gr) = (2 * m, 2 * m + 1);
+            let (eql, eqr) = (dense_view.eq(gl), dense_view.eq(gr));
+            let (il, ir) = (dense_view.inc(gl), dense_view.inc(gr));
+            let (mut al, mut ar, mut ac) = (K::ZERO, K::ZERO, K::ZERO);
+            let (mut bl, mut br) = (K::ZERO, K::ZERO);
+            let (mut sl, mut sr) = (K::ZERO, K::ZERO);
+            for x in 0..np {
+                let (lk, lv) = dense_view.entries(gl, x);
+                let (rk, rv) = dense_view.entries(gr, x);
+                let mut cross = K::ZERO;
+                let (mut bl_x, mut br_x) = (K::ZERO, K::ZERO);
+                for (i, &k) in lk.iter().enumerate() {
+                    let v = entry_val(lv, i);
+                    cross += v * dense_log.v_group(k as usize, gr, &M0Source::Slice(&m0), &ie);
+                    bl_x += v * phis[x].eval(k as usize);
+                    if x == p { sl += v; }
+                }
+                for (i, &k) in rk.iter().enumerate() {
+                    let v = entry_val(rv, i);
+                    cross += v * dense_log.v_group(k as usize, gl, &M0Source::Slice(&m0), &ie);
+                    br_x += v * phis[x].eval(k as usize);
+                    if x == p { sr += v; }
+                }
+                dense_crosses1[m * np + x] = cross;
+                let bx = beta[x];
+                al += bx * dense_view.aval(gl, x, np);
+                ar += bx * dense_view.aval(gr, x, np);
+                ac += bx * cross;
+                bl += bx * bl_x;
+                br += bx * br_x;
+            }
+            let bp = beta[p];
+            dense_ev[0] += eql * (al + bl + bp * il * sl);
+            dense_ev[1] += eqr * (ar + br + bp * ir * sr);
+            for (slot, &tv) in dense_ev[2..].iter_mut().zip(&ts[2..]) {
+                let (c0, c1) = (K::ONE + tv, tv);
+                *slot += (c0 * eql + c1 * eqr)
+                    * (c0 * c0 * al + c1 * c1 * ar + c0 * c1 * ac + c0 * bl + c1 * br
+                        + bp * (c0 * il + c1 * ir) * (c0 * sl + c1 * sr));
+            }
+        }
+        let paged_ev = paged_view.eval_round(
+            &paged_log, &M0Source::Slice(&m0), &ie, &phis, &beta, &ts, &crosses,
+        );
+        assert_eq!(paged_ev, dense_ev, "r=1 evals");
+        let mut got_crosses1 = vec![K::ZERO; half1 * np];
+        paged::checked(crosses.load_range(0, &mut got_crosses1), "crosses load");
+        assert_eq!(got_crosses1, dense_crosses1, "r=1 crosses element-for-element");
+        let chal1 = tr.challenge_k(&sublabel(b"twist/elem", b"/chal"));
+        let dense_view1 = rw_bind(&dense_view, &dense_crosses1, np, chal1);
+        dense_log.bind(chal1);
+        paged_view.bind(&plan, &crosses, chal1);
+        paged_log.bind(chal1);
+        assert_csr_equal(&dense_view1, &paged_view.to_dense(), "r1 bind");
+        for ai in 0..dense_log.active.len() {
+            for g in [0usize, 1, half1 / 2] {
+                assert_eq!(
+                    dense_log.v_group_active(ai, g),
+                    paged_log.v_group_active(ai, g),
+                    "post-bind v_group_active ai={ai} g={g}"
+                );
+            }
+        }
+        drop(crosses);
+        drop(paged_view);
+        drop(paged_log);
+        assert_eq!(plan.store.active_tables(), 0, "paged tables released");
+        assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
+        drop(plan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn beta_val(i: usize) -> K {
+        K::from_u128((i as u128) * 0x9e37_79b9_7f4a_7c15 + 3)
+    }
+
+    fn assert_csr_equal(dense: &RwView<'_>, paged: &RwView<'_>, ctx: &str) {
+        match (dense, paged) {
+            (
+                RwView::Csr { eq: deq, inc: dinc, aval: dav, off: doff, keys: dk, vals: dv },
+                RwView::Csr { eq: peq, inc: pinc, aval: pav, off: poff, keys: pk, vals: pv },
+            ) => {
+                assert_eq!(deq, peq, "{ctx} eq");
+                assert_eq!(dinc, pinc, "{ctx} inc");
+                assert_eq!(dav, pav, "{ctx} aval");
+                assert_eq!(doff, poff, "{ctx} off");
+                assert_eq!(dk, pk, "{ctx} keys");
+                assert_eq!(dv, pv, "{ctx} vals");
+            }
+            _ => panic!("{ctx}: expected Csr views"),
         }
     }
 }

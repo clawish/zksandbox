@@ -321,6 +321,18 @@ struct TableFile {
     seq_streak: u64,
 }
 
+/// Handle lifetime bookkeeping for one table slot, parallel to `Inner::tables`.
+/// The vector never shrinks so stale handles can never address a shifted slot.
+struct TableSlot {
+    /// Monotonic generation of the most recent table created at this `tid`.
+    /// A handle carrying an older `generation` is stale and must not affect the
+    /// current occupant even after `tid` reuse (ABA protection).
+    generation: u64,
+    /// Number of live `PagedTable` handles for `generation`. `tid` stays occupied
+    /// (never reused) while `handles > 0`.
+    handles: u32,
+}
+
 struct Inner {
     cfg: Config,
     slots: Vec<Slot>,
@@ -332,6 +344,9 @@ struct Inner {
     /// reuse. Released slots keep their index so live `PagedTable` handles
     /// never observe shifted ids.
     tables: Vec<Option<TableFile>>,
+    /// Refcount + generation per `tid` slot (see [`TableSlot`]).
+    table_slots: Vec<TableSlot>,
+    next_generation: u64,
     stats: Stats,
 }
 
@@ -517,6 +532,82 @@ impl Inner {
         }
         Ok(idx)
     }
+
+    /// Force-release `tid` regardless of outstanding handles: close its
+    /// backing file, invalidate/free its cache slots and mark the slot free
+    /// for reuse (with a fresh generation on the next `table()` call).
+    fn force_release(&mut self, tid: u32) -> Result<(), PagedError> {
+        let idx = tid as usize;
+        if idx >= self.tables.len() {
+            return Err(PagedError::refusal("drop of missing table"));
+        }
+        if self.tables[idx].is_none() {
+            return Ok(());
+        }
+        // Drop the TableFile (closes the backing file descriptor).
+        self.tables[idx] = None;
+        // Any handle of this generation is now stale. Keep `generation` unchanged so
+        // late drops of those handles never affect the future occupant of tid.
+        self.table_slots[idx].handles = 0;
+        // Invalidate every cached slot of this table without writeback (the
+        // backing file is gone), remove its index entries and return the slots
+        // to the free pool so they are reused before evicting live blocks.
+        let dead: Vec<(usize, u64)> = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.valid && s.table == tid)
+            .map(|(i, s)| (i, s.block))
+            .collect();
+        for (i, block) in dead {
+            let s = &mut self.slots[i];
+            s.valid = false;
+            s.dirty = false;
+            s.refbit = false;
+            s.prefetched = false;
+            s.buf = None;
+            self.index.remove(&(tid, block));
+            self.free.push(i);
+        }
+        Ok(())
+    }
+
+    /// Consume one `PagedTable` handle: decrement its generation's refcount
+    /// and force-release only when the last handle is gone. Stale handles
+    /// (released generation, or `tid` already reused by a newer generation)
+    /// are no-ops and never touch the current occupant.
+    fn release_handle(&mut self, tid: u32, generation: u64) -> Result<(), PagedError> {
+        let idx = tid as usize;
+        let Some(slot) = self.table_slots.get(idx) else {
+            return Err(PagedError::refusal("release of missing table"));
+        };
+        if self.tables.get(idx).and_then(|t| t.as_ref()).is_none() || slot.generation != generation {
+            return Ok(());
+        }
+        debug_assert!(slot.handles > 0, "live table must have a live handle");
+        self.table_slots[idx].handles -= 1;
+        if self.table_slots[idx].handles == 0 {
+            self.force_release(tid)?;
+        }
+        Ok(())
+    }
+
+    /// Increment the handle refcount for a live generation. Fails cleanly if
+    /// the handle is stale (so `Clone` cannot silently attach to a reused tid).
+    fn clone_handle(&mut self, tid: u32, generation: u64) -> Result<(), PagedError> {
+        let idx = tid as usize;
+        let Some(slot) = self.table_slots.get(idx) else {
+            return Err(PagedError::refusal("clone of missing table"));
+        };
+        if self.tables.get(idx).and_then(|t| t.as_ref()).is_none() || slot.generation != generation {
+            return Err(PagedError::refusal("clone of released PagedTable handle"));
+        }
+        self.table_slots[idx].handles = self.table_slots[idx]
+            .handles
+            .checked_add(1)
+            .ok_or_else(|| PagedError::refusal("PagedTable handle count overflow"))?;
+        Ok(())
+    }
 }
 
 static FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -581,6 +672,8 @@ impl BlockStore {
                 hand: 0,
                 tick: 0,
                 tables: Vec::new(),
+                table_slots: Vec::new(),
+                next_generation: 1,
                 stats: Stats::default(),
             })),
         })
@@ -612,42 +705,29 @@ impl BlockStore {
             .unwrap_or(0)
     }
 
-    /// Release table `tid`: close its backing file, invalidate and free all
-    /// cache slots belonging to it, and make its table slot reusable. Any
-    /// later access through a stale [`PagedTable`] handle fails with a clean
-    /// refusal. Idempotent; dropping a [`PagedTable`] calls this automatically.
+    /// Force-release table `tid`: close its backing file, invalidate and free
+    /// all cache slots belonging to it, and make its table slot reusable.
+    /// Idempotent. This bypasses [`PagedTable`] handle refcounts (it is the
+    /// store-level escape hatch); normal handle drop/release uses
+    /// refcounted `release_handle` so clones stay valid and `tid` is not
+    /// reused while any handle is live. Any access/clone through a stale
+    /// handle fails cleanly, and dropping a stale handle never affects a
+    /// newer table that reused `tid`.
     pub fn drop_table(&self, tid: u32) -> Result<(), PagedError> {
         let mut g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
-        if tid as usize >= g.tables.len() {
-            return Err(PagedError::refusal("drop of missing table"));
-        }
-        if g.tables[tid as usize].is_none() {
-            return Ok(());
-        }
-        // Drop the TableFile (closes the backing file descriptor).
-        g.tables[tid as usize] = None;
-        // Invalidate every cached slot of this table without writeback (the
-        // backing file is gone), remove its index entries and return the slots
-        // to the free pool so they are reused before evicting live blocks.
-        let dead: Vec<(usize, u64)> = g
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.valid && s.table == tid)
-            .map(|(i, s)| (i, s.block))
-            .collect();
-        for (i, block) in dead {
-            let s = &mut g.slots[i];
-            s.valid = false;
-            s.dirty = false;
-            s.refbit = false;
-            s.prefetched = false;
-            s.buf = None;
-            g.index.remove(&(tid, block));
-            g.free.push(i);
-        }
-        Ok(())
+        g.force_release(tid)
     }
+
+    /// Refcounted handle operations used by `PagedTable::clone/drop/release`.
+    fn release_handle(&self, tid: u32, generation: u64) -> Result<(), PagedError> {
+        let mut g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        g.release_handle(tid, generation)
+    }
+    fn clone_handle(&self, tid: u32, generation: u64) -> Result<(), PagedError> {
+        let mut g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
+        g.clone_handle(tid, generation)
+    }
+
     pub fn try_stats_line(&self) -> Result<String, PagedError> {
         let g = self.inner.lock().map_err(|_| PagedError::refusal("cache lock poisoned"))?;
         let s = g.stats;
@@ -707,6 +787,7 @@ impl BlockStore {
             Some(i) => i,
             None => {
                 g.tables.push(None);
+                g.table_slots.push(TableSlot { generation: 0, handles: 0 });
                 g.tables.len() - 1
             }
         } as u32;
@@ -745,15 +826,20 @@ impl BlockStore {
             return Err(PagedError::from_io("set_len", e));
         }
         g.stats.tables_created += 1;
+        let generation = g.next_generation;
+        g.next_generation = g.next_generation.checked_add(1)
+            .ok_or_else(|| PagedError::refusal("table generation overflow"))?;
         g.tables[tid as usize] = Some(TableFile {
             file,
             file_bytes,
             last_miss_block: None,
             seq_streak: 0,
         });
+        g.table_slots[tid as usize] = TableSlot { generation, handles: 1 };
         Ok(PagedTable {
             store: self.clone(),
             tid,
+            generation,
             len_elems,
             _marker: std::marker::PhantomData,
         })
@@ -769,8 +855,28 @@ impl BlockStore {
 pub struct PagedTable<T: Copy + Send + Sync + 'static> {
     store: BlockStore,
     tid: u32,
+    /// Generation of the table this handle refers to; guards against `tid`
+    /// reuse after an explicit store-level `drop_table`.
+    generation: u64,
     len_elems: usize,
     _marker: std::marker::PhantomData<T>,
+}
+
+// Cloning a handle shares the same logical table (and backing file) and bumps
+// its refcount; the slot is released only when the last handle drops/releases.
+impl<T: Copy + Send + Sync + 'static> Clone for PagedTable<T> {
+    fn clone(&self) -> Self {
+        self.store
+            .clone_handle(self.tid, self.generation)
+            .expect("clone of a released PagedTable handle");
+        Self {
+            store: self.store.clone(),
+            tid: self.tid,
+            generation: self.generation,
+            len_elems: self.len_elems,
+            _marker: std::marker::PhantomData,
+        }
+    }
 }
 
 impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
@@ -778,19 +884,18 @@ impl<T: Copy + Send + Sync + 'static> PagedTable<T> {
     pub fn is_empty(&self) -> bool { self.len_elems == 0 }
     /// The store-local table id.
     pub fn tid(&self) -> u32 { self.tid }
-    /// Explicitly release this table (closes the backing file, invalidates
-    /// its cache slots and frees its table slot for reuse). Equivalent to
-    /// dropping the handle; returns any store error.
+    /// Consume this handle (decrement its refcount; close the backing file,
+    /// invalidate its cache slots and free its `tid` only when this was the
+    /// last handle). Returns any store error.
     pub fn release(self) -> Result<(), PagedError> {
-        // Clone the store + tid and release once, then `forget(self)` so the
-        // `Drop` impl cannot call `drop_table` a second time. Another thread
-        // could reuse this `tid` for a new live table in between, and a second
-        // drop would destroy that unrelated table.
+        // Decrement + last-handle force-release happen atomically under the
+        // store lock, so there is no window for a second drop to touch a
+        // reused `tid`. `forget(self)` prevents `Drop` from decrementing twice.
         let store = self.store.clone();
-        let tid = self.tid;
-        let res = store.drop_table(tid);
+        let (tid, generation) = (self.tid, self.generation);
+        let res = store.release_handle(tid, generation);
         // Test-only hook: lets the regression test allocate a replacement table
-        // with the reused tid in the window before `self` would be dropped.
+        // with a reused tid after the handle has been consumed.
         run_release_gap_hook();
         std::mem::forget(self);
         res
@@ -1007,9 +1112,9 @@ fn run_release_gap_hook() {}
 
 impl<T: Copy + Send + Sync + 'static> Drop for PagedTable<T> {
     fn drop(&mut self) {
-        // Release the backing table/file when the handle goes away (phase
-        // end); `drop_table` is idempotent so an explicit `release` is fine.
-        let _ = self.store.drop_table(self.tid);
+        // Consume exactly one handle; only the last handle releases the
+        // backing file and makes `tid` reusable. Stale generations are no-ops.
+        let _ = self.store.release_handle(self.tid, self.generation);
     }
 }
 
@@ -1240,6 +1345,162 @@ mod tests {
         RELEASE_GAP_HOOK.with(|h| assert!(h.borrow().is_none()));
         drop(t2);
         assert_eq!(store.active_tables(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Count open backing-file descriptors whose path lives under `dir`.
+    /// Backing files are unlinked at open, but Linux `/proc/self/fd` symlinks
+    /// retain `<dir>/zks-paged-... (deleted)`, so this gives a race-free fd
+    /// baseline even when other tests run concurrently in the same process.
+    #[cfg(target_os = "linux")]
+    fn open_backing_fds(dir: &std::path::Path) -> usize {
+        let prefix = format!("{}/", dir.display());
+        std::fs::read_dir("/proc/self/fd")
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .filter(|e| {
+                        std::fs::read_link(e.path())
+                            .map(|p| p.to_string_lossy().starts_with(&prefix))
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    fn clone_test_store(name: &str) -> (BlockStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("zks-paged-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = BlockStore::new(Config {
+            cache_bytes: 8 * 4096,
+            block_bytes: 4096,
+            prefetch: 0,
+            policy: Policy::Clock,
+            scratch_dir: dir.clone(),
+            tag: name.into(),
+        })
+        .unwrap();
+        (store, dir)
+    }
+
+    #[test]
+    fn cloned_handle_remains_readable_after_original_drop_and_last_drop_releases() {
+        let (store, dir) = clone_test_store("clone-drop");
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0, "fd baseline before table creation");
+
+        let t = store.table::<u64>(2048, "orig").unwrap();
+        t.set(10, 0xCAFE_BABE).unwrap();
+        assert_eq!(store.active_tables(), 1);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+
+        let c = t.clone();
+        drop(t);
+        // First drop only decrements the handle refcount: table, data and fd stay.
+        assert_eq!(store.active_tables(), 1);
+        assert_eq!(c.get(10).unwrap(), 0xCAFE_BABE);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+
+        // Last drop releases the table, its fd and its cached slot.
+        drop(c);
+        assert_eq!(store.active_tables(), 0);
+        assert_eq!(store.cached_blocks(), 0);
+        assert_eq!(store.allocated_buffers(), 0);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0, "fd baseline after last drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn release_with_outstanding_clone_decrements_only_consumed_handle() {
+        let (store, dir) = clone_test_store("clone-release");
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0);
+
+        let t = store.table::<u64>(2048, "orig").unwrap();
+        let c = t.clone();
+        t.set(10, 0x1234).unwrap();
+        t.release().unwrap();
+        // The outstanding clone keeps the logical table (and its fd) alive.
+        assert_eq!(store.active_tables(), 1);
+        assert_eq!(c.get(10).unwrap(), 0x1234);
+        c.set(11, 0x5678).unwrap();
+        assert_eq!(c.get(11).unwrap(), 0x5678);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+        c.release().unwrap();
+        assert_eq!(store.active_tables(), 0);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0);
+
+        // Symmetric direction: releasing the clone first, then dropping original.
+        let t2 = store.table::<u64>(2048, "second").unwrap();
+        let c2 = t2.clone();
+        c2.release().unwrap();
+        assert_eq!(store.active_tables(), 1);
+        t2.set(5, 0x9ABC).unwrap();
+        assert_eq!(t2.get(5).unwrap(), 0x9ABC);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+        drop(t2);
+        assert_eq!(store.active_tables(), 0);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn late_stale_handle_drop_after_tid_reuse_does_not_release_new_table() {
+        let (store, dir) = clone_test_store("stale-clone");
+        let t = store.table::<u64>(2048, "old").unwrap();
+        let c = t.clone();
+        let tid = t.tid();
+        t.set(10, 0x1111).unwrap();
+
+        // Store-level force release invalidates the generation even with live
+        // handles; a subsequent table reuses the same tid with a new generation.
+        store.drop_table(tid).unwrap();
+        assert_eq!(store.active_tables(), 0);
+        assert!(t.get(10).is_err());
+        assert!(c.get(10).is_err());
+        let t2 = store.table::<u64>(2048, "new").unwrap();
+        assert_eq!(t2.tid(), tid, "replacement table must reuse the released tid");
+        t2.set(3, 0xDEAD_BEEF).unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+
+        // Stale handles of the old generation drop after tid reuse: they must
+        // not decrement the new generation's refcount or close its fd.
+        drop(t);
+        assert_eq!(store.active_tables(), 1);
+        assert_eq!(t2.get(3).unwrap(), 0xDEAD_BEEF);
+        drop(c);
+        assert_eq!(store.active_tables(), 1);
+        assert_eq!(t2.get(3).unwrap(), 0xDEAD_BEEF);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 1);
+
+        t2.release().unwrap();
+        assert_eq!(store.active_tables(), 0);
+        #[cfg(target_os = "linux")]
+        assert_eq!(open_backing_fds(&dir), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[should_panic(expected = "clone of a released PagedTable handle")]
+    fn cloning_a_stale_handle_panics_instead_of_attaching_to_reused_tid() {
+        let (store, dir) = clone_test_store("stale-clone-panic");
+        let t = store.table::<u64>(16, "old").unwrap();
+        let tid = t.tid();
+        store.drop_table(tid).unwrap();
+        let _replacement = store.table::<u64>(16, "new").unwrap();
+        assert_eq!(_replacement.tid(), tid);
+        let _ = t.clone();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

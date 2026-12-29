@@ -837,6 +837,81 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   and bring batch@256 at/under `ram`; that is the estimated remaining work for
   one more slice before F-48e.5 opens. Hard cap NOT met, F-48e.4 and F-48e
   remain OPEN, no box work.
+- **Slice-3i streamed Twist `crosses` + bounded `RwView::Csr` + halved lazy
+  sumcheck bound tables (branch `work/f48e.4-3i` off `b7bf931`; PR against
+  `develop`).** VPS-only; no box work; F-48e.4/F-48e remain OPEN until F-48e.5
+  closes.
+  Step 0 on `b7bf931` at batch `--ram 256m --scratch 2g` (`ZKS_TRACE=1`,
+  temporary owner probes removed before commit): overall `277.5 MiB` /
+  `188.69 s`, `register twist` rss peak `277.5` (heap phase peak `204.2`),
+  `ram twist` rss peak `277.5` (heap phase peak `251.5`). Owner split:
+  first-round `crosses` REG_A=6 `24,576 KiB` / A=24 `16,384 KiB` (r=1
+  `12,288` / `8,192 KiB`, halving each round); first `RwView::Csr` REG_A=6
+  `eq 8192 + inc 8192 + aval 24576 + off 12288 + keys 9023 + vals 36095 KiB
+  ≈ 97 MiB`, A=24 `≈ 62 MiB`.
+  Changes (prover-only, dense fallback and verifier-shared surface untouched):
+  `PagedWriteLog::stream_cycle0` writes r=0 crosses in bounded `CHUNK=1<<14`
+  pair chunks to one `"tw-crosses"` `PagedTable<K>` in the proof's shared
+  `BlockStore` (reused every round, never a full-round dense allocation);
+  new `PagedCsrView` + `paged_bind_csr` replace dense cycle-round
+  `eq`/`inc`/`aval`/`off`/`keys`/`vals` with paged tables in the same store,
+  with bounded `OFF_CHUNK=1<<12` / `FILL_CHUNK=1<<10` CSR rebuild and
+  `CHUNK=1<<12` parallel `eval_round`/`bind`; `rw_bind_in_place` removed from
+  the paged path; `zks-paged::PagedTable<T>::Clone` shares the same logical
+  table handle so old CSR tables stay alive across rebuild; `finalize()`
+  returns a tiny dense view for the address rounds. New test
+  `paged_crosses_and_csr_view_match_dense_element_for_element` checks r0
+  crosses, r0 bind CSR, r=1 evals/crosses, r1 bind CSR, `v_group_active`,
+  `active_tables()==0` and fd baseline.
+  **Owner after crosses/CSR streaming:** register-twist heap phase peak fell
+  `204.2 → 159.2 MiB` and wall improved, but overall batch@256 rose to
+  `290.8 MiB`: tail probes showed VmHWM `232092 → 265944` (post-`virt_prove`)
+  `→ 298728 kB` (post-`onehot_prove`) while VmRSS stayed `~94 MiB`. The
+  remaining owner is `sumcheck_prove_rows` bound tables in `lazy.rs`
+  (`DIRECT_ROUNDS=1` → `2^(n-1) × width × 16 B`, up to ~210 MiB for `onehot`
+  width 25 at `T=2^20`). An adaptive extra direct round when those tables
+  exceed `BOUND_TABLE_BUDGET = 64 MiB` halves the wide `virt`/`onehot`
+  transients (same transcript, proof, claims; one extra direct row pass only
+  for large widths), leaving CT at 1 direct round and closing the residual.
+  Flushing shared cache buffers before the tail was tested and found
+  unnecessary (`cached=0 bufs=0` at tail entry).
+
+  Same-session interleaved A/B (parent `b7bf931` vs branch release binaries,
+  `--scratch 2g`, `ZKS_TRACE=1`, `/usr/bin/time` max RSS):
+
+  | Case | ram | Parent RSS / wall | Branch RSS / wall | Delta RSS | Branch residual over ram |
+  | --- | ---: | --- | --- | ---: | ---: |
+  | CT (T=262,144) | 256 MiB | 218.6 MiB / 45.87 s | 221.7 MiB / 42.64 s | +3.1 MiB | -34.3 MiB |
+  | CT | 448 MiB | 416.2 MiB / 41.74 s | 414.3 MiB / 41.56 s | -1.9 MiB | -33.7 MiB |
+  | CT | 512 MiB | 470.3 MiB / 42.46 s | 470.7 MiB / 42.93 s | +0.4 MiB | -41.3 MiB |
+  | batch (T=2^20) | 256 MiB | 279.6 MiB / 131.93 s | 232.5 MiB / 129.66 s | -47.1 MiB | -23.5 MiB |
+  | batch | 448 MiB | 419.3 MiB / 122.79 s | 415.2 MiB / 123.78 s | -4.1 MiB | -32.8 MiB |
+  | batch | 512 MiB | 483.8 MiB / 119.68 s | 479.0 MiB / 122.35 s | -4.8 MiB | -33.0 MiB |
+
+  All six branch points are under `ram` by at least `23.5 MiB` with wall
+  essentially neutral; the small +3.1/+0.4 MiB CT deltas are allocator/cache
+  residency. Proof hashes byte-identical: CT `0e70358d…fe9985` (467,670 B),
+  batch `6dab3860…38ea` (569,414 B); `zks run` `status: OK / verify: OK` for
+  both; `verifier.wasm` `3e1f19c3…` unchanged (deterministic rebuild,
+  `cargo check -p zks-verifier`, dep-check and bundle-scan PASS). VPS tests
+  green: `zks-memcheck --features prover`, `zks-prover --lib` +
+  `--test owned_drop_floor`, `zks-paged`, `zks-pcs --features paged`,
+  `zks-spartan`, `zks-isa`; `f48e3-paging-gate.mjs` PASS (8 cases, residuals
+  `-248.8/-150.2/-44.3/-39.6/-36.4/-29.4/-24.3/-29.9 MiB`,
+  `full_verify=OK`; earlier wall-ceiling flake at `ct-p1024` was host drift,
+  parent measured `94.70 s` vs branch `82.87 s` back-to-back).
+  **Recommendation (go/no-go): GO for opening F-48e.5.** The strict
+  `VmHWM <= ram` hard cap holds on all six CT/batch points with ≥23.5 MiB
+  margin and no fixed allowance; `F-48e.4` and `F-48e` stay OPEN until
+  F-48e.5 itself closes (no box work here).
+  **Pre-merge fix (PR #10 review):** `zks-paged` now tracks a per-tid handle
+  refcount + monotonic generation (`TableSlot`). `PagedTable::clone` bumps
+  the count (or panics on a stale handle), `drop`/`release` consume exactly
+  one handle and force-release only when the last one is gone, and a stale
+  generation never affects a table that reused its tid. `BlockStore::drop_table`
+  remains the explicit force-release escape hatch. Four new regression tests
+  cover clone survival, last-drop fd baseline, release with an outstanding
+  clone, and stale-handle drop after tid reuse.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch

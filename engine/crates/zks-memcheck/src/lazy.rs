@@ -17,8 +17,13 @@ use crate::onehot::PAR_THRESHOLD;
 use crate::sublabel;
 
 /// Rounds computed directly from the row function before the bound
-/// tables (then `2^-DIRECT_ROUNDS` of full length) are materialised.
+/// tables (then `2^-direct` of full length) are materialised. F-48e.4
+/// slice-3i adds one extra direct round when the materialised bound tables
+/// would exceed `BOUND_TABLE_BUDGET`, halving wide `virt`/`onehot` transients
+/// (up to ~210 MiB at `T=2^20`) without changing the transcript, proof or
+/// claims, while keeping small cases fast.
 pub(crate) const DIRECT_ROUNDS: usize = 1;
+pub(crate) const BOUND_TABLE_BUDGET: u128 = 64 << 20;
 
 /// `eq(r, j)` for all `j < 2^len(r)` from two tables of size about
 /// `2^(len/2)`: one multiplication per lookup instead of a `2^len(r)`
@@ -193,7 +198,10 @@ pub(crate) fn sumcheck_prove_rows(
     let mut msgs = Vec::with_capacity(n);
     let mut rs: Vec<K> = Vec::with_capacity(n);
     let (mut claim, mut cur) = (K::ZERO, K::ZERO);
-    let direct = n.min(DIRECT_ROUNDS);
+    let bound_bytes = (1u128 << n.saturating_sub(1))
+        .saturating_mul(width as u128)
+        .saturating_mul(std::mem::size_of::<K>() as u128);
+    let direct = n.min(DIRECT_ROUNDS + usize::from(bound_bytes > BOUND_TABLE_BUDGET));
     for r in 0..direct {
         let eqw = eq_table(&rs);
         let half = 1usize << (n - r - 1);
