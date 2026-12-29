@@ -904,6 +904,14 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   `VmHWM <= ram` hard cap holds on all six CT/batch points with ≥23.5 MiB
   margin and no fixed allowance; `F-48e.4` and `F-48e` stay OPEN until
   F-48e.5 itself closes (no box work here).
+  **Pre-merge fix (PR #10 review):** `zks-paged` now tracks a per-tid handle
+  refcount + monotonic generation (`TableSlot`). `PagedTable::clone` bumps
+  the count (or panics on a stale handle), `drop`/`release` consume exactly
+  one handle and force-release only when the last one is gone, and a stale
+  generation never affects a table that reused its tid. `BlockStore::drop_table`
+  remains the explicit force-release escape hatch. Four new regression tests
+  cover clone survival, last-drop fd baseline, release with an outstanding
+  clone, and stale-handle drop after tid reuse.
 - **14:56 phase-profile snapshot (Step 0 re-rank, `ZKS_TRACE=1` on
   `origin/develop 234a491`, after 3a/3b).** `--ram 512m --scratch 0m` was
   refused by admission (CT estimated footprint 1,543,503,872 B; batch
