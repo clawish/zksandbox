@@ -1174,3 +1174,16 @@ byte-identical, `zks verify OK`): Option C vs in-memory wall ratios
 `gc-pressure` now uses its own large reference pool (5g/10g) and
 `gc-decision` defaults to `--ram 512m --scratch 10g` so the T=2^23 hard-cap
 run is actually attempted and its outcome recorded for owner ruling.
+
+**Owner ruling (2026-12-30, final) — no wall-time acceptance limit:** F-48e.5
+acceptance is the **memory cap + proof identity only** (Option C peak RSS ≤
+`ram` + documented fixed allowance, byte-identical proofs, `zks verify OK`,
+pinned hashes unchanged, scratch empty). If Option C runs and finishes under
+the cap with identical proofs it passes; wall time is recorded for information
+only (the 1.91–2.50× band above is informational, not a gate), and
+optimization is deferred to F-56/F-57. `f48e5-ab-gate.mjs` drops the
+wall-ratio check/`--wall-ratio` option and the fixed 900 s/720 s proof
+timeouts: proof runs are unbounded by default with an opt-in
+`--run-timeout <seconds>` safety cap, so a slow Option C proof finishes
+instead of being killed. F-48e/F-48e.4 remain OPEN pending Arche's
+`gc-decision` rerun and final box summary.

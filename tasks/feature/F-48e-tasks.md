@@ -948,12 +948,17 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   vs Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch
   T=2^20, plus the gc pressure case and an explicit **default gc-script
   decision point** (T=8,388,608, ~7.78 GB): attempt it under the hard cap; if
-  it cannot complete within acceptance, record the measured outcome and take an
-  owner ruling to lighten the default script or close with pressure-image
-  evidence as sufficient: wall, peak RSS/VmHWM, IO,
-  proof sha256 identical, `zks verify OK`; no cgroup needed for Option C.
-- Acceptance: Option C wall within ~2× in-memory reference; peak RSS ≤
-  `ram` + documented fixed allowance; no OOM; proofs byte-identical.
+  it cannot complete, record the measured outcome and take an owner ruling to
+  lighten the default script or close with pressure-image evidence as
+  sufficient: peak RSS/VmHWM, IO, proof sha256 identical, `zks verify OK`;
+  wall time is recorded for information only; no cgroup needed for Option C.
+- **Acceptance (owner ruling 2026-12-30, final):** **memory cap + proof
+  identity are the only acceptance targets** — Option C peak RSS ≤ `ram` +
+  documented fixed allowance, no OOM, proofs byte-identical across arms with
+  pinned hashes unchanged, `zks verify OK`, scratch empty. **There is no
+  wall-time acceptance limit:** if Option C runs and finishes with the memory
+  cap and byte-identical proofs, it passes. Wall time and wall ratios are
+  recorded for information only; optimization is deferred to F-56/F-57.
 - **Owner ruling (2026-12-29):** the new project does not maintain legacy
   code. The F-40 mmap+cgroup reference (`ZKS_HOSTMEM_LEGACY_POOL=1`,
   `MAP_SHARED` scratch spill) is retired; its historical numbers stay in
@@ -1137,14 +1142,15 @@ contract, then fully removed in the post-PR-#14 stats cleanup below.
 
 **8 GB box A/B results already measured (Arche; Option C vs in-memory):**
 
-| Case | T | Reference (inmem) | Option C points | Wall ratio (Option C / inmem) | Peak RSS | Proof / verify |
+| Case | T | Reference (inmem) | Option C points | Wall ratio (informational only, Option C / inmem) | Peak RSS | Proof / verify |
 | --- | --- | --- | --- | --- | --- | --- |
 | credit-transfer | 262,144 | `--ram 1g --scratch 2g` | `256/448/512 MiB`, `--scratch 2g` | **1.91–2.50×** (measured band; up to 2.50× at the slowest point) | under cap (`ram + 32 MiB` allowance) at all points | `0e70358d…fe9985` (467,670 B) byte-identical, `zks verify OK` |
 | batch | 2^20 | `--ram 1g --scratch 2g` | `256/448/512 MiB`, `--scratch 2g` | **1.91–2.50×** (measured band; up to 2.50× at the slowest point) | under cap (`ram + 32 MiB` allowance) at all points | `6dab3860…38ea` (569,414 B) byte-identical, `zks verify OK` |
 
 Exact per-point wall/RSS/IO values from Arche's box run live in the box JSON;
 only the owner-reported ratio band and acceptance outcomes are transcribed
-here (no fabricated per-point numbers). `verifier.wasm`
+here (no fabricated per-point numbers). Per owner ruling 2026-12-30 the wall
+ratio is informational only and not an acceptance criterion. `verifier.wasm`
 `3e1f19c3…` unchanged. Harness fixes in the same cleanup: `gc-pressure`
 gets its own large in-memory reference pool (`--gc-pressure-ram 5g
 --gc-pressure-scratch 10g`) because the T=2^23 pressure workload clean-refuses
@@ -1165,6 +1171,29 @@ heap allocation failure. Active present-tense docs (`docs/cli.md`, `docs/overvie
 `README.md`, normative `spec/zksandbox.md`) updated; historical notes/changelogs
 untouched. Interim `hard resident cap: WARN` kept; F-48e/F-48e.4 remain OPEN,
 box A/B scripts/results untouched pending Arche's rerun.
+
+#### Owner ruling — no wall-time acceptance limit (2026-12-30, final)
+F-48e.5 has **no wall-time acceptance limit**: if Option C runs and finishes
+with the memory cap (peak RSS ≤ `ram` + documented fixed allowance) and
+byte-identical proofs (`zks verify OK`, pinned hashes unchanged, scratch
+empty), it passes. Wall time is recorded for information only; optimization
+is deferred to F-56/F-57. `compiler/tools/f48e5-ab-gate.mjs` changes:
+- removed the wall-ratio pass/fail check and the `--wall-ratio` option; wall
+  time and per-RAM Option C/inmem wall ratios are printed and stored in JSON
+  (`wall_ratios`, `wall_time_acceptance: informational only`) for information;
+- removed the fixed 900 s proof / 720 s gc-decision spawn timeouts; `run()`
+  defaults to unbounded, and `--run-timeout <seconds>` is an opt-in safety cap
+  (default 0 = unbounded) so a slow Option C proof finishes rather than being
+  killed; the old `--gc-decision-timeout` option was removed in favor of
+  `--run-timeout`;
+- hard checks unchanged: Option C peak RSS ≤ `ram` + allowance, no unexpected
+  outcomes for ct/batch, cross-arm proof equality, pinned hashes unchanged,
+  `zks verify OK`, scratch empty, gc-pressure/gc-decision outcomes recorded
+  honestly.
+F-48e/F-48e.4 remain **OPEN**: Arche is running `gc-decision` and will confirm
+the final box summary for the close slice; the interim `hard resident cap:
+WARN` wording and README/docs/spec/changelog final wording stay pending that
+close.
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the

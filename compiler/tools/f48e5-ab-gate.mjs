@@ -27,8 +27,11 @@
 // Emits JSON (--json) plus a readable summary. Asserts proof bytes are
 // identical across arms within a case, CT/batch pinned hashes unchanged,
 // `zks verify OK`, no unexpected harness errors, bounded scratch dirs,
-// Option C wall <= ~2x the in-memory reference, and Option C peak RSS <=
-// ram + documented fixed allowance on proofs.
+// and Option C peak RSS <= ram + documented fixed allowance on proofs.
+// Wall time and wall ratios are printed for information only: owner ruling
+// 2026-12-30 gives F-48e.5 NO wall-time acceptance limit (optimization is
+// deferred to F-56/F-57). Proof runs are unbounded by default; pass
+// --run-timeout <seconds> only for an explicit safety cap.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -88,10 +91,9 @@ function argv() {
     gcDecisionDir: '',
     gcDecisionRam: '512m',
     gcDecisionScratch: '10g',
-    gcDecisionTimeout: 600,
+    runTimeout: 0,
     scratchDir: '',
     allowanceMib: 32,
-    wallRatio: 2.0,
     ctBundle: '',
     batchBundle: '',
     json: '',
@@ -114,10 +116,12 @@ function argv() {
     else if (k === '--gc-decision-dir') { o.gcDecisionDir = path.resolve(v); i++; }
     else if (k === '--gc-decision-ram') { o.gcDecisionRam = v; i++; }
     else if (k === '--gc-decision-scratch') { o.gcDecisionScratch = v; i++; }
-    else if (k === '--gc-decision-timeout') { o.gcDecisionTimeout = Number(v); i++; }
+    else if (k === '--run-timeout') {
+      o.runTimeout = Number(v); i++;
+      if (!Number.isFinite(o.runTimeout) || o.runTimeout < 0) throw new Error(`invalid --run-timeout: ${v}`);
+    }
     else if (k === '--scratch-dir') { o.scratchDir = path.resolve(v); i++; }
     else if (k === '--allowance-mib') { o.allowanceMib = Number(v); i++; }
-    else if (k === '--wall-ratio') { o.wallRatio = Number(v); i++; }
     else if (k === '--ct-bundle') { o.ctBundle = path.resolve(v); i++; }
     else if (k === '--batch-bundle') { o.batchBundle = path.resolve(v); i++; }
     else if (k === '--json') { o.json = path.resolve(v); i++; }
@@ -184,7 +188,8 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    --gc-decision-ram 512m --gc-decision-scratch 10g so logical paged scratch
    (~8.8 GiB at T=2^23) passes admission and actually attempts the hard-cap
    run; proof / clean_refusal / OOM / timeout is recorded as the decision
-   outcome. Override --scratch-dir to a real disk with >= 10 GiB free.
+   outcome (timeout only if --run-timeout is explicitly set). Override
+   --scratch-dir to a real disk with >= 10 GiB free.
 
 5. Run the full A/B:
    node compiler/tools/f48e5-ab-gate.mjs \\
@@ -208,15 +213,25 @@ Notes:
   outcomes honestly (Option C at 256/448/512m + 2g may clean-refuse).
 - gc-decision records the measured T=2^23 outcome at --ram 512m
   --scratch 10g for owner ruling; it does not assert the hard cap.
+- Owner ruling (2026-12-30): F-48e.5 has NO wall-time acceptance limit.
+  Acceptance is the memory cap (Option C peak RSS <= ram + allowance) plus
+  byte-identical proofs and verify OK; wall time and ratios are printed for
+  information only (optimization deferred to F-56/F-57). Proof runs are
+  unbounded by default so a slow Option C proof finishes; pass
+  --run-timeout <seconds> only if you explicitly want a safety cap.
 `;
 
 function fail(msg) { console.error(`F48E5 AB FAIL: ${msg}`); process.exit(1); }
 function sha256(p) { return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); }
-function run(cmd, args, env = {}, timeoutMs = 900_000) {
-  return spawnSync(cmd, args, {
+function run(cmd, args, env = {}, timeoutMs = 0) {
+  const opts = {
     cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 96 << 20,
-    timeout: timeoutMs, env: { ...process.env, ...env },
-  });
+    env: { ...process.env, ...env },
+  };
+  // Default 0 = unbounded: wait for slow proofs to finish instead of killing
+  // them (F-48e.5 has no wall-time acceptance limit; --run-timeout is opt-in).
+  if (timeoutMs > 0) opts.timeout = timeoutMs;
+  return spawnSync(cmd, args, opts);
 }
 function extractBundleVk(bundlePath, outPath) {
   const b = fs.readFileSync(bundlePath);
@@ -274,7 +289,7 @@ function runPinnedPreflight(o, tc, cname, bundle, c) {
     '--input-file', c.input, '--out', proof, '--instance', inst,
     '--config', cfg, '--ram', '256m', '--scratch', '2g',
   ];
-  const r = run(cmd[0], cmd.slice(1), { ZKS_PAGED_STATS: '1' }, 900_000);
+  const r = run(cmd[0], cmd.slice(1), { ZKS_PAGED_STATS: '1' }, o.runTimeout * 1000);
   const out = `${r.stdout || ''}\n${r.stderr || ''}`;
   fs.writeFileSync(logPath, `${cmd.join(' ')}\n\n${out}`);
   const imageId = /^image_id: ([0-9a-f]+)/m.exec(out)?.[1] ?? null;
@@ -308,7 +323,8 @@ function main() {
     toolchain: tc,
     options: o,
     documented_fixed_allowance_mib: o.allowanceMib,
-    wall_ratio_limit: o.wallRatio,
+    wall_time_acceptance: 'none (informational only; owner ruling 2026-12-30)',
+    wall_ratios: {},
     runs: [],
     checks: [],
     summary: {},
@@ -423,8 +439,7 @@ function main() {
         const cmd = [TIME, '-f', 'WALL=%e RSSKB=%M', bin, ...argvProve];
         const commandLine = [bin, ...argvProve].join(' ');
         const started = Date.now();
-        const r = run(cmd[0], cmd.slice(1), env,
-          (c.decisionOnly ? (o.gcDecisionTimeout + 120) * 1000 : 900_000));
+        const r = run(cmd[0], cmd.slice(1), env, o.runTimeout * 1000);
         const wallParsed = (r.stdout || '') + (r.stderr || '');
         const wall = /WALL=(\d+(?:\.\d+)?)/.exec(wallParsed);
         const rss = /RSSKB=(\d+)/.exec(wallParsed);
@@ -512,13 +527,16 @@ function main() {
     // Same-box proof equality across arms within this case.
     const hashes = [...new Set(result.runs.filter((r) => r.case === cname && r.outcome === 'proof').map((r) => r.proof_sha256))];
     check(hashes.length <= 1, `${cname}: proof hash differs across arms: ${hashes.join(', ')}`);
-    // Option C wall <= ~2x in-memory reference (only when both produced a proof).
+    // Wall time is informational only: owner ruling 2026-12-30 gives F-48e.5
+    // NO wall-time acceptance limit (optimization deferred to F-56/F-57).
+    // Compute Option C / in-memory ratios for reporting, never as a check.
     if (!c.decisionOnly) {
       const ref = result.runs.find((r) => r.case === cname && r.arm === 'inmem' && r.outcome === 'proof');
+      const ratios = {};
       for (const run of result.runs.filter((r) => r.case === cname && r.arm === 'option-c' && r.outcome === 'proof')) {
-        if (ref) check(run.wall <= o.wallRatio * ref.wall,
-          `${cname}/${run.ram}: Option C wall ${run.wall.toFixed(2)}s > ${o.wallRatio}x ${ref.arm} ${ref.wall.toFixed(2)}s`);
+        if (ref && ref.wall > 0) ratios[run.ram] = Number((run.wall / ref.wall).toFixed(3));
       }
+      result.wall_ratios[cname] = ratios;
     }
   }
 
@@ -531,6 +549,8 @@ function main() {
       .map((r) => ({ arm: r.arm, ram: r.ram, scratch: r.scratch, outcome: r.outcome, wall: r.wall, rss_kb: r.rss_kb })),
     decision_outcomes: result.runs.filter((r) => r.case === 'gc-decision')
       .map((r) => ({ arm: r.arm, ram: r.ram, scratch: r.scratch, outcome: r.outcome, wall: r.wall, rss_kb: r.rss_kb })),
+    wall_ratios: result.wall_ratios,
+    wall_time_acceptance: result.wall_time_acceptance,
     wasm_sha256: tc.wasm_sha256,
     preflight_image_id: preflight.image_id,
   };
@@ -541,6 +561,11 @@ function main() {
   for (const r of result.runs) {
     console.log(`${r.case.padEnd(12)} ${r.arm.padEnd(12)} ${String(r.ram).padEnd(5)} ${r.outcome.padEnd(13)} wall=${r.wall.toFixed(2)}s rss=${r.rss_kb ? (r.rss_kb / 1024).toFixed(1) + ' MiB' : '-'} io=${r.io_bytes_read !== null ? ((r.io_bytes_read + (r.io_bytes_written || 0)) / (1024 * MIB)).toFixed(1) + ' GiB' : '-'} proof=${r.proof_sha256 ? r.proof_sha256.slice(0, 16) : '-'} verify=${r.verify} image_id=${r.image_id ? r.image_id.slice(0, 16) : '-'}`);
   }
+  for (const [cname, ratios] of Object.entries(result.wall_ratios)) {
+    const parts = Object.entries(ratios).map(([ram, ratio]) => `${ram}=${ratio}x`);
+    if (parts.length) console.log(`wall ratios (informational only, Option C / inmem): ${cname} ${parts.join(' ')}`);
+  }
+  console.log(`wall time: informational only (no acceptance limit; owner ruling 2026-12-30) run_timeout_s=${o.runTimeout || 'unbounded'}`);
   console.log(`checks=${result.summary.checks} failures=${result.summary.failures} json=${o.json}`);
   if (result.summary.failures > 0) process.exit(1);
   console.log('F48E5 AB PASS (box results are only valid when run on the 8 GB box)');
