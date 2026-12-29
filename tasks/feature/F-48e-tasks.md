@@ -944,16 +944,20 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   hard resident cap; update spec §1.2/§9.3 + docs/cli + f48/p11 notes.
 
 ### F-48e.5 — 8 GB-box A/B validation + release gate + close
-- Same-box A/B on the 8 GB box: in-memory vs current mmap+cgroup reference vs
-  Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch T=2^20,
-  plus the gc pressure case and an explicit **default gc-script decision
-  point** (T=8,388,608, ~7.78 GB): attempt it under the hard cap; if it
-  cannot complete within acceptance, record the measured outcome and take an
+- Same-box A/B on the 8 GB box: in-memory reference (`ZKS_PAGED_TEST_DISABLE=1`)
+  vs Option C at 256/448/512 MiB for credit-transfer T=262,144 and batch
+  T=2^20, plus the gc pressure case and an explicit **default gc-script
+  decision point** (T=8,388,608, ~7.78 GB): attempt it under the hard cap; if
+  it cannot complete within acceptance, record the measured outcome and take an
   owner ruling to lighten the default script or close with pressure-image
   evidence as sufficient: wall, peak RSS/VmHWM, IO,
   proof sha256 identical, `zks verify OK`; no cgroup needed for Option C.
-- Acceptance: Option C wall within ~2× in-memory/cgroup reference; peak RSS ≤
+- Acceptance: Option C wall within ~2× in-memory reference; peak RSS ≤
   `ram` + documented fixed allowance; no OOM; proofs byte-identical.
+- **Owner ruling (2026-12-29):** the new project does not maintain legacy
+  code. The F-40 mmap+cgroup reference (`ZKS_HOSTMEM_LEGACY_POOL=1`,
+  `MAP_SHARED` scratch spill) is retired; its historical numbers stay in
+  notes only. See the measured 8 GB box results table below.
 - **Paged logical-scratch accounting checklist (from 17a7ace/9edae47 review):**
   count all three logical paged streams in the same store — streamed CPU
   witness `w` (`w-bits`, ~530 MiB at batch), streamed witness `g` (`g-bits`,
@@ -1110,7 +1114,43 @@ change, no proof/receipt/wire/image change.
   VPS-built `.zks` bundles to the box and pass `--ct-bundle`/`--batch-bundle`
   (or reproduce the official image under the pinned toolchain,
   `OFFICIAL_IMAGE_BUILD=1`). Full cross-host image reproducibility remains an
-  F-05b/backend toolchain issue, not caused by F-48e.5 paging.
+  F-05b/backend toolchain issue, not caused by   F-48e.5 paging.
+
+#### Owner ruling — legacy retirement + 8 GB box A/B results (2026-12-29)
+Owner ruling: **the new project does not maintain legacy code**. The F-40
+`mmap+cgroup` reference (`ZKS_HOSTMEM_LEGACY_POOL=1`, `MAP_SHARED` scratch
+spill) is retired; historical mmap+cgroup numbers (P-03/F-40/P-11 and the
+earlier F-48e.5 review notes above) stay in notes only. Current A/B arms are
+in-memory (`ZKS_PAGED_TEST_DISABLE=1` on the `test-policy-switch` build) vs
+Option C (plain build, no cgroup). Deleted in this cleanup:
+`ZKS_HOSTMEM_LEGACY_POOL`/`legacy_pool_enabled()`, the `Manager` file-backed
+scratch allocation path and legacy `alloc`/`dealloc`/`realloc` branches,
+`tests/legacy_hostmem_pool.rs`, `f48e5-cgroup-run.sh`, the `mmap-cgroup` arm
+and `--cgroup-prefix`/`--cgroup-peak-file` options, `zks-paged` global
+`shared_store`/`register_shared_store`/`clear_shared_store`, `zks-pcs`
+`commit_packed` compat wrapper under `feature="paged"`, `zks-memcheck`
+`replace_shared_store`, and the unused borrowed `zks_prover::prove_execution`
++ `clone_derived`. Modern `anon_*` mmap allocator coverage replaced the
+deleted legacy test; `ManagerStats`/`PoolInfo` fields remain as inert zeros to
+preserve the tested `--memory-stats` / `zks doctor` output contract.
+
+**8 GB box A/B results already measured (Arche; Option C vs in-memory):**
+
+| Case | T | Reference (inmem) | Option C points | Wall ratio (Option C / inmem) | Peak RSS | Proof / verify |
+| --- | --- | --- | --- | --- | --- | --- |
+| credit-transfer | 262,144 | `--ram 1g --scratch 2g` | `256/448/512 MiB`, `--scratch 2g` | **1.91–2.50×** (measured band; up to 2.50× at the slowest point) | under cap (`ram + 32 MiB` allowance) at all points | `0e70358d…fe9985` (467,670 B) byte-identical, `zks verify OK` |
+| batch | 2^20 | `--ram 1g --scratch 2g` | `256/448/512 MiB`, `--scratch 2g` | **1.91–2.50×** (measured band; up to 2.50× at the slowest point) | under cap (`ram + 32 MiB` allowance) at all points | `6dab3860…38ea` (569,414 B) byte-identical, `zks verify OK` |
+
+Exact per-point wall/RSS/IO values from Arche's box run live in the box JSON;
+only the owner-reported ratio band and acceptance outcomes are transcribed
+here (no fabricated per-point numbers). `verifier.wasm`
+`3e1f19c3…` unchanged. Harness fixes in the same cleanup: `gc-pressure`
+gets its own large in-memory reference pool (`--gc-pressure-ram 5g
+--gc-pressure-scratch 10g`) because the T=2^23 pressure workload clean-refuses
+at 1g/2g, and `gc-decision` defaults to `--ram 512m --scratch 10g` so the
+~8.8 GiB logical paged scratch at T=2^23 passes admission and actually attempts
+the hard-cap run (recording `proof`/`clean_refusal`/`oom`/`timeout` as the
+decision outcome for owner ruling).
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the

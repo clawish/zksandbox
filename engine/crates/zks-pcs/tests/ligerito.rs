@@ -8,9 +8,24 @@ use common::Rng;
 use zks_field::K;
 use zks_pcs::ligerito::{self as lg, LigeritoParams, LigeritoProof};
 use zks_pcs::ring_switch as rsw;
-use zks_pcs::{BitPCS, Commitment, LigeritoPCS, Pcs};
-use zks_sumcheck::{mle_eval, mle_eval_bits};
+use zks_pcs::{BitPCS, BitStatePacked, Commitment, LigeritoPCS, Pcs};
+use zks_sumcheck::{PackedBits, mle_eval, mle_eval_bits};
 use zks_transcript::{Hasher, Transcript};
+
+fn commit_packed_dense(
+    b: &BitPCS,
+    packed: &PackedBits,
+    tr: &mut Transcript,
+) -> (Commitment, BitStatePacked) {
+    #[cfg(feature = "paged")]
+    {
+        b.commit_packed_with_store(None, packed, tr)
+    }
+    #[cfg(not(feature = "paged"))]
+    {
+        b.commit_packed(packed, tr)
+    }
+}
 
 fn run(
     p: &LigeritoParams,
@@ -143,7 +158,7 @@ fn bitpcs_packed_matches_bool() {
     let (y1, pf1) = b.open(&st1, &r, &mut tr1);
 
     let mut tr2 = Transcript::new_default(b"t");
-    let (cm2, st2) = b.commit_packed(&packed, &mut tr2);
+    let (cm2, st2) = commit_packed_dense(&b, &packed, &mut tr2);
     let (y2, pf2) = b.open_packed(st2, &packed, &r, &mut tr2);
 
     assert_eq!((&cm1, y1, &pf1), (&cm2, y2, &pf2));
@@ -315,7 +330,7 @@ fn bitpcs_packed_matches_bool_multilevel() {
         let (y1, pf1) = b.open(&st1, &r, &mut tr1);
 
         let mut tr2 = Transcript::new_default(b"t");
-        let (cm2, st2) = b.commit_packed(&packed, &mut tr2);
+        let (cm2, st2) = commit_packed_dense(&b, &packed, &mut tr2);
         #[cfg(feature = "paged")]
         match &st2 {
             zks_pcs::BitStatePacked::Dense(ld) => {

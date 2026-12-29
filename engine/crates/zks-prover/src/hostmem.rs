@@ -8,19 +8,16 @@
 //!
 //! F-48e.4 default: allocations at or above an internal 1 MiB threshold are
 //! served by direct anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with
-//! `mremap(MREMAP_MAYMOVE)` on resize (never `MAP_SHARED` scratch spill and
-//! without double-reserving the `ram` budget alongside the explicit paged
-//! store cache). Smaller allocations stay on the normal system heap and are
-//! counted by `memtrace::CountingAlloc` and covered by the fixed floor in the
-//! budget model. The explicit paging tables (witness, twist, Shout, PCS,
-//! Merkle) are the bounded working set; `scratch` remains an admission and
-//! explicit-paging budget, not an allocator spill target.
-//!
-//! Legacy F-48 pool placement (including `MAP_SHARED` spill above `ram`) is
-//! retained only for explicit legacy opt-in via `ZKS_HOSTMEM_LEGACY_POOL=1` in
-//! the process environment and for `Manager` unit tests. The F-48 admission
-//! footprint check, tmpfs scratch refusal, and `Manager` accounting API are
-//! unchanged.
+//! `mremap(MREMAP_MAYMOVE)` on resize, never `MAP_SHARED` scratch spill and
+//! never double-reserving `ram` alongside the explicit paged store cache.
+//! Smaller allocations stay on the normal system heap and are counted by
+//! `memtrace::CountingAlloc` and covered by the fixed floor in the budget
+//! model. The explicit paging tables (witness, twist, Shout, PCS, Merkle) are
+//! the bounded working set; `scratch` is an admission and explicit-paging
+//! budget, not an allocator spill target. The `Manager` validates the scratch
+//! directory, tmpfs and free space for `pool_info`/admission/doctor; its
+//! accounting fields are retained as inert zeros to keep the tested
+//! `--memory-stats` and `zks doctor` output contract stable.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::CString;
@@ -29,16 +26,15 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Internal file-backed / managed allocation threshold (1 MiB). Not part of
+/// Internal anonymous-mmap allocation threshold (1 MiB). Not part of
 /// the F-48 host config interface (which has only `ram`, `scratch`,
 /// `scratch_dir`).
 pub const THRESHOLD_BYTES: usize = 1 << 20;
 
 const HEADER_RESERVE: usize = 64;
 /// Header magic for an anonymous RAM-pool mapping.
-const RAM_MAGIC: u64 = 0x5A4B_5241_4D21_3032; // "ZK RAM!02"
-/// Header magic for a file-backed scratch mapping.
-const FILE_MAGIC: u64 = 0x5A4B_484F_53544D_21; // "ZKHOSTM!"
+#[cfg(target_os = "linux")]
+const ANON_MAGIC: u64 = 0x5A4B_414E_4F4E_3031; // "ZKANON01"
 
 #[repr(C)]
 struct BigHeader {
@@ -60,35 +56,25 @@ pub struct MemoryConfig {
     pub scratch_dir: PathBuf,
 }
 
-/// Manager accounting snapshot. Only managed allocations (>= 1 MiB) are
-/// counted here; total heap live/peak remains in [`super::memtrace`].
+/// Manager accounting snapshot. The allocator no longer uses a managed
+/// RAM/scratch pool, so the legacy counter fields stay at zero; total heap
+/// live/peak is in [`super::memtrace`] and anonymous-mmap counters are
+/// appended by [`format_stats_line`]. These fields are kept so the tested
+/// `--memory-stats` / `zks doctor` output contract does not change.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ManagerStats {
-    /// Number of anonymous RAM-pool mappings created.
     pub ram_allocs: u64,
-    /// Cumulative requested bytes of RAM-pool mappings created.
     pub ram_bytes: u64,
-    /// Currently live requested bytes of RAM-pool mappings.
     pub ram_live_bytes: u64,
-    /// Peak live requested bytes of RAM-pool mappings.
     pub ram_peak_live_bytes: u64,
-    /// Number of file-backed scratch mappings created.
     pub file_allocs: u64,
-    /// Cumulative requested bytes of file-backed scratch mappings created.
     pub file_bytes: u64,
-    /// Currently live requested bytes of file-backed scratch mappings.
     pub scratch_live_bytes: u64,
-    /// Peak live requested bytes of file-backed scratch mappings.
     pub scratch_peak_live_bytes: u64,
-    /// Currently live managed bytes (RAM + scratch).
     pub live_bytes: u64,
-    /// Peak live managed bytes (RAM + scratch).
     pub peak_live_bytes: u64,
-    /// Managed-allocation failures (pool budget, scratch I/O, invalid dir).
     pub failures: u64,
-    /// Failures due to `ram + scratch` pool capacity exhaustion.
     pub cap_refusals: u64,
-    /// Big allocations that stayed on the system heap (alignment/size edge).
     pub system_fallbacks: u64,
 }
 
@@ -107,37 +93,16 @@ pub struct PoolInfo {
     pub stats: ManagerStats,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Ram,
-    Scratch,
-}
-
 struct Manager {
     dir: PathBuf,
-    dir_bytes: Vec<u8>,
     ram_budget: u64,
     scratch_budget: u64,
     init_error: Option<String>,
-    ram_live: AtomicU64,
-    ram_peak: AtomicU64,
-    ram_allocs: AtomicU64,
-    ram_total: AtomicU64,
-    scratch_live: AtomicU64,
-    scratch_peak: AtomicU64,
-    scratch_allocs: AtomicU64,
-    scratch_total: AtomicU64,
-    live: AtomicU64,
-    peak: AtomicU64,
-    failures: AtomicU64,
-    cap_refusals: AtomicU64,
-    system_fallbacks: AtomicU64,
 }
 
 impl Manager {
     fn new(config: MemoryConfig) -> Self {
         let dir = config.scratch_dir;
-        let dir_bytes = dir.to_string_lossy().as_bytes().to_vec();
         let mut init_error: Option<String> = None;
         if config.ram_bytes == 0 {
             init_error = Some("ram budget must be greater than 0".to_string());
@@ -164,42 +129,14 @@ impl Manager {
         }
         Manager {
             dir,
-            dir_bytes,
             ram_budget: config.ram_bytes,
             scratch_budget: config.scratch_bytes,
             init_error,
-            ram_live: AtomicU64::new(0),
-            ram_peak: AtomicU64::new(0),
-            ram_allocs: AtomicU64::new(0),
-            ram_total: AtomicU64::new(0),
-            scratch_live: AtomicU64::new(0),
-            scratch_peak: AtomicU64::new(0),
-            scratch_allocs: AtomicU64::new(0),
-            scratch_total: AtomicU64::new(0),
-            live: AtomicU64::new(0),
-            peak: AtomicU64::new(0),
-            failures: AtomicU64::new(0),
-            cap_refusals: AtomicU64::new(0),
-            system_fallbacks: AtomicU64::new(0),
         }
     }
 
     fn stats(&self) -> ManagerStats {
-        ManagerStats {
-            ram_allocs: self.ram_allocs.load(Ordering::Relaxed),
-            ram_bytes: self.ram_total.load(Ordering::Relaxed),
-            ram_live_bytes: self.ram_live.load(Ordering::Relaxed),
-            ram_peak_live_bytes: self.ram_peak.load(Ordering::Relaxed),
-            file_allocs: self.scratch_allocs.load(Ordering::Relaxed),
-            file_bytes: self.scratch_total.load(Ordering::Relaxed),
-            scratch_live_bytes: self.scratch_live.load(Ordering::Relaxed),
-            scratch_peak_live_bytes: self.scratch_peak.load(Ordering::Relaxed),
-            live_bytes: self.live.load(Ordering::Relaxed),
-            peak_live_bytes: self.peak.load(Ordering::Relaxed),
-            failures: self.failures.load(Ordering::Relaxed),
-            cap_refusals: self.cap_refusals.load(Ordering::Relaxed),
-            system_fallbacks: self.system_fallbacks.load(Ordering::Relaxed),
-        }
+        ManagerStats::default()
     }
 
     fn dir_free_bytes(&self) -> Option<u64> {
@@ -233,429 +170,6 @@ impl Manager {
             init_error: self.init_error.clone(),
             stats: self.stats(),
         }
-    }
-
-    fn try_reserve_category(live: &AtomicU64, budget: u64, size: u64) -> bool {
-        let mut cur = live.load(Ordering::Relaxed);
-        loop {
-            let Some(next) = cur.checked_add(size) else {
-                return false;
-            };
-            if next > budget {
-                return false;
-            }
-            match live.compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Relaxed) {
-                Ok(_) => return true,
-                Err(actual) => cur = actual,
-            }
-        }
-    }
-
-    fn reserve_ram(&self, size: u64) -> bool {
-        Self::try_reserve_category(&self.ram_live, self.ram_budget, size)
-    }
-
-    fn reserve_scratch(&self, size: u64) -> bool {
-        if self.scratch_budget == 0 {
-            return false;
-        }
-        Self::try_reserve_category(&self.scratch_live, self.scratch_budget, size)
-    }
-
-    fn release(&self, kind: Kind, size: u64) {
-        match kind {
-            Kind::Ram => {
-                self.ram_live.fetch_sub(size, Ordering::Relaxed);
-            }
-            Kind::Scratch => {
-                self.scratch_live.fetch_sub(size, Ordering::Relaxed);
-            }
-        }
-        self.live.fetch_sub(size, Ordering::Relaxed);
-    }
-
-    fn note_peak(&self, kind: Kind) {
-        let total = self.live.load(Ordering::Relaxed);
-        let mut peak = self.peak.load(Ordering::Relaxed);
-        while total > peak {
-            match self
-                .peak
-                .compare_exchange_weak(peak, total, Ordering::Relaxed, Ordering::Relaxed)
-            {
-                Ok(_) => break,
-                Err(actual) => peak = actual,
-            }
-        }
-        let (live, peak_atomic) = match kind {
-            Kind::Ram => (&self.ram_live, &self.ram_peak),
-            Kind::Scratch => (&self.scratch_live, &self.scratch_peak),
-        };
-        let live = live.load(Ordering::Relaxed);
-        let mut peak = peak_atomic.load(Ordering::Relaxed);
-        while live > peak {
-            match peak_atomic.compare_exchange_weak(
-                peak,
-                live,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(actual) => peak = actual,
-            }
-        }
-    }
-
-    fn note_failure(&self, cap: bool) {
-        self.failures.fetch_add(1, Ordering::Relaxed);
-        if cap {
-            self.cap_refusals.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    fn choose_kind(&self, size: u64) -> Option<Kind> {
-        // Prefer the RAM budget while it fits; spill to file-backed scratch
-        // when RAM is exhausted or disabled? (scratch=0 means pure RAM, so a
-        // too-large allocation is simply refused).
-        if self.reserve_ram(size) {
-            self.live.fetch_add(size, Ordering::Relaxed);
-            return Some(Kind::Ram);
-        }
-        if self.scratch_budget == 0 {
-            return None;
-        }
-        let free_ok = self
-            .dir_free_bytes()
-            .is_some_and(|free| free >= size);
-        if !free_ok {
-            return None;
-        }
-        if self.reserve_scratch(size) {
-            self.live.fetch_add(size, Ordering::Relaxed);
-            return Some(Kind::Scratch);
-        }
-        None
-    }
-
-    unsafe fn alloc(&self, layout: Layout, zeroed: bool) -> *mut u8 {
-        if layout.size() < THRESHOLD_BYTES {
-            // SAFETY: forwarded unchanged to the system allocator.
-            return unsafe {
-                if zeroed {
-                    System.alloc_zeroed(layout)
-                } else {
-                    System.alloc(layout)
-                }
-            };
-        }
-        if self.init_error.is_some() {
-            self.note_failure(false);
-            return std::ptr::null_mut();
-        }
-        let Some(kind) = self.choose_kind(layout.size() as u64) else {
-            self.note_failure(true);
-            return std::ptr::null_mut();
-        };
-        match self.create_mapping(layout, kind) {
-            Some(ptr) => {
-                let size = layout.size() as u64;
-                match kind {
-                    Kind::Ram => {
-                        self.ram_allocs.fetch_add(1, Ordering::Relaxed);
-                        self.ram_total.fetch_add(size, Ordering::Relaxed);
-                    }
-                    Kind::Scratch => {
-                        self.scratch_allocs.fetch_add(1, Ordering::Relaxed);
-                        self.scratch_total.fetch_add(size, Ordering::Relaxed);
-                    }
-                }
-                self.note_peak(kind);
-                ptr
-            }
-            None => {
-                self.release(kind, layout.size() as u64);
-                self.note_failure(false);
-                std::ptr::null_mut()
-            }
-        }
-    }
-
-    fn create_mapping(&self, layout: Layout, kind: Kind) -> Option<*mut u8> {
-        let size = layout.size();
-        let align = layout.align().max(1);
-        let page = page_size();
-        // Conservative upper bound for the aligned offset inside the mapping.
-        let span = HEADER_RESERVE
-            .checked_add(align.checked_sub(1)?)?
-            .checked_add(size)?;
-        let map_len = span.checked_add(page - 1)? & !(page - 1);
-        if map_len == 0 {
-            return None;
-        }
-        let mut path = [0u8; 512];
-        let mapped = match kind {
-            Kind::Scratch => {
-                self.build_path(&mut path)?;
-                // SAFETY: `path` is NUL-terminated; flags/mode are valid POSIX values.
-                let fd = unsafe {
-                    libc::open(
-                        path.as_ptr() as *const libc::c_char,
-                        libc::O_RDWR | libc::O_CREAT | libc::O_TRUNC | libc::O_CLOEXEC,
-                        0o600,
-                    )
-                };
-                if fd < 0 {
-                    return None;
-                }
-                // SAFETY: `fd` is an open file descriptor; ftruncate length fits off_t.
-                if unsafe { libc::ftruncate(fd, map_len as libc::off_t) } != 0 {
-                    // SAFETY: `fd` is open.
-                    unsafe {
-                        libc::close(fd);
-                        libc::unlink(path.as_ptr() as *const libc::c_char);
-                    }
-                    return None;
-                }
-                // SAFETY: file-backed shared mapping; fd is valid.
-                let mapped = unsafe {
-                    libc::mmap(
-                        std::ptr::null_mut(),
-                        map_len,
-                        libc::PROT_READ | libc::PROT_WRITE,
-                        libc::MAP_SHARED,
-                        fd,
-                        0,
-                    )
-                };
-                // SAFETY: close is valid regardless of mmap result.
-                unsafe {
-                    libc::close(fd);
-                    // Unlink immediately: the mapping owns the storage; free/exit releases it.
-                    libc::unlink(path.as_ptr() as *const libc::c_char);
-                }
-                mapped
-            }
-            Kind::Ram => {
-                // SAFETY: anonymous private mapping; fd is ignored (-1).
-                unsafe {
-                    libc::mmap(
-                        std::ptr::null_mut(),
-                        map_len,
-                        libc::PROT_READ | libc::PROT_WRITE,
-                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                        -1,
-                        0,
-                    )
-                }
-            }
-        };
-        if mapped == libc::MAP_FAILED {
-            return None;
-        }
-        let base = mapped as *mut u8;
-        let base_addr = base as usize;
-        let p_addr = base_addr.checked_add(HEADER_RESERVE)?;
-        let p_addr = p_addr.checked_add(align - 1)? & !(align - 1);
-        let header_addr = p_addr.checked_sub(HEADER_RESERVE)?;
-        if header_addr < base_addr || p_addr.checked_add(size)? > base_addr.checked_add(map_len)? {
-            // SAFETY: mapping is owned and no client pointer escaped.
-            unsafe {
-                libc::munmap(mapped, map_len);
-            }
-            return None;
-        }
-        let header = header_addr as *mut BigHeader;
-        let magic = match kind {
-            Kind::Ram => RAM_MAGIC,
-            Kind::Scratch => FILE_MAGIC,
-        };
-        // SAFETY: header lies inside the writable mapping and is aligned.
-        unsafe {
-            std::ptr::write(
-                header,
-                BigHeader {
-                    magic,
-                    size: size as u64,
-                    map_len: map_len as u64,
-                    base,
-                    _pad: [0; 24],
-                },
-            );
-        }
-        Some(p_addr as *mut u8)
-    }
-
-    fn build_path(&self, out: &mut [u8; 512]) -> Option<usize> {
-        let prefix = &self.dir_bytes;
-        let need = prefix.len() + 1 + 15 + 20 + 1 + 20 + 4 + 1;
-        if need > out.len() {
-            return None;
-        }
-        let mut n = 0usize;
-        out[..prefix.len()].copy_from_slice(prefix);
-        n += prefix.len();
-        out[n] = b'/';
-        n += 1;
-        fn append(out: &mut [u8; 512], n: &mut usize, s: &[u8]) {
-            out[*n..*n + s.len()].copy_from_slice(s);
-            *n += s.len();
-        }
-        append(out, &mut n, b"zks-hostmem-");
-        push_dec(out, &mut n, std::process::id() as u64);
-        append(out, &mut n, b"-");
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        push_dec(out, &mut n, NEXT.fetch_add(1, Ordering::Relaxed));
-        append(out, &mut n, b".bin\0");
-        Some(n)
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if layout.size() < THRESHOLD_BYTES {
-            // SAFETY: forwarded unchanged to the system allocator.
-            unsafe { System.dealloc(ptr, layout) };
-            return;
-        }
-        // SAFETY: large allocation path returned ptr with our header before it.
-        unsafe {
-            let header = ptr.sub(HEADER_RESERVE) as *mut BigHeader;
-            let h = std::ptr::read(header);
-            let kind = match h.magic {
-                RAM_MAGIC => Kind::Ram,
-                FILE_MAGIC => Kind::Scratch,
-                _ => {
-                    System.dealloc(ptr, layout);
-                    return;
-                }
-            };
-            libc::munmap(h.base as *mut libc::c_void, h.map_len as usize);
-            self.release(kind, h.size);
-        }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if layout.size() < THRESHOLD_BYTES {
-            // Old allocation is a system heap allocation.
-            if new_size < THRESHOLD_BYTES {
-                // SAFETY: forwarded unchanged to the system allocator.
-                return unsafe { System.realloc(ptr, layout, new_size) };
-            }
-            let new_layout = match Layout::from_size_align(new_size, layout.align()) {
-                Ok(l) => l,
-                Err(_) => return std::ptr::null_mut(),
-            };
-            // SAFETY: new layout is valid; manager allocation path.
-            let np = unsafe { self.alloc(new_layout, false) };
-            if np.is_null() {
-                return np;
-            }
-            // SAFETY: both spans are valid; copy the overlapping prefix.
-            unsafe {
-                std::ptr::copy_nonoverlapping(ptr, np, layout.size().min(new_size));
-                System.dealloc(ptr, layout);
-            }
-            return np;
-        }
-        // Old allocation is managed (big); inspect its header.
-        // SAFETY: header lies before ptr for this managed allocation.
-        let header = unsafe { ptr.sub(HEADER_RESERVE) as *mut BigHeader };
-        let h = unsafe { std::ptr::read(header) };
-        let kind = match h.magic {
-            RAM_MAGIC => Kind::Ram,
-            FILE_MAGIC => Kind::Scratch,
-            _ => {
-                // SAFETY: unexpected mismatch; preserve safety by delegating.
-                return unsafe { System.realloc(ptr, layout, new_size) };
-            }
-        };
-        if new_size >= THRESHOLD_BYTES {
-            // Try in-place growth/shrink when the new size fits the mapping.
-            // SAFETY: ptr is inside the mapping at a known offset from base.
-            let offset = unsafe { ptr.offset_from(h.base) } as u64;
-            if offset
-                .checked_add(new_size as u64)
-                .is_some_and(|end| end <= h.map_len)
-            {
-                let old = h.size;
-                let new_sz = new_size as u64;
-                if new_sz > old {
-                    let delta = new_sz - old;
-                    let reserved = match kind {
-                        Kind::Ram => self.reserve_ram(delta),
-                        Kind::Scratch => {
-                            let free_ok = self
-                                .dir_free_bytes()
-                                .is_some_and(|free| free >= delta);
-                            free_ok && self.reserve_scratch(delta)
-                        }
-                    };
-                    if !reserved {
-                        self.note_failure(true);
-                        return std::ptr::null_mut();
-                    }
-                    self.live.fetch_add(delta, Ordering::Relaxed);
-                } else if old > new_sz {
-                    self.release(kind, old - new_sz);
-                }
-                let mut nh = h;
-                nh.size = new_sz;
-                // SAFETY: header is inside the still-live mapping.
-                unsafe { std::ptr::write(header, nh) };
-                if new_sz > old {
-                    // Extend cumulative requested accounting for growth too.
-                    match kind {
-                        Kind::Ram => {
-                            self.ram_total.fetch_add(new_sz - old, Ordering::Relaxed);
-                        }
-                        Kind::Scratch => {
-                            self.scratch_total
-                                .fetch_add(new_sz - old, Ordering::Relaxed);
-                        }
-                    }
-                }
-                self.note_peak(kind);
-                return ptr;
-            }
-        }
-        let new_layout = match Layout::from_size_align(new_size, layout.align()) {
-            Ok(l) => l,
-            Err(_) => return std::ptr::null_mut(),
-        };
-        let new_big = new_size >= THRESHOLD_BYTES;
-        // SAFETY: allocate new storage while old is intact.
-        let np = unsafe {
-            if new_big {
-                self.alloc(new_layout, false)
-            } else {
-                System.alloc(new_layout)
-            }
-        };
-        if np.is_null() {
-            return np;
-        }
-        // SAFETY: both storage regions are valid; copy min length, then free old.
-        unsafe {
-            std::ptr::copy_nonoverlapping(ptr, np, (h.size as usize).min(new_size));
-            let old_layout = Layout::from_size_align_unchecked(h.size as usize, layout.align());
-            self.dealloc(ptr, old_layout);
-        }
-        np
-    }
-}
-
-fn push_dec(buf: &mut [u8; 512], n: &mut usize, mut v: u64) {
-    let mut digs = [0u8; 24];
-    let mut m = 0;
-    loop {
-        digs[m] = b'0' + (v % 10) as u8;
-        v /= 10;
-        m += 1;
-        if v == 0 {
-            break;
-        }
-    }
-    while m > 0 {
-        m -= 1;
-        buf[*n] = digs[m];
-        *n += 1;
     }
 }
 
@@ -808,11 +322,9 @@ pub fn format_stats_line() -> String {
     )
 }
 
-/// Clean out-of-model exit when a global manager-backed allocation fails
-/// (pool capacity, scratch I/O, or invalid scratch dir) after admission.
+/// Clean out-of-model exit when a global allocation fails after admission.
 /// Writes a fixed message with `write(2)` (no allocation) and exits 1; the CLI
-/// has not written any proof/instance/receipt yet at that point. Unit tests on
-/// `Manager` itself still see `null` and never take this path.
+/// has not written any proof/instance/receipt yet at that point.
 pub(crate) fn fatal_allocation_failure() -> ! {
     const MSG: &[u8] = b"out-of-model host failure: host memory manager could not satisfy an allocation (ram+scratch pool exhausted or scratch I/O); no proof and no receipt produced\n";
     #[cfg(unix)]
@@ -826,10 +338,6 @@ pub(crate) fn fatal_allocation_failure() -> ! {
     }
 }
 
-/// Header magic for an F-48e.4 default anonymous mapping.
-#[cfg(target_os = "linux")]
-const ANON_MAGIC: u64 = 0x5A4B_414E_4F4E_3031; // "ZKANON01"
-
 #[cfg(target_os = "linux")]
 static ANON_ALLOCS: AtomicU64 = AtomicU64::new(0);
 #[cfg(target_os = "linux")]
@@ -839,33 +347,12 @@ static ANON_PEAK: AtomicU64 = AtomicU64::new(0);
 #[cfg(target_os = "linux")]
 static ANON_FAILURES: AtomicU64 = AtomicU64::new(0);
 
-fn legacy_pool_enabled() -> bool {
-    static LEGACY: OnceLock<bool> = OnceLock::new();
-    *LEGACY.get_or_init(|| {
-        // Must not allocate here: `std::env::var_os` allocates through the
-        // process global allocator, which re-enters `legacy_pool_enabled()` via
-        // `alloc_global`/`anon_enabled` while this OnceLock is initializing,
-        // self-deadlocking in futex_wait (0% CPU) with the legacy env set.
-        #[cfg(unix)]
-        {
-            const KEY: &[u8] = b"ZKS_HOSTMEM_LEGACY_POOL\0";
-            // SAFETY: KEY is a valid NUL-terminated C string; getenv returns a
-            // borrowed pointer to the environment without allocating.
-            unsafe { !libc::getenv(KEY.as_ptr() as *const libc::c_char).is_null() }
-        }
-        #[cfg(not(unix))]
-        {
-            std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some()
-        }
-    })
-}
-
 /// True only after `init` installed the F-48e.4 default anonymous-mmap
 /// allocator. Commands that never call `init` (e.g. `zks keygen`) keep all
 /// allocations on `System`; their >=1 MiB `mmap` pointers have no `BigHeader`,
 /// so `dealloc_global`/`realloc_global` must never read one here.
 fn anon_enabled() -> bool {
-    global().is_some() && !legacy_pool_enabled()
+    global().is_some()
 }
 
 #[cfg(target_os = "linux")]
@@ -877,14 +364,15 @@ fn anon_map_len(size: usize, align: usize) -> Option<usize> {
 }
 
 #[cfg(target_os = "linux")]
-unsafe fn anon_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
+unsafe fn anon_alloc(layout: Layout, _zeroed: bool) -> *mut u8 {
     let size = layout.size();
     let align = layout.align().max(1);
     let Some(map_len) = anon_map_len(size, align) else {
         ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
         return std::ptr::null_mut();
     };
-    // SAFETY: anonymous private mapping; fd is ignored (-1).
+    // SAFETY: anonymous private mapping; fd is ignored (-1). Fresh anonymous
+    // pages are zero-filled, so both zeroed and non-zeroed callers are served.
     let mapped = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
@@ -907,10 +395,6 @@ unsafe fn anon_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
         unsafe { libc::munmap(mapped, map_len) };
         ANON_FAILURES.fetch_add(1, Ordering::Relaxed);
         return std::ptr::null_mut();
-    }
-    if !zeroed {
-        // Pages from a fresh anonymous mmap are already zero; non-zeroed
-        // callers simply skip any extra initialization either way.
     }
     unsafe {
         std::ptr::write(
@@ -1001,16 +485,6 @@ pub(crate) unsafe fn alloc_global(layout: Layout, zeroed: bool) -> *mut u8 {
             return unsafe { anon_alloc(layout, zeroed) };
         }
     }
-    // Legacy F-40 opt-in: dealloc_global/realloc_global already route through
-    // the global Manager when this env var is set, so alloc_global must use the
-    // same Manager (it forwards <1 MiB to System internally). Otherwise large
-    // blocks come from System while their free/realloc reads a BigHeader from
-    // the Manager path, corrupting accounting or hanging in futex_wait.
-    if legacy_pool_enabled() {
-        if let Some(m) = global() {
-            return unsafe { m.alloc(layout, zeroed) };
-        }
-    }
     unsafe {
         if zeroed {
             System.alloc_zeroed(layout)
@@ -1031,12 +505,6 @@ pub(crate) unsafe fn dealloc_global(ptr: *mut u8, layout: Layout) {
                     return;
                 }
             }
-        }
-    }
-    if legacy_pool_enabled() {
-        if let Some(m) = global() {
-            unsafe { m.dealloc(ptr, layout) };
-            return;
         }
     }
     unsafe { System.dealloc(ptr, layout) };
@@ -1071,7 +539,8 @@ pub(crate) unsafe fn realloc_global(ptr: *mut u8, layout: Layout, new_size: usiz
                 }
             }
             if new_big {
-                // Small -> big (or legacy big block without ANON_MAGIC).
+                // Small -> big (or non-anon big block): System allocation
+                // copied into a fresh anonymous mapping.
                 let Ok(nl) = Layout::from_size_align(new_size, layout.align()) else {
                     return std::ptr::null_mut();
                 };
@@ -1079,22 +548,11 @@ pub(crate) unsafe fn realloc_global(ptr: *mut u8, layout: Layout, new_size: usiz
                 if !np.is_null() {
                     unsafe {
                         std::ptr::copy_nonoverlapping(ptr, np, layout.size().min(new_size));
-                        if legacy_pool_enabled() {
-                            if let Some(m) = global() {
-                                m.dealloc(ptr, layout);
-                                return np;
-                            }
-                        }
                         System.dealloc(ptr, layout);
                     }
                 }
                 return np;
             }
-        }
-    }
-    if legacy_pool_enabled() {
-        if let Some(m) = global() {
-            return unsafe { m.realloc(ptr, layout, new_size) };
         }
     }
     unsafe { System.realloc(ptr, layout, new_size) }
@@ -1103,8 +561,13 @@ pub(crate) unsafe fn realloc_global(ptr: *mut u8, layout: Layout, new_size: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicU64;
 
+    // Serialize tests that assert exact global anon_* counter deltas.
+    #[cfg(target_os = "linux")]
+    static ANON_TEST_LOCK: Mutex<()> = Mutex::new(());
     static NEXT_TEST: AtomicU64 = AtomicU64::new(0);
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -1129,6 +592,19 @@ mod tests {
 
     const MIB: u64 = 1 << 20;
 
+    fn write_pattern(ptr: *mut u8, len: usize) {
+        for i in 0..len {
+            unsafe { *ptr.add(i) = (i % 251) as u8 };
+        }
+    }
+
+    fn check_pattern(ptr: *mut u8, len: usize) {
+        for i in 0..len {
+            let got = unsafe { *ptr.add(i) };
+            assert_eq!(got, (i % 251) as u8, "byte {i}");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn system_big_hooks_without_init_do_not_read_header() {
@@ -1152,235 +628,103 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn default_anon_hooks_roundtrip_alignment_and_realloc() {
-        assert!(!legacy_pool_enabled(), "test environment must not opt into legacy pool");
+    fn anon_alloc_zeroed_alignment_accounting_and_drop() {
+        let _guard = ANON_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base_live = ANON_LIVE.load(Ordering::Relaxed);
+        let base_allocs = ANON_ALLOCS.load(Ordering::Relaxed);
         unsafe {
-            let l = Layout::from_size_align(2 * MIB as usize + 37, 64).unwrap();
-            let p = alloc_global(l, true);
+            let size = 2 * MIB as usize + 37;
+            let l = Layout::from_size_align(size, 64).unwrap();
+            let p = anon_alloc(l, true);
             assert!(!p.is_null());
             assert_eq!((p as usize) % 64, 0);
-            for i in 0..(2 * MIB as usize + 37) {
+            for i in 0..size {
                 assert_eq!(*p.add(i), 0, "fresh anon mmap must be zeroed");
             }
+            assert_eq!(ANON_ALLOCS.load(Ordering::Relaxed), base_allocs + 1);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live + size as u64);
             write_pattern(p, 4096);
-            let q = realloc_global(p, l, 6 * MIB as usize);
+            anon_dealloc(p);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn anon_realloc_mremap_grow_shrink_and_big_to_small() {
+        let _guard = ANON_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base_live = ANON_LIVE.load(Ordering::Relaxed);
+        let base_allocs = ANON_ALLOCS.load(Ordering::Relaxed);
+        unsafe {
+            let l0 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
+            let p = anon_alloc(l0, false);
+            assert!(!p.is_null());
+            write_pattern(p, 8192);
+
+            // mremap growth (align <= page size): no extra anon allocation.
+            let q = anon_realloc(p, l0, 8 * MIB as usize);
             assert!(!q.is_null());
-            assert_eq!((q as usize) % 64, 0);
-            check_pattern(q, 4096);
-            let lq = Layout::from_size_align(6 * MIB as usize, 64).unwrap();
-            // Big -> small crosses to the system heap.
-            let r = realloc_global(q, lq, 4096);
+            check_pattern(q, 8192);
+            assert_eq!(ANON_ALLOCS.load(Ordering::Relaxed), base_allocs + 1);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live + 8 * MIB);
+
+            // mremap shrink back down inside the big allocation class.
+            let l1 = Layout::from_size_align(8 * MIB as usize, 64).unwrap();
+            let r = anon_realloc(q, l1, 3 * MIB as usize);
             assert!(!r.is_null());
-            check_pattern(r, 4096);
-            dealloc_global(r, Layout::from_size_align(4096, 64).unwrap());
-            // Small -> big crosses to anonymous mapping.
-            let small_l = Layout::from_size_align(4096, 64).unwrap();
-            let sp = alloc_global(small_l, false);
-            assert!(!sp.is_null());
-            write_pattern(sp, 4096);
-            let bp = realloc_global(sp, small_l, 3 * MIB as usize);
-            assert!(!bp.is_null());
-            assert_eq!((bp as usize) % 64, 0);
-            check_pattern(bp, 4096);
-            dealloc_global(bp, Layout::from_size_align(3 * MIB as usize, 64).unwrap());
+            check_pattern(r, 8192);
+            assert_eq!(ANON_ALLOCS.load(Ordering::Relaxed), base_allocs + 1);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live + 3 * MIB);
+
+            // Big -> small shrinks the same mapping in place via mremap.
+            let l2 = Layout::from_size_align(3 * MIB as usize, 64).unwrap();
+            let s = anon_realloc(r, l2, 4096);
+            assert!(!s.is_null());
+            check_pattern(s, 4096);
+            assert_eq!(ANON_ALLOCS.load(Ordering::Relaxed), base_allocs + 1);
+            let sh = std::ptr::read(s.sub(HEADER_RESERVE) as *const BigHeader);
+            assert_eq!(sh.size, 4096);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live + sh.size);
+            anon_dealloc(s);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live);
         }
     }
 
-    fn write_pattern(ptr: *mut u8, len: usize) {
-        for i in 0..len {
-            unsafe { *ptr.add(i) = (i % 251) as u8 };
-        }
-    }
-
-    fn check_pattern(ptr: *mut u8, len: usize) {
-        for i in 0..len {
-            let got = unsafe { *ptr.add(i) };
-            assert_eq!(got, (i % 251) as u8, "byte {i}");
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn anon_realloc_over_page_alignment_falls_back_to_copy() {
+        let _guard = ANON_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base_live = ANON_LIVE.load(Ordering::Relaxed);
+        let base_allocs = ANON_ALLOCS.load(Ordering::Relaxed);
+        unsafe {
+            let l0 = Layout::from_size_align(2 * MIB as usize, 8192).unwrap();
+            let p = anon_alloc(l0, true);
+            assert_eq!((p as usize) % 8192, 0);
+            write_pattern(p, 4096);
+            let q = anon_realloc(p, l0, 4 * MIB as usize);
+            assert!(!q.is_null());
+            assert_eq!((q as usize) % 8192, 0);
+            check_pattern(q, 4096);
+            assert_eq!(ANON_ALLOCS.load(Ordering::Relaxed), base_allocs + 2);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live + 4 * MIB);
+            anon_dealloc(q);
+            assert_eq!(ANON_LIVE.load(Ordering::Relaxed), base_live);
         }
     }
 
     #[test]
-    fn pure_ram_scratch_zero_disables_spilling_and_refuses_over_budget() {
+    fn pure_ram_pool_info_checks_ram_and_no_scratch_dir() {
         let (m, dir) = manager("pure-ram", 4 * MIB, 0);
-        unsafe {
-            let l1 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
-            let p = m.alloc(l1, false);
-            assert!(!p.is_null());
-            assert_eq!((p as usize) % 64, 0);
-            write_pattern(p, l1.size());
-            check_pattern(p, l1.size());
-            let l2 = Layout::from_size_align(MIB as usize, 64).unwrap();
-            let q = m.alloc(l2, false);
-            assert!(!q.is_null());
-            assert_eq!(m.stats().ram_live_bytes, 3 * MIB);
-            assert_eq!(m.stats().file_allocs, 0);
-            assert_eq!(m.stats().scratch_live_bytes, 0);
-
-            // Over the RAM budget with scratch=0: clean null refusal.
-            let l3 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
-            let r = m.alloc(l3, false);
-            assert!(r.is_null(), "pure RAM must refuse above ram budget");
-            assert!(m.stats().cap_refusals >= 1);
-            assert_eq!(m.stats().live_bytes, 3 * MIB);
-
-            m.dealloc(p, l1);
-            assert_eq!(m.stats().live_bytes, MIB);
-            let r2 = m.alloc(l3, false);
-            assert!(!r2.is_null(), "freed RAM budget is reusable");
-            m.dealloc(r2, l3);
-            m.dealloc(q, l2);
-            assert_eq!(m.stats().live_bytes, 0);
-        }
-        assert!(!dir.exists(), "scratch=0 must not create a scratch dir");
         let info = m.pool_info();
         assert_eq!(info.pool_capacity_bytes, Some(4 * MIB));
+        assert_eq!(info.dir_free_bytes, None);
         assert_eq!(info.init_error, None);
-    }
-
-    #[test]
-    fn spills_to_file_backed_scratch_above_ram_budget_and_unlinks() {
-        let (m, dir) = manager("spill", 2 * MIB, 4 * MIB);
-        let p1;
-        let p2;
-        unsafe {
-            let l1 = Layout::from_size_align(MIB as usize, 64).unwrap();
-            p1 = m.alloc(l1, false);
-            assert!(!p1.is_null());
-            assert_eq!(m.stats().ram_live_bytes, MIB);
-            assert_eq!(m.stats().file_allocs, 0);
-
-            // This exceeds the 2 MiB RAM budget, so it spills to scratch.
-            let l2 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
-            p2 = m.alloc(l2, false);
-            assert!(!p2.is_null());
-            assert_eq!((p2 as usize) % 64, 0);
-            write_pattern(p1, l1.size());
-            write_pattern(p2, l2.size());
-            check_pattern(p1, l1.size());
-            check_pattern(p2, l2.size());
-            let s = m.stats();
-            assert_eq!(s.ram_live_bytes, MIB);
-            assert_eq!(s.scratch_live_bytes, 2 * MIB);
-            assert_eq!(s.file_allocs, 1);
-            assert_eq!(s.live_bytes, 3 * MIB);
-            assert!(s.peak_live_bytes >= 3 * MIB);
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "scratch file unlinked at mmap");
-
-            m.dealloc(p1, l1);
-            m.dealloc(p2, l2);
-            assert_eq!(m.stats().live_bytes, 0);
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-        }
-        let info = m.pool_info();
-        assert_eq!(info.init_error, None);
-        assert!(info.pool_capacity_bytes.unwrap() >= 2 * MIB);
+        assert_eq!(m.stats(), ManagerStats::default());
+        assert!(!dir.exists(), "scratch=0 must not create a scratch dir");
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn big_alloc_free_realloc_alignment_and_unlink() {
-        let (m, dir) = manager("roundtrip", 8 * MIB, 8 * MIB);
-        unsafe {
-            let layout = Layout::from_size_align(MIB as usize, 64).unwrap();
-            let p = m.alloc(layout, false);
-            assert!(!p.is_null());
-            assert_eq!((p as usize) % 64, 0);
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-            write_pattern(p, layout.size());
-
-            // Grow beyond the old mapping; content preserved and old block released.
-            let q = m.realloc(p, layout, 2 * MIB as usize);
-            assert!(!q.is_null());
-            check_pattern(q, layout.size());
-            let l2 = Layout::from_size_align(2 * MIB as usize, 64).unwrap();
-            assert_eq!(m.stats().live_bytes, 2 * MIB);
-
-            // Shrink below threshold crosses back to the system heap.
-            let r = m.realloc(q, l2, 512);
-            assert!(!r.is_null());
-            check_pattern(r, 512);
-            assert_eq!(m.stats().live_bytes, 0);
-            let l4 = Layout::from_size_align(512, 64).unwrap();
-            m.dealloc(r, l4);
-
-            // Small -> big transitions from the system heap to the manager.
-            let small_layout = Layout::from_size_align(512, 64).unwrap();
-            let small = System.alloc(small_layout);
-            assert!(!small.is_null());
-            write_pattern(small, 512);
-            let big_from_small = m.realloc(small, small_layout, MIB as usize);
-            assert!(!big_from_small.is_null());
-            check_pattern(big_from_small, 512);
-            let lb = Layout::from_size_align(MIB as usize, 64).unwrap();
-            assert_eq!(m.stats().live_bytes, MIB);
-            m.dealloc(big_from_small, lb);
-            assert_eq!(m.stats().live_bytes, 0);
-
-            // Large aligned layout is file/RAM managed and actually aligned.
-            let aligned = Layout::from_size_align(MIB as usize, 8192).unwrap();
-            let a = m.alloc(aligned, true);
-            assert!(!a.is_null());
-            assert_eq!((a as usize) % 8192, 0);
-            assert_eq!(*a, 0);
-            assert_eq!(*a.add(aligned.size() - 1), 0);
-            write_pattern(a, aligned.size());
-            check_pattern(a, aligned.size());
-            m.dealloc(a, aligned);
-            assert_eq!(m.stats().live_bytes, 0);
-            assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-        }
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn pool_exhaustion_refuses_cleanly_and_recovers_after_free() {
-        let (m, dir) = manager("cap", MIB, MIB);
-        unsafe {
-            let l1 = Layout::from_size_align(MIB as usize, 8).unwrap();
-            let p = m.alloc(l1, false);
-            assert!(!p.is_null());
-            write_pattern(p, l1.size());
-            assert_eq!(m.stats().live_bytes, MIB);
-
-            let l2 = Layout::from_size_align(MIB as usize, 8).unwrap();
-            let q = m.alloc(l2, false);
-            assert!(!q.is_null(), "spills into the 1 MiB scratch budget");
-            assert_eq!(m.stats().scratch_live_bytes, MIB);
-            let l3 = Layout::from_size_align(MIB as usize, 8).unwrap();
-            let r = m.alloc(l3, false);
-            assert!(r.is_null(), "ram+scratch budget must refuse over-cap allocation");
-            assert!(m.stats().cap_refusals >= 1);
-
-            m.dealloc(p, l1);
-            let r = m.alloc(l3, false);
-            assert!(!r.is_null(), "freed RAM capacity is reusable");
-            m.dealloc(r, l3);
-            m.dealloc(q, l2);
-            assert_eq!(m.stats().live_bytes, 0);
-        }
-        let info = m.pool_info();
-        assert!(info.pool_capacity_bytes.unwrap() >= 2 * MIB);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn small_allocations_stay_on_system_heap() {
-        let (m, dir) = manager("small", MIB, MIB);
-        unsafe {
-            let small = Layout::from_size_align(64, 8).unwrap();
-            let p = m.alloc(small, false);
-            assert!(!p.is_null());
-            write_pattern(p, 64);
-            let q = m.realloc(p, small, 128);
-            assert!(!q.is_null());
-            check_pattern(q, 64);
-            let l2 = Layout::from_size_align(128, 8).unwrap();
-            m.dealloc(q, l2);
-        }
-        assert_eq!(m.stats().file_allocs, 0);
-        assert_eq!(m.stats().ram_allocs, 0);
-        assert_eq!(m.stats().live_bytes, 0);
-        let _ = fs::remove_dir_all(&dir);
+        let (bad, _) = manager("zero-ram", 0, 0);
+        assert!(bad.pool_info().init_error.is_some());
+        assert_eq!(bad.pool_info().pool_capacity_bytes, None);
     }
 
     #[cfg(target_os = "linux")]
@@ -1400,24 +744,6 @@ mod tests {
         let err = info.init_error.expect("tmpfs must be refused");
         assert!(err.contains("tmpfs"), "{err}");
         assert_eq!(info.pool_capacity_bytes, None);
-        // Even a permitted RAM allocation fails while the configured scratch
-        // dir is invalid; the error is reported as an out-of-model failure by
-        // the CLI rather than writing to tmpfs.
-        let l = Layout::from_size_align(MIB as usize, 64).unwrap();
-        unsafe {
-            assert!(m.alloc(l, false).is_null());
-        }
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn legacy_shared_spill_is_opt_in_only_not_a_default_bound() {
-        if std::env::var_os("ZKS_HOSTMEM_LEGACY_POOL").is_some() {
-            return;
-        }
-        assert!(!legacy_pool_enabled(), "default builds never enable the legacy pool");
-        // Without `init` (keygen-like commands), the global hooks keep all
-        // allocations on `System` and never read a `BigHeader`.
-        assert!(!anon_enabled());
     }
 }

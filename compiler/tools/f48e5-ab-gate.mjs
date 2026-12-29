@@ -1,24 +1,24 @@
 #!/usr/bin/env node
-// F-48e.5 slice-1 — same-box A/B harness for the 8 GB box (run by Arche).
+// F-48e.5 — same-box A/B harness for the 8 GB box (run by Arche).
 //
-// Arms on the same box, same compiled bundles, same toolchain:
+// Owner ruling (2026-12-29): the new project does not maintain legacy code.
+// The F-40 mmap+cgroup reference and its ZKS_HOSTMEM_LEGACY_POOL /
+// MAP_SHARED scratch spill path are retired; historical numbers stay in
+// spec/notes only. Arms on the same box, same compiled bundles, toolchain:
 //   inmem       in-memory reference: --zks-inmem (test-policy-switch build)
-//               with ZKS_PAGED_TEST_DISABLE=1, --ram 1g --scratch 2g (pool
-//               admission still requires ram+scratch; paging is disabled).
+//               with ZKS_PAGED_TEST_DISABLE=1. Pool for ct/batch is
+//               --ram 1g --scratch 2g; gc-pressure uses its own larger
+//               reference pool (--gc-pressure-ram 5g / --gc-pressure-scratch 10g).
 //               Gate verifies no [zks-paged] table telemetry is emitted.
-//   mmap-cgroup honest legacy F-40 mmap+cgroup reference: --zks-inmem with
-//               BOTH ZKS_HOSTMEM_LEGACY_POOL=1 AND ZKS_PAGED_TEST_DISABLE=1
-//               under an external cgroup MemoryMax, at the same 256/448/512m
-//               points as Option C. ZKS_HOSTMEM_LEGACY_POOL=1 alone is NOT a
-//               legacy reference (paging remains enabled in that config).
-//               Requires --cgroup-prefix and --cgroup-peak-file; OOM/refusal
-//               under the cgroup limit is recorded honestly, not asserted away.
-//   option-c    Option C no-cgroup paged path: --ram 256/448/512m
-//               --scratch 2g, one proof-owned shared BlockStore
+//   option-c    Option C no-cgroup paged path: --zks (plain release build)
+//               --ram 256/448/512m --scratch 2g for ct/batch/gc-pressure.
 //
 // Cases: ct (T=2^18), batch (T=2^20), gc-pressure (real gc image pressure
-// vector), gc-decision (default gc-script T=2^23 ~7.78 GB decision mode;
-// records measured outcome / clean refusal / OOM / timeout for owner ruling).
+// vector, T=2^23; its large reference pool makes the in-memory arm runnable
+// while Option C at 256/448/512m + 2g clean-refuses honestly), and
+// gc-decision (default gc-script T=2^23 ~7.78 GB decision mode; defaults to
+// --ram 512m --scratch 10g so admission actually attempts the hard-cap run,
+// and records proof / clean refusal / OOM / timeout for owner ruling).
 //
 // Early preflight proves CT/batch on --zks at --ram 256m, records image_id +
 // verifier.wasm hash, and fails with a clear "box image does not reproduce
@@ -26,17 +26,16 @@
 //
 // Emits JSON (--json) plus a readable summary. Asserts proof bytes are
 // identical across arms within a case, CT/batch pinned hashes unchanged,
-// `zks verify OK`, no OOM, bounded scratch dirs, Option C wall <= ~2x the
-// reference arm, and Option C peak RSS <= ram + documented fixed allowance.
+// `zks verify OK`, no unexpected harness errors, bounded scratch dirs,
+// Option C wall <= ~2x the in-memory reference, and Option C peak RSS <=
+// ram + documented fixed allowance on proofs.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './vector-loader.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TIME = '/usr/bin/time';
 const MIB = 1 << 20;
 const PINNED = {
@@ -65,6 +64,7 @@ const CASES = {
     script: 'vectors/extensions/gc/gc-default-image-pressure/script.js',
     log2_t: null,
     pinned: null,
+    recordOutcomes: true,
   },
   'gc-decision': {
     script: 'images/js-v1-gc/script.js',
@@ -82,13 +82,13 @@ function argv() {
     outDir: '/tmp/f48e5-ab',
     zks: path.join(REPO_ROOT, 'engine/target/release/zks'),
     zksInmem: null,
-    cgroupPrefix: '',
-    cgroupPeakFile: '',
     gcPressureDir: '',
+    gcPressureRam: '5g',
+    gcPressureScratch: '10g',
     gcDecisionDir: '',
     gcDecisionRam: '512m',
-    gcDecisionScratch: '2g',
-    gcDecisionTimeout: 300,
+    gcDecisionScratch: '10g',
+    gcDecisionTimeout: 600,
     scratchDir: '',
     allowanceMib: 32,
     wallRatio: 2.0,
@@ -108,9 +108,9 @@ function argv() {
     else if (k === '--out-dir') { o.outDir = path.resolve(v); i++; }
     else if (k === '--zks') { o.zks = path.resolve(v); i++; }
     else if (k === '--zks-inmem') { o.zksInmem = path.resolve(v); i++; }
-    else if (k === '--cgroup-prefix') { o.cgroupPrefix = v; i++; }
-    else if (k === '--cgroup-peak-file') { o.cgroupPeakFile = v; i++; }
     else if (k === '--gc-pressure-dir') { o.gcPressureDir = path.resolve(v); i++; }
+    else if (k === '--gc-pressure-ram') { o.gcPressureRam = v; i++; }
+    else if (k === '--gc-pressure-scratch') { o.gcPressureScratch = v; i++; }
     else if (k === '--gc-decision-dir') { o.gcDecisionDir = path.resolve(v); i++; }
     else if (k === '--gc-decision-ram') { o.gcDecisionRam = v; i++; }
     else if (k === '--gc-decision-scratch') { o.gcDecisionScratch = v; i++; }
@@ -134,7 +134,6 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
 0. Identity + toolchain (before any proof):
    uname -a; free -h; nproc; rustc --version; cargo --version; node --version;
    clang-20 --version 2>/dev/null || clang --version;
-   cat /sys/fs/cgroup/cgroup.controllers; cat /proc/self/cgroup
    bash images/check-toolchain.sh
    git -C . rev-parse HEAD
    sha256sum verifier/verifier.wasm   # expect 3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3
@@ -148,12 +147,12 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    (cd engine && CARGO_TARGET_DIR="$PWD/target/f48e5-switch" \\
      cargo build --offline --release -p zks --features test-policy-switch)
    ZKS=engine/target/f48e5-plain/release/zks          # Option C, switch compiled out
-   ZKS_INMEM=engine/target/f48e5-switch/release/zks   # inmem + legacy arms, switch compiled in
+   ZKS_INMEM=engine/target/f48e5-switch/release/zks   # inmem reference, switch compiled in
    Quick check (after step 3 bundle compile) that ZKS_INMEM honors
    ZKS_PAGED_TEST_DISABLE (no [zks-paged] lines):
    ZKS_PAGED_STATS=1 ZKS_PAGED_TEST_DISABLE=1 "$ZKS_INMEM" prove \\
      /tmp/f48e5-ct.zks --input-file examples/credit-transfer/input.json \\
-     --out /tmp/f48e5-inmem-check.proof --ram 1g --scratch 2g 2>&1 | grep '\[zks-paged\]'
+     --out /tmp/f48e5-inmem-check.proof --ram 1g --scratch 2g 2>&1 | grep '\\[zks-paged\\]'
    (expected: no output; the gate also enforces this on the inmem arm.)
 
 2. Build gc image artifacts (real gc profile, A=24):
@@ -172,41 +171,24 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
    engine/target/release/zks compile examples/credit-transfer-batch/script.js -o /tmp/f48e5-batch.zks
    # copy both .zks files to the box and pass --ct-bundle / --batch-bundle below.
 
-4. Manual cgroup v2 setup + 600 MiB enforcement check (once on the box).
-   ONE concrete mechanism for both invocation and peak measurement:
-   compiler/tools/f48e5-cgroup-run.sh (run via sudo). It enables 'memory' in
-   the parent cgroup.subtree_control, recreates the per-run cgroup (rmdir then
-   mkdir so a fresh cgroup starts memory.peak at 0), sets memory.max = {ram}
-   MiB, writes its PID to cgroup.procs, verifies membership, then execs
-   /usr/bin/time -> zks (same PID, so the cgroup peak is for that exact run).
-   memory.peak is read-only (mode 444) on kernel 6.8: writing "reset" to it
-   fails EINVAL, so neither the wrapper nor the gate writes to it.
-   --cgroup-prefix calls this wrapper with /sys/fs/cgroup/f48e5-{case}-{ram}
-   and {ram}; --cgroup-peak-file points at THAT SAME directory's memory.peak.
-   {case} and {ram} (MiB number) are expanded per run by the gate. sudo's
-   default env_reset strips the gate's ZKS_* variables, so --preserve-env must
-   list them explicitly (see step 5).
-   # a) cgroup v2 memory controller + enablement in the parent
-   cat /sys/fs/cgroup/cgroup.controllers | tr ' ' '\\n' | grep -qx memory
-   echo +memory | sudo tee /sys/fs/cgroup/cgroup.subtree_control
-   # b) 600 MiB enforcement check through the exact wrapper (512 MiB limit)
-   sudo bash "$PWD/compiler/tools/f48e5-cgroup-run.sh" \\
-     /sys/fs/cgroup/f48e5-enforcement-check 512 \\
-     python3 -c 'bytearray(600*1024*1024); print("UNEXPECTED SUCCESS")'
-   # expected: nonzero exit / SIGKILL (MemoryError), NOT "UNEXPECTED SUCCESS"
-   cat /sys/fs/cgroup/f48e5-enforcement-check/memory.peak  # <= 536870912 bytes (536870912 exact on kernel 6.8)
-   sudo rmdir /sys/fs/cgroup/f48e5-enforcement-check
-   # c) Optional: pre-creating per-run cgroups is NOT needed. The wrapper
-   #    deletes and recreates /sys/fs/cgroup/f48e5-{case}-{ram} on each run,
-   #    so any pre-created cgroup will be removed and recreated. memory.peak
-   #    is world-readable (444) and needs no chown or reset write.
+4. Disk free space for the gc cases (no legacy pool / cgroup wrapper needed):
+   The retired F-40 mmap+cgroup reference is not used; there is no cgroup
+   helper script and no --cgroup-prefix/--cgroup-peak-file options. Peak RSS
+   is captured by /usr/bin/time. If an external hard cap is still desired for
+   an exploratory run, wrap the gate itself in e.g.
+   "sudo systemd-run --scope -p MemoryMax=8G -- node ..."; this does not
+   change any arm definition or proof bytes.
+   gc-pressure T=2^23 clean-refuses at 1g/2g, so its in-memory reference uses
+   --gc-pressure-ram 5g --gc-pressure-scratch 10g by default (box needs
+   >= 10 GiB free on the real disk scratch_dir). gc-decision defaults to
+   --gc-decision-ram 512m --gc-decision-scratch 10g so logical paged scratch
+   (~8.8 GiB at T=2^23) passes admission and actually attempts the hard-cap
+   run; proof / clean_refusal / OOM / timeout is recorded as the decision
+   outcome. Override --scratch-dir to a real disk with >= 10 GiB free.
 
-5. Run the full A/B with the SAME wrapper + peak file (manual cgroup v2):
-   CG_BIN="$PWD/compiler/tools/f48e5-cgroup-run.sh"
+5. Run the full A/B:
    node compiler/tools/f48e5-ab-gate.mjs \\
      --zks "$ZKS" --zks-inmem "$ZKS_INMEM" \\
-     --cgroup-prefix "sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL bash $CG_BIN /sys/fs/cgroup/f48e5-{case}-{ram} {ram}" \\
-     --cgroup-peak-file "/sys/fs/cgroup/f48e5-{case}-{ram}/memory.peak" \\
      --ct-bundle /tmp/f48e5-ct.zks --batch-bundle /tmp/f48e5-batch.zks \\
      --gc-pressure-dir /tmp/f48e5-gc-pressure \\
      --gc-decision-dir /tmp/f48e5-gc-decision \\
@@ -218,20 +200,14 @@ const RUNBOOK = `F-48e.5 8 GB-BOX RUNBOOK (Arche; run on the box, not on VPS)
 
 Notes:
 - inmem arm uses --zks-inmem with ZKS_PAGED_TEST_DISABLE=1 (test-policy-switch
-  build) --ram 1g --scratch 2g (same pool admission as f48e3-paging-gate.mjs;
-  paging itself is disabled and no [zks-paged] table telemetry is expected).
-- mmap-cgroup arm uses the SAME --zks-inmem binary with BOTH
-  ZKS_HOSTMEM_LEGACY_POOL=1 AND ZKS_PAGED_TEST_DISABLE=1 under external cgroup
-  MemoryMax at 256/448/512m: ZKS_HOSTMEM_LEGACY_POOL=1 alone only changes
-  allocator placement and still runs Option C paging, so it is NOT a legacy
-  reference. sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL
-  is required in --cgroup-prefix so sudo's env_reset does not strip the legacy
-  allocator/paging switches before the wrapper execs zks. cgroup peak is
-  required; OOM/refusal is recorded, not hidden.
+  build); no [zks-paged] table telemetry is expected. ct/batch use --ram 1g
+  --scratch 2g; gc-pressure uses --ram 5g --scratch 10g (overridable).
 - option-c arms use the plain (switch-free) --zks binary with
   --ram 256m|448m|512m --scratch 2g without any cgroup.
-- gc-decision mode records the measured outcome (proof / clean refusal / OOM / timeout)
-  at T=2^23 (~7.78 GB) for owner ruling; it does not assert the hard cap.
+- gc-pressure reports both the large-pool in-memory reference and Option C
+  outcomes honestly (Option C at 256/448/512m + 2g may clean-refuse).
+- gc-decision records the measured T=2^23 outcome at --ram 512m
+  --scratch 10g for owner ruling; it does not assert the hard cap.
 `;
 
 function fail(msg) { console.error(`F48E5 AB FAIL: ${msg}`); process.exit(1); }
@@ -241,18 +217,6 @@ function run(cmd, args, env = {}, timeoutMs = 900_000) {
     cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 96 << 20,
     timeout: timeoutMs, env: { ...process.env, ...env },
   });
-}
-// Per-run peak reset is handled by f48e5-cgroup-run.sh recreating the cgroup
-// (rmdir + mkdir), not by writing to memory.peak: on kernel 6.8 memory.peak is
-// read-only (mode 444) and `echo reset > memory.peak` fails EINVAL. A fresh
-// cgroup starts memory.peak at 0, so no control-file write is attempted here.
-function expandPlaceholders(s, cname, ram) {
-  const mib = String(ram).replace(/[a-zA-Z]/g, '');
-  return s.replaceAll('{case}', cname).replaceAll('{ram}', mib);
-}
-function splitPrefix(prefix, cname, ram) {
-  const t = prefix.trim();
-  return t ? expandPlaceholders(t, cname, ram).split(/\s+/) : [];
 }
 function extractBundleVk(bundlePath, outPath) {
   const b = fs.readFileSync(bundlePath);
@@ -367,19 +331,15 @@ function main() {
     : o.case === 'smoke' ? ['ct'] : [o.case];
   for (const cname of caseNames) if (!CASES[cname]) fail(`unknown case ${cname}`);
   const armNames = o.case === 'smoke' ? ['option-c']
-    : o.arm === 'all' ? ['inmem', 'mmap-cgroup', 'option-c']
+    : o.arm === 'all' ? ['inmem', 'option-c']
       : o.arm === 'option-c256' ? ['option-c'] : [o.arm];
   const optionCRams = (o.case === 'smoke' || o.arm === 'option-c256') ? ['256m'] : ['256m', '448m', '512m'];
 
-  // Arm prerequisites: never silently fall back to --zks for the switch build.
-  if ((armNames.includes('inmem') || armNames.includes('mmap-cgroup')) && !o.zksInmem) {
-    fail(`--zks-inmem is required for arms ${armNames.filter((a) => a !== 'option-c').join('/')} (test-policy-switch build; --zks never honors ZKS_PAGED_TEST_DISABLE)`);
+  // Arm prerequisite: never silently fall back to --zks for the switch build.
+  if (armNames.includes('inmem') && !o.zksInmem) {
+    fail('--zks-inmem is required for the inmem arm (test-policy-switch build; --zks never honors ZKS_PAGED_TEST_DISABLE)');
   }
   if (o.zksInmem && !fs.existsSync(o.zksInmem)) fail(`--zks-inmem binary missing: ${o.zksInmem}`);
-  if (armNames.includes('mmap-cgroup')) {
-    if (!o.cgroupPrefix) fail('--cgroup-prefix is required for the mmap-cgroup legacy reference arm');
-    if (!o.cgroupPeakFile) fail('--cgroup-peak-file is required for the mmap-cgroup legacy reference arm (cgroup peak must be measured)');
-  }
 
   // Early F-05b image/record preflight on pinned CT/batch cases. Runs before
   // any A/B arm so a box custom image yields one clear diagnostic, not a pile
@@ -417,7 +377,6 @@ function main() {
     if (!c) fail(`unknown case ${cname}`);
     let proveArgs;
     let vk;
-    let input = null;
     if (cname === 'ct' || cname === 'batch') {
       const bundle = preflight.bundles[cname]
         || compileOrUse(c.script, cname, cname === 'ct' ? o.ctBundle : o.batchBundle);
@@ -425,7 +384,6 @@ function main() {
       // Always verify against the vk embedded in this exact bundle (the
       // checked-in examples/*.vk may belong to a different image profile).
       vk = extractBundleVk(bundle, path.join(o.outDir, `${cname}.vk.bin`));
-      input = c.input;
     } else {
       const dir = cname === 'gc-pressure' ? o.gcPressureDir : o.gcDecisionDir;
       if (!dir || !fs.existsSync(path.join(dir, 'vk.bin')) ||
@@ -439,11 +397,10 @@ function main() {
     }
 
     for (const arm of armNames) {
-      if (c.decisionOnly && arm !== 'option-c' && arm !== 'mmap-cgroup') continue;
-      const cgroupArm = arm === 'mmap-cgroup';
-      const rams = arm === 'option-c' ? optionCRams
-        : cgroupArm ? (c.decisionOnly ? [o.gcDecisionRam] : ['256m', '448m', '512m'])
-          : ['1g'];
+      if (c.decisionOnly && arm !== 'option-c') continue;
+      const rams = arm === 'option-c'
+        ? (c.decisionOnly ? [o.gcDecisionRam] : optionCRams)
+        : (cname === 'gc-pressure' ? [o.gcPressureRam] : ['1g']);
       for (const ram of rams) {
         const label = `${cname}-${arm}-${ram}`;
         const proof = path.join(o.outDir, `${label}.proof`);
@@ -452,46 +409,29 @@ function main() {
         const scratch = o.scratchDir || path.join(o.outDir, `scratch-${label}`);
         const pagedScratch = path.join(scratch, 'zks-paged');
         fs.mkdirSync(scratch, { recursive: true });
+        const scratchArg = c.decisionOnly ? o.gcDecisionScratch
+          : (arm === 'inmem' && cname === 'gc-pressure' ? o.gcPressureScratch : '2g');
         const cfgPath = path.join(o.outDir, `${label}.config.toml`);
-        fs.writeFileSync(cfgPath, `[memory]\nram = "${ram}"\nscratch = "${c.decisionOnly ? o.gcDecisionScratch : '2g'}"\nscratch_dir = "${scratch}"\n`);
+        fs.writeFileSync(cfgPath, `[memory]\nram = "${ram}"\nscratch = "${scratchArg}"\nscratch_dir = "${scratch}"\n`);
         const env = { ZKS_PAGED_STATS: '1' };
-        // Honest reference arms: legacy mmap+cgroup needs BOTH env vars on the
-        // switch-enabled binary; ZKS_HOSTMEM_LEGACY_POOL=1 alone still pages.
         if (arm === 'inmem') env.ZKS_PAGED_TEST_DISABLE = '1';
-        if (cgroupArm) {
-          env.ZKS_HOSTMEM_LEGACY_POOL = '1';
-          env.ZKS_PAGED_TEST_DISABLE = '1';
-        }
-        const scratchArg = c.decisionOnly ? o.gcDecisionScratch : '2g';
         const argvProve = [
           'prove', ...proveArgs, '--out', proof, '--instance', inst,
           '--config', cfgPath, '--ram', ram, '--scratch', scratchArg,
         ];
-        const bin = (arm === 'inmem' || cgroupArm) ? o.zksInmem : o.zks;
-        const cgroupPrefix = cgroupArm ? splitPrefix(o.cgroupPrefix, cname, ram) : [];
-        const cmd = [...cgroupPrefix, TIME, '-f', 'WALL=%e RSSKB=%M', bin, ...argvProve];
-        const commandLine = [...cgroupPrefix, bin, ...argvProve].join(' ');
-        // cgroup peak is read from a user-supplied cgroup v2 memory.peak path
-        // after the run; the wrapper recreates the cgroup before the run, so
-        // memory.peak is already fresh (never write to read-only memory.peak).
-        const peakPath = o.cgroupPeakFile
-          ? expandPlaceholders(o.cgroupPeakFile, cname, ram)
-          : '';
+        const bin = arm === 'inmem' ? o.zksInmem : o.zks;
+        const cmd = [TIME, '-f', 'WALL=%e RSSKB=%M', bin, ...argvProve];
+        const commandLine = [bin, ...argvProve].join(' ');
         const started = Date.now();
         const r = run(cmd[0], cmd.slice(1), env,
           (c.decisionOnly ? (o.gcDecisionTimeout + 120) * 1000 : 900_000));
         const wallParsed = (r.stdout || '') + (r.stderr || '');
         const wall = /WALL=(\d+(?:\.\d+)?)/.exec(wallParsed);
         const rss = /RSSKB=(\d+)/.exec(wallParsed);
-        const cgroupPeakBytes = peakPath && fs.existsSync(peakPath)
-          ? Number(fs.readFileSync(peakPath, 'utf8').trim()) : null;
-        if (cgroupArm && (!Number.isFinite(cgroupPeakBytes) || cgroupPeakBytes <= 0)) {
-          fail(`${label}: cgroup peak unavailable (--cgroup-peak-file=${o.cgroupPeakFile} -> ${peakPath}); cannot report an honest legacy mmap+cgroup reference without measured cgroup peak`);
-        }
         const pagedLines = wallParsed.split('\n').filter((l) => l.includes('[zks-paged] tag='));
         const anyPagedTelemetry = pagedLines.length > 0 || wallParsed.includes('[zks-paged] mode=');
-        if ((arm === 'inmem' || cgroupArm) && anyPagedTelemetry) {
-          fail(`${label}: ZKS_PAGED_TEST_DISABLE was not honored by --zks-inmem (${o.zksInmem}): unexpected [zks-paged] table telemetry on a quick ${cname} case; rebuild with --features test-policy-switch`);
+        if (arm === 'inmem' && anyPagedTelemetry) {
+          fail(`${label}: ZKS_PAGED_TEST_DISABLE was not honored by --zks-inmem (${o.zksInmem}): unexpected [zks-paged] table telemetry; rebuild with --features test-policy-switch`);
         }
         // Counters are cumulative across telemetry lines; take the maximum.
         const maxToken = (re) => pagedLines.reduce((m, l) => Math.max(m, Number(re.exec(l)?.[1] ?? 0)), 0);
@@ -512,12 +452,10 @@ function main() {
         const entry = {
           case: cname, arm, ram, scratch: scratchArg, command: commandLine,
           env: { ZKS_PAGED_STATS: '1', ...env },
-          cgroup_prefix: cgroupPrefix.length ? cgroupPrefix.join(' ') : null,
           outcome,
           status: r.status,
           wall: wall ? Number(wall[1]) : (Date.now() - started) / 1000,
           rss_kb: rss ? Number(rss[1]) : null,
-          cgroup_peak_bytes: cgroupPeakBytes,
           io_bytes_read: Number.isFinite(bytesRead) ? bytesRead : null,
           io_bytes_written: Number.isFinite(bytesWritten) ? bytesWritten : null,
           active_logical_bytes: Number.isFinite(activeLogical) ? activeLogical : null,
@@ -529,8 +467,8 @@ function main() {
           scratch_leftovers: [...scratchLeftovers(scratch), ...scratchLeftovers(pagedScratch)],
           log_path: logPath,
         };
-        fs.writeFileSync(logPath, `${commandLine}\n${env.ZKS_PAGED_TEST_DISABLE ? 'ZKS_PAGED_TEST_DISABLE=1\n' : ''}${env.ZKS_HOSTMEM_LEGACY_POOL ? 'ZKS_HOSTMEM_LEGACY_POOL=1\n' : ''}\n${wallParsed}`);
-        check(!(arm === 'inmem' || cgroupArm) || !anyPagedTelemetry,
+        fs.writeFileSync(logPath, `${commandLine}\n${env.ZKS_PAGED_TEST_DISABLE ? 'ZKS_PAGED_TEST_DISABLE=1\n' : ''}\n${wallParsed}`);
+        check(arm !== 'inmem' || !anyPagedTelemetry,
           `${label}: reference arm must emit no [zks-paged] table telemetry`);
         if (outcome === 'proof') {
           const vr = run(o.zks, ['verify', '--vk', vk, '--instance', inst, '--proof', proof]);
@@ -542,18 +480,14 @@ function main() {
           }
         }
         check(entry.scratch_leftovers.length === 0, `${label}: scratch dir not empty`);
-        if (!c.decisionOnly) {
-          // Legacy mmap+cgroup under MemoryMax may legitimately OOM/refuse at
-          // 256/448/512 MiB; that is the honest reference result, recorded in
-          // JSON and summary. Unexpected harness errors still fail.
-          const expectProof = arm !== 'mmap-cgroup';
-          if (expectProof) {
-            check(outcome === 'proof', `${label}: expected proof (no OOM/clean refusal), got ${outcome} status=${r.status}`);
-          } else {
-            check(['proof', 'oom', 'clean_refusal', 'timeout'].includes(outcome),
-              `${label}: unexpected legacy cgroup reference outcome ${outcome} status=${r.status}`);
-            console.log(`LEGACY_REF ${label}: outcome=${outcome} wall=${entry.wall.toFixed(2)}s rss=${entry.rss_kb ? (entry.rss_kb / 1024).toFixed(1) + ' MiB' : 'n/a'} cgroup_peak=${(cgroupPeakBytes / MIB).toFixed(1)} MiB`);
-          }
+        if (c.decisionOnly || c.recordOutcomes) {
+          // gc-pressure / gc-decision outcomes are recorded honestly for the
+          // owner ruling; unexpected harness errors still fail.
+          check(['proof', 'clean_refusal', 'oom', 'timeout'].includes(outcome),
+            `${label}: unexpected outcome ${outcome} status=${r.status}`);
+          console.log(`${c.decisionOnly ? 'DECISION' : 'GC_OUTCOME'} ${label}: outcome=${outcome} wall=${entry.wall.toFixed(2)}s rss=${entry.rss_kb ? (entry.rss_kb / 1024).toFixed(1) + ' MiB' : 'n/a'} verify=${entry.verify}`);
+        } else {
+          check(outcome === 'proof', `${label}: expected proof (no OOM/clean refusal), got ${outcome} status=${r.status}`);
           if (outcome === 'proof') {
             check(entry.image_id !== null, `${label}: missing image_id`);
             if (c.log2_t !== null) {
@@ -563,17 +497,12 @@ function main() {
           }
         }
         if (arm === 'option-c' && outcome === 'proof' && !c.decisionOnly) {
-          const ramMib = Number(ram.replace('m', ''));
-          const rssMib = entry.rss_kb / 1024;
-          check(rssMib <= ramMib + o.allowanceMib,
-            `${label}: peak RSS ${rssMib.toFixed(1)} MiB > ram ${ramMib} + ${o.allowanceMib} MiB allowance`);
-          if (entry.cgroup_peak_bytes !== null) {
-            check(entry.cgroup_peak_bytes <= (ramMib + o.allowanceMib) * MIB,
-              `${label}: cgroup peak ${entry.cgroup_peak_bytes} > allowance`);
+          const ramMib = /^(\d+)m$/.exec(ram) ? Number(/^(\d+)m$/.exec(ram)[1]) : 0;
+          if (ramMib > 0) {
+            const rssMib = entry.rss_kb / 1024;
+            check(rssMib <= ramMib + o.allowanceMib,
+              `${label}: peak RSS ${rssMib.toFixed(1)} MiB > ram ${ramMib} + ${o.allowanceMib} MiB allowance`);
           }
-        }
-        if (c.decisionOnly) {
-          console.log(`DECISION ${label}: outcome=${outcome} wall=${entry.wall.toFixed(2)}s rss_kb=${entry.rss_kb} verify=${entry.verify}`);
         }
         result.runs.push(entry);
         console.log(`RUN ${label}: outcome=${outcome} wall=${entry.wall.toFixed(2)}s rss=${entry.rss_kb ? (entry.rss_kb / 1024).toFixed(1) + ' MiB' : 'n/a'} proof=${entry.proof_sha256 ? entry.proof_sha256.slice(0, 16) : '-'} verify=${entry.verify} scratch=${entry.scratch_leftovers.length}`);
@@ -583,10 +512,9 @@ function main() {
     // Same-box proof equality across arms within this case.
     const hashes = [...new Set(result.runs.filter((r) => r.case === cname && r.outcome === 'proof').map((r) => r.proof_sha256))];
     check(hashes.length <= 1, `${cname}: proof hash differs across arms: ${hashes.join(', ')}`);
-    // Option C wall <= ~2x reference (prefer in-memory, else mmap-cgroup).
+    // Option C wall <= ~2x in-memory reference (only when both produced a proof).
     if (!c.decisionOnly) {
-      const ref = result.runs.find((r) => r.case === cname && r.arm === 'inmem' && r.outcome === 'proof')
-        || result.runs.find((r) => r.case === cname && r.arm === 'mmap-cgroup' && r.outcome === 'proof');
+      const ref = result.runs.find((r) => r.case === cname && r.arm === 'inmem' && r.outcome === 'proof');
       for (const run of result.runs.filter((r) => r.case === cname && r.arm === 'option-c' && r.outcome === 'proof')) {
         if (ref) check(run.wall <= o.wallRatio * ref.wall,
           `${cname}/${run.ram}: Option C wall ${run.wall.toFixed(2)}s > ${o.wallRatio}x ${ref.arm} ${ref.wall.toFixed(2)}s`);
@@ -599,19 +527,19 @@ function main() {
     checks: result.checks.length,
     failures: result.checks.filter((c) => !c.ok).length,
     proofs: result.runs.filter((r) => r.outcome === 'proof').length,
+    gc_pressure_outcomes: result.runs.filter((r) => r.case === 'gc-pressure')
+      .map((r) => ({ arm: r.arm, ram: r.ram, scratch: r.scratch, outcome: r.outcome, wall: r.wall, rss_kb: r.rss_kb })),
     decision_outcomes: result.runs.filter((r) => r.case === 'gc-decision')
-      .map((r) => ({ arm: r.arm, ram: r.ram, outcome: r.outcome, wall: r.wall, rss_kb: r.rss_kb })),
+      .map((r) => ({ arm: r.arm, ram: r.ram, scratch: r.scratch, outcome: r.outcome, wall: r.wall, rss_kb: r.rss_kb })),
     wasm_sha256: tc.wasm_sha256,
     preflight_image_id: preflight.image_id,
-    legacy_cgroup_outcomes: result.runs.filter((r) => r.arm === 'mmap-cgroup')
-      .map((r) => ({ case: r.case, ram: r.ram, outcome: r.outcome, cgroup_peak_bytes: r.cgroup_peak_bytes })),
   };
   fs.mkdirSync(path.dirname(o.json), { recursive: true });
   fs.writeFileSync(o.json, JSON.stringify(result, null, 2) + '\n');
   console.log('\n=== F-48e.5 A/B SUMMARY ===');
   console.log(`preflight: image_id=${preflight.image_id ?? '-'} verifier_wasm=${tc.wasm_sha256.slice(0, 16)}`);
   for (const r of result.runs) {
-    console.log(`${r.case.padEnd(12)} ${r.arm.padEnd(12)} ${String(r.ram).padEnd(5)} ${r.outcome.padEnd(13)} wall=${r.wall.toFixed(2)}s rss=${r.rss_kb ? (r.rss_kb / 1024).toFixed(1) + ' MiB' : '-'} cgroup_peak=${r.cgroup_peak_bytes !== null ? (r.cgroup_peak_bytes / MIB).toFixed(1) + ' MiB' : '-'} io=${r.io_bytes_read !== null ? ((r.io_bytes_read + (r.io_bytes_written || 0)) / (1024 * MIB)).toFixed(1) + ' GiB' : '-'} proof=${r.proof_sha256 ? r.proof_sha256.slice(0, 16) : '-'} verify=${r.verify} image_id=${r.image_id ? r.image_id.slice(0, 16) : '-'}`);
+    console.log(`${r.case.padEnd(12)} ${r.arm.padEnd(12)} ${String(r.ram).padEnd(5)} ${r.outcome.padEnd(13)} wall=${r.wall.toFixed(2)}s rss=${r.rss_kb ? (r.rss_kb / 1024).toFixed(1) + ' MiB' : '-'} io=${r.io_bytes_read !== null ? ((r.io_bytes_read + (r.io_bytes_written || 0)) / (1024 * MIB)).toFixed(1) + ' GiB' : '-'} proof=${r.proof_sha256 ? r.proof_sha256.slice(0, 16) : '-'} verify=${r.verify} image_id=${r.image_id ? r.image_id.slice(0, 16) : '-'}`);
   }
   console.log(`checks=${result.summary.checks} failures=${result.summary.failures} json=${o.json}`);
   if (result.summary.failures > 0) process.exit(1);

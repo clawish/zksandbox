@@ -50,7 +50,7 @@ impl CountingAlloc {
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: forwarded with the caller's layout (host manager off means
-        // the exact System path; manager on routes large blocks to files).
+        // the exact System path; manager on routes >=1 MiB blocks to anonymous mmap).
         let p = unsafe { super::hostmem::alloc_global(layout, false) };
         if p.is_null() {
             if super::hostmem::is_active() {

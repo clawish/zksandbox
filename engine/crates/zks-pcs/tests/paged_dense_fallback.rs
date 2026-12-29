@@ -1,9 +1,7 @@
-//! F-48e.4 dense fallback under `feature = "paged"`: when NO shared
-//! `zks-paged` store is registered, `BitPCS::commit_packed` / `open_packed`
-//! must use the unchanged dense path and produce byte-identical roots,
-//! ring-switch proof and Ligerito proof to the direct dense functions, and
-//! verify. This is a separate integration-test binary (fresh process) so no
-//! other test can install a shared store first.
+//! F-48e.4 dense fallback under `feature = "paged"`: when `store` is `None`
+//! in `BitPCS::commit_packed_with_store`, `open_packed` must use the unchanged
+//! dense path and produce byte-identical roots, ring-switch proof and
+//! Ligerito proof to the direct dense functions, and verify.
 #![cfg(feature = "paged")]
 
 use zks_field::K;
@@ -36,9 +34,7 @@ impl Rng {
 }
 
 #[test]
-fn paged_feature_without_shared_store_falls_back_to_dense_bytes() {
-    // Fresh test binary: no shared store may be registered here.
-    assert!(zks_paged::shared_store().is_none());
+fn paged_feature_without_store_falls_back_to_dense_bytes() {
     let n = 8usize;
     let bits = 15usize;
     let p = LigeritoParams::new(n, vec![3, 2], vec![2, 1], vec![5, 4]);
@@ -56,7 +52,7 @@ fn paged_feature_without_shared_store_falls_back_to_dense_bytes() {
 
     let pcs = BitPCS::new(p.clone());
     let mut tr_p = Transcript::new_default(b"t");
-    let (cm_p, st_p) = pcs.commit_packed(&bits_v, &mut tr_p);
+    let (cm_p, st_p) = pcs.commit_packed_with_store(None, &bits_v, &mut tr_p);
     assert_eq!(
         cm_p,
         Commitment {
@@ -67,7 +63,7 @@ fn paged_feature_without_shared_store_falls_back_to_dense_bytes() {
     );
     assert!(
         matches!(st_p, BitStatePacked::Dense(ref ld) if ld.f.is_empty() && ld.cw.is_empty()),
-        "without a shared store, feature=paged must return the dense stripped state"
+        "without an explicit store, feature=paged must return the dense stripped state"
     );
     let (y_p, pf_p) = pcs.open_packed(st_p, &bits_v, &r, &mut tr_p);
     assert_eq!(y_p, y_d);
@@ -81,5 +77,4 @@ fn paged_feature_without_shared_store_falls_back_to_dense_bytes() {
     pcs.absorb_commitment(&cm_p, &mut tv);
     pcs.verify(&cm_p, &r, y_p, &pf_p, &mut tv)
         .expect("fallback proof must verify");
-    assert!(zks_paged::shared_store().is_none());
 }
