@@ -1078,17 +1078,20 @@ change, no proof/receipt/wire/image change.
      the mismatched `systemd-run --scope` + manual-cgroup peak path with ONE
      executable manual cgroup v2 mechanism — helper script
      `compiler/tools/f48e5-cgroup-run.sh` enables `memory` in the parent
-     `cgroup.subtree_control`, creates `/sys/fs/cgroup/f48e5-{case}-{ram}`,
-     sets `memory.max = {ram} MiB`, resets `memory.peak`, writes its PID to
-     `cgroup.procs`, verifies membership, then `exec`s `/usr/bin/time -> zks`.
+     `cgroup.subtree_control`, recreates `/sys/fs/cgroup/f48e5-{case}-{ram}`
+     (rmdir + mkdir so a fresh cgroup starts `memory.peak` at 0), sets
+     `memory.max = {ram} MiB`, writes its PID to `cgroup.procs`, verifies
+     membership, then `exec`s `/usr/bin/time -> zks`.
      `--cgroup-prefix` calls that wrapper as root with
      `sudo --preserve-env=ZKS_PAGED_STATS,ZKS_PAGED_TEST_DISABLE,ZKS_HOSTMEM_LEGACY_POOL`
      (so sudo env_reset does not strip the legacy allocator/paging switches),
-     and `--cgroup-peak-file` reads that same cgroup's `memory.peak`; peak
-     reset falls back to `sudo` when control files are root-owned. Runbook
+     and `--cgroup-peak-file` reads that same cgroup's `memory.peak`. Runbook
      includes the memory-controller enablement and 600 MiB enforcement check
      through the exact wrapper. Follow-up: fixed the single-slash membership
-     check (`want="$REL"` for `0::/f48e5-ct-256`) and added `--preserve-env`.
+     check (`want="$REL"` for `0::/f48e5-ct-256`) and added `--preserve-env`;
+     kernel 6.8 compatibility fix removed the `echo reset > memory.peak` write
+     (read-only 444, EINVAL) in both wrapper and gate, replacing it with cgroup
+     recreation per run.
   **Blocker (F-05b cross-host image/record, unresolved on VPS side):** box
   custom image `00272503…` (official `images/js-v1` manifest/ELF stale after
   the F-16 GC commits; see `spec/notes/p13-spartan-probe.md`) produces CT
