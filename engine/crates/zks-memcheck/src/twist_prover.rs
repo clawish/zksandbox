@@ -2062,6 +2062,7 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
     plan: &paged::PagingPlan,
     params: &TwistParams,
     m0: &M0Source<'_>,
+    m0_sparse: Option<&[(u32, u64)]>,
     wit: &TwistWitness,
     claims: &TwistClaims,
     alpha0: &[K],
@@ -2071,6 +2072,7 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
     label: &[u8],
 ) -> (SumcheckProof, Vec<K>, Vec<K>) {
     let (a, n, p) = (params.a, params.n, params.p);
+    let twist_t0 = std::time::Instant::now();
     let np = p + 1;
     let nk = 1usize << a;
     assert_eq!(m0.len(), nk, "paged twist: m0 must have 2^a words");
@@ -2167,7 +2169,59 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
         drop(crosses);
         view = pview.finalize();
     }
-    if plan.partition.a == a as u32 {
+    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
+    let addr_t0 = std::time::Instant::now();
+    let out = address_rounds_dispatch(
+        Some(plan),
+        a,
+        np,
+        alpha0,
+        alphas,
+        beta,
+        m0,
+        m0_sparse,
+        &claims.r_o,
+        view,
+        log,
+        transcript,
+        &msg_label,
+        &chal_label,
+        &mut msgs,
+        &mut rs,
+        cur,
+    );
+    if profile {
+        eprintln!(
+            "[f55-twist] a={a} paged_cycle_rounds_s={:.4} address_rounds_s={:.4}",
+            addr_t0.duration_since(twist_t0).as_secs_f64(),
+            addr_t0.elapsed().as_secs_f64()
+        );
+    }
+    out
+}
+
+/// Bounded dense/paged tail, used by the density guard fallback and small
+/// profiles (`a < 24`, register Twist).
+#[allow(clippy::too_many_arguments)]
+fn run_dense_address_rounds(
+    plan: Option<&paged::PagingPlan>,
+    a: usize,
+    np: usize,
+    alpha0: &[K],
+    alphas: &[Vec<K>],
+    beta: &[K],
+    m0: &M0Source<'_>,
+    witness_r_o: &[K],
+    view: RwView<'_>,
+    log: impl LogGroups,
+    transcript: &mut Transcript,
+    msg_label: &[u8],
+    chal_label: &[u8],
+    msgs: &mut Vec<Vec<K>>,
+    rs: &mut Vec<K>,
+    cur: K,
+) -> (SumcheckProof, Vec<K>, Vec<K>) {
+    if let Some(plan) = plan.filter(|p| p.partition.a == a as u32) {
         paged::rw_sumcheck_address_rounds(
             plan,
             a,
@@ -2176,20 +2230,21 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             alphas,
             beta,
             m0,
-            &claims.r_o,
+            witness_r_o,
             view,
             log,
             transcript,
-            &msg_label,
-            &chal_label,
-            &mut msgs,
-            &mut rs,
+            msg_label,
+            chal_label,
+            msgs,
+            rs,
             cur,
         )
     } else {
         // A < plan.A (e.g. register twist A=6 with the A=24 plan): the cycle
         // temporaries are paged, but 2^A is tiny, so the dense address rounds
         // finish this instance without allocating hist/vtab in the store.
+        let ie = WordEval::new(witness_r_o);
         rw_sumcheck_address_rounds_dense(
             a,
             np,
@@ -2201,13 +2256,80 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             view,
             log,
             transcript,
-            &msg_label,
-            &chal_label,
-            msgs,
-            rs,
+            msg_label,
+            chal_label,
+            std::mem::take(msgs),
+            std::mem::take(rs),
             cur,
         )
     }
+}
+
+/// F-55 production policy: sparse address rounds for `a >= 24` when the
+/// density guard passes; bounded dense/paged fallback otherwise. `m0_sparse`
+/// (ascending nonzero `M_0` words from the caller) seeds sparse `vtab`
+/// directly; `None` uses the bounded chunked scan for raw-ELF callers.
+#[allow(clippy::too_many_arguments)]
+fn address_rounds_dispatch(
+    plan: Option<&paged::PagingPlan>,
+    a: usize,
+    np: usize,
+    alpha0: &[K],
+    alphas: &[Vec<K>],
+    beta: &[K],
+    m0: &M0Source<'_>,
+    m0_sparse: Option<&[(u32, u64)]>,
+    witness_r_o: &[K],
+    view: RwView<'_>,
+    log: impl LogGroups,
+    transcript: &mut Transcript,
+    msg_label: &[u8],
+    chal_label: &[u8],
+    msgs: &mut Vec<Vec<K>>,
+    rs: &mut Vec<K>,
+    cur: K,
+) -> (SumcheckProof, Vec<K>, Vec<K>) {
+    use crate::twist_sparse as ts;
+    let mut fallback = |view, log| {
+        run_dense_address_rounds(
+            plan, a, np, alpha0, alphas, beta, m0, witness_r_o, view, log, transcript, msg_label,
+            chal_label, msgs, rs, cur,
+        )
+    };
+    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
+    if a < ts::SPARSE_MIN_A || ts::dense_forced() {
+        if profile {
+            eprintln!("[f55-twist] a={a} policy=dense (small profile or test switch)");
+        }
+        return fallback(view, log);
+    }
+    let setup_t0 = std::time::Instant::now();
+    let ie = WordEval::new(witness_r_o);
+    let tables = ts::initial_hist_tables(&view, np);
+    let active_pairs = ts::round0_active_pairs(&tables);
+    if !ts::density_guard_passes(a, active_pairs) {
+        if profile {
+            eprintln!("[f55-twist] a={a} policy=fallback density active_pairs={active_pairs} half={}", 1usize << (a - 1));
+        }
+        return fallback(view, log);
+    }
+    let Some(vtab) = ts::build_initial_vtab(m0, m0_sparse, &ie, &log) else {
+        if profile {
+            eprintln!("[f55-twist] a={a} policy=fallback vtab_support_cap");
+        }
+        return fallback(view, log);
+    };
+    let (eq0, inc0) = (view.eq(0), view.inc(0));
+    drop(view);
+    drop(log);
+    let setup_s = setup_t0.elapsed().as_secs_f64();
+    if profile {
+        eprintln!("[f55-twist] a={a} policy=sparse active_pairs={active_pairs} setup_s={setup_s:.4} init_vtab={}", vtab.len());
+    }
+    ts::rw_sumcheck_address_rounds_sparse(
+        a, np, alpha0, alphas, beta, eq0, inc0, tables, vtab, transcript, msg_label, chal_label,
+        msgs, rs, cur, setup_s,
+    )
 }
 
 /// The sparse rw sum-check of `twist_prove`. Returns the same triple
@@ -2238,6 +2360,26 @@ impl PhiEval {
             base,
             tabs,
             nbytes,
+        }
+    }
+
+    /// Reuse this `PhiEval`'s byte tables across rounds (F-55 avoids
+    /// per-round allocations in sparse address rounds).
+    pub(super) fn reset(&mut self, base: K, coefs: &[K]) {
+        self.base = base;
+        let nbytes = coefs.len().div_ceil(8);
+        self.nbytes = nbytes;
+        if self.tabs.len() < nbytes {
+            self.tabs.resize(nbytes, [K::ZERO; 256]);
+        }
+        for (b, tab) in self.tabs[..nbytes].iter_mut().enumerate() {
+            tab[0] = K::ZERO;
+            for v in 1..256usize {
+                let low = v & (v - 1);
+                let bit = v.trailing_zeros() as usize;
+                let idx = 8 * b + bit;
+                tab[v] = tab[low] + if idx < coefs.len() { coefs[idx] } else { K::ZERO };
+            }
         }
     }
 
@@ -2406,9 +2548,11 @@ fn rw_sumcheck_address_rounds_dense(
     (SumcheckProof { round_msgs: msgs }, rs, mles)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn rw_sumcheck_sparse(
     params: &TwistParams,
     m0: &M0Source<'_>,
+    m0_sparse: Option<&[(u32, u64)]>,
     wit: &TwistWitness,
     claims: &TwistClaims,
     alpha0: &[K],
@@ -2432,7 +2576,7 @@ fn rw_sumcheck_sparse(
     #[cfg(feature = "prover")]
     if let Some(plan) = paging {
         return rw_sumcheck_cycle_rounds_paged(
-            plan, params, m0, wit, claims, alpha0, alphas, beta, transcript, label,
+            plan, params, m0, m0_sparse, wit, claims, alpha0, alphas, beta, transcript, label,
         );
     }
 
@@ -2596,21 +2740,27 @@ fn rw_sumcheck_sparse(
         log.bind(chal);
     }
 
-    // P-12 probe only (feature `p12-sparse-twist` + `ZKS_P12_SPARSE=1`): sparse
-    // address-round evaluation. Compiled out of default builds; never creates
-    // dense/paged `hist`/`vtab` tables. Proof polynomial and messages unchanged.
-    #[cfg(feature = "p12-sparse-twist")]
-    if crate::twist_sparse::requested() {
-        return crate::twist_sparse::rw_sumcheck_address_rounds_sparse(
-            a, np, &alpha0, &alphas, &beta, m0, &claims.r_o, &view, &log,
-            transcript, &msg_label, &chal_label, &mut msgs, &mut rs, cur,
-        );
-    }
-
-    // Dense address rounds (no plan / smaller A than the active plan).
-    rw_sumcheck_address_rounds_dense(
-        a, np, alpha0, alphas, beta, m0, &ie, view, log, transcript, &msg_label,
-        &chal_label, msgs, rs, cur,
+    // F-55 production policy (density-guarded sparse for a >= 24, bounded
+    // dense fallback otherwise). Small profiles (register Twist a=6) stay on
+    // the dense/in-memory path. Proof polynomial and messages unchanged.
+    address_rounds_dispatch(
+        None,
+        a,
+        np,
+        alpha0,
+        alphas,
+        beta,
+        m0,
+        m0_sparse,
+        &claims.r_o,
+        view,
+        log,
+        transcript,
+        &msg_label,
+        &chal_label,
+        &mut msgs,
+        &mut rs,
+        cur,
     )
 }
 
@@ -2688,6 +2838,27 @@ pub fn twist_prove_m0_with_plan(
     inc_extra_flag: bool,
     paging: Option<&paged::PagingPlan>,
 ) -> (TwistProof, TwistOutput) {
+    twist_prove_m0_with_sparse_plan(
+        params, m0, None, wit, claims, transcript, label, final_mem, inc_extra_flag, paging,
+    )
+}
+
+/// [`twist_prove_m0_with_plan`] with the caller's ascending nonzero `M_0`
+/// words for direct sparse `vtab` seeding (F-55); `None` uses the bounded
+/// chunked scan. Proof bytes are identical either way.
+#[allow(clippy::too_many_arguments)]
+pub fn twist_prove_m0_with_sparse_plan(
+    params: &TwistParams,
+    m0: &M0Source<'_>,
+    m0_sparse: Option<&[(u32, u64)]>,
+    wit: &TwistWitness,
+    claims: &TwistClaims,
+    transcript: &mut Transcript,
+    label: &[u8],
+    final_mem: Option<&FinalMem>,
+    inc_extra_flag: bool,
+    paging: Option<&paged::PagingPlan>,
+) -> (TwistProof, TwistOutput) {
     let (a, d, p, n, ell) = (params.a, params.d, params.p, params.n, params.ell);
     let nk = 1usize << a;
     assert_eq!(wit.inc.len(), 1usize << n, "twist_prove: Inc length");
@@ -2698,6 +2869,7 @@ pub fn twist_prove_m0_with_plan(
     let (rw, r, mles) = rw_sumcheck_sparse(
         params,
         m0,
+        m0_sparse,
         wit,
         claims,
         &alpha0,
@@ -3443,6 +3615,7 @@ mod paged_cycle_rounds_tests {
             let dense = rw_sumcheck_sparse(
                 &params,
                 &M0Source::Slice(&m0),
+                None,
                 &wit,
                 &claims,
                 &alpha0,
@@ -3457,6 +3630,7 @@ mod paged_cycle_rounds_tests {
                 &plan,
                 &params,
                 &M0Source::Slice(&m0),
+                None,
                 &wit,
                 &claims,
                 &alpha0,
@@ -3485,6 +3659,7 @@ mod paged_cycle_rounds_tests {
         let dense = rw_sumcheck_sparse(
             &params,
             &M0Source::Slice(&m0),
+            None,
             &wit,
             &claims,
             &alpha0,
@@ -3502,6 +3677,7 @@ mod paged_cycle_rounds_tests {
             &plan,
             &params,
             &M0Source::Paged(&m0_tab),
+            None,
             &wit,
             &claims,
             &alpha0,
@@ -3722,6 +3898,146 @@ mod paged_cycle_rounds_tests {
         assert_eq!(tagged_fd_count(&tag), 0, "backing fds still open");
         drop(plan);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F-55: compare the production sparse address-round evaluator directly
+    /// against the dense evaluator on the same honest claim (n=0, mixed
+    /// nonzero/duplicate/cancelling writes), including `sparse m0` seeding.
+    #[test]
+    fn f55_sparse_address_rounds_match_dense_directly() {
+        use crate::twist_sparse as ts;
+        let (params, m0, wit, _info, claims) = small_case(10, 2, 2, 0, 17);
+        let (a, p) = (params.a, params.p);
+        let np = p + 1;
+        let mut tr_dense = Transcript::new(b"f55-direct", zks_transcript::Hasher::Sha256);
+        let mut tr_sparse = Transcript::new(b"f55-direct", zks_transcript::Hasher::Sha256);
+        let (alpha0, alphas, beta) = coeffs(&mut tr_dense, b"twist/test", p, a);
+        let (alpha0s, alphass, betas) = coeffs(&mut tr_sparse, b"twist/test", p, a);
+        let addr_cows: Vec<std::borrow::Cow<'_, [u32]>> = wit
+            .ra
+            .iter()
+            .chain(std::iter::once(&wit.wa))
+            .map(|c| c.addrs())
+            .collect();
+        let addrs: Vec<&[u32]> = addr_cows.iter().map(|c| &c[..]).collect();
+        let ie = WordEval::new(&claims.r_o);
+        let phis: Vec<PhiEval> = (0..np)
+            .map(|x| PhiEval::new(alpha0[x], &alphas[x][..a]))
+            .collect();
+        fn init_view<'s>(
+            m0: &M0Source<'_>,
+            addrs: &'s [&'s [u32]],
+            wit: &TwistWitness,
+            claims: &TwistClaims,
+            ie: &WordEval,
+            beta: &[K],
+            phis: &[PhiEval],
+            np: usize,
+        ) -> (WriteLog, RwView<'s>, K) {
+            let p = np - 1;
+            let (log, aval0, inc_val) = WriteLog::new(m0, addrs, &wit.inc, ie);
+            let view = RwView::Cycles {
+                addrs,
+                inc_val,
+                aval0,
+                eqc: SplitEq::new(&claims.r_c),
+            };
+            let mut cur = beta[p] * view.inc(0);
+            for x in 0..np {
+                let (ks, vs) = view.entries(0, x);
+                let mut b = K::ZERO;
+                for (i, &k) in ks.iter().enumerate() {
+                    b += entry_val(vs, i) * phis[x].eval(k as usize);
+                }
+                cur += beta[x] * (view.aval(0, x, np) + b);
+            }
+            cur = view.eq(0) * cur;
+            (log, view, cur)
+        }
+        let (log, view, cur) =
+            init_view(&M0Source::Slice(&m0), &addrs, &wit, &claims, &ie, &beta, &phis, np);
+        sumcheck_init(&mut tr_dense, b"twist/test/rw", cur, a, 3);
+        sumcheck_init(&mut tr_sparse, b"twist/test/rw", cur, a, 3);
+        let msg_label = sublabel(b"twist/test/rw", b"/msg");
+        let chal_label = sublabel(b"twist/test/rw", b"/chal");
+        let dense = rw_sumcheck_address_rounds_dense(
+            a, np, &alpha0, &alphas, &beta, &M0Source::Slice(&m0), &ie, view, log,
+            &mut tr_dense, &msg_label, &chal_label, Vec::new(), Vec::new(), cur,
+        );
+        let (log2, view2, _) =
+            init_view(&M0Source::Slice(&m0), &addrs, &wit, &claims, &ie, &beta, &phis, np);
+        let tables = ts::initial_hist_tables(&view2, np);
+        let m0_sparse: Vec<(u32, u64)> = m0
+            .iter()
+            .enumerate()
+            .filter(|&(_, &w)| w != 0)
+            .map(|(k, &w)| (k as u32, w))
+            .collect();
+        let vtab = ts::build_initial_vtab(
+            &M0Source::Slice(&m0), Some(&m0_sparse), &ie, &log2,
+        )
+        .unwrap();
+        let vtab_chunked = ts::build_initial_vtab(&M0Source::Slice(&m0), None, &ie, &log2).unwrap();
+        assert_eq!(vtab.keys, vtab_chunked.keys);
+        assert_eq!(vtab.vals, vtab_chunked.vals);
+        let (eq0, inc0) = (view2.eq(0), view2.inc(0));
+        drop((view2, log2));
+        let sparse = ts::rw_sumcheck_address_rounds_sparse(
+            a, np, &alpha0s, &alphass, &betas, eq0, inc0, tables, vtab,
+            &mut tr_sparse, &msg_label, &chal_label, &mut Vec::new(), &mut Vec::new(), cur, 0.0,
+        );
+        assert_eq!(dense, sparse, "sparse evaluator must equal dense");
+    }
+
+    /// F-55: all-zero `hist` (zero reads/writes/inc/M_0) and `n=0` mixed
+    /// cases, forced sparse vs forced dense, plus repeated proofs.
+    #[test]
+    fn f55_all_zero_hist_n0_and_repeated_proofs() {
+        use crate::twist_sparse as ts;
+        for &(n, zero_all) in &[(0usize, true), (0usize, false), (5usize, true)] {
+            let (a, d, p, ell) = (10usize, 2usize, 2usize, 6usize);
+            let nk = 1usize << a;
+            let t = 1usize << n;
+            let mut m0 = vec![0u64; nk];
+            if !zero_all {
+                m0[3] = 17;
+                m0[7] = 31;
+            }
+            let reads = vec![vec![0usize; t]; p];
+            let writes = vec![0usize; t];
+            let new_words = vec![if zero_all { 0u64 } else { 17u64 }; t];
+            let params = TwistParams {
+                name: format!("f55-zero-n{n}-{zero_all}"),
+                a, d, p, n, ell,
+            };
+            let (wit, info) = build_witness(&params, &m0, &reads, &writes, &new_words);
+            let r_o: Vec<K> = (0..ell).map(|i| K::from_u128(i as u128 * 5 + 1)).collect();
+            let r_c: Vec<K> = (0..n).map(|i| K::from_u128(i as u128 * 9 + 2)).collect();
+            let claims = honest_claims(&params, &info, &r_o, &r_c);
+            let fin_words = (0..4).map(|i| info.final_state[i]).collect();
+            let fin = FinalMem { m: 2, s_out: 0, words: fin_words };
+            let mut proofs = Vec::new();
+            for round in 0..2 {
+                let force = if round == 0 { Some(false) } else { Some(true) };
+                let mut tr = Transcript::new_default(b"f55-zero");
+                let (proof, out) = ts::with_forced(force, || {
+                    twist_prove_m0(
+                        &params, &M0Source::Slice(&m0), &wit, &claims, &mut tr,
+                        b"T", Some(&fin), true,
+                    )
+                });
+                let m0_bit = m0_table(&m0, a, ell);
+                let m0_eval = |pt: &[K]| mle_eval_bits(&m0_bit, pt);
+                let verified = twist_verify(
+                    &params, &m0_eval, &claims, &proof,
+                    &mut Transcript::new_default(b"f55-zero"), b"T", Some(&fin), true,
+                )
+                .expect("twist verify");
+                assert_eq!(verified, out);
+                proofs.push(proof);
+            }
+            assert_eq!(proofs[0], proofs[1], "sparse/dense mismatch for n={n} zero_all={zero_all}");
+        }
     }
 
     fn beta_val(i: usize) -> K {

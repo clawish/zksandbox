@@ -1300,6 +1300,9 @@ acceptance; no proof/receipt/wire/image/verifier change.
   and p11 note updated. `gc-decision` default-script RAM requirement remains a
   separate owner decision (script optimization out of scope).
 
+## Follow-up (2026-12-30)
+- **F-48e.7 (`tasks/feature/F-48e.7-tasks.md`, OPEN):** `zks run` on CT at `--ram 256m`/`512m` trips the F-48e.6 RSS check by ~0.5–1.2 MiB from in-process verifier resident pages after proving (prove stays under budget; run passes at `--ram 1g`). Decide documented `run` headroom vs charging those verifier pages at the run verify boundary, with a deterministic test; F-48e.6 prove enforcement unchanged.
+
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the
   current baselines (`0e70358d…` CT, 467,670 B; `6dab3860…` batch, 569,414 B —

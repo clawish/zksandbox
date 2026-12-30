@@ -321,9 +321,18 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   caches. Table backing files/cache slots are released at phase end (twist,
   sorted `m0_list`, Shout columns) and the store reuses table slots across
   proofs. `ZKS_PAGED_STATS=1` prints the `[zks-paged]` mode/cache/stats lines
-  (after the RAM twist and after Shout). The P-12 sparse Twist probe is GO but
-  feature-gated/probe-only; production still uses this paged `hist`/`vtab`
-  path until F-55 migrates sparse address rounds. At F-48e.5 close all large
+  (after the RAM twist and after Shout). Since F-55 the production A>=24 RAM
+  Twist uses density-guarded sparse address rounds (seeded from sparse `m0`
+  entries), so the 768 MiB `hist`/`vtab` tables are normally not created;
+  the bounded paged `hist`/`vtab` path remains as the density-guard fallback
+  (high-touch guests / uniform dense `M_0`), and small profiles (register
+  Twist a=6) stay dense/in-memory. All paged tables still share the one
+  bounded store/cache. A/B comparison of sparse vs forced-dense address
+  rounds is available only in `test-policy-switch` builds
+  (`ZKS_FORCE_DENSE_ADDRESS_ROUNDS=1`); release builds have no env kill
+  switch. `ZKS_TWIST_PROFILE=1` and `ZKS_SPARSE_STATS=1` (`[f55-twist]`)
+  print informational setup/address-round/cycle-round timings. At F-48e.5
+  close all large
   prover tables for A=24 CT/batch (dense twist `hist`/`vtab`, sorted
   `m0_list`, trace/`w`/`g`, Shout plan columns, PCS and Twist cycle-round
   temporaries) are paged or streamed, and the legacy file-backed allocator

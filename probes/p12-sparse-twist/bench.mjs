@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // P-12 sparse address-round Twist sumcheck probe benchmark + proof-identity gate.
-// Probe-only driver: builds the non-default `p12-sparse-twist` feature together
-// with the test-only `test-policy-switch` feature, then measures A/B pairs on
-// the SAME binary:
-//   - dense in-memory baseline (ZKS_PAGED_TEST_DISABLE=1) vs sparse in-memory
-//     (ZKS_P12_SPARSE=1) -> pure evaluation-strategy comparison
+// Legacy P-12 A/B probe driver, retained after F-55 made sparse address rounds
+// the production default. Builds only the test-only `test-policy-switch`
+// feature (needed for the dense A/B switch), then measures pairs on the SAME
+// binary:
+//   - dense in-memory baseline (ZKS_PAGED_TEST_DISABLE=1 +
+//     ZKS_FORCE_DENSE_ADDRESS_ROUNDS=1) vs sparse in-memory -> strategy comparison
 //   - paged production baseline (--ram 256m Pinned / --ram 128m AddressSorted)
 //     vs sparse at the same --ram -> paged comparison + M0Source::Paged check
 // Verifies every proof sha256/size against baseline, `zks verify` (vk+instance)
@@ -107,10 +108,10 @@ function parseMemtrace(out) {
 function parseP12Stats(out) {
   // Each invocation of rw_sumcheck_address_rounds_sparse prints one summary
   // line followed immediately by its `a` round lines (register Twist a=6 and
-  // RAM Twist a=24 are both traced when ZKS_P12_SPARSE=1). Parse per block.
+  // RAM Twist a=24 are both traced with ZKS_SPARSE_STATS=1). Parse per block.
   const blocks = [];
   const lines = out.split('\n');
-  const sumRe = /^\[p12-sparse\] a=(\d+) np=(\d+) setup_s=([\d.]+) round0_s=([\d.]+) rest_s=([\d.]+) fold_s_total=([\d.]+) address_total_s=([\d.]+) init_hist_nonzero=\[([^\]]*)\] init_vtab_nonzero=(\d+)/;
+  const sumRe = /^\[f55-twist\] a=(\d+) np=(\d+) setup_s=([\d.]+) round0_s=([\d.]+) rest_s=([\d.]+) fold_s_total=([\d.]+) address_total_s=([\d.]+) init_hist_nonzero=\[([^\]]*)\] init_vtab_nonzero=(\d+)/;
   const rRe = /round=(\d+) remaining=(\d+) active_pairs=(\d+) hist_nonzero_before=\[([^\]]*)\] hist_nonzero_after_fold=\[([^\]]*)\] vtab_nonzero_after_fold=(\d+) eval_s=([\d.]+) fold_s=([\d.]+)/;
   for (let idx = 0; idx < lines.length; idx++) {
     const s = sumRe.exec(lines[idx]);
@@ -173,8 +174,8 @@ function prove(label, bundle, input, ram, extraEnv = {}) {
 
 try {
   if (process.env.P12_SKIP_BUILD !== '1') {
-    log('building feature-enabled release binary (p12-sparse-twist,test-policy-switch)...');
-    const b = run('cargo', ['build', '--offline', '--release', '-p', 'zks', '--features', 'p12-sparse-twist,test-policy-switch'], {}, 1_200_000, ENGINE);
+    log('building test-policy-switch release binary (test-only dense A/B switch)...');
+    const b = run('cargo', ['build', '--offline', '--release', '-p', 'zks', '--features', 'test-policy-switch'], {}, 1_200_000, ENGINE);
     if (b.status !== 0) fail(`build failed:\n${b.out.slice(-4000)}`);
   }
   if (!fs.existsSync(ZKS)) fail(`zks binary missing at ${ZKS}`);
@@ -197,27 +198,25 @@ try {
     log(`=== ${c.key} ===`);
 
     // Pair 1: in-memory dense baseline vs sparse (no paging, same binary).
-    const inBase = prove(`${c.key}-inmem-base`, bundle, input, '1g', { ZKS_PAGED_TEST_DISABLE: '1' });
-    const inSp = prove(`${c.key}-inmem-sparse`, bundle, input, '1g', { ZKS_P12_SPARSE: '1', ZKS_P12_STATS: '1' });
+    // 2g for in-memory A/B pairs: F-48e.6 hard cap still applies when
+    // paging is disabled under test-policy-switch; batch inmem needs > 1g.
+    const inBase = prove(`${c.key}-inmem-base`, bundle, input, '2g', { ZKS_PAGED_TEST_DISABLE: '1', ZKS_FORCE_DENSE_ADDRESS_ROUNDS: '1' });
+    const inSp = prove(`${c.key}-inmem-sparse`, bundle, input, '2g', { ZKS_SPARSE_STATS: '1' });
     runs.set(inBase.label, inBase); runs.set(inSp.label, inSp);
 
     // Pair 2: production paged (Pinned @ 256m) baseline vs sparse @ 256m.
-    const pBase = prove(`${c.key}-p256-base`, bundle, input, '256m', {});
-    const pSp = prove(`${c.key}-p256-sparse`, bundle, input, '256m', { ZKS_P12_SPARSE: '1', ZKS_P12_STATS: '1' });
+    const pBase = prove(`${c.key}-p256-base`, bundle, input, '256m', { ZKS_FORCE_DENSE_ADDRESS_ROUNDS: '1' });
+    const pSp = prove(`${c.key}-p256-sparse`, bundle, input, '256m', { ZKS_SPARSE_STATS: '1' });
     runs.set(pBase.label, pBase); runs.set(pSp.label, pSp);
 
-    // Pair 3 (CT only): AddressSorted paged m0 (--ram 128m) vs sparse.
-    let sBase = null, sSp = null;
-    if (c.key === 'ct') {
-      sBase = prove(`${c.key}-s128-base`, bundle, input, '128m', {});
-      sSp = prove(`${c.key}-s128-sparse`, bundle, input, '128m', { ZKS_P12_SPARSE: '1', ZKS_P12_STATS: '1' });
-      runs.set(sBase.label, sBase); runs.set(sSp.label, sSp);
-    }
+    // 128m CT (formerly Pair 3 AddressSorted m0) is no longer admitted under
+    // the F-48e.6 hard cap; 256m (Pair 2) is the smallest A=24 paged budget.
 
     // Full-flow `zks run` with sparse on and receipt seal hash check.
     const receipt = path.join(TMP, `${c.key}-sparse.receipt.json`);
-    const rr = run(ZKS, ['run', bundle, '--input-file', input, '--ram', '256m', '--scratch', '2g', '--out', receipt],
-      { ZKS_P12_SPARSE: '1' });
+    // --ram 1g for `zks run` avoids the pre-existing F-48e.7 in-process
+    // verifier cap overrun at 256m/512m on CT; prove/receipt identity unchanged.
+    const rr = run(ZKS, ['run', bundle, '--input-file', input, '--ram', '1g', '--scratch', '2g', '--out', receipt]);
     if (rr.status !== 0 || !rr.out.includes('verify: OK')) {
       fail(`${c.key} zks run sparse failed:\n${rr.out.slice(-3000)}`);
     }
@@ -229,15 +228,14 @@ try {
     const summary = {
       case: c.key, baseline_hash: baseHash, baseline_size: inBase.size,
       target_match: target ? (baseHash === target.sha256 && inBase.size === target.size) : true,
-      all_sparse_hashes_identical: [inSp, pSp, sSp, sBase, inBase, pBase]
+      all_sparse_hashes_identical: [inSp, pSp, inBase, pBase]
         .filter(Boolean).every((r) => r.hash === baseHash),
-      sorted_base_hash: sBase ? sBase.hash : null,
+      sorted_base_hash: null,
       zks_run_verify_ok: rr.out.includes('verify: OK'),
       receipt_seal_matches: sealHash === baseHash,
       pairs: {
         inmem: { base: strip(inBase), sparse: strip(inSp) },
         paged256: { base: strip(pBase), sparse: strip(pSp) },
-        sorted128: sBase ? { base: strip(sBase), sparse: strip(sSp) } : null,
       },
       sparse_p12: inSp.p12,
     };

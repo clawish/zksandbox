@@ -474,9 +474,16 @@ fn prove_execution_impl(
     };
     crate::memtrace::mark("witness");
     let ram_a = derived.ram_a;
+    // F-55: retain ascending nonzero `M_0` words so sparse `vtab` can be
+    // seeded directly instead of streaming all 2^A words once (`ie.eval(0) =
+    // 0`, so omitted zero words are exact). The dense/paged `m0_list` is still
+    // needed by cycle rounds and the bounded density-guard fallback.
+    let m0_sparse: Vec<(u32, u64)> = m0
+        .iter()
+        .filter(|&(&k, &w)| w != 0 && k < (1usize << ram_a))
+        .map(|(&k, &w)| (k as u32, w))
+        .collect();
     let m0_storage = make_m0_storage(ram_a, &m0, paging.as_deref());
-    // `m0_storage` owns a copy (pinned Vec or sorted paged table); drop the
-    // sparse VM map immediately.
     drop(m0);
     let m0_list = m0_storage.as_source();
     let mut compact = if let (Some(plan), Some(pt)) = (paging.as_deref(), paged_trace.as_ref()) {
@@ -748,9 +755,10 @@ fn prove_execution_impl(
         s_out: derived.mm.output_base >> o,
         words: encode_region(&inst.output, o)?,
     };
-    let (ram_proof, ram_out) = tw::twist_prove_m0_with_plan(
+    let (ram_proof, ram_out) = tw::twist_prove_m0_with_sparse_plan(
         &di.ram,
         &m0_list,
+        Some(&m0_sparse),
         &ram_wit,
         &ram_claims,
         &mut tr,
@@ -759,7 +767,7 @@ fn prove_execution_impl(
         false,
         paging.as_deref(),
     );
-    drop((ram_wit, m0_storage));
+    drop((ram_wit, m0_storage, m0_sparse));
     crate::memtrace::mark("ram twist");
 
     // Step 5: routers.
