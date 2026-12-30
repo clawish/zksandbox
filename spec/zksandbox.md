@@ -1660,9 +1660,23 @@ placement.
   `configure_prover` is process-global and first-call-wins; plans are cached
   per A. `zks doctor` prints the effective mode/partition and an explicit
   interim `hard resident cap: WARN`; **do not advertise `ram` as a hard total
-  RSS cap before F-48e.4/.5**. OS page cache for `pread`/`pwrite` is
+  RSS cap before F-48e.5 and F-48e.6 both close**. OS page cache for `pread`/`pwrite` is
   kernel-managed/reclaimable and outside `ram`. Evidence:
   `spec/notes/p11-explicit-paging.md` (§9, F-48e.2/.3 entries).
+
+  **Enforcement requirement (F-48e.6, owner ruling 2026-12-30).** A total
+  resident-memory cap is only a cap if it is enforced at runtime. If a run
+  admitted under `ram = X` would exceed `X` (plus the documented fixed
+  allowance), the host MUST stop that run and MUST report an explicit
+  memory-cap error naming `ram` and the exceeded budget, exit non-zero, and
+  write no proof, instance or receipt. Completing a proof while peak RSS
+  exceeds the advertised cap, or terminating only through an unattributed
+  OOM/SIGKILL, does NOT satisfy this contract. Enforcement is in our own
+  accounting/allocation path (Option C; portable); an external Linux cgroup is
+  optional hardening, never the required mechanism. Evidence for closure MUST
+  include a run that exceeds its budget and ends with the explicit error and
+  no proof; until then `zks doctor` keeps `hard resident cap: WARN` and
+  `ram` is not advertised as a hard total RSS cap.
 
   **Streaming `g` (implemented 2026-12-26; F-48e.4):** the flat packed witness
   `g` (`PackedBits::zero(1 << ell)`, 256 MiB at batch) and per-segment temp

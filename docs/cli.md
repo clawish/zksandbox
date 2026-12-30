@@ -341,6 +341,11 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   for file-backed paging I/O is kernel-managed/reclaimable outside `ram` (use a
   cgroup if a total-host-memory cap is needed). The explicit-paging crate uses
   `cache_bytes` for the cache portion so it is never confused with total `ram`.
+  **Enforcement (F-48e.6, required before the cap is claimed):** exceeding
+  `[memory] ram` must stop the run with an explicit memory-cap error and no
+  proof/receipt, not merely finish with a higher measured RSS and not end as
+  an unattributed OOM kill. Until that runtime check lands, `zks doctor`
+  reports `hard resident cap: WARN`.
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 
