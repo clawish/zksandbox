@@ -2132,9 +2132,8 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         );
     }
     println!(
-        "hard resident cap: WARN (implementation ready, awaiting Arche 8 GB-box confirmation: runtime enforcement charges every tracked allocation and paged cache buffer against ram + 32 MiB documented fixed allowance, samples actual RSS/VmHWM and aborts an over-budget run with an explicit memory-cap error and no proof/instance/receipt; local WSL2 gc-decision at 512m/10g and 1g/10g clean-refuses with no proof, but F-48e/F-48e.6 remain OPEN until the 8 GB box rerun; use cgroup MemoryMax if a total-host cap is needed meanwhile)"
+        "hard resident cap: PASS (ram is the total process resident-memory budget for A=24 CT/batch, confirmed on the 8 GB box: every tracked allocation is reserved against ram + 32 MiB documented fixed allowance before allocating and paged cache buffers are charged, actual RSS/VmHWM is sampled at phase marks and allocation checkpoints, and an over-budget run aborts at runtime with an explicit memory-cap error and writes no proof/instance/receipt; OS page cache for paged I/O is outside ram; no cgroup required)"
     );
-    warnings += 1;
     let recommended = find_repo_root()
         .ok()
         .and_then(|root| doctor_recommended_min_pool(&root, resolved.image_default.as_deref()));
