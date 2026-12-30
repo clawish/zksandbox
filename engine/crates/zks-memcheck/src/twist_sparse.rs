@@ -33,9 +33,9 @@
 //!   the exact `bind_low` rule `lo + chal*(lo + hi)` (missing child = 0),
 //!   dropping parent entries whose folded value is zero.
 //!
-//! A/B switches (`ZKS_P12_SPARSE=0` / `ZKS_FORCE_DENSE_ADDRESS_ROUNDS`) are
-//! compiled only under the non-default `test-policy-switch` feature; release
-//! builds have no environment kill switch.
+//! The dense A/B switch (`ZKS_FORCE_DENSE_ADDRESS_ROUNDS`) is compiled only
+//! under the non-default `test-policy-switch` feature; release builds have
+//! no environment kill switch.
 
 use std::cell::Cell;
 
@@ -75,7 +75,6 @@ pub(crate) fn dense_forced() -> bool {
         return !v;
     }
     std::env::var_os("ZKS_FORCE_DENSE_ADDRESS_ROUNDS").is_some()
-        || std::env::var_os("ZKS_P12_SPARSE").is_some_and(|v| v == "0")
 }
 
 #[cfg(not(feature = "test-policy-switch"))]
@@ -395,7 +394,7 @@ pub(super) fn rw_sumcheck_address_rounds_sparse(
     let mut round0_s = 0.0f64;
     let mut rest_s = 0.0f64;
     let mut fold_s_total = 0.0f64;
-    let stats = std::env::var_os("ZKS_P12_STATS").is_some();
+    let stats = std::env::var_os("ZKS_SPARSE_STATS").is_some();
     let mut round_lines = if stats {
         Vec::with_capacity(a)
     } else {
@@ -565,11 +564,11 @@ pub(super) fn rw_sumcheck_address_rounds_sparse(
             .collect::<Vec<_>>()
             .join(",");
         eprintln!(
-            "[p12-sparse] a={a} np={np} setup_s={setup_s:.4} round0_s={round0_s:.4} rest_s={rest_s:.4} fold_s_total={fold_s_total:.4} address_total_s={:.4} init_hist_nonzero=[{init_str}] init_vtab_nonzero={init_vtab_nonzero}",
+            "[f55-twist] a={a} np={np} setup_s={setup_s:.4} round0_s={round0_s:.4} rest_s={rest_s:.4} fold_s_total={fold_s_total:.4} address_total_s={:.4} init_hist_nonzero=[{init_str}] init_vtab_nonzero={init_vtab_nonzero}",
             t_all.elapsed().as_secs_f64()
         );
         for line in &round_lines {
-            eprintln!("[p12-sparse]{line}");
+            eprintln!("[f55-twist]{line}");
         }
     }
 

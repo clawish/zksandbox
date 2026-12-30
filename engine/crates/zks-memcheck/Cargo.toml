@@ -27,7 +27,3 @@ test-policy-switch = []
 # P-06 probe only: explicit bounded paging of dense address-round tables.
 # Not enabled in any production build or release artifact.
 p06-paging = ["prover", "p06-blockstore"]
-# Legacy feature retained so P-12 probe drivers still build; sparse address
-# rounds are now production code under `prover` (F-55). A/B switches are
-# compiled only under `test-policy-switch`.
-p12-sparse-twist = ["prover"]

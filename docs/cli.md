@@ -329,8 +329,8 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   Twist a=6) stay dense/in-memory. All paged tables still share the one
   bounded store/cache. A/B comparison of sparse vs forced-dense address
   rounds is available only in `test-policy-switch` builds
-  (`ZKS_P12_SPARSE=0` / `ZKS_FORCE_DENSE_ADDRESS_ROUNDS`); release builds
-  have no env kill switch. `ZKS_TWIST_PROFILE=1` and `ZKS_P12_STATS=1`
+  (`ZKS_FORCE_DENSE_ADDRESS_ROUNDS=1`); release builds have no env kill
+  switch. `ZKS_TWIST_PROFILE=1` and `ZKS_SPARSE_STATS=1` (`[f55-twist]`)
   print informational setup/address-round/cycle-round timings. At F-48e.5
   close all large
   prover tables for A=24 CT/batch (dense twist `hist`/`vtab`, sorted

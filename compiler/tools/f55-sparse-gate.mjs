@@ -195,7 +195,7 @@ function main() {
           '--out', proof, '--instance', inst, '--config', cfg,
           '--ram', o.ram, '--scratch', o.scratch,
         ];
-        const res = run(cmd[0], cmd.slice(1), { ZKS_TWIST_PROFILE: '1', ZKS_P12_STATS: '1' });
+        const res = run(cmd[0], cmd.slice(1), { ZKS_TWIST_PROFILE: '1', ZKS_SPARSE_STATS: '1' });
         const wall = Number(/WALL=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
         const rssKb = Number(/RSSKB=(\d+)/.exec(res.out)?.[1] ?? NaN);
         if (res.status !== 0) fail(`${name} repeat ${r} failed (status ${res.status}):\n${res.out.slice(-3000)}`);
@@ -209,8 +209,8 @@ function main() {
         const leftover = scratchLeftovers(scratchDir);
         if (leftover.length) fail(`${name} repeat ${r}: scratch leftovers ${leftover.join(',')}`);
         const twistPolicy = /\[f55-twist\] a=24 policy=(\w+)/.exec(res.out)?.[1] ?? 'none';
-        const setupS = Number(/\[p12-sparse\] a=24 .* setup_s=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
-        const addrTotalS = Number(/\[p12-sparse\] a=24 .* address_total_s=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
+        const setupS = Number(/\[f55-twist\] a=24 .* setup_s=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
+        const addrTotalS = Number(/\[f55-twist\] a=24 .* address_total_s=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
         const cycleRoundsS = Number(/\[f55-twist\] a=24 paged_cycle_rounds_s=([0-9.]+)/.exec(res.out)?.[1] ?? NaN);
         const runImageId = /^image_id: ([0-9a-f]+)/m.exec(res.out)?.[1] ?? null;
         if (!runImageId) fail(`${name} repeat ${r}: missing image_id in zks prove output`);

@@ -3,7 +3,7 @@
 // rest / fold / address-total timings, initial hist & vtab nonzero support,
 // 24-round active-pair curve, and shared-store table creation counts proving
 // the twist hist/vtab tables are never created in sparse mode.
-// Uses the feature-enabled binary built by bench.mjs (P12_SKIP_BUILD=1). Writes
+// Uses the test-policy-switch binary built by bench.mjs (P12_SKIP_BUILD=1). Writes
 // sparse-detail.json next to this script. Does NOT run baselines (taken from
 // results.json so sparse runs are timed on an otherwise idle host).
 import fs from 'node:fs';
@@ -32,7 +32,7 @@ function run(cmd, args, env = {}) {
 function parseBlocks(out) {
   const blocks = [];
   const lines = out.split('\n');
-  const sumRe = /^\[p12-sparse\] a=(\d+) np=(\d+) setup_s=([\d.]+) round0_s=([\d.]+) rest_s=([\d.]+) fold_s_total=([\d.]+) address_total_s=([\d.]+) init_hist_nonzero=\[([^\]]*)\] init_vtab_nonzero=(\d+)/;
+  const sumRe = /^\[f55-twist\] a=(\d+) np=(\d+) setup_s=([\d.]+) round0_s=([\d.]+) rest_s=([\d.]+) fold_s_total=([\d.]+) address_total_s=([\d.]+) init_hist_nonzero=\[([^\]]*)\] init_vtab_nonzero=(\d+)/;
   const rRe = /round=(\d+) remaining=(\d+) active_pairs=(\d+) hist_nonzero_before=\[([^\]]*)\] hist_nonzero_after_fold=\[([^\]]*)\] vtab_nonzero_after_fold=(\d+) eval_s=([\d.]+) fold_s=([\d.]+)/;
   for (let idx = 0; idx < lines.length; idx++) {
     const s = sumRe.exec(lines[idx]);
@@ -61,17 +61,20 @@ function parseBlocks(out) {
 
 try {
   if (process.env.P12_SKIP_BUILD !== '1') {
-    const b = run('cargo', ['build', '--offline', '--release', '-p', 'zks', '--features', 'p12-sparse-twist,test-policy-switch']);
+    const b = run('cargo', ['build', '--offline', '--release', '-p', 'zks', '--features', 'test-policy-switch']);
     if (b.status !== 0) { console.error(b.out); process.exit(1); }
   }
   const targets = [
     { key: 'echo-p256', script: 'examples/echo/script.js', input: 'examples/echo/input.txt', ram: '256m', inmem: false },
-    { key: 'echo-inmem', script: 'examples/echo/script.js', input: 'examples/echo/input.txt', ram: '1g', inmem: true },
+    { key: 'echo-inmem', script: 'examples/echo/script.js', input: 'examples/echo/input.txt', ram: '2g', inmem: true },
     { key: 'ct-p256', script: 'examples/credit-transfer/script.js', input: 'examples/credit-transfer/input.json', ram: '256m', inmem: false },
-    { key: 'ct-s128', script: 'examples/credit-transfer/script.js', input: 'examples/credit-transfer/input.json', ram: '128m', inmem: false },
-    { key: 'ct-inmem', script: 'examples/credit-transfer/script.js', input: 'examples/credit-transfer/input.json', ram: '1g', inmem: true },
+    // 128m CT (formerly ct-s128) is no longer admitted under the F-48e.6
+    // hard cap; 256m is the smallest A=24 paged budget.
+    { key: 'ct-inmem', script: 'examples/credit-transfer/script.js', input: 'examples/credit-transfer/input.json', ram: '2g', inmem: true },
     { key: 'batch-p256', script: 'examples/credit-transfer-batch/script.js', input: 'examples/credit-transfer-batch/input.json', ram: '256m', inmem: false },
-    { key: 'batch-inmem', script: 'examples/credit-transfer-batch/script.js', input: 'examples/credit-transfer-batch/input.json', ram: '1g', inmem: true },
+    // In-memory (test-policy-switch) batch needs > 1g for F-48e.6 accounting;
+    // paging is disabled here, so ram is an accounting bound only.
+    { key: 'batch-inmem', script: 'examples/credit-transfer-batch/script.js', input: 'examples/credit-transfer-batch/input.json', ram: '2g', inmem: true },
   ];
   const bundleCache = new Map();
   const rows = [];
@@ -84,7 +87,7 @@ try {
     }
     const bundle = bundleCache.get(t.script);
     const proof = path.join(TMP, `${t.key}.proof`);
-    const env = { ZKS_P12_SPARSE: '1', ZKS_P12_STATS: '1', ZKS_TRACE: '1', ZKS_PAGED_STATS: '1' };
+    const env = { ZKS_SPARSE_STATS: '1', ZKS_TRACE: '1', ZKS_PAGED_STATS: '1' };
     if (t.inmem) env.ZKS_PAGED_TEST_DISABLE = '1';
     const r = run(TIME, ['-f', 'WALL=%e RSSKB=%M', ZKS, 'prove', bundle, '--input-file', path.join(REPO_ROOT, t.input), '--out', proof, '--ram', t.ram, '--scratch', '2g'], env);
     if (r.status !== 0) { console.error(r.out.slice(-3000)); process.exit(1); }
