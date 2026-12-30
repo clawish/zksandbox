@@ -120,7 +120,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   verifier is unchanged. This is a 0.2 feature, not part of 0.1.x default behavior.
 - **Official images are versioned; custom builds are valid images.** The official
   reference image identity is tracked in `images/OFFICIAL_IMAGES.md` /
-  `images/official-images.json` (`js-v1@0.1.0`, intrinsic `image_id=4004b3f9…e28a`).
+  `images/official-images.json` (`js-v1@0.1.1`, intrinsic `image_id=4004b3f9…e28a`).
   A local build with another compiler/linker works normally as a custom image with
   its own `image_id`/vk/proof; compare your compile/receipt `image_id` with the
   official record, or verify with your own generated vk. Official builds use the

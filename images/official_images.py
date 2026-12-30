@@ -2,7 +2,7 @@
 """Generate or check the official runtime-image release record (F-46b).
 
 The intrinsic image identity is SHA-384("zksandbox/image/v1\\0" || manifest.json)
-(stored as image_id); a human version/tag (e.g. js-v1@0.1.0) is recorded beside
+(stored as image_id); a human version/tag (e.g. js-v1@0.1.1) is recorded beside
 it in images/official-images.json and generated images/OFFICIAL_IMAGES.md.
 The manifest itself is never modified: MUTABLE version fields stay out of the
 signed image bytes.
@@ -105,7 +105,7 @@ def render_md(record: dict) -> str:
         "",
         "- `js-v1` — language **image profile** name: `js` = language, `v1` = profile generation.",
         "- `v: 1` in `manifest.json` — **manifest format** version (also the `zksandbox/image/v1` hash-domain label), not a release version.",
-        "- `js-v1@0.1.0` / tag `image-js-v1-0.1.0` — human **official release** label for one published `image_id`; bump it whenever the image bytes change.",
+        "- `js-v1@0.1.1` / tag `image-js-v1-0.1.1` — human **official release** label for one published `image_id`; bump it whenever the image bytes change.",
         "",
         "Only `image_id` is the identity (SHA-384 of the manifest bytes); the others are labels for the profile, format and release.",
         "",
@@ -276,7 +276,7 @@ def main() -> None:
     mode.add_argument("--check", action="store_true", help="verify record + generated markdown against build outputs")
     mode.add_argument("--write", action="store_true", help="generate/update record + markdown from build outputs")
     ap.add_argument("--build-dir", type=Path, default=DEFAULT_BUILD)
-    ap.add_argument("--version", default=None, help="human version, e.g. js-v1@0.1.0 (required for new/changed image)")
+    ap.add_argument("--version", default=None, help="human version, e.g. js-v1@0.1.1 (required for new/changed image)")
     ap.add_argument("--source-commit", default=None)
     ap.add_argument("--date", default=None)
     args = ap.parse_args()

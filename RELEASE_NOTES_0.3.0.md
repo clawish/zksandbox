@@ -17,7 +17,10 @@
   `images/official-images.json` with local fake-index override (`--index` / `ZKS_IMAGE_INDEX`),
   canonical `ZKSIMG01` bundle verification (manifest sha256, `image_id`, ELF, vk,
   `artifact_hash`, artifact meta/payload), local store `~/.zksandbox/images/<image>/<release>/`.
-  The bundled `js-v1` (`js-v1@0.1.0`) offline default and its official record are unchanged.
+  The bundled `js-v1` offline default keeps `image_id=4004b3f9…e28a` (ELF `f9d799a1…`,
+  vk `088de8c4…`); its human release label is refreshed to `js-v1@0.1.1` /
+  tag `image-js-v1-0.1.1` for the current compiler artifact hash `06b6add0…`
+  (see "Official record drift resolved" below).
 - **F-52 real-image closure fix.** Closure/call handling fixed in the real `js-v1` image recipe,
   closing V-05's last gated step (V-05 release gate now **PASS mandatory 11/11**).
 - **V-02b lowering golden gate.** `zkvm-subset` lowering suite including
@@ -80,17 +83,16 @@
   `SPARSE_VTAB_MAX_ENTRIES`) falls back to bounded dense/paged address rounds; in-memory RSS
   variance, no fixed in-memory RSS multiplier claimed.
 - **P-02 A/T sweep** remains pending and explicitly not counted in the V-05 gate.
-- **Pre-existing official image record drift on `develop c17e450` (cut decision needed):**
+- **Official record drift resolved (PR #22 review, no image byte change):**
   `OFFICIAL_IMAGE_BUILD=1 bash images/js-v1/build.sh` reproduces the recorded
   `image_id=4004b3f9…`, ELF sha256 `f9d799a1…` and vk sha256 `088de8c4…`, but the
   current `compiler_image=28230771…` yields `artifact_hash=06b6add0…` whereas
-  `images/official-images.json` records `dcd0d6c3…` (from an older compiler image
-  `573e6a9a…`). All three inputs (`compiler/tools/lower/lower.mjs`,
-  `compiler/tool-versions.json`, `images/official-images.json`) are unchanged from
-  develop, so `python3 images/official_images.py --check` fails on develop as well.
-  F-54a does **not** touch the official record (no image byte change; pending owner
-  decision on official records); resolve before running the final cut/publish workflow,
-  which executes `images/official_images.py --check`.
+  `js-v1@0.1.0` recorded `dcd0d6c3…` (older `compiler_image=573e6a9a…`). The
+  human release label was bumped to `js-v1@0.1.1` / tag `image-js-v1-0.1.1` via
+  `python3 images/official_images.py --write --version js-v1@0.1.1`, and
+  `python3 images/official_images.py --check` now PASSes on the PR head (publish
+  workflow's `--check` step unblocked). `js-v1@0.1.0` stays the immutable 0.2.1
+  release label; no manifest/image/ELF/vk/proof/wire/verifier byte changed.
 
 ## Pending owner decision: does `js-v1-gc` ship as an official image record in 0.3.0?
 
@@ -112,7 +114,11 @@ tagging `v0.3.0` we must run the F-46 flow on the cut commit:
 ## Final cut (F-54b — not performed here)
 
 Merge `develop` → `main` at the approved cut commit; tag `v0.3.0`; create the GitHub release
-with this notes file plus the official image assets; publish `@zksandbox/cli@0.3.0` via
+with this notes file plus the official image assets; `packages/cli/scripts/verify-package.sh`
+prepared `zksandbox-cli-0.3.0.tgz` sha256
+`ed99ec3a7366f32eda04e4e0425b1304e566df9a6e520bc436176ab33d60634c` (244 files, 3.5 MB),
+and `python3 images/official_images.py --check` PASS for `js-v1@0.1.1`; publish
+`@zksandbox/cli@0.3.0` via
 `.github/workflows/publish.yml` Trusted Publishing; verify `npm view @zksandbox/cli version`,
 clean-install smoke (`zks --version`, `zks --help`, `zks doctor`), V-05 gate on the exact
 `main` commit, and `main` CI green.

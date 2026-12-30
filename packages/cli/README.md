@@ -55,9 +55,9 @@ the pool in `.zksandbox/config.toml`/`~/.zksandbox/config.toml` or with
 
 The bundled `js-v1` profile is the offline default. The package also ships the official
 image index; `zks image list` shows official entries (`image_id`, language, size,
-installed/default), `zks image add js-v1@0.1.0` downloads and hash-verifies the release
+installed/default), `zks image add js-v1@0.1.1` downloads and hash-verifies the release
 image bundle (or a local `file://`/path bundle via `--index`), installing under
-`~/.zksandbox/images/<image>/<release>/`. `zks image use js-v1@0.1.0` writes
+`~/.zksandbox/images/<image>/<release>/`. `zks image use js-v1@0.1.1` writes
 `[image] default` in `~/.zksandbox/config.toml` so `zks compile`/`run`/`prove`/`prerun`
 use the installed image unless `--image <profile|name@release>` overrides; `zks image
 info` inspects installed/index state and `zks image remove` removes it and clears the

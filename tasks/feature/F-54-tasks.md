@@ -29,15 +29,24 @@ the cut itself changes no proof/receipt/wire/image bytes.
 - **Tarball prep:** `SKIP_COMPILE=1 bash packages/cli/scripts/verify-package.sh`
   PASS on the prep commit (version linkage, `npm pack`, clean-install smoke):
   `zksandbox-cli-0.3.0.tgz` sha256
-  `a97f594c9098c93282577d3cd1933bfe2df3f8ae1dbe56c3475c1173fc8342a5`
+  `ed99ec3a7366f32eda04e4e0425b1304e566df9a6e520bc436176ab33d60634c`
   (244 files, 3.5 MB), `smoke: zks --help OK; verify OK`.
-- **Pre-existing official-record drift (owner decision needed before final cut):**
-  `OFFICIAL_IMAGE_BUILD=1 bash images/js-v1/build.sh` reproduces recorded
-  `image_id=4004b3f9…`, ELF `f9d799a1…`, vk `088de8c4…`, but current
-  `compiler_image=28230771…` gives `artifact_hash=06b6add0…` vs recorded
-  `dcd0d6c3…`; `python3 images/official_images.py --check` already fails on develop
-  `c17e450`. F-54a leaves `images/official-images.json` untouched; resolve before
-  the publish workflow's `--check` step.
+- **Official-record drift resolved in PR #22 review:** `OFFICIAL_IMAGE_BUILD=1
+  bash images/js-v1/build.sh` reproduces recorded `image_id=4004b3f9…`, ELF
+  `f9d799a1…`, vk `088de8c4…`, but current `compiler_image=28230771…` gives
+  `artifact_hash=06b6add0…` vs `js-v1@0.1.0`'s `dcd0d6c3…` (older compiler image
+  `573e6a9a…`). Rebuilt with `OFFICIAL_IMAGE_BUILD=1`, wrote `js-v1@0.1.1` /
+  `image-js-v1-0.1.1` (same `image_id`; metadata-only bump), updated
+  docs/README/spec/init template/workflow comment/release notes;
+  `python3 images/official_images.py --check` PASS on the PR head.
+- **PR #22 review status-sweep follow-up:** `tasks/feature/F-56-tasks.md` updated
+  to reflect F-48e/F-55 DONE, sparse Twist production (~0.022 s CT / ~0.052 s
+  batch address rounds; remaining ram twist cycle rounds / WriteLog 0.73 / 3.21 s),
+  F-56 as the next speed backlog after the 0.3.0 cut (F-57 PCS, P-13/F-58 Spartan);
+  F-56/F-57/F-58 kept OPEN.
+- **PR #22 CI:** all 10 checks PASS (bundle-compare, bundle-hash a/b, rust, v01,
+  v03, v04, v05, vectors, verifier); V-05 mandatory 11/11, vectors 102/102,
+  verifier `3e1f19c3…` unchanged.
 - **Not performed:** no merge to `main`, no `v0.3.0` tag, no npm publish, no GitHub release.
   `js-v1-gc` stays out of `images/official-images.json`; exact files/workflow to ship
   it are flagged in `RELEASE_NOTES_0.3.0.md`.

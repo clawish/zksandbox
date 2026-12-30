@@ -60,7 +60,7 @@ artifact). By default it uses `--image` if supplied, else `[image] default` from
 config (see below), else the bundled `js-v1` profile (A=24, RV64IM/c6). Current RV64IM
 profiles under `images/` are selectable by directory name (`js-v1`, `js-v1-a20`,
 `js-v1-bigint`, `js-v1-libm`, `js-v1-map-set`, `js-v1-number-formats`); an installed
-official image is selected as `name@release` (for example `js-v1@0.1.0`). Historical RV64I
+official image is selected as `name@release` (for example `js-v1@0.1.1`). Historical RV64I
 profiles such as `js-v1-a28` are rejected with a clear error. Extension rules are enforced
 by the profile's lowering/manifest recipe (for example, BigInt requires the
 `js-v1-bigint` profile).
@@ -73,7 +73,7 @@ selects the config file used for `[image] default`. The compiler prints `profile
 Plain local builds use whatever compiler/linker is available (`clang-20`, else `clang`) and
 produce a valid custom image with its own `image_id`, `vk` and proof bytes — no toolchain
 warning or refusal. The official reference image record (`images/OFFICIAL_IMAGES.md`,
-`images/official-images.json`; current `js-v1@0.1.0`, tag `image-js-v1-0.1.0`,
+`images/official-images.json`; current `js-v1@0.1.1`, tag `image-js-v1-0.1.1`,
 `image_id=4004b3f9…e28a`) uses the exact pinned toolchain in
 `compiler/toolchain-versions.json` (`OFFICIAL_IMAGE_BUILD=1`) and is attached to its
 GitHub release tag by the publish workflow. Compare your `zks compile` output /
@@ -164,7 +164,7 @@ default, or `~/.zksandbox/config.toml` with `--global`. It never overwrites an
 existing file and is never required — zero config uses the defaults
 (`[memory] ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`; `[run] timeout=300s`). Use
 `--config <path>`, `--ram <size>`, `--scratch <size>`, or `--timeout <duration|0>` to override per run.
-The template also shows a commented optional `[image] default = "js-v1@0.1.0"`
+The template also shows a commented optional `[image] default = "js-v1@0.1.1"`
 selection for an image installed with `zks image add` (`zks image use`).
 
 ### `zks image <list|add|info|use|remove> [options]` (0.3, F-47)
@@ -260,7 +260,7 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 - **Precedence:** `--config <path>` > nearest project `.zksandbox/config.toml` >
   `~/.zksandbox/config.toml` > defaults. `--ram <size>` and `--scratch <size>`
   override per run (sizes accept `k`/`m`/`g` or bytes). The same config file may
-  carry an optional `[image] default = "js-v1@0.1.0"` image selection (F-47);
+  carry an optional `[image] default = "js-v1@0.1.1"` image selection (F-47);
   `--image` overrides it per command.
 - **Run timeout (F-53):** `[run] timeout = "300s"` (default **300s**, `"0"`/`0`
   disables; decimal seconds or an integer with `s`/`m`/`h` suffix) and

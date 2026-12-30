@@ -39,7 +39,7 @@ pub const TEMPLATE: &str = "\
 # timeout = \"300s\"
 # Optional default official runtime image installed with `zks image add`:
 # [image]
-# default = \"js-v1@0.1.0\"
+# default = \"js-v1@0.1.1\"
 ";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

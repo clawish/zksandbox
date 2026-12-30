@@ -1,18 +1,22 @@
 # F-56 — prover speed follow-ups (CPU parallelism, field math, phase targets)
 
-**Status:** OPEN backlog (owner 2026-12-26; queue after F-55/F-54 cut unless
-owner reprioritizes). **Type:** feature/optimization; no proof, receipt, T,
-image, wire or verifier change. Working note:
+**Status:** OPEN backlog (owner 2026-12-26; next speed backlog after the 0.3.0
+cut, followed by F-57 PCS and P-13/F-58 Spartan, unless owner reprioritizes).
+**Type:** feature/optimization; no proof, receipt, T, image, wire or verifier
+change. Working note:
 [`../../spec/notes/prover-speed-levers-2026-12-26.md`](../../spec/notes/prover-speed-levers-2026-12-26.md).
 
 ## Context
 
 The ram-twist timing probe and P-12 sparse probe found the address-round
-scan/eval dominated `ram twist` (round 0 ~5.2–5.4 s) and P-12's sparse path
-removes most of it (not yet production; F-55 queued). The remaining proof-speed
-discussion produced several candidate levers that are not yet all captured in
-task instructions — this task tracks them. Do not start before F-48e.5 and
-F-55 unless the owner prioritizes it.
+scan/eval dominated `ram twist` (round 0 ~5.2–5.4 s). **F-48e and F-55 are now
+DONE/merged** (0.3.0 prep): the sparse Twist address-round evaluation is
+production for `a >= 24`, with address rounds ~0.022 s CT / ~0.052 s batch on
+the 8 GB box. The remaining `ram twist` is cycle rounds / WriteLog (~0.73 s CT
+/ ~3.21 s batch). The remaining proof-speed discussion produced several
+candidate levers that are not yet all captured in task instructions — this task
+tracks them. Keep F-56/F-57/F-58 OPEN; do not start before the 0.3.0 cut unless
+the owner prioritizes it.
 
 ## Candidate work (slice/probe each before productionizing)
 
