@@ -222,18 +222,17 @@ impl AlignedBuf {
         #[cfg(not(target_os = "linux"))]
         let layout = Layout::from_size_align(len, 64)
             .map_err(|_| PagedError::refusal("invalid aligned block layout"))?;
-        // F-48e.6: cache buffers are direct mmaps outside the global
-        // allocator, so charge them against the process resident budget
-        // before mapping; an over-budget allocation aborts with the explicit
-        // memory-cap error (no proof/receipt is produced).
-        budget::charge(len as u64);
         // On Linux, a direct anonymous mapping of one block releases its
         // resident pages immediately on `munmap`. Routing 256 KiB block
         // buffers through glibc instead pins them in the main arena high-water
         // mark across phases (F-48e.4 slice-3f), inflating peak RSS well above
         // the bounded cache working set even though `cached_blocks()` is low.
+        // F-48e.6: charge/release the direct-mmap path only; on non-Linux the
+        // `alloc_zeroed` fallback routes through the global allocator, which
+        // already charges the block (no double charge or double release).
         #[cfg(target_os = "linux")]
         let ptr = {
+            budget::charge(len as u64);
             // `block_bytes` is a power of two >= 4096, hence page-aligned.
             let p = unsafe {
                 libc::mmap(
@@ -256,7 +255,6 @@ impl AlignedBuf {
             // SAFETY: `layout` is non-zero-sized with power-of-two alignment.
             let p = unsafe { alloc_zeroed(layout) };
             if p.is_null() {
-                budget::release(len as u64);
                 return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
             }
             p
@@ -300,7 +298,8 @@ impl Drop for AlignedBuf {
         if let Ok(layout) = Layout::from_size_align(self.len, 64) {
             unsafe { dealloc(self.ptr, layout); }
         }
-        budget::release(self.len as u64);
+        // Non-Linux `alloc_zeroed`/`dealloc` go through the global allocator,
+        // which charges/releases the block; Linux's mmap path released above.
     }
 }
 

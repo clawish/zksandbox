@@ -34,7 +34,9 @@ const RSS_CHECK_STEP: u64 = 8 << 20;
 
 /// Install the process-wide resident budget from the resolved `[memory] ram`.
 /// Idempotent in effect (last configured values win for a process that
-/// reconfigures); the CLI calls this once from `hostmem::init`.
+/// reconfigures); the CLI calls this once from `hostmem::init`. Does **not**
+/// reset `ACCOUNTED`: allocations made during process startup before `init`
+/// were already charged (see [`charge`]), so their later frees balance exactly.
 pub fn configure(ram_bytes: u64) {
     let budget = ram_bytes.saturating_add(FIXED_ALLOWANCE_BYTES);
     RAM_BYTES.store(ram_bytes, Ordering::Relaxed);
@@ -90,9 +92,12 @@ pub fn set_budget_for_test(cap_bytes: u64) {
     }
 }
 
-/// Charge `delta` bytes of resident memory against the budget. Called from
-/// the global allocator and from `zks-paged` cache-buffer allocation. Aborts
-/// (non-zero, no proof) when the budget would be exceeded.
+/// Reserve `delta` bytes of resident memory against the budget. Called from
+/// the global allocator **before** allocating and from `zks-paged` cache-buffer
+/// allocation. `ACCOUNTED` is always accumulated from process start (even
+/// while `ACTIVE == false`) so `release` of pre-`configure` allocations cannot
+/// underflow; enforcement applies once `ACTIVE`. Aborts non-zero with the
+/// explicit memory-cap error when the budget would be exceeded.
 pub fn charge(delta: u64) {
     if delta == 0 {
         return;
@@ -339,6 +344,22 @@ fn fatal_rss(current: u64, peak: u64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_init_allocation_freed_after_configure_does_not_underflow() {
+        // In this unit-test binary `ACTIVE` is false until `configure` below.
+        // Startup allocations are charged while inactive so their later
+        // release after `configure` balances exactly (debug_assert catches
+        // any underflow, and the exact accounting assertion catches it in
+        // release too).
+        let base = accounted_bytes();
+        charge(2 << 20);
+        assert_eq!(accounted_bytes(), base + (2 << 20));
+        configure(1 << 30);
+        assert_eq!(accounted_bytes(), base + (2 << 20));
+        release(2 << 20);
+        assert_eq!(accounted_bytes(), base);
+    }
 
     #[test]
     fn accounting_charge_adjust_release_and_stats_suffix() {
