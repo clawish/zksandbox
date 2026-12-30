@@ -1,7 +1,46 @@
 # F-54 — 0.3.0 release cut
 
-**Status:** OPEN (queued 2026-12-25, review-sweep ruling). **Type:**
-release/process task; the cut itself changes no proof/receipt/wire/image bytes.
+**Status:** F-54a PREP DONE 2026-12-30; F-54b/c final cut PENDING (Arche/Allan).
+Originally queued 2026-12-25 (review-sweep ruling). **Type:** release/process task;
+the cut itself changes no proof/receipt/wire/image bytes.
+
+## F-54a evidence (2026-12-30, `work/f54-release-0.3.0` off `origin/develop c17e450`)
+
+- **Pre-flight gates (base `c17e450`):** V-05 release gate PASS mandatory 11/11
+  (P-02 A/T sweep explicitly pending/not counted); `vector-runner.mjs` PASS 102/102
+  (78 runtime, 24 explicit gaps); `f16-gc-gate.mjs` PASS
+  (`conformance=5 ref_identity=4 pressure=1 reject=3 activation=ok runtime_gc=ok
+  real_v1_closure=1 v1_corpus=unchanged`); `engine` + `compiler`
+  `cargo test --offline` green; `verifier.wasm` sha256 unchanged
+  `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`.
+  Two local pre-flight blockers fixed in the prep branch: a test-only `RomRows`
+  conversion in `zks-circuit::pmul8_program` (`vec![...].into()`), and
+  `npm --prefix compiler/tools/bundler ci --offline` for `esbuild` required by
+  `zkvm-subset::bundle_stage` (CI installs the same toolchain).
+- **Status sweep:** TASKS/PLAN/briefs/README/docs/spec reconciled — F-55/F-53 DONE,
+  F-48e closed, F-48e.7 OPEN (not folded in), F-54 current; `docs/overview.md`
+  roadmap "next: F-53" corrected.
+- **Version bump:** `engine/crates/zks/Cargo.toml`, `engine/Cargo.lock`,
+  `packages/cli/package.json` 0.2.1 → 0.3.0 (`node packages/cli/scripts/version.mjs --check`
+  passes), `zks --version` and `zks --help` print `zks 0.3.0`; `docs/cli.md` updated.
+- **Release notes/changelog:** `RELEASE_NOTES_0.3.0.md` prepared (all requested
+  features + honest residuals + pending `js-v1-gc` decision); README status,
+  spec §10, TASKS/PLAN updated.
+- **Tarball prep:** `SKIP_COMPILE=1 bash packages/cli/scripts/verify-package.sh`
+  PASS on the prep commit (version linkage, `npm pack`, clean-install smoke):
+  `zksandbox-cli-0.3.0.tgz` sha256
+  `a97f594c9098c93282577d3cd1933bfe2df3f8ae1dbe56c3475c1173fc8342a5`
+  (244 files, 3.5 MB), `smoke: zks --help OK; verify OK`.
+- **Pre-existing official-record drift (owner decision needed before final cut):**
+  `OFFICIAL_IMAGE_BUILD=1 bash images/js-v1/build.sh` reproduces recorded
+  `image_id=4004b3f9…`, ELF `f9d799a1…`, vk `088de8c4…`, but current
+  `compiler_image=28230771…` gives `artifact_hash=06b6add0…` vs recorded
+  `dcd0d6c3…`; `python3 images/official_images.py --check` already fails on develop
+  `c17e450`. F-54a leaves `images/official-images.json` untouched; resolve before
+  the publish workflow's `--check` step.
+- **Not performed:** no merge to `main`, no `v0.3.0` tag, no npm publish, no GitHub release.
+  `js-v1-gc` stays out of `images/official-images.json`; exact files/workflow to ship
+  it are flagged in `RELEASE_NOTES_0.3.0.md`.
 
 ## Order
 
@@ -9,7 +48,7 @@ After F-55 and F-53 (F-48e .1–.6 DONE 2026-12-30; `ram` is the documented tota
 process resident-memory cap for A=24 CT/batch, enforced at runtime by F-48e.6).
 Before F-49d/F-49e.
 
-## Pre-flight (F-54a)
+## Pre-flight (F-54a — DONE 2026-12-30; see evidence above)
 
 - develop green at the cut commit: V-05 release gate PASS (mandatory 11/11;
   only the P-02 A/T sweep stays pending/not counted), vector runner 102/102,

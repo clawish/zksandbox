@@ -2660,11 +2660,13 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
 
 fn dispatch(args: &[String]) -> CliResult<()> {
     let Some(cmd) = args.first() else {
+        println!("zks {}", env!("CARGO_PKG_VERSION"));
         print!("{USAGE}");
         return Ok(());
     };
     match cmd.as_str() {
         "--help" | "-h" | "help" => {
+            println!("zks {}", env!("CARGO_PKG_VERSION"));
             print!("{USAGE}");
             Ok(())
         }

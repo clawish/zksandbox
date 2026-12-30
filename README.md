@@ -215,6 +215,19 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## Status
 
+**0.3.0 (prepared, not yet cut)** — release pre-flight complete on `origin/develop c17e450`
+(F-54a; **no merge to `main`, no `v0.3.0` tag, no npm publish, no GitHub release**).
+Version linkage `zks` 0.3.0 / `@zksandbox/cli` 0.3.0; see
+[`RELEASE_NOTES_0.3.0.md`](RELEASE_NOTES_0.3.0.md) for the full 0.3.0 changelog
+(deterministic GC F-16 family, `zks image` manager F-47, F-52 closure fix, V-02b
+lowering golden gate, F-51 doctor minimum-pool WARN, F-48e.6 runtime `[memory] ram`
+cap, F-55 sparse Twist, F-53 wall-clock timeout), pre-flight gates, honest residuals
+(F-48e.7 OPEN; default gc-script clean-refusal under F-48e.6; P-02 A/T sweep pending),
+and the pending owner decision on whether `js-v1-gc` ships as an official image record
+(excluded from `images/official-images.json` for now). Pinned proofs
+(`f02980aa…`, `0e70358d…fe9985`, `6dab3860…38ea`) and `verifier.wasm 3e1f19c3…`
+are unchanged.
+
 **0.2.1** — memory and release-hardening release (patch: image version-label docs + release-workflow token fallback). The CLI (`@zksandbox/cli`), `js-v1` production image (A=24, RV64IM/c6, receipt `v=2`, official record `js-v1@0.1.0`), deterministic verifier wasm, and 102-case conformance corpus are implemented. 0.2 adds the host memory manager (host `[memory] ram`/`scratch` budgets, defaults 1g/2g; A=24 proofs in a few hundred MiB via RAM+disk scratch, proofs byte-identical), prover tenant housekeeping (smaller spill volume/wall), the `credit-transfer-batch` large example (T=2^20 at a 512 MiB cap), reproducible image-build toolchain pinning + two-checkout check, and the versioned official image record/release; F-48e (closed 2026-12-30) makes `[memory] ram` the total process resident-memory cap for A=24 CT/batch via explicit bounded paging; see [`TASKS.md`](TASKS.md) and [`tasks/PLAN.md`](tasks/PLAN.md).
 
 - **Proving is heavy; verification is light.** Receipts and proofs are bounded by the public padded trace length (cost in cycles); measured A=24 production evidence is recorded in `spec/notes/`.
