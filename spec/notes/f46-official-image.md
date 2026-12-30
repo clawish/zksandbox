@@ -92,3 +92,16 @@ box-equivalent wrong clang supplied by the `/tmp/clang18wrap/clang-20` wrapper):
   official gate is now explicit (`OFFICIAL_IMAGE_BUILD=1`) rather than silently
   blocking custom builds. F-05b remains gated; no CI-reproducibility claim
   beyond the recorded official path is made.
+
+## 0.3.0 follow-up — `js-v1@0.1.1` (2026-12-30, F-54a PR #22 review)
+
+The F-02 deterministic bundler ADR changed `compiler_image` from `573e6a9a…`
+to `28230771…`, so rebuilding with `OFFICIAL_IMAGE_BUILD=1` reproduced the
+same `image_id=4004b3f9…`, manifest `1550d898…`, ELF `f9d799a1…`, and vk
+`088de8c4…`, but `artifact_hash` changed `dcd0d6c3…` → `06b6add0…`. Because
+`artifact_hash` is part of the official record, the human release label was
+bumped via `python3 images/official_images.py --write --version js-v1@0.1.1`
+(tag `image-js-v1-0.1.1`, date 2026-12-30; `js-v1@0.1.0` / `image-js-v1-0.1.0`
+remains the immutable 0.2.1 release label). `python3
+images/official_images.py --check` PASS on the PR head. No manifest/image/ELF/vk/
+proof/receipt/wire/verifier byte changed — only the record metadata and docs.

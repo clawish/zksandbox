@@ -5,7 +5,7 @@ name: publish
 # repository secret NPM_TOKEN (npm granular/automation token with publish access
 # to the @zksandbox scope); if it is absent the job warns and skips.
 # The same push also publishes the official runtime-image record/tag
-# (images/official-images.json -> e.g. image-js-v1-0.1.0) when the record
+# (images/official-images.json -> e.g. image-js-v1-0.1.1) when the record
 # changes; build that image with the pinned official toolchain only (F-46).
 
 on:

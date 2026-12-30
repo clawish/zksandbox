@@ -228,6 +228,7 @@ fn help_and_usage_errors() {
         assert!(so.contains(env!("CARGO_PKG_VERSION")), "{so}");
     }
     let help = stdout(&zks(&["--help"]));
+    assert!(help.starts_with(&format!("zks {}\n", env!("CARGO_PKG_VERSION"))), "{help}");
     assert!(help.contains("zks compile"), "{help}");
     assert!(help.contains("zks prerun"), "{help}");
     assert!(help.contains("zks run"), "{help}");

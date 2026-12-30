@@ -1907,7 +1907,7 @@ mod mul8_tests {
                 Row { upc: 1, trap: true, seq: 1, ..Row::default() },
                 Row { upc: 2, rs1: 1, rs2: 2, rd: 3, pmul8: true, seq: 3, ..Row::default() },
                 Row { upc: 3, ecall: true, rs1: 10, rs2: 17, seq: 0, ..Row::default() },
-            ],
+            ].into(),
             upc_of_pc: std::collections::BTreeMap::new(),
             entry_pc: 0,
             entry_upc: 2,

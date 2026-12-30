@@ -21,14 +21,15 @@ hosts. The low-A A=20 integration image remains in
 
 `js-v1` is the language image profile (`js` + profile generation `v1`);
 `manifest.json` `v: 1` is the manifest format version; the official release is
-`js-v1@0.1.0` / tag `image-js-v1-0.1.0` (a human label for the pinned `image_id`).
-Only `image_id` is the identity; see `../OFFICIAL_IMAGES.md`.
+`js-v1@0.1.1` / tag `image-js-v1-0.1.1` (a human label for the pinned `image_id`;
+`js-v1@0.1.0` / `image-js-v1-0.1.0` was the 0.2.1 release label for the older
+artifact hash). Only `image_id` is the identity; see `../OFFICIAL_IMAGES.md`.
 
 ## Pinned image
 
 - Official record: [`../OFFICIAL_IMAGES.md`](../OFFICIAL_IMAGES.md) /
-  [`../official-images.json`](../official-images.json): `js-v1@0.1.0`, tag
-  `image-js-v1-0.1.0` (human version/tag; intrinsic identity is `image_id`).
+  [`../official-images.json`](../official-images.json): `js-v1@0.1.1`, tag
+  `image-js-v1-0.1.1` (human version/tag; intrinsic identity is `image_id`).
 - Manifest: [`manifest.json`](manifest.json) (canonical JSON, no trailing newline)
 - `image_id = SHA-384("zksandbox/image/v1\0" || manifest_bytes)`:
   `4004b3f91976d2473becfd12f524abe1610e878697751755c46af37572e0c361a5869491fe6693c90c6551a4d6b9e28a`

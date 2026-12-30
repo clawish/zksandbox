@@ -112,3 +112,9 @@ is used by the test suite.
   unchanged (756,004 B).
 - No protocol/receipt/proof/circuit/layout/manifest-schema/image-byte/verifier
   change; custom/local builds are not registry-checked; F-05b stays gated.
+
+**Current (0.3.0 / F-54a):** the official record was refreshed to
+`js-v1@0.1.1` / `image-js-v1-0.1.1` (`artifact_hash=06b6add0…`, same
+`image_id=4004b3f9…e28a`, ELF `f9d799a1…`, vk `088de8c4…`);
+`python3 images/official_images.py --check` PASS. The `js-v1@0.1.0` strings
+above are F-46/F-47 historical evidence and test fixture labels.
