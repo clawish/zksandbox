@@ -49,10 +49,16 @@ impl CountingAlloc {
 // are updated on the side.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // F-48e.6: reserve/enforce the requested size BEFORE allocating. An
+        // over-budget request aborts with the explicit memory-cap error
+        // without ever asking the OS for the block (so an OS refusal cannot
+        // mask it as fatal_allocation_failure).
+        zks_paged::budget::charge(layout.size() as u64);
         // SAFETY: forwarded with the caller's layout (host manager off means
         // the exact System path; manager on routes >=1 MiB blocks to anonymous mmap).
         let p = unsafe { super::hostmem::alloc_global(layout, false) };
         if p.is_null() {
+            zks_paged::budget::release(layout.size() as u64);
             if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
@@ -63,9 +69,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        zks_paged::budget::charge(layout.size() as u64);
         // SAFETY: forwarded with the caller's layout.
         let p = unsafe { super::hostmem::alloc_global(layout, true) };
         if p.is_null() {
+            zks_paged::budget::release(layout.size() as u64);
             if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
@@ -78,19 +86,29 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` was allocated by this allocator with `layout`.
         unsafe { super::hostmem::dealloc_global(ptr, layout) };
+        zks_paged::budget::release(layout.size() as u64);
         Self::sub(layout.size());
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let old = layout.size();
+        let reserved = new_size.saturating_sub(old);
+        // Reserve any growth before asking the allocator; on failure the old
+        // block stays live, so release only the reservation.
+        zks_paged::budget::charge(reserved as u64);
         // SAFETY: forwarded with the original layout and new size.
         let p = unsafe { super::hostmem::realloc_global(ptr, layout, new_size) };
         if p.is_null() {
+            zks_paged::budget::release(reserved as u64);
             if super::hostmem::is_active() {
                 super::hostmem::fatal_allocation_failure();
             }
             return p;
         }
-        Self::sub(layout.size());
+        if old > new_size {
+            zks_paged::budget::release((old - new_size) as u64);
+        }
+        Self::sub(old);
         Self::add(new_size);
         p
     }
@@ -146,6 +164,9 @@ pub fn mark(phase: &str) {
     unsafe {
         libc::malloc_trim(0);
     }
+    // F-48e.6: sample actual process RSS/VmHWM against the resident budget
+    // at every phase mark so untracked resident memory cannot exceed it.
+    zks_paged::budget::check_rss();
     if let Some(start) = enabled() {
         const MIB: f64 = 1024.0 * 1024.0;
         let heap = if COUNTING.load(Ordering::Relaxed) {

@@ -96,32 +96,44 @@ admission and explicit-paging backing rather than an allocator spill target,
 and live telemetry is `anon_*`. The paragraph above is kept as historical
 context for the 0.2 host-memory manager design.
 
-**Transitional note (F-48e, 2026-12-25; partition published by F-48e.2).** Owner
-ruling: the target contract is `ram` = a hard **process resident-memory** budget
-enforced by explicit paged prover tables / bounded cache over ordinary file I/O
-(Option C; feasibility P-11 `GO_WITH_CONDITIONS`, slices F-48e.1–.5), with cgroup
-optional rather than the enforcement mechanism. F-48e.2 publishes the target
-partition as code constants in `zkvm_receipt::prover_budget` (§9.3), uses it in
-pre-proof RAM-partition admission and `zks doctor`, and keeps the legacy
-`ram + scratch` footprint admission in force. `ram` budgets the process's own resident memory:
+**`ram` resident-memory cap (F-48e closed 2026-12-30; partition published by
+F-48e.2; runtime enforcement F-48e.6).** Owner ruling: `ram` = the **total
+process resident-memory** budget enforced by explicit paged prover tables /
+bounded cache over ordinary file I/O (Option C; feasibility P-11
+`GO_WITH_CONDITIONS`, slices F-48e.1–.6), with cgroup optional rather than the
+enforcement mechanism. F-48e.2 publishes the partition
+as code constants in `zkvm_receipt::prover_budget` (§9.3), uses it in pre-proof
+RAM-partition admission and `zks doctor`, and keeps the legacy `ram + scratch`
+footprint admission in force. `ram` budgets the process's own resident memory:
 bounded paging cache + non-paged live data + small fixed overhead (and pinned
 random-access windows); **OS page cache for file-backed paging I/O is
-kernel-managed, reclaimable memory outside `ram`** (a host-level cgroup may
-bound total host memory if desired). The F-48e.4 host allocator routes >=1 MiB
-allocations to direct anonymous `MAP_PRIVATE | MAP_ANONYMOUS` mappings with
-`mremap` (`anon_*` counters); `scratch` is admission and explicit-paging
-backing, not an allocator spill target. Non-paged prover data and `<1 MiB`
-allocations are still not bounded by `ram`, so without an external cgroup
-limit it is not a total RSS cap. Do not present `ram` as a
-hard resident cap until F-48e.4/.5 lands. **Gate vs cap (PCS paging slice,
-2026-12-26, historical):** `f48e3-paging-gate.mjs` PASS is a **regression gate
-only**, not the hard-cap acceptance; at that point the hard-cap target was
-**NOT met** — batch at `ram=512 MiB` peaked at 1,443 MiB (931 MiB residual,
-~2.8× the budget) and CT at ~910 MiB (398 MiB residual) because witness
-`w`/`g`, `Derived`/ROM, component witnesses and dense twist/mosaic temporaries
-were non-paged. Those tables were migrated in F-48e.4 and the legacy
-file-backed allocator spill was retired; F-48e stays OPEN until F-48e.5 closes
-with `VmHWM <= ram + small fixed allowance`.
+kernel-managed, reclaimable memory outside `ram`**; `scratch` is disk capacity
+for paging backing, not part of `ram`. For A=24 credit-transfer and batch
+(`T=2^20`) runs, peak RSS/VmHWM MUST be ≤ `ram` + documented fixed allowance
+(32 MiB in the F-48e.5 A/B gate), never OOM/exit 137; no cgroup is required.
+The F-48e.4 host allocator routes >=1 MiB allocations to direct anonymous
+`MAP_PRIVATE | MAP_ANONYMOUS` mappings with `mremap` (`anon_*` counters).
+**F-48e.6 runtime enforcement:** every tracked allocation (global allocator,
+all sizes) is reserved against `ram` + the 32 MiB fixed allowance before
+allocating (and every `zks-paged` cache buffer is charged); actual process
+RSS/VmHWM is also sampled at phase marks and allocation checkpoints. When the
+budget would be exceeded the process aborts with an explicit
+`[memory] ram memory cap exceeded` error naming
+`ram` and the budget, exits non-zero, and writes no proof/instance/receipt.
+`zks doctor` reports `hard resident cap: PASS` for this contract. Honest
+residuals: OS page cache for paged I/O is outside `ram`; wall time and wall
+ratios are informational only (no wall-time bound; optimization deferred to
+F-56/F-57); Windows file-ext path left to F-42. On the 8 GB box the T=2^23
+default gc script still exceeds the cap; under F-48e.6 it ends in
+`clean_refusal` at both `512m/10g` and `1g/10g` (RSS 521.2 / 935.1 MiB,
+explicit memory-cap error, no proof/instance, scratch empty, gate 4/4) — the
+accepted outcome, with a separate owner decision on the default script's RAM
+requirement (script optimization deferred). Historical F-48e.3 gate numbers (before the F-48e.4 migrations)
+stayed above `ram` and were regression-gate-only; the 8 GB-box A/B at F-48e.5
+close measured Option C peak RSS/VmHWM under `ram + 32 MiB` at 256/448/512 MiB
+for A=24 CT and batch with byte-identical proofs (`0e70358d…fe9985` /
+`6dab3860…38ea`) and `zks verify OK`; see `spec/notes/p11-explicit-paging.md`
+and `tasks/feature/F-48e-tasks.md`.
 
 The module rejects at its own boundary — before any runtime code runs — with these IDs.
 A boundary reject produces no receipt and no seal.
@@ -1597,9 +1609,10 @@ placement.
   `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
   free space and live anonymous-mmap allocator counters.
 
-  **F-48e.2/.3 target `ram` partition and migrated paging (2026-12-25, Option C;
-  interim until F-48e.4/.5).** `ram = X` is the target **total process resident**
-  budget, partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
+  **F-48e.2–.6 `ram` partition, explicit paging and runtime enforcement
+  (2026-12-25; closed 2026-12-30, Option C).** `ram = X` is the **total
+  process resident** budget,
+  partitioned in `compiler/crates/zkvm-receipt/src/prover_budget.rs` as
   `X = fixed_floor + pinned_random_window + cache_streams`:
   `fixed_floor = 192 MiB` (non-paged fixed/metadata overhead: vk/code maps,
   `upc_of_pc`, ROM, `rom_fields`, `rels`, `<1 MiB` glibc allocations; also
@@ -1643,40 +1656,59 @@ placement.
   only virtual telemetry partitions of it, not separate caches. Backing tables
   are released at phase end (`PagedTable::release`/`Drop`,
   `BlockStore::drop_table`, slot reuse; covered by an in-process multi-round
-  table/fd regression test). Historical same-binary proof-identical residuals
+  table/fd regression test).   Historical same-binary proof-identical residuals
   above `ram` from those slices: CT pinned ~607–610 MiB, CT address-sorted
-  128 MiB ~748 MiB, batch ~1,914–1,949 MiB. Trace/w/g/commit/PCS were migrated
-  later in F-48e.4 and the legacy file-backed allocator spill is retired; the
-  remaining non-paged residual (Derived/ROM, compact witnesses, Twist
-  cycle-round temporaries) still keeps peak RSS above `ram`, with F-48e.5 box
-  A/B rerun pending. F-48e.5 acceptance is the memory cap + byte-identical
-  proof identity only (owner ruling 2026-12-30): wall time and wall ratios are
-  informational, and prover speed optimization is deferred to F-56/F-57.
+  128 MiB ~748 MiB, batch ~1,914–1,949 MiB. Trace/w/g/commit/PCS, compact
+  witnesses, Derived/ROM and Twist cycle-round temporaries were migrated in
+  F-48e.4, and the legacy file-backed allocator spill is retired. At F-48e.5
+  close the 8 GB-box A/B measured Option C peak RSS/VmHWM ≤ `ram` + 32 MiB
+  documented fixed allowance at 256/448/512 MiB for A=24 credit-transfer and
+  batch (`T=2^20`), no OOM, byte-identical proofs (`0e70358d…fe9985` /
+  `6dab3860…38ea`), `zks verify OK`; the pressure workload's in-memory
+  reference OOMs at 5g/10g while Option C cleanly refuses at 2g scratch
+  (honest pressure-case record). F-48e.5 acceptance is the memory cap +
+  byte-identical proof identity only (owner ruling 2026-12-30): wall time and
+  wall ratios are informational, and prover speed optimization is deferred to
+  F-56/F-57.
+  **F-48e.6 runtime enforcement (2026-12-30):** `zks-paged::budget` holds the
+  process-wide resident budget `ram + 32 MiB`; `ACCOUNTED` accumulates from
+  process start (so frees of pre-`configure` startup allocations balance
+  exactly), `CountingAlloc` reserves every global-allocator request **before**
+  calling `alloc_global` (releasing on OS refusal) and reserves `realloc`
+  growth before resizing, while `AlignedBuf` charges/releases only the Linux
+  direct-mmap path (non-Linux uses the global allocator, avoiding double
+  charge), so allocations and dense prover temporaries that escape the paged
+  store are covered by the same cap. Actual process RSS (`/proc/self/statm`)
+  and peak RSS (`getrusage`) are also sampled at every `memtrace::mark` phase
+  and at 8 MiB allocation checkpoints. When a reserve or RSS sample exceeds the
+  budget the process writes `out-of-model host failure: [memory] ram memory cap
+  exceeded ...` naming `ram` and the budget, exits 1 without unwinding, and no
+  proof/instance/receipt is written (outputs are written only after proving
+  returns; `hostmem::check_resident_budget()` re-checks before returning).
+  Deterministic tests cover a debug-only `ZKS_TEST_MEMORY_CAP_BYTES` CLI
+  over-budget prove/run, a pre-init allocation freed after `configure` without
+  underflow, and a single 128 TiB request aborted with the memory-cap error
+  before OS allocation. On the 8 GB box (Arche at `b3e7af2`), the T=2^23
+  default gc script still has dense prover temporaries (mosaic split tables and
+  sorted write-log/compact-witness tables) that exceed the cap; under
+  enforcement it ends in `clean_refusal`, status 1, at `512m/10g` (195.52 s,
+  RSS 521.2 MiB, `accounted=572072675`, `budget=570425344`,
+  `requested=33554432`) and `1g/10g` (189.65 s, RSS 935.1 MiB,
+  `accounted=1107299578`, `budget=1107296256`, `requested=262144`), no
+  proof/instance, scratch empty, gate 4/4 at both settings — versus the
+  pre-enforcement 965.2 / 1252.9 MiB completing runs. The warning/refusal is
+  accepted; a separate owner decision on the default script's RAM requirement
+  is deferred (script optimization out of scope).
   Admission still checks the calibrated `ram + scratch` logical
   footprint and the RAM partition (`Pinned` if it fits, else `AddressSorted`;
   out-of-model refusal, no proof/receipt). The in-memory A/B switch
   (`ZKS_PAGED_TEST_DISABLE`) exists only under the non-default
   `test-policy-switch` Cargo feature; default release builds compile it out.
   `configure_prover` is process-global and first-call-wins; plans are cached
-  per A. `zks doctor` prints the effective mode/partition and an explicit
-  interim `hard resident cap: WARN`; **do not advertise `ram` as a hard total
-  RSS cap before F-48e.5 and F-48e.6 both close**. OS page cache for `pread`/`pwrite` is
-  kernel-managed/reclaimable and outside `ram`. Evidence:
-  `spec/notes/p11-explicit-paging.md` (§9, F-48e.2/.3 entries).
-
-  **Enforcement requirement (F-48e.6, owner ruling 2026-12-30).** A total
-  resident-memory cap is only a cap if it is enforced at runtime. If a run
-  admitted under `ram = X` would exceed `X` (plus the documented fixed
-  allowance), the host MUST stop that run and MUST report an explicit
-  memory-cap error naming `ram` and the exceeded budget, exit non-zero, and
-  write no proof, instance or receipt. Completing a proof while peak RSS
-  exceeds the advertised cap, or terminating only through an unattributed
-  OOM/SIGKILL, does NOT satisfy this contract. Enforcement is in our own
-  accounting/allocation path (Option C; portable); an external Linux cgroup is
-  optional hardening, never the required mechanism. Evidence for closure MUST
-  include a run that exceeds its budget and ends with the explicit error and
-  no proof; until then `zks doctor` keeps `hard resident cap: WARN` and
-  `ram` is not advertised as a hard total RSS cap.
+  per A. `zks doctor` prints the effective mode/partition and
+  `hard resident cap: PASS` (no cgroup required; OS page cache for
+  `pread`/`pwrite` is kernel-managed/reclaimable and outside `ram`). Evidence:
+  `spec/notes/p11-explicit-paging.md` (§9, F-48e.2–.6 entries).
 
   **Streaming `g` (implemented 2026-12-26; F-48e.4):** the flat packed witness
   `g` (`PackedBits::zero(1 << ell)`, 256 MiB at batch) and per-segment temp
@@ -1899,3 +1931,4 @@ placement.
 | 2026-12-27 (p) | **F-48e.4 slice-4 — retire `MAP_SHARED` spill as default bound:** `hostmem` global hooks serve >=1 MiB allocations via direct anonymous `MAP_PRIVATE|MAP_ANONYMOUS` `mmap` with `mremap(MREMAP_MAYMOVE)` and `munmap` (no `ram_budget` double reservation, no file-backed scratch spill); legacy `Manager` pool + `ZKS_HOSTMEM_LEGACY_POOL=1` opt-in retained for admission checks/unit tests, `<1 MiB` stays on glibc and is covered by the budget fixed floor; new `anon_*` counters in `--memory-stats`. Proof hashes unchanged (`0e70358d…fe9985` CT 467,670 B; `6dab3860…38ea` batch 569,414 B), `zks-prover` lib 13/13, `zks-memcheck --features prover` 8/8, `zks-pcs --features paged` 4/4, `zks-paged` 12/12, vector 102/102, `cargo check -p zks-verifier`, `verifier.wasm` `3e1f19c3…` unchanged. Local WSL no-cgroup peak RSS before (`fa34d66` gate) -> after (slice-4): CT @256/512 **507.3/766.6 -> 424.3/689.5 MiB**, batch @256/512 **721.2/895.8 -> 645.2/893.1 MiB**; walls CT 54.74/53.28 s, batch 150.74/145.43 s. Hard cap NOT met (pinned 128 MiB `m0` window, compact witnesses, `Derived`/execution and Twist cycle-round temporaries remain); F-48e OPEN. |
 | 2026-12-27 (q) | **F-48e.4 lean keygen/execution (prover-only):** `zks_prover::lean` builds the exact `expand` ROM/`upc_of_pc` once via public `expand_instr`/`decode` (no `instrs`/`counts`/`code.clone()`/`cycles_of_pc` BTreeMaps) and runs the VM loop directly against `vm.ram` (no `VMResult.ram` clone), reusing `Program` and the shared `Arc<Vec<Row>>` ROM for `Derived`; `zks-sdk` prove entry points use `derived_and_execute_lean`, dense `Derived::new`/`execute_with_derived` unchanged. Unit test `lean_program_matches_expand_rom_and_upc` (incl. `jalr`/`ecall` explicit `seq=0`) and exact ROM diff = 0 rows on real CT/batch vks; proof hashes unchanged (`0e70358d…fe9985` CT 467,670 B; `6dab3860…38ea` batch 569,414 B), local @256 MiB RSS 424.3→417.5 MiB CT / 645.2→636.1 MiB batch, walls 52.20/161.26 s; verifier.wasm `3e1f19c3…` unchanged; F-48e OPEN. |
 | 2026-12-27 (r) | **F-48e.4 budget model + AddressSorted at 256/448/512 MiB:** `prover_budget` fixed floor 16→192 MiB, stream minimum 112→64 MiB (32 twist + 32 other), pinned baseline 384 MiB; new `PINNED_MODE_MIN_RAM_BYTES=1 GiB` and shared `effective_random_access_mode` unify `zks-sdk` admission, `paged::m0_policy`/`build_plan` (no admission-panic assert), and `zks doctor`; `logical_paged_scratch_bytes` adds the F-48e.5 multi-stream `w-bits`+`g-bits`+PCS `f`+Merkle checklist. 256/448/512 MiB now use AddressSorted (no 128 MiB pinned `m0` window; one shared cache = ram-192 MiB = 64/256/320 MiB); <256 MiB refuses cleanly (doctor WARN). `hard resident cap: WARN` retained (no cap claim before F-48e.5). Proof hashes unchanged; local no-cgroup RSS @256/448/512 CT **373.2/568.4/619.2 MiB** (walls 55.68/51.51/51.27 s), batch **574.5/771.3/834.6 MiB** (walls 164.71/149.57/148.29 s); residual ~120 MiB CT / ~323 MiB batch (Derived/ROM, compact witnesses, Twist cycle-round temporaries). Budget/paged/CLI tests, compiler clippy `-D warnings`, vector 102/102, verifier.wasm `3e1f19c3…` unchanged; regression gate f48e3-paging-gate.mjs PASS with tightened allowances (residual +32 MiB): CT @256/448/512 373.2/567.7/631.5 MiB, batch 580.3/775.2/836.0 MiB, full_verify=OK; gate read-thrash guard raised to 64 GiB with wall ceilings CT 90 s / batch 240 s for sequential paged folds served from OS page cache. Hard cap NOT met; F-48e stays OPEN. |
+| 2026-12-30 (a) | **F-48e.6 runtime enforcement closes F-48e — `[memory] ram` is the total process resident-memory cap for A=24 CT/batch (F-48e.4/F-48e.5/F-48e DONE):** Option C explicit paging over one bounded `zks-paged` cache; peak RSS/VmHWM <= `ram` + 32 MiB documented fixed allowance (no OOM), OS page cache for paged I/O outside `ram`, `scratch` is disk capacity, no cgroup required. F-48e.6 adds `zks-paged::budget` (process-wide budget `ram + 32 MiB`): `ACCOUNTED` accumulates from process start (so frees of pre-`configure` startup allocations balance exactly), `CountingAlloc` reserves every global-allocator request **before** calling `alloc_global` (releasing on OS refusal) and reserves `realloc` growth before resizing, `AlignedBuf` charges/releases only the Linux direct-mmap path (non-Linux uses the global allocator, avoiding double charge), and actual RSS (`/proc/self/statm`) / peak RSS (`getrusage`) is sampled at every phase mark and 8 MiB allocation checkpoint; an over-budget run aborts with `out-of-model host failure: [memory] ram memory cap exceeded ...` naming `ram` and the budget, exits 1, and writes no proof/instance/receipt (verified by `f48e6_over_budget_prove_aborts_with_memory_cap_error_and_no_proof`, `pre_init_free_budget`, and `over_budget_reservation` tests). `zks doctor` prints `hard resident cap: PASS`; CLI tests/docs/spec updated. 8 GB box A/B (develop `de3dcce` binaries, same proofs): CT T=2^18 in-memory 16.20 s/1015.3 MiB, Option C 256/448/512 MiB 32.28/31.27/30.93 s at 178.0/374.2/434.1 MiB; batch T=2^20 in-memory 37.54 s/1558.6 MiB, Option C 94.36/85.15/88.54 s at 241.3/433.8/494.8 MiB; all proofs byte-identical (`0e70358d…fe9985` 467,670 B / `6dab3860…38ea` 569,414 B), `zks verify OK`, wall ratios informational only (CT 1.91–1.99×, batch 2.27–2.51×); no wall-time acceptance limit (owner ruling 2026-12-30), optimization deferred to F-56/F-57. gc-pressure T=2^23: in-memory 5g/10g OOM after 64.22 s at 7159 MiB RSS; Option C clean_refusal at 2g scratch (~2.5–2.7 s). gc-decision default gc script T=2^23 under F-48e.6 (8 GB box Arche at `b3e7af2`): ends in `clean_refusal`, status 1, at `512m/10g` (195.52 s, RSS 521.2 MiB, `accounted=572072675`, `budget=570425344`, `requested=33554432`) and `1g/10g` (189.65 s, RSS 935.1 MiB, `accounted=1107299578`, `budget=1107296256`, `requested=262144`), with the explicit `[memory] ram memory cap exceeded` error, no proof/instance, scratch empty, gate 4/4 at both settings; dense prover temporaries (mosaic split tables, sorted write-log/compact-witness tables) still exceed the cap, so the warning/refusal is accepted and the default script's RAM requirement is a separate owner decision (script optimization out of scope). Honest residuals: OS page cache, informational performance overhead, Windows file-ext left to F-42. No proof/receipt/wire/image change; pinned hashes and `verifier.wasm 3e1f19c3…` unchanged. |

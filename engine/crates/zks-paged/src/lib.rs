@@ -35,6 +35,8 @@
 //!   see the `m0_random_access_needs_pinned_window` test and `src/bin/access_model.rs`.
 //! - Windows `FileExt` support is deferred to F-42; see `read_at`/`write_at`.
 
+pub mod budget;
+
 use std::alloc::{Layout, dealloc};
 #[cfg(not(target_os = "linux"))]
 use std::alloc::alloc_zeroed;
@@ -225,8 +227,12 @@ impl AlignedBuf {
         // buffers through glibc instead pins them in the main arena high-water
         // mark across phases (F-48e.4 slice-3f), inflating peak RSS well above
         // the bounded cache working set even though `cached_blocks()` is low.
+        // F-48e.6: charge/release the direct-mmap path only; on non-Linux the
+        // `alloc_zeroed` fallback routes through the global allocator, which
+        // already charges the block (no double charge or double release).
         #[cfg(target_os = "linux")]
         let ptr = {
+            budget::charge(len as u64);
             // `block_bytes` is a power of two >= 4096, hence page-aligned.
             let p = unsafe {
                 libc::mmap(
@@ -239,6 +245,7 @@ impl AlignedBuf {
                 )
             };
             if p == libc::MAP_FAILED {
+                budget::release(len as u64);
                 return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
             }
             p as *mut u8
@@ -281,6 +288,7 @@ impl Drop for AlignedBuf {
             // SAFETY: `self.ptr`/`self.len` came from `mmap` with this exact
             // length and is never released elsewhere; Drop runs once.
             unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.len); }
+            budget::release(self.len as u64);
             return;
         }
         #[cfg(not(target_os = "linux"))]
@@ -290,6 +298,8 @@ impl Drop for AlignedBuf {
         if let Ok(layout) = Layout::from_size_align(self.len, 64) {
             unsafe { dealloc(self.ptr, layout); }
         }
+        // Non-Linux `alloc_zeroed`/`dealloc` go through the global allocator,
+        // which charges/releases the block; Linux's mmap path released above.
     }
 }
 

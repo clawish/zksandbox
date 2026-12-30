@@ -893,6 +893,10 @@ fn prove_execution_impl(
         PcsProof::Ligerito(rs_proof, lig_proof)
     };
     crate::memtrace::mark("pcs open");
+    // F-48e.6: final resident-budget check before returning the proof; if the
+    // process peak exceeded the configured cap at any point, abort with the
+    // explicit memory-cap error so no proof/instance/receipt is written.
+    crate::hostmem::check_resident_budget();
 
     Ok((
         inst,

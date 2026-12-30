@@ -535,6 +535,8 @@ fn host_memory_config_proof_identity_stats_and_doctor() {
     assert!(err.contains("pool_capacity_bytes=536870912"), "{err}");
     assert!(err.contains("anon_allocs=") && err.contains("anon_live_bytes="), "{err}");
     assert!(err.contains("anon_peak_live_bytes=") && err.contains("anon_failures="), "{err}");
+    assert!(err.contains("budget_bytes=570425344"), "{err}");
+    assert!(err.contains("accounted_bytes=") && err.contains("peak_accounted_bytes="), "{err}");
     assert!(
         !err.contains("file_allocs=")
             && !err.contains("ram_live_bytes=")
@@ -562,6 +564,8 @@ fn host_memory_config_proof_identity_stats_and_doctor() {
     assert!(so.contains("host memory manager: PASS"), "{so}");
     assert!(so.contains("pool_capacity_bytes=") && so.contains("anon_allocs=") && so.contains("anon_live_bytes="), "{so}");
     assert!(so.contains("anon_peak_live_bytes=") && so.contains("anon_failures="), "{so}");
+    assert!(so.contains("budget_bytes=570425344"), "{so}");
+    assert!(so.contains("accounted_bytes=") && so.contains("peak_accounted_bytes="), "{so}");
     assert!(
         !so.contains("file_allocs=")
             && !so.contains("ram_live_bytes=")
@@ -1388,7 +1392,8 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     let repo_s = repo_root().to_str().unwrap().to_string();
     let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
 
-    // Default 1g RAM: target partition PASS, interim hard-cap WARN (non-fatal).
+    // Default 1g RAM: target partition PASS, hard resident cap PASS after the
+    // 8 GB box confirmation closed F-48e.6.
     let out = zks_in(&cwd, &["doctor"], &envs);
     assert!(out.status.success(), "doctor default: {}", String::from_utf8_lossy(&out.stderr));
     let so = stdout(&out);
@@ -1396,8 +1401,12 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(so.contains("fixed floor 192.00 MiB + pinned m0_list window 128.00 MiB + cache/streams 704.00 MiB"), "{so}");
     assert!(so.contains("twist 469.33 MiB + other 234.67 MiB"), "{so}");
     assert!(so.contains("minimum ram 384.00 MiB"), "{so}");
-    assert!(so.contains("hard resident cap: WARN"), "{so}");
-    assert!(so.contains("Shout ra/phi/columns are paged in one shared cache"), "{so}");
+    assert!(so.contains("hard resident cap: PASS"), "{so}");
+    assert!(!so.contains("hard resident cap: WARN"), "{so}");
+    assert!(so.contains("ram is the total process resident-memory budget for A=24 CT/batch"), "{so}");
+    assert!(so.contains("every tracked allocation is reserved against ram + 32 MiB"), "{so}");
+    assert!(so.contains("aborts at runtime with an explicit memory-cap error"), "{so}");
+    assert!(so.contains("OS page cache for paged I/O is outside ram"), "{so}");
     assert!(so.contains("one shared cache - twist/m0 figures are virtual telemetry partitions"), "{so}");
     assert!(so.contains("result: PASS"), "{so}");
 
@@ -1459,4 +1468,82 @@ fn f48e2_doctor_partition_and_ram_partition_admission_refusal() {
     assert!(!receipt.exists(), "refused run must not write a receipt");
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn f48e6_over_budget_prove_aborts_with_memory_cap_error_and_no_proof() {
+    // The deterministic cap override is compiled into debug builds only
+    // (release `zks` always enforces `ram + 32 MiB` from the resolved config).
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-memcap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let elf = dir.join("fib.elf");
+    let vk = dir.join("vk.bin");
+    let proof = dir.join("proof.bin");
+    let inst = dir.join("inst.bin");
+    let receipt = dir.join("receipt.json");
+    std::fs::write(&elf, make_elf(&fib_program())).expect("write elf");
+    let (elf_s, vk_s, proof_s, inst_s) = (
+        elf.to_str().unwrap(),
+        vk.to_str().unwrap(),
+        proof.to_str().unwrap(),
+        inst.to_str().unwrap(),
+    );
+    let mut args = vec!["keygen", "--elf", elf_s, "--out", vk_s, "--profile", "test"];
+    args.extend(ABI);
+    let out = zks(&args);
+    assert!(out.status.success(), "keygen: {}", stdout(&out));
+
+    // 4 MiB cap: above process startup accounting, below both the process
+    // baseline RSS and what even the tiny A=4/T=64 proof needs, so the abort
+    // happens at runtime during proving with the explicit memory-cap error
+    // and no output files.
+    const CAP: u64 = 4 << 20;
+    let cap = CAP.to_string();
+    let out = zks_env(
+        &[
+            "prove", "--vk", vk_s, "--elf", elf_s, "--out", proof_s,
+            "--instance", inst_s, "--ram", "512m", "--scratch", "0",
+        ],
+        &[("ZKS_TEST_MEMORY_CAP_BYTES", &cap)],
+    );
+    assert!(!out.status.success(), "over-budget prove must exit non-zero");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("out-of-model host failure: [memory] ram memory cap exceeded"),
+        "{err}"
+    );
+    assert!(err.contains("ram=536870912 bytes"), "{err}");
+    assert!(err.contains(&format!("budget={CAP} bytes")), "{err}");
+    assert!(err.contains("test budget override"), "{err}");
+    assert!(err.contains("no proof and no receipt produced"), "{err}");
+    assert!(!proof.exists(), "aborted prove must not write a proof");
+    assert!(!inst.exists(), "aborted prove must not write an instance");
+
+    // `zks run` proves through the same guard: an over-budget run writes no
+    // receipt.
+    let bundle = repo_root().join("examples/echo");
+    let out = zks_env(
+        &[
+            "run",
+            bundle.join("script.js").to_str().unwrap(),
+            "--input-file",
+            bundle.join("input.txt").to_str().unwrap(),
+            "--ram", "512m", "--scratch", "0",
+            "--out", receipt.to_str().unwrap(),
+        ],
+        &[("ZKS_TEST_MEMORY_CAP_BYTES", &cap)],
+    );
+    assert!(!out.status.success(), "over-budget run must exit non-zero");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("out-of-model host failure: [memory] ram memory cap exceeded"),
+        "{err}"
+    );
+    assert!(!receipt.exists(), "aborted run must not write a receipt");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

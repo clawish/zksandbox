@@ -576,7 +576,7 @@ F-48e.4/.5.)
 - Not in this slice: trace/w/g/commit/Shout/PCS migration and retiring the
   F-48 mmap spill (F-48e.4), same-box 8 GB A/B and hard-cap claim (F-48e.5).
 
-## F-48e.4 — partial progress (2026-12-25; slice remains OPEN)
+## F-48e.4 — partial progress (2026-12-25; closed by F-48e.5 2026-12-30)
 
 The remaining resident working set is large and spread across several
 subsystems; work is landing in reviewed stages. **Stage 1 (this commit):**
@@ -1122,8 +1122,8 @@ single mode rule shared by admission, `paged::m0_policy`/`build_plan` and
 cache = `ram - 192 MiB` (64/256/320 MiB, virtual m0 sorted stream 16 MiB).
 `logical_paged_scratch_bytes(a, log2_t)` records the coexisting logical
 paged scratch (`w-bits`, `g-bits`, PCS level-0 `f`, Merkle layers) for the
-F-48e.5 checklist. Below 256 MiB admission refuses cleanly; doctor keeps
-`hard resident cap: WARN` until F-48e.5 sign-off.
+F-48e.5 checklist. Below 256 MiB admission refuses cleanly; since F-48e.5 closed (2026-12-30)
+doctor prints `hard resident cap: PASS`.
 
 Local WSL no-cgroup measurement (proof hashes `0e70358d…` / `6dab3860…`
 byte-identical, distinct scratch dirs, no cgroup):
@@ -1186,4 +1186,126 @@ wall-ratio check/`--wall-ratio` option and the fixed 900 s/720 s proof
 timeouts: proof runs are unbounded by default with an opt-in
 `--run-timeout <seconds>` safety cap, so a slow Option C proof finishes
 instead of being killed. F-48e/F-48e.4 remain OPEN pending Arche's
-`gc-decision` rerun and final box summary.
+`gc-decision` rerun and final box summary (superseded by the F-48e.6 close
+below).
+
+## F-48e.5 final close — 8 GB box evidence (2026-12-30)
+
+Owner rulings (2026-12-30, final): F-48e.5 acceptance = memory cap (Option C
+peak RSS/VmHWM ≤ `ram` + documented fixed allowance, 32 MiB, no OOM) +
+byte-identical proofs / `zks verify OK`; **no wall-time acceptance limit** (wall
+time and ratios informational only); optimization deferred to F-56/F-57; the
+F-40 mmap+cgroup reference is retired. `[memory] ram` is now the total process
+resident-memory cap for A=24 CT/batch (OS page cache for paged I/O is outside
+`ram`; `scratch` is disk capacity; no cgroup required); `zks doctor` prints
+`hard resident cap: PASS` (interim WARN removed).
+
+8 GB box A/B (Arche; develop `de3dcce` binaries; same proofs after gate/docs-only
+changes; all proofs pinned `0e70358d…fe9985` CT / `6dab3860…38ea` batch,
+`zks verify OK`, scratch empty):
+
+| Case | T | Arm | ram | Wall (informational) | Peak RSS |
+| --- | --- | --- | --- | --- | --- |
+| credit-transfer | 2^18 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 16.20 s | 1015.3 MiB |
+| credit-transfer | 2^18 | Option C | 256m | 32.28 s | 178.0 MiB |
+| credit-transfer | 2^18 | Option C | 448m | 31.27 s | 374.2 MiB |
+| credit-transfer | 2^18 | Option C | 512m | 30.93 s | 434.1 MiB |
+| batch | 2^20 | in-memory (`ZKS_PAGED_TEST_DISABLE=1`, switch build) | 1g | 37.54 s | 1558.6 MiB |
+| batch | 2^20 | Option C | 256m | 94.36 s | 241.3 MiB |
+| batch | 2^20 | Option C | 448m | 85.15 s | 433.8 MiB |
+| batch | 2^20 | Option C | 512m | 88.54 s | 494.8 MiB |
+
+All Option C points stay under `ram` + 32 MiB allowance with no OOM. Wall
+ratios Option C/in-memory (informational only): CT 1.99× / 1.93× / 1.91×,
+batch 2.51× / 2.27× / 2.36× at 256 / 448 / 512 MiB.
+
+- **gc-pressure (T=2^23):** in-memory reference (`--gc-pressure-ram 5g
+  --gc-pressure-scratch 10g`) OOM after 64.22 s at 7159 MiB RSS; Option C at
+  256/448/512 MiB with 2g scratch ends in `clean_refusal` (~2.5–2.7 s) because
+  the pressure workload needs more than 2g scratch. Recorded honestly (scratch
+  capacity limit, not a resident-cap pass claim).
+- **gc-decision (default gc script, T=2^23) — superseded by F-48e.6:** the
+  pre-enforcement F-48e.5 run at 512m/10g wrote a 748,926 B proof
+  (`6e566991…be1665`) but peaked at 965.2 MiB (cap 544 MiB); at 1g/10g it
+  peaked at 1252.9 MiB (cap 1056 MiB). That claim was invalid because dense
+  prover temporaries escaped the custom Option C accounting. Under F-48e.6
+  enforcement (below) both points end in `clean_refusal` with the explicit
+  memory-cap error and no proof.
+
+## F-48e.6 — runtime enforcement of `ram` (2026-12-30, closed at `b3e7af2`)
+
+**What escaped the old accounting:** the pre-F-48e.6 budget only governed
+`zks-paged` cache buffers and a subset of prover allocations. In the T=2^23
+gc-decision path dense prover temporaries allocated through the global
+allocator were outside that accounting: mosaic `split_batch_prove_source`
+`gt`/`et` (`Vec<K>` of `1 << (ell - 10)` = 2^24 entries, ~256 MiB each),
+`PagedWriteLog::new` dense `sorted_eval` (key/value vectors over unique
+addresses, up to ~320 MiB) and `grp_scratch` (T*4 B = 32 MiB), compact-witness
+`ram_state` HashMap/`keys` and `sorted_unique_addresses`, plus transient
+compact-witness reloads. Allocations <1 MiB on glibc arenas, stack and
+file-backed resident pages were never checked either.
+
+**Enforcement (our own code, no cgroup/OS OOM dependency):**
+- `engine/crates/zks-paged/src/budget.rs` — process-wide resident budget
+  `ram + 32 MiB` (`FIXED_ALLOWANCE_BYTES`). `hostmem::init` configures it from
+  the resolved `[memory] ram`. `charge`/`release`/`adjust` track live
+  accounted bytes and abort on over-budget; `fatal_cap` writes the explicit
+  error to stderr with raw `write` (allocation-free) and `_exit(1)`:
+  `out-of-model host failure: [memory] ram memory cap exceeded (...): ram=...
+  bytes, budget=... bytes (ram + 33554432 bytes fixed allowance), accounted=...
+  bytes, requested=... bytes; no proof and no receipt produced`.
+- `ACCOUNTED` accumulates from process start while inactive, so frees of
+  pre-`configure` startup allocations balance exactly and `configure()` does
+  not reset the counter (unit test `pre_init_allocation_freed_after_configure_does_not_underflow`
+  and `engine/crates/zks-prover/tests/pre_init_free_budget.rs`).
+- `memtrace.rs` `CountingAlloc` **reserves** every global-allocator request
+  (`alloc`/`alloc_zeroed`) before calling `alloc_global` (releasing the
+  reservation if the OS refuses) and reserves `realloc` growth before
+  resizing, so an over-budget request aborts with the memory-cap error
+  before any oversized allocation is attempted; `zks-paged::AlignedBuf`
+  charges/releases only the Linux direct-mmap path (non-Linux goes through
+  the global allocator, avoiding a double charge). Deterministic test
+  `engine/crates/zks-prover/tests/over_budget_reservation.rs` asserts a
+  single 128 TiB request ends with the memory-cap error before OS allocation.
+- Actual resident memory is sampled with raw `/proc/self/statm` RSS and
+  `getrusage` peak RSS at every `memtrace::mark` phase, at 8 MiB allocation
+  checkpoints (`charge`), and once more via `hostmem::check_resident_budget()`
+  before a proof is returned/encoded — bounding untracked resident pages
+  (allocator arenas, stack, binary/file-backed mappings) too. Over-budget RSS
+  aborts with the same error naming `ram`, budget, `resident_rss`, `peak_rss`.
+- Outputs are written only after proving returns, so an abort leaves no
+  proof/instance/receipt. A debug-only `ZKS_TEST_MEMORY_CAP_BYTES` override
+  (not compiled into release) powers the deterministic CLI test
+  `f48e6_over_budget_prove_aborts_with_memory_cap_error_and_no_proof`:
+  non-zero exit, `[memory] ram memory cap exceeded` error naming `ram`/budget,
+  no proof/instance, and `zks run` writes no receipt.
+
+**Evidence (8 GB box, Arche at `b3e7af2`, no cgroup, release binary):**
+- `f48e5-ab-gate.mjs --case gc-decision --arm option-c` at `--ram 512m
+  --scratch 10g`: `clean_refusal`, status 1, wall 195.52 s (informational),
+  RSS 521.2 MiB, `accounted=572072675` against `budget=570425344`
+  (512 MiB + 32 MiB), `requested=33554432`; explicit memory-cap error, no
+  proof/instance, scratch empty, gate 4/4.
+- Same gate at `--ram 1g --scratch 10g`: `clean_refusal`, status 1, wall
+  189.65 s (informational), RSS 935.1 MiB, `accounted=1107299578` against
+  `budget=1107296256` (1 GiB + 32 MiB), `requested=262144`; explicit
+  memory-cap error, no proof/instance, scratch empty, gate 4/4. The default
+  gc script still exceeds the cap at both settings; the warning/refusal is
+  accepted and the script's RAM decision remains separate (optimization out
+  of scope).
+- Under-budget CT/batch gate runs on the same binary: `proof`, pinned hashes
+  byte-identical (`0e70358d…fe9985` CT 467,670 B; `6dab3860…38ea` batch
+  569,414 B), `zks verify OK`, scratch empty, `verifier.wasm 3e1f19c3…`
+  unchanged.
+- **Honest residuals:** OS page cache for `pread`/`pwrite` is outside `ram`;
+  every tracked allocation is reserved before allocating and every paged
+  cache buffer is charged, and untracked resident pages (glibc arenas, stack,
+  binary/file-backed mappings) are bounded by the RSS/peak-RSS sampling at
+  phase marks and 8 MiB checkpoints (a
+  transient overshoot between checkpoints still aborts the run at the next
+  checkpoint/final check and writes no proof); performance overhead is
+  informational (no wall-time bound; optimization deferred to F-56/F-57);
+  Windows file-ext path left to F-42.
+- **Status:** F-48e.4, F-48e.5, F-48e.6 and F-48e are **DONE** (2026-12-30).
+  No proof/receipt/wire/image change; pinned hashes and `verifier.wasm
+  3e1f19c3…` unchanged.

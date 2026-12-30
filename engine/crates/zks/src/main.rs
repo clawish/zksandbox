@@ -2132,9 +2132,8 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         );
     }
     println!(
-        "hard resident cap: WARN (interim: PCS/tree, w/g witness, twist hist/vtab, sorted m0_list and Shout ra/phi/columns are paged in one shared cache and the F-48 MAP_SHARED spill is retired, but Derived/ROM, compact witnesses and Twist cycle-round temporaries still leave a non-paged residual; ram is not yet a total process resident cap until F-48e.4/.5 sign-off; use cgroup MemoryMax if a total-host cap is needed)"
+        "hard resident cap: PASS (ram is the total process resident-memory budget for A=24 CT/batch, confirmed on the 8 GB box: every tracked allocation is reserved against ram + 32 MiB documented fixed allowance before allocating and paged cache buffers are charged, actual RSS/VmHWM is sampled at phase marks and allocation checkpoints, and an over-budget run aborts at runtime with an explicit memory-cap error and writes no proof/instance/receipt; OS page cache for paged I/O is outside ram; no cgroup required)"
     );
-    warnings += 1;
     let recommended = find_repo_root()
         .ok()
         .and_then(|root| doctor_recommended_min_pool(&root, resolved.image_default.as_deref()));
