@@ -902,13 +902,14 @@ backend verbs remain available as an escape hatch; the public commands are:
 zks compile <script.js> -o <bundle.zks> [--image <profile|name@release>] [--config <path>]
 zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
         [--seed-hex <64hex>] [--image <profile|name@release>] [--config <path>]
-        [--ram <size>] [--scratch <size>]
+        [--ram <size>] [--scratch <size>] [--timeout <duration|0>]
 zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
         [--seed-hex <64hex>] [--image <profile|name@release>] [--config <path>]
-        [--ram <size>] [--scratch <size>] [--max-t <n>] [--out <receipt.json>]
+        [--ram <size>] [--scratch <size>] [--timeout <duration|0>] [--max-t <n>] [--out <receipt.json>]
 zks prove <bundle.zks | script.js> [...] --out <proof> --instance <inst>
+        [--timeout <duration|0>]
 zks verify --vk <vk> --instance <inst> --proof <proof>
-zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
+zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--timeout <duration|0>]
 zks init [--global]
 zks image <list|add|info|use|remove> [options]
 zks --help    (also printed by a bare `zks`)
@@ -937,29 +938,33 @@ zks --version | -V
   policy cap; if `T <= n`, it proves and emits the receipt normally. Omitted
   means no explicit cap. This is host-side policy only: no guest meter, no
   receipt field, no wire change.
-- **Host memory config flags** (`--config <path>`, `--ram <size>`,
-  `--scratch <size>`, `--memory-stats`) are accepted by `prerun`, `run`,
-  `prove`, and `doctor`. Precedence is `--config` > project
+- **Host config flags** (`--config <path>`, `--ram <size>`,
+  `--scratch <size>`, `--timeout <duration|0>`, `--memory-stats`) are accepted
+  by `prerun`, `run`, `prove`, and `doctor`. Precedence is `--config` > project
   `.zksandbox/config.toml` (nearest ancestor of cwd) > user
   `~/.zksandbox/config.toml` > defaults (`ram=1g`, `scratch=2g`,
-  `scratch_dir=~/.zksandbox/tmp`); `--ram`/`--scratch` override per run. Zero
+  `scratch_dir=~/.zksandbox/tmp`, `[run] timeout=300s`);
+  `--ram`/`--scratch`/`--timeout` override per run. Zero
   config works silently. Admission uses the configured `ram + scratch` pool; a
   too-small pool refuses cleanly before proving as an out-of-model host failure
   (no proof, instance or receipt). `scratch=0` is pure RAM.
-- **`zks init [--global]`** optionally writes a commented `[memory]` template
-  to `./.zksandbox/config.toml` (or `~/.zksandbox/config.toml` with `--global`);
-  it is never auto-run and never overwrites an existing file.
+- **`zks init [--global]`** optionally writes a commented `[memory]`/`[run]`
+  template to `./.zksandbox/config.toml` (or `~/.zksandbox/config.toml` with
+  `--global`); it is never auto-run and never overwrites an existing file.
 - **Host run timeout (F-53; outside the receipt).** `[run] timeout = "300s"`
-  (host config, default **300s**; `0` disables) and `--timeout <duration>` on
-  `run`/`prove`/`prerun` bound wall-clock time for the host computation
-  (execution + proving). Precedence: `--timeout` > config file > default 300s.
-  On expiry the host stops as an **out-of-model host failure** (e.g. `error:
-  host run timed out after 300s; no proof and no receipt produced`, nonzero
-  exit) — no guest status, no partial proof/instance, no receipt; `zks verify`
-  is not subject to it. The timeout is a host wall guard only: `--max-t`
-  remains the deterministic cost cap; successful proofs/receipts and the guest
-  computation are unchanged. `zks init` template and `zks doctor` show the
-  effective value.
+  (host config, default **300s**; `"0"`/`0` disables; decimal seconds or an
+  integer with `s`/`m`/`h` suffix) and `--timeout <duration|0>` on
+  `run`/`prove`/`prerun` bound wall-clock time for in-process host execution +
+  proving. Precedence: `--timeout` > config file > default 300s. On expiry the
+  watchdog writes `error: host run timed out after <n>s; no proof and no
+  receipt produced` and exits 124 as an **out-of-model host failure** — no
+  guest status, no partial proof/instance/receipt, scratch backing files
+  unlinked at open and left clean. The watchdog is armed only around in-process
+  host computation (not during compile-on-demand subprocesses or verification);
+  `zks verify` has no timeout. The timeout is a host wall guard only: `--max-t`
+  remains the deterministic cost cap; successful proofs/receipts, `T`,
+  placement determinism and the guest computation are unchanged. `zks init`
+  template and `zks doctor` show the effective value with its source.
 - **`zks image <list|add|info|use|remove>` (0.3, F-47, host-level)** manages
   official image bundles from `images/official-images.json`
   (`--index <path>` / `ZKS_IMAGE_INDEX` override for local fake indexes).
@@ -974,9 +979,9 @@ zks --version | -V
   and are unchanged. No protocol/receipt/proof/image-byte change; custom/local
   builds are never forced through the registry and the bundled default works
   offline.
-- **`zks doctor [--config <path>] [--ram <size>] [--scratch <size>]`** is the
+- **`zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--timeout <duration|0>]`** is the
   standalone read-only diagnostic: reports host total/available memory, cgroup
-  headroom, effective `ram`/`scratch`/`scratch_dir` with source, scratch free
+  headroom, effective `ram`/`scratch`/`scratch_dir`/`run timeout` with source, scratch free
   space, pool capacity and live/peak accounting, image-profile presence and
   script toolchain availability (`node`, `clang-20`, `cargo`, `rustc`), with
   PASS/WARN/FAIL lines and nonzero exit on a blocking failure (including a
@@ -1593,12 +1598,15 @@ placement.
   ram = "1g"          # default 1g (RAM budget)
   scratch = "2g"      # default 2g (explicit disk scratch; 0 = pure RAM)
   # scratch_dir = "~/.zksandbox/tmp"   # default user-level, must be a real disk (not tmpfs)
+
+  [run]
+  # timeout = "300s"  # default host wall-clock timeout (0 disables; F-53)
   ```
 
   Total working capacity = `ram + scratch` (host-only; never in a receipt).
   Config resolution: `--config <path>` > project `.zksandbox/config.toml`
   (nearest ancestor of cwd) > user `~/.zksandbox/config.toml` > defaults;
-  `--ram`/`--scratch` override per run; `zks init` optionally writes a template
+  `--ram`/`--scratch`/`--timeout` override per run; `zks init` optionally writes a template
   `.zksandbox/config.toml` (zero-config works without it). All legacy manager
   environment variables are removed (no compatibility window pre-release). Admission MUST
   accept workloads that fit the configured `ram + scratch` pool (the old
@@ -1606,7 +1614,7 @@ placement.
   still refuse cleanly as an out-of-model host failure when the pool is too
   small. `scratch=0` selects pure RAM with no explicit paged backing and is
   byte-identical to a scratch-backed run.
-  `zks doctor` reports effective ram/scratch/scratch_dir, their source, scratch
+  `zks doctor` reports effective ram/scratch/scratch_dir/run timeout, their source, scratch
   free space and live anonymous-mmap allocator counters.
 
   **F-48e.2–.6 `ram` partition, explicit paging and runtime enforcement
@@ -1933,3 +1941,4 @@ placement.
 | 2026-12-27 (r) | **F-48e.4 budget model + AddressSorted at 256/448/512 MiB:** `prover_budget` fixed floor 16→192 MiB, stream minimum 112→64 MiB (32 twist + 32 other), pinned baseline 384 MiB; new `PINNED_MODE_MIN_RAM_BYTES=1 GiB` and shared `effective_random_access_mode` unify `zks-sdk` admission, `paged::m0_policy`/`build_plan` (no admission-panic assert), and `zks doctor`; `logical_paged_scratch_bytes` adds the F-48e.5 multi-stream `w-bits`+`g-bits`+PCS `f`+Merkle checklist. 256/448/512 MiB now use AddressSorted (no 128 MiB pinned `m0` window; one shared cache = ram-192 MiB = 64/256/320 MiB); <256 MiB refuses cleanly (doctor WARN). `hard resident cap: WARN` retained (no cap claim before F-48e.5). Proof hashes unchanged; local no-cgroup RSS @256/448/512 CT **373.2/568.4/619.2 MiB** (walls 55.68/51.51/51.27 s), batch **574.5/771.3/834.6 MiB** (walls 164.71/149.57/148.29 s); residual ~120 MiB CT / ~323 MiB batch (Derived/ROM, compact witnesses, Twist cycle-round temporaries). Budget/paged/CLI tests, compiler clippy `-D warnings`, vector 102/102, verifier.wasm `3e1f19c3…` unchanged; regression gate f48e3-paging-gate.mjs PASS with tightened allowances (residual +32 MiB): CT @256/448/512 373.2/567.7/631.5 MiB, batch 580.3/775.2/836.0 MiB, full_verify=OK; gate read-thrash guard raised to 64 GiB with wall ceilings CT 90 s / batch 240 s for sequential paged folds served from OS page cache. Hard cap NOT met; F-48e stays OPEN. |
 | 2026-12-30 (a) | **F-48e.6 runtime enforcement closes F-48e — `[memory] ram` is the total process resident-memory cap for A=24 CT/batch (F-48e.4/F-48e.5/F-48e DONE):** Option C explicit paging over one bounded `zks-paged` cache; peak RSS/VmHWM <= `ram` + 32 MiB documented fixed allowance (no OOM), OS page cache for paged I/O outside `ram`, `scratch` is disk capacity, no cgroup required. F-48e.6 adds `zks-paged::budget` (process-wide budget `ram + 32 MiB`): `ACCOUNTED` accumulates from process start (so frees of pre-`configure` startup allocations balance exactly), `CountingAlloc` reserves every global-allocator request **before** calling `alloc_global` (releasing on OS refusal) and reserves `realloc` growth before resizing, `AlignedBuf` charges/releases only the Linux direct-mmap path (non-Linux uses the global allocator, avoiding double charge), and actual RSS (`/proc/self/statm`) / peak RSS (`getrusage`) is sampled at every phase mark and 8 MiB allocation checkpoint; an over-budget run aborts with `out-of-model host failure: [memory] ram memory cap exceeded ...` naming `ram` and the budget, exits 1, and writes no proof/instance/receipt (verified by `f48e6_over_budget_prove_aborts_with_memory_cap_error_and_no_proof`, `pre_init_free_budget`, and `over_budget_reservation` tests). `zks doctor` prints `hard resident cap: PASS`; CLI tests/docs/spec updated. 8 GB box A/B (develop `de3dcce` binaries, same proofs): CT T=2^18 in-memory 16.20 s/1015.3 MiB, Option C 256/448/512 MiB 32.28/31.27/30.93 s at 178.0/374.2/434.1 MiB; batch T=2^20 in-memory 37.54 s/1558.6 MiB, Option C 94.36/85.15/88.54 s at 241.3/433.8/494.8 MiB; all proofs byte-identical (`0e70358d…fe9985` 467,670 B / `6dab3860…38ea` 569,414 B), `zks verify OK`, wall ratios informational only (CT 1.91–1.99×, batch 2.27–2.51×); no wall-time acceptance limit (owner ruling 2026-12-30), optimization deferred to F-56/F-57. gc-pressure T=2^23: in-memory 5g/10g OOM after 64.22 s at 7159 MiB RSS; Option C clean_refusal at 2g scratch (~2.5–2.7 s). gc-decision default gc script T=2^23 under F-48e.6 (8 GB box Arche at `b3e7af2`): ends in `clean_refusal`, status 1, at `512m/10g` (195.52 s, RSS 521.2 MiB, `accounted=572072675`, `budget=570425344`, `requested=33554432`) and `1g/10g` (189.65 s, RSS 935.1 MiB, `accounted=1107299578`, `budget=1107296256`, `requested=262144`), with the explicit `[memory] ram memory cap exceeded` error, no proof/instance, scratch empty, gate 4/4 at both settings; dense prover temporaries (mosaic split tables, sorted write-log/compact-witness tables) still exceed the cap, so the warning/refusal is accepted and the default script's RAM requirement is a separate owner decision (script optimization out of scope). Honest residuals: OS page cache, informational performance overhead, Windows file-ext left to F-42. No proof/receipt/wire/image change; pinned hashes and `verifier.wasm 3e1f19c3…` unchanged. |
 | 2026-12-30 (b) | **F-55 — sparse Twist address-round production migration (P-12 GO; no proof/receipt/`T`/image/wire/verifier change):** `address_rounds_dispatch` enables density-guarded sparse address rounds for `a >= 24` (A=24 RAM Twist) on paged and dense callers; register Twist a=6 stays dense/in-memory. Guard `round0 active_pairs * 8 <= half` + sparse `vtab` cap 1,048,576 nonzero entries, falling back to bounded paged/dense `hist`/`vtab` (byte-identical) for high-touch guests / uniform dense `M_0`; test-only dense A/B (`ZKS_FORCE_DENSE_ADDRESS_ROUNDS`) compiled only under `test-policy-switch`, no release env kill switch, dead `p12-sparse-twist` Cargo feature removed. Initial sparse `vtab` seeded from ascending nonzero `M_0` entries via `twist_prove_m0_with_sparse_plan` with exact `log.v_group_active` overrides (chunked fallback for raw-ELF), cutting setup to 0.0151 s CT / 0.0431 s batch. Monotonic `PairCursor` linear merge, `PhiEval::reset`, double-buffered fold, reused buffers, deterministic chunked rayon sum; `ZKS_TWIST_PROFILE=1`/`ZKS_SPARSE_STATS=1` (`[f55-twist]`) show address rounds 0.0218 s CT / 0.0523 s batch vs paged cycle rounds 0.7343 / 3.2053 s (cycle rounds/`WriteLog` now dominate `ram twist`). 768 MiB `hist`/`vtab` backing tables eliminated from sparse default; bounded fallback and pinned/sorted `m0_list` retained, F-48e admission/doctor/hard cap unchanged. Proofs byte-identical (echo `f02980aa…` 247,342 B; CT `0e70358d…fe9985` 467,670 B; batch `6dab3860…38ea` 569,414 B), `zks verify`/`zks run` OK; local 3-repeat p50/p95 at 256m: echo 3.44/3.48 s & 100.4/100.4 MiB, CT 52.25/53.54 s & 164.6/164.7 MiB, batch 202.09/208.19 s & 190.4/190.4 MiB; 8 GB box gate PASS at `11dc323` with VPS-built bundles (echo `d227ad18`/image `e7cfe70f`, CT `f5d93bb3`/image `13472f0c`, batch `d982b0eb`/image `57998dfb`): echo p50/p95 1.99/2.01 s & 100.5/100.6 MiB, CT 31.64/31.68 s & 165.3/165.3 MiB, batch 123.91/125.25 s & 190.5/190.5 MiB, all `policy=sparse`, pinned proofs verify OK, `zks run` 1g OK, `F55 SPARSE GATE PASS`, scratch clean, RSS <= `ram + 32 MiB`. Unit tests 21/21 + 22/22, CLI 14/14, vector 102/102, GC PASS, V-05 11/11, `verifier.wasm 3e1f19c3…` unchanged. Honest limits: density worst case falls back, in-memory RSS variance, pre-existing `zks run` CT 256m/512m ~0.5–1.2 MiB F-48e cap overshoot from in-process verifier pages (reproduced on base 403e41b; `zks prove` ≤ 165 MiB, `zks run` at 1g OK). |
+| 2026-12-30 (c) | **F-53 optional host wall-clock timeout for `run`/`prove`/`prerun` (no proof/receipt/`T`/image/wire/guest-semantics/verifier change):** `[run] timeout` host config (default **300s**, `"0"`/`0` disables; decimal seconds or integer `s`/`m`/`h` suffix) plus `--timeout <duration|0>` per command with precedence `--timeout` > config file > default; added to `zks init` template and shown with source in `zks doctor`. An allocation-free watchdog thread writes `error: host run timed out after <n>s; no proof and no receipt produced` to fd 2 and `_exit(124)` as an out-of-model host failure, leaving no proof/instance/receipt and clean scratch (paged backing files are unlinked at open). Armed only around in-process execution/proving (not compile-on-demand child processes or verification); `zks verify` has no timeout and rejects `--timeout`, and `--max-t` remains the deterministic cost cap. `zks` CLI 17/17 (14 existing + 3 new tests for forced tiny timeout on all three commands, clean scratch, precedence/`0` disables/doctor/init/malformed durations, pinned echo proof `f02980aa…` byte-identical under `300s` and `0`, verify OK), vector 102/102, GC gate PASS, V-05 11/11; `--timeout 300s` proves byte-identical pinned echo `f02980aa…` (247,342 B), CT `0e70358d…fe9985` (467,670 B) and batch `6dab3860…38ea` (569,414 B), all `zks verify OK` (bundle vk for CT/batch); `verifier.wasm 3e1f19c3…` unchanged. F-48e.7 remains OPEN separately. |

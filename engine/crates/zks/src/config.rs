@@ -1,23 +1,27 @@
-//! Host memory configuration (F-48, 0.2.0).
+//! Host configuration (F-48 budgets + F-53 wall-clock timeout).
 //!
 //! The host memory manager is always part of the host; its interface is a
 //! host-scoped config file with two budgets (`ram` and explicit disk `scratch`)
 //! plus the scratch directory, all host-only and never part of a receipt.
+//! `[run] timeout` adds an optional host wall-clock guard for run/prove/prerun
+//! (default 300s; 0 disables), also host-only and never part of a receipt.
 //!
 //! Config resolution precedence (highest wins):
 //!   1. `--config <path>`
 //!   2. project `.zksandbox/config.toml` (nearest ancestor of cwd)
 //!   3. user `~/.zksandbox/config.toml`
-//!   4. built-in defaults (`ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`)
+//!   4. built-in defaults (`ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`,
+//!      `[run] timeout=300s`)
 //!
-//! `--ram`/`--scratch` override the resolved budgets per run. The parser
-//! accepts the small TOML subset needed for `[memory]` (`key = "value"` lines
-//! and `#` comments) so the CLI stays dependency-free.
+//! `--ram`/`--scratch`/`--timeout` override the resolved settings per run. The
+//! parser accepts the small TOML subset needed for `[memory]`/`[run]`/`[image]`
+//! (`key = "value"` lines and `#` comments) so the CLI stays dependency-free.
 
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_RAM_BYTES: u64 = 1 << 30;
 pub const DEFAULT_SCRATCH_BYTES: u64 = 2 << 30;
+pub const DEFAULT_RUN_TIMEOUT_SECS: u64 = 300;
 pub const TEMPLATE: &str = "\
 # zksandbox host memory configuration (zone: host; never part of a receipt).
 # Zero config works: defaults are ram = \"1g\", scratch = \"2g\".
@@ -29,6 +33,10 @@ pub const TEMPLATE: &str = "\
 # scratch = \"2g\"
 # Scratch directory; must be on a real disk, not tmpfs (default ~/.zksandbox/tmp).
 # scratch_dir = \"~/.zksandbox/tmp\"
+# Host wall-clock timeout for run/prove/prerun (default \"300s\"; \"0\" disables).
+# Not applied to `zks verify`; --timeout overrides this per command.
+[run]
+# timeout = \"300s\"
 # Optional default official runtime image installed with `zks image add`:
 # [image]
 # default = \"js-v1@0.1.0\"
@@ -61,6 +69,9 @@ pub struct ResolvedMemoryConfig {
     pub scratch_dir_source: Source,
     /// `[image] default` from the selected config file (None = bundled default).
     pub image_default: Option<String>,
+    /// Effective host wall-clock timeout in seconds (0 = disabled).
+    pub timeout_secs: u64,
+    pub timeout_source: Source,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -68,6 +79,7 @@ pub struct Overrides {
     pub config_path: Option<String>,
     pub ram_bytes: Option<u64>,
     pub scratch_bytes: Option<u64>,
+    pub timeout_secs: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,8 +90,14 @@ pub struct FileMemory {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileRun {
+    pub timeout: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParsedConfig {
     pub memory: FileMemory,
+    pub run: FileRun,
     pub image_default: Option<String>,
 }
 
@@ -218,13 +236,46 @@ fn parse_toml_string(value: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Parse one config file's `[memory]` and optional `[image] default` subset.
-/// Unknown sections/keys, malformed values, and duplicate keys are errors
-/// (typos must not be silently ignored).
+/// Parse a host wall-clock duration: decimal seconds or an integer with an
+/// `s`/`m`/`h` suffix (case-insensitive). `"0"`/`"0s"` disables the timeout.
+pub fn parse_duration_seconds(text: &str) -> Result<u64, String> {
+    let s = text.trim();
+    if s.is_empty() {
+        return Err("duration is empty".to_string());
+    }
+    let digits_end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if digits_end == 0 {
+        return Err(format!(
+            "invalid duration {text:?}: expected seconds or an integer with s/m/h suffix"
+        ));
+    }
+    let number: u64 = s[..digits_end]
+        .parse()
+        .map_err(|_| format!("invalid duration {text:?}: number out of range"))?;
+    let suffix = s[digits_end..].trim().to_ascii_lowercase();
+    let mult: u64 = match suffix.as_str() {
+        "" | "s" | "sec" | "secs" => 1,
+        "m" | "min" | "mins" => 60,
+        "h" | "hr" | "hrs" => 3600,
+        _ => {
+            return Err(format!(
+                "invalid duration {text:?}: suffix must be s/m/h or seconds"
+            ));
+        }
+    };
+    number
+        .checked_mul(mult)
+        .ok_or_else(|| format!("invalid duration {text:?}: overflows u64"))
+}
+
+/// Parse one config file's `[memory]`, optional `[run]` and `[image] default`
+/// subset. Unknown sections/keys, malformed values, and duplicate keys are
+/// errors (typos must not be silently ignored).
 pub fn parse_config_file(text: &str) -> Result<ParsedConfig, String> {
     let mut out = ParsedConfig::default();
     let mut section: Option<String> = None;
     let mut seen_memory = false;
+    let mut seen_run = false;
     let mut seen_image = false;
     for (idx, raw_line) in text.lines().enumerate() {
         let lineno = idx + 1;
@@ -245,6 +296,13 @@ pub fn parse_config_file(text: &str) -> Result<ParsedConfig, String> {
                     seen_memory = true;
                     section = Some("memory".to_string());
                 }
+                "run" => {
+                    if seen_run {
+                        return Err(format!("line {lineno}: duplicate [run] section"));
+                    }
+                    seen_run = true;
+                    section = Some("run".to_string());
+                }
                 "image" => {
                     if seen_image {
                         return Err(format!("line {lineno}: duplicate [image] section"));
@@ -254,7 +312,7 @@ pub fn parse_config_file(text: &str) -> Result<ParsedConfig, String> {
                 }
                 other => {
                     return Err(format!(
-                        "line {lineno}: unsupported section [{other}] (only [memory] and [image] are supported)"
+                        "line {lineno}: unsupported section [{other}] (only [memory], [run] and [image] are supported)"
                     ));
                 }
             }
@@ -302,6 +360,22 @@ pub fn parse_config_file(text: &str) -> Result<ParsedConfig, String> {
                 other => {
                     return Err(format!(
                         "line {lineno}: unknown key {other:?} in [memory] (expected ram, scratch, scratch_dir)"
+                    ));
+                }
+            },
+            Some("run") => match key {
+                "timeout" => {
+                    if out.run.timeout.is_some() {
+                        return Err(format!("line {lineno}: duplicate key timeout"));
+                    }
+                    out.run.timeout = Some(
+                        parse_duration_seconds(&parsed)
+                            .map_err(|e| format!("line {lineno}: timeout: {e}"))?,
+                    );
+                }
+                other => {
+                    return Err(format!(
+                        "line {lineno}: unknown key {other:?} in [run] (expected timeout)"
                     ));
                 }
             },
@@ -353,10 +427,10 @@ fn read_config(path: &Path) -> Result<ParsedConfig, String> {
         .map_err(|e| format!("invalid config {}: {e}", path.display()))
 }
 
-/// Resolve the effective host memory config using the precedence
+/// Resolve the effective host config using the precedence
 /// `--config` > project `.zksandbox/config.toml` (nearest ancestor) > user
 /// `~/.zksandbox/config.toml` > defaults, then apply per-run `--ram`/
-/// `--scratch` overrides.
+/// `--scratch`/`--timeout` overrides.
 pub fn resolve(overrides: &Overrides) -> Result<ResolvedMemoryConfig, String> {
     let selected_file: Option<PathBuf> = if let Some(path) = overrides.config_path.as_deref() {
         let p = PathBuf::from(path);
@@ -403,6 +477,14 @@ pub fn resolve(overrides: &Overrides) -> Result<ResolvedMemoryConfig, String> {
         scratch_bytes = v;
         scratch_source = Source::Flag("--scratch");
     }
+    let (mut timeout_secs, mut timeout_source) = match file.run.timeout {
+        Some(v) => (v, Source::File(selected_file.clone().unwrap())),
+        None => (DEFAULT_RUN_TIMEOUT_SECS, Source::Default),
+    };
+    if let Some(v) = overrides.timeout_secs {
+        timeout_secs = v;
+        timeout_source = Source::Flag("--timeout");
+    }
     if ram_bytes == 0 {
         return Err("invalid host memory config: ram must be greater than 0".to_string());
     }
@@ -417,6 +499,8 @@ pub fn resolve(overrides: &Overrides) -> Result<ResolvedMemoryConfig, String> {
         scratch_dir,
         scratch_dir_source,
         image_default,
+        timeout_secs,
+        timeout_source,
     })
 }
 
@@ -538,6 +622,20 @@ mod tests {
     }
 
     #[test]
+    fn parses_durations() {
+        assert_eq!(parse_duration_seconds("0").unwrap(), 0);
+        assert_eq!(parse_duration_seconds("0s").unwrap(), 0);
+        assert_eq!(parse_duration_seconds("300s").unwrap(), 300);
+        assert_eq!(parse_duration_seconds("300").unwrap(), 300);
+        assert_eq!(parse_duration_seconds("5m").unwrap(), 300);
+        assert_eq!(parse_duration_seconds("1h").unwrap(), 3600);
+        assert_eq!(parse_duration_seconds(" 12S ").unwrap(), 12);
+        for bad in ["", "-1", "1.5s", "s", "1x", "18446744073709551616", "9999999999999999999h"] {
+            assert!(parse_duration_seconds(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn parses_memory_section_and_rejects_malformed() {
         let f = parse_config_file(
             "# comment\n[memory]\nram = \"512m\" # low memory\nscratch = '0'\nscratch_dir = \"/tmp/zks scratch\"\n",
@@ -549,6 +647,9 @@ mod tests {
         assert_eq!(parse_config_file("").unwrap(), ParsedConfig::default());
         let fi = parse_config_file("[image]\ndefault = \"js-v1@0.1.0\"\n").unwrap();
         assert_eq!(fi.image_default.as_deref(), Some("js-v1@0.1.0"));
+        let fr = parse_config_file("[run]\ntimeout = \"5m\"\n").unwrap();
+        assert_eq!(fr.run.timeout, Some(300));
+        assert_eq!(parse_config_file("[run]\ntimeout = \"0\"\n").unwrap().run.timeout, Some(0));
 
         for bad in [
             "ram = \"1g\"\n",
@@ -559,6 +660,11 @@ mod tests {
             "[memory]\nram = \"1g\"\nscratch_dir = \"~bob/x\"\n",
             "[memory]\nunknown = \"1\"\n",
             "[memory]\nram = \"1g\"\n[memory]\n",
+            "[run]\ntimeout = 300\n",
+            "[run]\ntimeout = \"1x\"\n",
+            "[run]\ntimeout = \"1s\"\ntimeout = \"2s\"\n",
+            "[run]\nunknown = \"1\"\n",
+            "[run]\ntimeout = \"1s\"\n[run]\n",
         ] {
             assert!(parse_config_file(bad).is_err(), "should reject {bad:?}");
         }

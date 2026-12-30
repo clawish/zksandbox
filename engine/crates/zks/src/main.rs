@@ -30,13 +30,14 @@ Usage:
   zks compile <script.js> -o <bundle.zks> [--image <profile>]
   zks prerun <bundle.zks | script.js> [--input <text> | --input-file <path>]
           [--seed-hex <64hex>] [--image <profile>] [--config <path>]
-          [--ram <size>] [--scratch <size>]
+          [--ram <size>] [--scratch <size>] [--timeout <duration|0>]
   zks run <bundle.zks | script.js> [--input <text> | --input-file <path>]
           [--seed-hex <64hex>] [--image <profile>] [--config <path>]
-          [--ram <size>] [--scratch <size>] [--max-t <n>] [--out <receipt.json>]
+          [--ram <size>] [--scratch <size>] [--timeout <duration|0>] [--max-t <n>] [--out <receipt.json>]
   zks prove <bundle.zks | script.js> [public input options] --out <proof> [--instance <inst>]
+          [--timeout <duration|0>]
   zks verify --vk <vk> --instance <inst> --proof <proof>
-  zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
+  zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--timeout <duration|0>]
   zks init [--global]
   zks image <list|add|use|info|remove> [options]
   zks --version | -V
@@ -91,6 +92,8 @@ Public flow options:
                             or ~/.zksandbox/config.toml)
   --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
   --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --timeout <duration|0>    host wall-clock timeout (default 300s from [run] timeout;
+                            0 disables; e.g. 300s, 5m, 1h; not applied to verify)
   --memory-stats            print host memory accounting at exit
   --help                    show this help
 
@@ -103,9 +106,10 @@ const DOCTOR_USAGE: &str = "\
 zks doctor — check whether this host can run zksandbox
 
 Usage: zks doctor [--config <path>] [--ram <size>] [--scratch <size>]
+                  [--timeout <duration|0>]
 
 Checks host memory (total/available, cgroup headroom), the effective host
-memory config (ram/scratch/scratch_dir and their source), scratch free space,
+config (ram/scratch/scratch_dir/run timeout and their source), scratch free space,
 pool capacity and live/peak accounting, the image profiles and the
 script-compile toolchain (node, clang-20, cargo, rustc). Prints PASS/WARN/FAIL
 lines and exits nonzero if a required check fails. Read-only: runs no proof and
@@ -117,8 +121,8 @@ zks init — write an optional host memory config template
 
 Usage: zks init [--global]
 
-Writes a commented [memory] template with the default budgets (ram=1g,
-scratch=2g, scratch_dir=~/.zksandbox/tmp). Without --global it writes
+Writes a commented [memory]/[run] template with the default budgets
+(ram=1g, scratch=2g, scratch_dir=~/.zksandbox/tmp, timeout=300s). Without --global it writes
 ./.zksandbox/config.toml; with --global it writes ~/.zksandbox/config.toml.
 Optional: zero config works with the same defaults. Never auto-run; does not
 overwrite an existing config file.
@@ -167,6 +171,8 @@ Options:
   --config <path>           host memory config file (default: project/user config)
   --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
   --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --timeout <duration|0>    host wall-clock timeout (default 300s from [run] timeout;
+                            0 disables; e.g. 300s, 5m, 1h)
   --memory-stats            print host memory accounting at exit
   --help                    show this help
 
@@ -194,6 +200,8 @@ Public flow options:
                             or ~/.zksandbox/config.toml)
   --ram <size>              per-run RAM budget override (e.g. 1g, 512m)
   --scratch <size>          per-run disk scratch budget override (0 = pure RAM)
+  --timeout <duration|0>    host wall-clock timeout (default 300s from [run] timeout;
+                            0 disables; e.g. 300s, 5m, 1h; not applied to verify)
   --memory-stats            print host memory accounting at exit
   --max-t <n>               maximum allowed padded trace length T (positive integer); after
                             tracing, refuse before proving if T > n (no proof/receipt)
@@ -211,8 +219,9 @@ Raw backend escape hatch (--elf):
 
 Default public flow: execute -> prove -> verify -> derive/print the canonical
 v2 receipt. --max-t is a host-side cost cap checked after tracing and before
-proving; omitted means no explicit cap. Use `zks prerun` for local
-execution/tracing only (--no-prove was removed).
+proving; omitted means no explicit cap. `--timeout` is a wall-clock host guard
+only (not applied to `zks verify`). Use `zks prerun` for local execution/tracing
+only (--no-prove was removed).
 Raw --elf mode keeps the legacy local-execution output (exit_code/output hex).
 ";
 
@@ -255,6 +264,79 @@ fn usage_fail(message: impl Into<String>) -> Failure {
     Failure {
         message: message.into(),
         code: 2,
+    }
+}
+
+/// F-53 host wall-clock watchdog. On expiry it writes the explicit out-of-model
+/// host failure directly to fd 2 (allocation-free and lock-free) and exits 124.
+/// Paged scratch backing files are unlinked at open, so no scratch files and no
+/// partial proof/instance/receipt remain. The watchdog is disarmed immediately
+/// after execution/proving returns, before `zks verify` or output writing, so
+/// verification is never killed and successful proofs are untouched.
+struct Watchdog {
+    armed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn start(timeout_secs: u64) -> Option<Self> {
+        if timeout_secs == 0 {
+            return None;
+        }
+        let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = std::sync::Arc::clone(&armed);
+        let handle = std::thread::Builder::new()
+            .name("zks-timeout".to_string())
+            .spawn(move || {
+                let start = std::time::Instant::now();
+                let limit = std::time::Duration::from_secs(timeout_secs);
+                while flag.load(std::sync::atomic::Ordering::Acquire) {
+                    let remaining = limit.saturating_sub(start.elapsed());
+                    if remaining.is_zero() {
+                        if !flag.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                            return;
+                        }
+                        // `error: host run timed out after <n>s; no proof and no receipt produced`
+                        const PREFIX: &[u8] = b"error: host run timed out after ";
+                        const SUFFIX: &[u8] = b"s; no proof and no receipt produced\n";
+                        let mut digits = [0u8; 20];
+                        let mut n = timeout_secs;
+                        let mut i = digits.len();
+                        loop {
+                            i -= 1;
+                            digits[i] = b'0' + (n % 10) as u8;
+                            n /= 10;
+                            if n == 0 { break; }
+                        }
+                        let mut buf = [0u8; 128];
+                        let mut len = 0usize;
+                        for part in [PREFIX, &digits[i..], SUFFIX] {
+                            buf[len..len + part.len()].copy_from_slice(part);
+                            len += part.len();
+                        }
+                        unsafe {
+                            libc::write(2, buf.as_ptr().cast(), len);
+                            libc::_exit(124);
+                        }
+                    }
+                    std::thread::sleep(remaining.min(std::time::Duration::from_millis(200)));
+                }
+            })
+            .expect("spawn zks-timeout watchdog");
+        Some(Self { armed, handle: Some(handle) })
+    }
+
+    fn disarm(&mut self) {
+        self.armed.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.disarm();
     }
 }
 
@@ -1155,10 +1237,18 @@ fn memory_config_from_values(
         ),
         None => None,
     };
+    let timeout_secs = match values.get("timeout") {
+        Some(v) => Some(
+            config::parse_duration_seconds(v)
+                .map_err(|e| usage_fail(format!("invalid --timeout: {e}")))?,
+        ),
+        None => None,
+    };
     let overrides = config::Overrides {
         config_path: values.get("config").cloned(),
         ram_bytes,
         scratch_bytes,
+        timeout_secs,
     };
     let resolved = config::resolve(&overrides).map_err(fail)?;
     zks_sdk::hostmem::init(zks_sdk::hostmem::MemoryConfig {
@@ -1476,6 +1566,7 @@ fn cmd_compile(args: &[String]) -> CliResult<()> {
         config_path: values.get("config").cloned(),
         ram_bytes: None,
         scratch_bytes: None,
+        timeout_secs: None,
     })
     .map_err(fail)?;
     let profile = resolve_profile(
@@ -1608,6 +1699,7 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
             ("--config", "config"),
             ("--ram", "ram"),
             ("--scratch", "scratch"),
+            ("--timeout", "timeout"),
         ],
         &[("--memory-stats", "memory-stats")],
     )?;
@@ -1647,8 +1739,12 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         let region_bytes = build_bound_region(&loaded, &input, &seed)?;
         let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
             .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+        // Arm only around in-process execution/proving: compile-on-demand
+        // spawns node/clang children that must not be orphaned by _exit.
+        let mut watchdog = Watchdog::start(memory_config.timeout_secs);
         let (instance, proof_blob) =
             zks_sdk::prove_with_pool(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+        if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
         if let Some(parent) = Path::new(&out_path).parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)
@@ -1710,7 +1806,9 @@ fn cmd_prove(args: &[String]) -> CliResult<()> {
         }
         None => Vec::new(),
     };
+    let mut watchdog = Watchdog::start(memory_config.timeout_secs);
     let (instance, proof_blob) = zks_sdk::prove_with_pool(&vk, &elf, &input)?;
+    if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
     if let Some(parent) = Path::new(&out_path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -1994,6 +2092,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
             ("--config", "config"),
             ("--ram", "ram"),
             ("--scratch", "scratch"),
+            ("--timeout", "timeout"),
         ],
         &[("--memory-stats", "memory-stats")],
     )?;
@@ -2021,6 +2120,15 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         "memory config: scratch_dir={} (source={})",
         resolved.scratch_dir.display(),
         resolved.scratch_dir_source.label()
+    );
+    println!(
+        "run timeout: {} (source={}; applies to run/prove/prerun; 0 disables; not applied to verify)",
+        if resolved.timeout_secs == 0 {
+            "0s (disabled)".to_string()
+        } else {
+            format!("{}s", resolved.timeout_secs)
+        },
+        resolved.timeout_source.label()
     );
     let (total, avail, cmax, ccur) = host_memory_facts();
     let mut failures = 0usize;
@@ -2296,7 +2404,7 @@ fn cmd_init(args: &[String]) -> CliResult<()> {
     std::fs::write(&target, config::TEMPLATE)
         .map_err(|e| fail(format!("cannot write config {}: {e}", target.display())))?;
     println!("wrote {}", target.display());
-    println!("optional: zero config uses the same defaults (ram=1g, scratch=2g)");
+    println!("optional: zero config uses the same defaults (ram=1g, scratch=2g, [run] timeout=300s)");
     Ok(())
 }
 
@@ -2313,6 +2421,7 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
             ("--config", "config"),
             ("--ram", "ram"),
             ("--scratch", "scratch"),
+            ("--timeout", "timeout"),
         ],
         &[("--memory-stats", "memory-stats")],
     )?;
@@ -2351,8 +2460,10 @@ fn cmd_prerun(args: &[String]) -> CliResult<()> {
     let region_bytes = build_bound_region(&loaded, &input, &seed)?;
     let vk = zks_sdk::decode_vk(&loaded.bundle.vk)
         .map_err(|e| fail(format!("bundle vk.bin is invalid: {e}")))?;
+    let mut watchdog = Watchdog::start(memory_config.timeout_secs);
     let (output, exit_code, t) =
         zks_sdk::execute_traced(&vk, &loaded.bundle.runtime_elf, &region_bytes)?;
+    if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
     let attested = zkvm_receipt::parse_attested_output(&output)
         .map_err(|e| fail(format!("invalid attested output: {e}")))?;
     let status = status_name_for_exit_code(exit_code);
@@ -2386,6 +2497,7 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
             ("--config", "config"),
             ("--ram", "ram"),
             ("--scratch", "scratch"),
+            ("--timeout", "timeout"),
         ],
         &[
             ("--no-prove", "no-prove"),
@@ -2430,8 +2542,10 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         // The PCS fields are irrelevant without proving.
         let raw_flags = Flags { values, help: false };
         let params = SdkParams::default().with_abi(abi_params(&raw_flags)?);
+        let mut watchdog = Watchdog::start(memory_config.timeout_secs);
         let vk = zks_sdk::keygen_from_elf(&elf, &params)?;
         let (output, exit_code) = zks_sdk::execute(&vk, &elf, &input)?;
+        if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
         println!("exit_code: {exit_code}");
         println!("output_len: {}", output.len());
         println!("output: {}", hex(&output));
@@ -2475,8 +2589,12 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
         Some(v) => Some(parse_positive_u64("max-t", v)?),
         None => None,
     };
+    let mut watchdog = Watchdog::start(memory_config.timeout_secs);
     let (instance, proof_blob) =
         zks_sdk::prove_with_pool_limits(&vk, &loaded.bundle.runtime_elf, &region_bytes, max_t)?;
+    // Disarm before verify: `zks verify` and in-process verification have no
+    // wall-clock timeout (F-53).
+    if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
     let seal_hex = hex(&proof_blob);
