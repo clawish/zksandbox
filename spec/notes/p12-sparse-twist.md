@@ -1,7 +1,8 @@
 # P-12 (2026-12-26) — sparse address-round Twist sumcheck probe
 
-**Status:** DONE 2026-12-26. **Verdict: `GO`** (for a follow-up production
-migration task — **not** landed in the production default path here).
+**Status:** DONE 2026-12-26. **Verdict: `GO`** → landed in production by
+**F-55 on 2026-12-30** (see §9 below); the probe feature/env switches are no
+longer required in release builds.
 **Type:** probe / benchmark (report only). No production default behaviour,
 proof, receipt, `T`, image, or wire-format change. Default builds compile none
 of the probe code.
@@ -459,3 +460,15 @@ kept permanently opt-in via cargo feature).
   and none needed to be put to sleep. All benchmark temp dirs were removed on
   exit and scratch dirs remain clean (44 KiB, pre-existing `p06` model dirs
   only).
+
+## 9. F-55 production migration (2026-12-30)
+
+P-12's sparse address-round evaluator is now the production default for `a >= 24` (A=24 RAM Twist) in `engine/crates/zks-memcheck/src/twist_sparse.rs`, dispatched by `address_rounds_dispatch` in `twist_prover.rs`. Small profiles (register Twist a=6) stay dense/in-memory. Differences from the P-12 probe:
+
+- **Density guard + bounded fallback:** round-0 `active_pairs * 8 <= half` and nonzero sparse `vtab` support `<= 1,048,576` entries; otherwise the existing bounded paged (`paged::rw_sumcheck_address_rounds`) or no-plan dense address-round path runs, byte-identically. Uniform dense `M_0` / high-touch guests take the fallback (the density worst case).
+- **No release env switch:** `ZKS_P12_SPARSE=0` / `ZKS_FORCE_DENSE_ADDRESS_ROUNDS` A/B switches compile only under the non-default `test-policy-switch` feature; the `p12-sparse-twist` Cargo feature is retained only for probe-driver compatibility. Proof/receipt/`T`/image/wire/verifier are unchanged (`verifier.wasm 3e1f19c3…`).
+- **Sparse `M_0` seeding:** `zks-prover::prove` passes ascending nonzero `M_0` words via `twist_prove_m0_with_sparse_plan` (exact `log.v_group_active` override merge, `ie.eval(0)=0`); raw-ELF callers use the bounded chunked scan fallback. Sparse setup fell from 0.17–0.28 s to **0.0151 s CT / 0.0431 s batch**.
+- **Optimized bookkeeping:** monotonic `PairCursor` linear merge, `PhiEval::reset`, double-buffered `SparseTab::fold_into_with`, reused buffers, deterministic chunked rayon sum (fixed chunk order).
+- **Profiling (informational `ZKS_TWIST_PROFILE=1` / `ZKS_P12_STATS=1`):** CT `address_rounds_s=0.0218` vs `paged_cycle_rounds_s=0.7343`; batch `0.0523` vs `3.2053` — cycle rounds / `WriteLog`, not address rounds, dominate the remaining `ram twist`.
+- **F-48e decision from measurements:** the bounded paged `hist`/`vtab` fallback and pinned/sorted `m0_list` path are retained; admission/doctor/memory partition are unchanged (hard cap intact). Sparse default eliminates the 768 MiB `hist`/`vtab` backing tables and their I/O; shared bounded cache remains. Local 3-repeat p50/p95 at `--ram 256m`: echo 3.44/3.48 s & 100.4/100.4 MiB, CT 52.25/53.54 s & 164.6/164.7 MiB, batch 202.09/208.19 s & 190.4/190.4 MiB (driver `compiler/tools/f55-sparse-gate.mjs`; box p50/p95 to be recorded by Arche).
+- **Honest limits:** density worst case falls back; in-memory RSS has run-history variance; on base `403e41b` `zks run` on CT at 256m/512m trips the F-48e.6 RSS cap by ~0.5–1.2 MiB from in-process verifier pages (pre-existing; `zks prove` ≤ 165 MiB, `zks run` at 1g OK).

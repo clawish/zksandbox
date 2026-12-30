@@ -1,6 +1,10 @@
-//! P-12 probe only (feature `p12-sparse-twist`, off by default and off unless
-//! `ZKS_P12_SPARSE=1` is set in feature-enabled builds): sparse address-round
-//! evaluation for the BinaryTwist `rw` sum-check.
+//! F-55 — production sparse address-round evaluation for the BinaryTwist `rw`
+//! sum-check (promoted from the P-12 `GO` probe).
+//!
+//! Enabled for `a >= SPARSE_MIN_A` (A=24 RAM Twist) when the density guard
+//! passes; small profiles (register Twist a=6) stay on the dense/in-memory
+//! path. High-touch guests or dense `M_0` fall back to the bounded paged (or
+//! dense no-plan) address-round path, preserving proof bytes exactly.
 //!
 //! This module replaces ONLY the evaluation strategy of the last `a` (address)
 //! rounds of `twist::rw_sumcheck_sparse`. The polynomial, round messages,
@@ -21,15 +25,19 @@
 //! - `vtab` is stored as a global canonical `SparseTab` of its nonzero folded
 //!   entries — NOT restricted to active pairs — so for every active pair `i`
 //!   both siblings `vtab[2i]` and `vtab[2i+1]` (missing = 0) are exact. Initial
-//!   `vtab` is `M_0~` (streamed in sequential chunks, nonzero `ie.eval(w)` kept)
-//!   overridden at `log.active` cells by `log.v_group_active(ai, 0)`; no dense
-//!   `2^a` `hist` or `vtab` vectors/tables are ever materialised.
-//! - Fold of a `SparseTab` groups sorted keys by parent `k >> 1` and applies the
-//!   exact `bind_low` rule `lo + chal*(lo + hi)` (missing child = 0), dropping
-//!   parent entries whose folded value is zero.
+//!   `vtab` is seeded directly from the sparse nonzero `M_0` entries (or a
+//!   bounded chunked scan for raw-ELF callers) and overridden at `log.active`
+//!   cells by `log.v_group_active(ai, 0)`; no dense `2^a` `hist` or `vtab`
+//!   vectors/tables are ever materialised on the sparse path.
+//! - Fold of a `SparseTab` groups sorted keys by parent `k >> 1` and applies
+//!   the exact `bind_low` rule `lo + chal*(lo + hi)` (missing child = 0),
+//!   dropping parent entries whose folded value is zero.
+//!
+//! A/B switches (`ZKS_P12_SPARSE=0` / `ZKS_FORCE_DENSE_ADDRESS_ROUNDS`) are
+//! compiled only under the non-default `test-policy-switch` feature; release
+//! builds have no environment kill switch.
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use rayon::prelude::*;
 use zks_field::K;
@@ -38,24 +46,47 @@ use zks_transcript::Transcript;
 
 use crate::lazy::WordEval;
 use crate::paged::M0Source;
-use crate::twist::{PhiEval, RwView, WriteLog, entry_val};
+use crate::twist::{LogGroups, PhiEval, RwView, entry_val};
 
-// Test-only thread-local override (`None` = consult `ZKS_P12_SPARSE`).
+/// Smallest `A` using sparse address rounds (A=24 RAM Twist only).
+pub(super) const SPARSE_MIN_A: usize = 24;
+/// Density guard: require `active_pairs * DENSITY_GUARD_DEN <= half` (i.e.
+/// <= 1/8 of the dense pairs) before taking the sparse path. Dense/uniform
+/// high-touch workloads fall back to the bounded paged/dense scan.
+pub(super) const DENSITY_GUARD_DEN: usize = 8;
+/// Cap on sparse `vtab` support (nonzero `M_0~` entries). Each entry is 12 B;
+/// 1,048,576 entries ≈ 12 MiB of keys/vals, well inside the F-48e fixed
+/// allowance. Uniform dense `M_0` exceeds this and takes the bounded fallback.
+pub(super) const SPARSE_VTAB_MAX_ENTRIES: usize = 1 << 20;
+/// Parallel active-pair evaluation threshold and deterministic chunk size.
+const PAR_PAIRS_THRESHOLD: usize = 2048;
+const CHUNK_PAIRS: usize = 4096;
+
+// Test-only thread-local override (`None` = consult the test-only env switch).
 thread_local! {
     static FORCE: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// Whether the sparse probe path is selected for this thread/call.
-pub(crate) fn requested() -> bool {
+/// Whether the test-only dense A/B switch is compiled in and requested.
+/// Release builds always return `false` (no env kill switch).
+#[cfg(feature = "test-policy-switch")]
+pub(crate) fn dense_forced() -> bool {
     if let Some(v) = FORCE.try_with(|c| c.get()).unwrap_or(None) {
-        return v;
+        return !v;
     }
-    std::env::var_os("ZKS_P12_SPARSE").is_some_and(|v| v != "0")
+    std::env::var_os("ZKS_FORCE_DENSE_ADDRESS_ROUNDS").is_some()
+        || std::env::var_os("ZKS_P12_SPARSE").is_some_and(|v| v == "0")
 }
 
-/// Run `f` with the sparse address-round switch forced to `force` on the
-/// current thread (unit tests only; does not mutate process environment).
-#[cfg(test)]
+#[cfg(not(feature = "test-policy-switch"))]
+pub(crate) fn dense_forced() -> bool {
+    false
+}
+
+/// Run `f` with the test-only sparse switch forced to `force` on this thread.
+/// Used by unit tests (`test-policy-switch` A/B and sparse-vs-dense equality).
+#[cfg(any(test, feature = "test-policy-switch"))]
+#[allow(dead_code)]
 pub(crate) fn with_forced<T>(force: Option<bool>, f: impl FnOnce() -> T) -> T {
     let prev = FORCE.with(|c| {
         let prev = c.get();
@@ -70,20 +101,19 @@ pub(crate) fn with_forced<T>(force: Option<bool>, f: impl FnOnce() -> T) -> T {
 /// Canonical sparse vector: keys strictly ascending, every stored value
 /// nonzero. Missing keys evaluate to `K::ZERO`.
 #[derive(Clone, Debug, Default)]
-struct SparseTab {
-    keys: Vec<u32>,
-    vals: Vec<K>,
+pub(super) struct SparseTab {
+    pub(super) keys: Vec<u32>,
+    pub(super) vals: Vec<K>,
 }
 
 impl SparseTab {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.keys.len()
     }
 
     #[inline]
     fn get(&self, k: usize) -> K {
-        let k32 = k as u32;
-        match self.keys.binary_search(&k32) {
+        match self.keys.binary_search(&(k as u32)) {
             Ok(idx) => self.vals[idx],
             Err(_) => K::ZERO,
         }
@@ -114,10 +144,11 @@ impl SparseTab {
     }
 
     /// Fold low variable at `chal` using the exact `bind_low` arithmetic
-    /// `lo + chal * (lo + hi)` and drop zero results.
-    fn fold(&self, chal: K) -> Self {
-        let mut keys = Vec::with_capacity(self.keys.len() / 2 + 1);
-        let mut vals = Vec::with_capacity(self.keys.len() / 2 + 1);
+    /// `lo + chal * (lo + hi)` and drop zero results, writing into `out`
+    /// (reusing `out`'s allocations across rounds).
+    fn fold_into_with(&self, chal: K, out: &mut SparseTab) {
+        out.keys.clear();
+        out.vals.clear();
         let mut idx = 0usize;
         while idx < self.keys.len() {
             let parent = self.keys[idx] >> 1;
@@ -133,18 +164,119 @@ impl SparseTab {
             }
             let v = lo + chal * (lo + hi);
             if v != K::ZERO {
-                keys.push(parent);
-                vals.push(v);
+                out.keys.push(parent);
+                out.vals.push(v);
             }
         }
-        SparseTab { keys, vals }
     }
 }
 
-/// Build initial `vtab` sparse map: `M_0~` on all nonzero evaluated words,
-/// overridden at active written cells by `log.v_group_active(ai, 0)`.
-/// Streams `m0` sequentially in bounded chunks (no random `m0` reads).
-fn build_initial_vtab(m0: &M0Source<'_>, ie: &WordEval, log: &WriteLog) -> SparseTab {
+/// Cached merge cursor over a sorted `SparseTab`, advancing monotonically
+/// over active pair indices `i` with `O(len + pairs)` total work (replacing
+/// per-pair `binary_search`).
+struct PairCursor<'a> {
+    keys: &'a [u32],
+    vals: &'a [K],
+    pos: usize,
+}
+
+impl<'a> PairCursor<'a> {
+    fn new(tab: &'a SparseTab, first_pair: usize) -> Self {
+        let target = (first_pair as u32).saturating_mul(2);
+        let pos = tab.keys.partition_point(|&k| k < target);
+        PairCursor {
+            keys: &tab.keys,
+            vals: &tab.vals,
+            pos,
+        }
+    }
+
+    #[inline]
+    fn pair(&mut self, i: usize) -> (K, K) {
+        let lo = (i as u32) * 2;
+        while self.pos < self.keys.len() && self.keys[self.pos] < lo {
+            self.pos += 1;
+        }
+        let mut lo_v = K::ZERO;
+        let mut hi_v = K::ZERO;
+        if self.pos < self.keys.len() && self.keys[self.pos] == lo {
+            lo_v = self.vals[self.pos];
+            self.pos += 1;
+        }
+        if self.pos < self.keys.len() && self.keys[self.pos] == lo + 1 {
+            hi_v = self.vals[self.pos];
+        }
+        (lo_v, hi_v)
+    }
+}
+
+/// Initial `hist` sparse tables from the bound cycle-round view.
+pub(super) fn initial_hist_tables(view: &RwView<'_>, np: usize) -> Vec<SparseTab> {
+    (0..np)
+        .map(|x| {
+            let (ks, vs) = view.entries(0, x);
+            SparseTab::from_sorted_pairs(ks, (0..ks.len()).map(|i| entry_val(vs, i)))
+        })
+        .collect()
+}
+
+/// Number of distinct active pairs in address round 0 (exact round-0 density
+/// of the nonzero `hist` support).
+pub(super) fn round0_active_pairs(tables: &[SparseTab]) -> usize {
+    let mut pair_keys: Vec<u32> = Vec::new();
+    for tb in tables {
+        pair_keys.reserve(tb.keys.len());
+        for &k in &tb.keys {
+            pair_keys.push(k >> 1);
+        }
+    }
+    pair_keys.sort_unstable();
+    pair_keys.dedup();
+    pair_keys.len()
+}
+
+/// Whether the density guard admits the sparse path for an `a`-bit Twist
+/// instance with `active_pairs` active pairs in round 0.
+pub(super) fn density_guard_passes(a: usize, active_pairs: usize) -> bool {
+    let half = 1usize << (a - 1);
+    active_pairs.saturating_mul(DENSITY_GUARD_DEN) <= half
+}
+
+/// Build initial sparse `vtab` from the sparse nonzero `M_0` entries
+/// (`m0_sparse`, ascending keys), overriding active written cells with exact
+/// `log.v_group_active(ai, 0)` semantics. Returns `None` when support exceeds
+/// `SPARSE_VTAB_MAX_ENTRIES` (caller falls back to the bounded dense/paged
+/// path). `ie.eval(0) == K::ZERO`, so omitted zero `M_0` words are exact.
+fn build_initial_vtab_from_sparse(
+    m0_sparse: &[(u32, u64)],
+    ie: &WordEval,
+    log: &impl LogGroups,
+) -> Option<SparseTab> {
+    let mut m0_keys: Vec<u32> = Vec::with_capacity(m0_sparse.len().min(SPARSE_VTAB_MAX_ENTRIES));
+    let mut m0_vals: Vec<K> = Vec::with_capacity(m0_sparse.len().min(SPARSE_VTAB_MAX_ENTRIES));
+    for &(k, w) in m0_sparse {
+        if w == 0 {
+            continue;
+        }
+        let v = ie.eval(w);
+        if v != K::ZERO {
+            if m0_keys.len() >= SPARSE_VTAB_MAX_ENTRIES {
+                return None;
+            }
+            m0_keys.push(k);
+            m0_vals.push(v);
+        }
+    }
+    Some(merge_vtab_with_active(m0_keys, m0_vals, log))
+}
+
+/// Bounded chunked fallback for raw-ELF callers without a sparse `M_0` map.
+/// Returns `None` if nonzero `M_0~` support would exceed the sparse cap.
+fn build_initial_vtab_chunked(
+    m0: &M0Source<'_>,
+    ie: &WordEval,
+    log: &impl LogGroups,
+) -> Option<SparseTab> {
     const CHUNK: usize = 1 << 14;
     let mut m0_keys: Vec<u32> = Vec::new();
     let mut m0_vals: Vec<K> = Vec::new();
@@ -156,6 +288,9 @@ fn build_initial_vtab(m0: &M0Source<'_>, ie: &WordEval, log: &WriteLog) -> Spars
         for (j, &w) in buf[..n].iter().enumerate() {
             let v = ie.eval(w);
             if v != K::ZERO {
+                if m0_keys.len() >= SPARSE_VTAB_MAX_ENTRIES {
+                    return None;
+                }
                 m0_keys.push((start + j) as u32);
                 m0_vals.push(v);
             }
@@ -163,15 +298,23 @@ fn build_initial_vtab(m0: &M0Source<'_>, ie: &WordEval, log: &WriteLog) -> Spars
         start += n;
     }
     drop(buf);
+    Some(merge_vtab_with_active(m0_keys, m0_vals, log))
+}
 
-    // Two-pointer merge of sorted nonzero M_0 keys with sorted log.active keys.
-    let active = &log.active;
+/// Two-pointer merge of sorted nonzero `M_0~` keys with sorted `log.active`
+/// keys. Override semantics (NOT addition): at an active written cell `k`,
+/// `vtab[k]` **replaces** `M_0~[k]` with `log.v_group_active(ai, 0)` (dropped
+/// if zero), matching the dense `vtab[k] = ...` assignment.
+fn merge_vtab_with_active(
+    m0_keys: Vec<u32>,
+    m0_vals: Vec<K>,
+    log: &impl LogGroups,
+) -> SparseTab {
+    let active = log.active();
     let mut keys = Vec::with_capacity(m0_keys.len() + active.len());
     let mut vals = Vec::with_capacity(m0_keys.len() + active.len());
     let (mut i, mut ai) = (0usize, 0usize);
     while i < m0_keys.len() || ai < active.len() {
-        // Override semantics (NOT addition): dense does
-        // `vtab[k] = log.v_group_active(ai, 0)` after `m0.eval_all`.
         if ai < active.len() && (i >= m0_keys.len() || active[ai] <= m0_keys[i]) {
             let k = active[ai];
             let v = log.v_group_active(ai, 0);
@@ -194,60 +337,86 @@ fn build_initial_vtab(m0: &M0Source<'_>, ie: &WordEval, log: &WriteLog) -> Spars
     SparseTab { keys, vals }
 }
 
+/// Seed initial sparse `vtab`: direct from sparse nonzero `M_0` entries when
+/// available, else bounded chunked scan of `m0`.
+pub(super) fn build_initial_vtab(
+    m0: &M0Source<'_>,
+    m0_sparse: Option<&[(u32, u64)]>,
+    ie: &WordEval,
+    log: &impl LogGroups,
+) -> Option<SparseTab> {
+    match m0_sparse {
+        Some(sparse) => build_initial_vtab_from_sparse(sparse, ie, log),
+        None => build_initial_vtab_chunked(m0, ie, log),
+    }
+}
+
 /// Sparse replacement for the address rounds of `rw_sumcheck_sparse`.
 /// Returns the exact same `(SumcheckProof, challenges, table MLEs)` triple.
+/// `tables`/`vtab` are the density-guarded initial sparse maps; the caller
+/// has already dropped `view`/`log` before this call.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn rw_sumcheck_address_rounds_sparse(
+pub(super) fn rw_sumcheck_address_rounds_sparse(
     a: usize,
     np: usize,
     alpha0: &[K],
     alphas: &[Vec<K>],
     beta: &[K],
-    m0: &M0Source<'_>,
-    witness_r_o: &[K],
-    view: &RwView<'_>,
-    log: &WriteLog,
+    eq0: K,
+    inc0: K,
+    mut tables: Vec<SparseTab>,
+    mut vtab: SparseTab,
     transcript: &mut Transcript,
     msg_label: &[u8],
     chal_label: &[u8],
     msgs: &mut Vec<Vec<K>>,
     rs: &mut Vec<K>,
     mut cur: K,
+    setup_s: f64,
 ) -> (SumcheckProof, Vec<K>, Vec<K>) {
     let p = np - 1;
-    let t_all = Instant::now();
-    let mut tables: Vec<SparseTab> = (0..np)
-        .map(|x| {
-            let (ks, vs) = view.entries(0, x);
-            SparseTab::from_sorted_pairs(ks, (0..ks.len()).map(|i| entry_val(vs, i)))
-        })
-        .collect();
-    let (eq0, inc0) = (view.eq(0), view.inc(0));
-    let ie = WordEval::new(witness_r_o);
-    let mut vtab = build_initial_vtab(m0, &ie, log);
+    let t_all = std::time::Instant::now();
     let init_hist_nonzero: Vec<usize> = tables.iter().map(|t| t.len()).collect();
     let init_vtab_nonzero = vtab.len();
-    let setup_s = t_all.elapsed().as_secs_f64();
 
     let mut phi_const: Vec<K> = (0..np).map(|x| alpha0[x]).collect();
-    let mut phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
+    let phi_coefs: Vec<Vec<K>> = (0..np).map(|x| alphas[x][..a].to_vec()).collect();
+    let mut luts: Vec<PhiEval> = (0..np)
+        .map(|x| PhiEval::new(phi_const[x], &phi_coefs[x][1..]))
+        .collect();
     let ts: Vec<K> = (0..4).map(|k| K::t(k as u128)).collect();
 
+    // Reused per-round buffers (no allocations in the hot loop).
+    let mut pair_keys: Vec<u32> = Vec::new();
+    let mut ev_chunks: Vec<[K; 4]> = Vec::new();
+    let mut tab_scratch: Vec<SparseTab> = (0..np).map(|_| SparseTab::default()).collect();
+    let mut vtab_scratch = SparseTab::default();
+    let mut msg: Vec<K> = Vec::with_capacity(np + 2);
     let mut round0_s = 0.0f64;
     let mut rest_s = 0.0f64;
     let mut fold_s_total = 0.0f64;
-    let mut round_lines = Vec::with_capacity(a);
+    let stats = std::env::var_os("ZKS_P12_STATS").is_some();
+    let mut round_lines = if stats {
+        Vec::with_capacity(a)
+    } else {
+        Vec::new()
+    };
 
-    for round in 0..a {
+    for (phi_offset, round) in (0..a).enumerate() {
         let remaining = a - round;
-        let hist_nz_before: Vec<usize> = tables.iter().map(|t| t.len()).collect();
-        let luts: Vec<PhiEval> = (0..np)
-            .map(|x| PhiEval::new(phi_const[x], &phi_coefs[x][1..]))
-            .collect();
-        let alow: Vec<K> = (0..np).map(|x| phi_coefs[x][0]).collect();
+        let hist_nz_before: Vec<usize> = if stats {
+            tables.iter().map(|t| t.len()).collect()
+        } else {
+            Vec::new()
+        };
+        let ev_t0 = std::time::Instant::now();
+        for x in 0..np {
+            luts[x].reset(phi_const[x], &phi_coefs[x][phi_offset + 1..]);
+        }
+        let alow: Vec<K> = (0..np).map(|x| phi_coefs[x][phi_offset]).collect();
 
         // Active pairs = distinct parents k >> 1 of nonzero hist keys.
-        let mut pair_keys: Vec<u32> = Vec::new();
+        pair_keys.clear();
         for tb in &tables {
             pair_keys.reserve(tb.keys.len());
             for &k in &tb.keys {
@@ -258,56 +427,72 @@ pub(crate) fn rw_sumcheck_address_rounds_sparse(
         pair_keys.dedup();
         let active_pairs = pair_keys.len();
 
-        let ev_t0 = Instant::now();
-        let eval_pair =
-            |i: u32, out_hlo: &mut [K], out_hhi: &mut [K], out_phi: &mut [K]| -> [K; 4] {
-                let iu = i as usize;
-                let (lo, hi) = (2 * iu, 2 * iu + 1);
+        let eval_pair = |i: usize,
+                         cursors: &mut [PairCursor<'_>],
+                         vtab_cur: &mut PairCursor<'_>,
+                         hbuf: &mut [(K, K)]|
+         -> [K; 4] {
+            let (v0, v1) = vtab_cur.pair(i);
+            let dv = v0 + v1;
+            for x in 0..np {
+                hbuf[x] = cursors[x].pair(i);
+            }
+            let mut vals = [K::ZERO; 4];
+            for (t, &tv) in ts.iter().enumerate() {
+                let vt = v0 + tv * dv;
+                let mut acc = K::ZERO;
                 for x in 0..np {
-                    out_hlo[x] = tables[x].get(lo);
-                    out_hhi[x] = tables[x].get(hi);
-                    out_phi[x] = luts[x].eval(iu);
+                    let (hl, hh) = hbuf[x];
+                    let ht = hl + tv * (hl + hh);
+                    let ph = luts[x].eval(i) + tv * alow[x];
+                    acc += beta[x] * ht * (vt + ph);
                 }
-                let v0 = vtab.get(lo);
-                let dv = v0 + vtab.get(hi);
-                let mut vals = [K::ZERO; 4];
-                for (t, &tv) in ts.iter().enumerate() {
-                    let vt = v0 + tv * dv;
-                    let mut acc = K::ZERO;
-                    for x in 0..np {
-                        let ht = out_hlo[x] + tv * (out_hlo[x] + out_hhi[x]);
-                        let ph = out_phi[x] + tv * alow[x];
-                        acc += beta[x] * ht * (vt + ph);
-                    }
-                    let hp = out_hlo[p] + tv * (out_hlo[p] + out_hhi[p]);
-                    acc += beta[p] * hp * inc0;
-                    vals[t] = eq0 * acc;
-                }
-                vals
-            };
+                let (hp_l, hp_h) = hbuf[p];
+                let hp = hp_l + tv * (hp_l + hp_h);
+                acc += beta[p] * hp * inc0;
+                vals[t] = eq0 * acc;
+            }
+            vals
+        };
         let add4 = |mut a: [K; 4], b: [K; 4]| {
             for (x, y) in a.iter_mut().zip(b) {
                 *x += y;
             }
             a
         };
-        let ev: [K; 4] = if active_pairs >= 2048 {
+        let ev: [K; 4] = if active_pairs >= PAR_PAIRS_THRESHOLD {
+            // Deterministic parallel chunk evaluation: each chunk has its own
+            // monotonic linear-merge cursors, and chunk sums are combined in
+            // fixed index order.
+            let nchunks = pair_keys.par_chunks(CHUNK_PAIRS).len();
+            ev_chunks.clear();
+            ev_chunks.resize(nchunks, [K::ZERO; 4]);
             pair_keys
-                .par_iter()
-                .map_init(
-                    || (vec![K::ZERO; np], vec![K::ZERO; np], vec![K::ZERO; np]),
-                    |(hlo, hhi, phi), &i| eval_pair(i, hlo, hhi, phi),
-                )
-                .reduce(|| [K::ZERO; 4], add4)
+                .par_chunks(CHUNK_PAIRS)
+                .zip(ev_chunks.par_iter_mut())
+                .for_each(|(chunk, dst)| {
+                    let start_pair = chunk[0] as usize;
+                    let mut cursors: Vec<PairCursor<'_>> = tables
+                        .iter()
+                        .map(|tb| PairCursor::new(tb, start_pair))
+                        .collect();
+                    let mut vtab_cur = PairCursor::new(&vtab, start_pair);
+                    let mut hbuf = vec![(K::ZERO, K::ZERO); np];
+                    let mut acc = [K::ZERO; 4];
+                    for &i in chunk {
+                        acc = add4(acc, eval_pair(i as usize, &mut cursors, &mut vtab_cur, &mut hbuf));
+                    }
+                    *dst = acc;
+                });
+            ev_chunks.iter().copied().fold([K::ZERO; 4], add4)
         } else {
-            let (mut acc, mut hlo, mut hhi, mut phi) = (
-                [K::ZERO; 4],
-                vec![K::ZERO; np],
-                vec![K::ZERO; np],
-                vec![K::ZERO; np],
-            );
+            let mut cursors: Vec<PairCursor<'_>> =
+                tables.iter().map(|tb| PairCursor::new(tb, 0)).collect();
+            let mut vtab_cur = PairCursor::new(&vtab, 0);
+            let mut hbuf = vec![(K::ZERO, K::ZERO); np];
+            let mut acc = [K::ZERO; 4];
             for &i in &pair_keys {
-                acc = add4(acc, eval_pair(i, &mut hlo, &mut hhi, &mut phi));
+                acc = add4(acc, eval_pair(i as usize, &mut cursors, &mut vtab_cur, &mut hbuf));
             }
             acc
         };
@@ -318,23 +503,25 @@ pub(crate) fn rw_sumcheck_address_rounds_sparse(
             cur,
             "sparse twist: claim inconsistent with tables (g(0)+g(1) != claim)"
         );
-        let mut msg = vec![ev[0]];
+        msg.clear();
+        msg.push(ev[0]);
         msg.extend_from_slice(&ev[2..]);
         transcript.absorb_ks(msg_label, &msg);
         let chal = transcript.challenge_k(chal_label);
-        msgs.push(msg);
+        msgs.push(std::mem::take(&mut msg));
         rs.push(chal);
         cur = interpolate_eval(&ev, chal);
+        msg = Vec::with_capacity(np + 2);
 
-        let fold_t0 = Instant::now();
-        for tb in &mut tables {
-            *tb = tb.fold(chal);
+        let fold_t0 = std::time::Instant::now();
+        for (tb, scratch) in tables.iter_mut().zip(tab_scratch.iter_mut()) {
+            tb.fold_into_with(chal, scratch);
+            std::mem::swap(tb, scratch);
         }
-        vtab = vtab.fold(chal);
+        vtab.fold_into_with(chal, &mut vtab_scratch);
+        std::mem::swap(&mut vtab, &mut vtab_scratch);
         for x in 0..np {
-            let low = phi_coefs[x][0];
-            phi_const[x] += chal * low;
-            phi_coefs[x].remove(0);
+            phi_const[x] += chal * phi_coefs[x][phi_offset];
         }
         let fold_s = fold_t0.elapsed().as_secs_f64();
 
@@ -344,20 +531,22 @@ pub(crate) fn rw_sumcheck_address_rounds_sparse(
             rest_s += eval_s + fold_s;
         }
         fold_s_total += fold_s;
-        let sizes_str = tables
-            .iter()
-            .map(|t| t.len().to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        let before_str = hist_nz_before
-            .iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        round_lines.push(format!(
-            "  round={round} remaining={remaining} active_pairs={active_pairs} hist_nonzero_before=[{before_str}] hist_nonzero_after_fold=[{sizes_str}] vtab_nonzero_after_fold={} eval_s={eval_s:.4} fold_s={fold_s:.4}",
-            vtab.len()
-        ));
+        if stats {
+            let sizes_str = tables
+                .iter()
+                .map(|t| t.len().to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let before_str = hist_nz_before
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            round_lines.push(format!(
+                "  round={round} remaining={remaining} active_pairs={active_pairs} hist_nonzero_before=[{before_str}] hist_nonzero_after_fold=[{sizes_str}] vtab_nonzero_after_fold={} eval_s={eval_s:.4} fold_s={fold_s:.4}",
+                vtab.len()
+            ));
+        }
     }
 
     let vtab_mle = vtab.get(0);
@@ -369,7 +558,7 @@ pub(crate) fn rw_sumcheck_address_rounds_sparse(
         mles.push(tb.get(0));
     }
 
-    if std::env::var_os("ZKS_P12_STATS").is_some() {
+    if stats {
         let init_str = init_hist_nonzero
             .iter()
             .map(|s| s.to_string())
@@ -417,10 +606,12 @@ mod tests {
         }
         let ks: Vec<u32> = (0..nk).map(|i| i as u32).collect();
         let mut sp = SparseTab::from_sorted_pairs(&ks, dense.iter().copied());
+        let mut scratch = SparseTab::default();
         for r in 0..10 {
             let chal = K::from_u128((r as u128) * 0x9e37_79b9 + 7);
             bind_low_in_place(&mut dense, chal);
-            sp = sp.fold(chal);
+            sp.fold_into_with(chal, &mut scratch);
+            std::mem::swap(&mut sp, &mut scratch);
             let len = dense.len();
             assert_eq!(
                 sp.len(),
@@ -431,6 +622,101 @@ mod tests {
                 assert_eq!(v, dense[k as usize]);
             }
         }
+    }
+
+    #[test]
+    fn pair_cursor_matches_binary_search() {
+        let mut seed = 0x9876_5432_10u64;
+        let mut keys = Vec::new();
+        let mut vals = Vec::new();
+        for k in 0..(1usize << 12) {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            if seed % 7 != 0 {
+                keys.push(k as u32);
+                vals.push(K::from_u128(seed as u128 | 1));
+            }
+        }
+        let tab = SparseTab {
+            keys: keys.clone(),
+            vals: vals.clone(),
+        };
+        for start in [0usize, 17, 512, 1000] {
+            let mut cur = PairCursor::new(&tab, start);
+            for i in start..(1usize << 11) {
+                let (a, b) = cur.pair(i);
+                assert_eq!(a, tab.get(2 * i));
+                assert_eq!(b, tab.get(2 * i + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn density_guard_boundary() {
+        let a = 24usize;
+        let half = 1usize << (a - 1);
+        assert!(density_guard_passes(a, 0));
+        assert!(density_guard_passes(a, 722));
+        assert!(density_guard_passes(a, half / DENSITY_GUARD_DEN));
+        assert!(!density_guard_passes(a, half / DENSITY_GUARD_DEN + 1));
+        assert!(!density_guard_passes(a, half));
+    }
+
+    #[test]
+    fn sparse_m0_seed_matches_chunked_seed_with_overrides() {
+        let mut seed = 0x55aa_33cc_u64;
+        let nk = 1usize << 10;
+        let mut m0 = vec![0u64; nk];
+        for (k, w) in m0.iter_mut().enumerate() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            if k % 3 == 0 {
+                *w = seed & 0x3f;
+            }
+        }
+        let sparse: Vec<(u32, u64)> = m0
+            .iter()
+            .enumerate()
+            .filter(|&(_, &w)| w != 0)
+            .map(|(k, &w)| (k as u32, w))
+            .collect();
+        let r_o: Vec<K> = (0..6).map(|i| K::from_u128(i as u128 * 7 + 3)).collect();
+        let ie = WordEval::new(&r_o);
+        // Active cells: override an existing nonzero M_0 word (k=0), add a
+        // new cell (k=1000), and zero out a nonzero M_0 word (k=3).
+        struct MockLog {
+            active: Vec<u32>,
+            vals: Vec<K>,
+        }
+        impl LogGroups for MockLog {
+            fn active(&self) -> &[u32] {
+                &self.active
+            }
+            fn v_group_active(&self, ai: usize, _g: usize) -> K {
+                self.vals[ai]
+            }
+            fn v_group(&self, _k: usize, _g: usize, _m0: &M0Source<'_>, _we: &WordEval) -> K {
+                K::ZERO
+            }
+        }
+        let log = MockLog {
+            active: vec![0, 3, 1000],
+            vals: vec![K::from_u128(77), K::ZERO, K::from_u128(99)],
+        };
+        let a = build_initial_vtab_from_sparse(&sparse, &ie, &log).unwrap();
+        let b = build_initial_vtab_chunked(&M0Source::Slice(&m0), &ie, &log).unwrap();
+        assert_eq!(a.keys, b.keys);
+        assert_eq!(a.vals, b.vals);
+        assert_eq!(a.get(0), K::from_u128(77));
+        assert_eq!(a.get(3), K::ZERO);
+        assert_eq!(a.get(1000), K::from_u128(99));
+        // Uniform dense M_0 must trip the support cap (fallback).
+        let dense_sparse: Vec<(u32, u64)> = (0..(2 * SPARSE_VTAB_MAX_ENTRIES) as u32)
+            .map(|k| (k, (k as u64) | 1))
+            .collect();
+        assert!(build_initial_vtab_from_sparse(&dense_sparse, &ie, &log).is_none());
     }
 
     #[test]

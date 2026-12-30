@@ -9,11 +9,13 @@ Brief: [`../../tasks/probe/P-11-tasks.md`](../../tasks/probe/P-11-tasks.md)
 [`p06-c6-mul-fit.md`](./p06-c6-mul-fit.md)).
 Probe code & raw results: [`../../probes/p11-explicit-paging/`](../../probes/p11-explicit-paging/) (probe-only crate/feature identifiers keep their draft `p06-*` names until F-48e.1 promotes the crate).
 
-> **Post-P-12 note (2026-12-26):** the sparse address-round Twist probe P-12
-> (`GO`, feature-gated; `spec/notes/p12-sparse-twist.md`) can avoid the dense
-> `hist`/`vtab` tables entirely in the future. It is **not production yet**;
-> current production (F-48e.3/.4) still pages them as described here until
-> F-55 migrates sparse evaluation.
+> **Post-F-55 note (2026-12-30):** P-12's sparse address-round Twist
+> (`spec/notes/p12-sparse-twist.md`) landed in the production A>=24 RAM Twist
+> with a density guard and bounded paged `hist`/`vtab` fallback. The 768 MiB
+> `hist`/`vtab` tables are no longer created on the sparse default path;
+> small profiles (register Twist a=6) and density-guard fallbacks still use
+> the dense/paged tables described below. The F-48e hard `ram` cap, admission,
+> doctor and memory partition are unchanged.
 
 ## 0. Summary
 
