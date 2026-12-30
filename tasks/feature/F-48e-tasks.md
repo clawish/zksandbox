@@ -25,8 +25,14 @@ wire change. Feasibility: P-11 `GO_WITH_CONDITIONS`
   clear out-of-model message; otherwise completes with byte-identical proofs.
 - Guest `run_memory_limit` unchanged; placement still invisible; timeout F-53
   independent.
+- **Runtime enforcement (F-48e.6, owner ruling 2026-12-30):** a run that would
+  exceed `ram` (plus the documented fixed allowance) must be stopped by our
+  own accounting/allocation path with an explicit memory-cap error naming
+  `ram`, non-zero exit, and no proof/instance/receipt. A completed proof with
+  peak RSS above the cap, or a bare OOM/SIGKILL, is a failure of the contract.
+  External cgroups are optional hardening, not the mechanism.
 - **Do not advertise `ram` as a total hard cap in docs/doctor until F-48e.5
-  closes** — current mmap manager is interim (flagged limitation).
+  and F-48e.6 close** — current mmap manager is interim (flagged limitation).
 
 ## Slices (one commit each; report per slice)
 
@@ -1194,6 +1200,41 @@ F-48e/F-48e.4 remain **OPEN**: Arche is running `gc-decision` and will confirm
 the final box summary for the close slice; the interim `hard resident cap:
 WARN` wording and README/docs/spec/changelog final wording stay pending that
 close.
+
+### F-48e.6 — runtime enforcement of `ram` (stop + explicit error) — **OPEN (owner 2026-12-30)**
+
+**Why:** the 2026-12-30 box evidence contradicts the F-48e.5 close claim.
+`gc-decision` (default script, T=2^23) at `--ram 512m --scratch 10g` completed
+with a verifying proof while peak RSS/VmHWM reached **965.2 MiB** (cap
+544 MiB), and at `--ram 1g --scratch 10g` completed at **1252.9 MiB** (cap
+1056 MiB). No stop, no warning. The custom Option C accounting therefore does
+not yet cover all resident memory (or does not refuse at runtime). F-48e.5's
+doctor/PASS and docs "total resident-memory cap" claims were premature; the
+close PR is held and the docs remain at interim `WARN` / F-48e OPEN.
+
+**Required:**
+- Identify what resident memory in `gc-decision` escapes the `ram` accounting
+  (non-paged allocations, prover temporaries, allocator caches, file-backed
+  resident pages, stack, etc.) and route it through the budget or bound it.
+- Enforce the cap at runtime in our own code: when the budget would be
+  exceeded, abort the run with an explicit error naming `ram` and the budget,
+  non-zero exit, and no proof/instance/receipt. Do not depend on cgroups or
+  the OS OOM killer.
+- Add a deterministic test that runs over budget and asserts: non-zero exit,
+  the memory-cap error message, and no proof written.
+- Re-run `gc-decision` at 512m/10g and 1g/10g on the 8 GB box and record the
+  actual outcome (clean refusal with warning, or under-cap completion). The
+  default gc script itself may still exceed the cap; if so, the correct
+  outcome is the warning/refusal and a separate owner decision on the default
+  script's RAM requirement (script optimization is deferred, not part of this
+  slice).
+- Only after this may `zks doctor` change `hard resident cap: WARN` to PASS
+  and README/docs/spec claim `ram` as a total resident-memory cap.
+
+**Acceptance:** over-budget run ends with explicit memory-cap error + no
+proof (test + box evidence); under-budget runs still produce byte-identical
+proofs (`0e70358d…fe9985` / `6dab3860…38ea`, `zks verify OK`); no wall-time
+acceptance; no proof/receipt/wire/image/verifier change.
 
 ## Constraints
 - No proof/receipt/wire/T/image changes; all proofs byte-identical to the
