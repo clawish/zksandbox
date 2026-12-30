@@ -489,7 +489,11 @@ pub fn prove_with_pool_limits(
         }
         preflight_memory_pool(vk.abi.ram_log_words, t)?;
         let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
-        Ok((instance, zks_format::encode_proof(vk, &proof)))
+        let blob = zks_format::encode_proof(vk, &proof);
+        // F-48e.6: the encoded proof is only returned (and written) after a
+        // final resident-budget check.
+        hostmem::check_resident_budget();
+        Ok((instance, blob))
     })
 }
 
@@ -514,7 +518,11 @@ pub fn prove_with_budget(
         let t = staged.instance.t;
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
         let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
-        Ok((instance, zks_format::encode_proof(vk, &proof)))
+        let blob = zks_format::encode_proof(vk, &proof);
+        // F-48e.6: the encoded proof is only returned (and written) after a
+        // final resident-budget check.
+        hostmem::check_resident_budget();
+        Ok((instance, blob))
     })
 }
 
@@ -541,7 +549,11 @@ pub fn prove_with_max_t(
             return Err(SdkError::CostCap { t, max_t });
         }
         let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
-        Ok((instance, zks_format::encode_proof(vk, &proof)))
+        let blob = zks_format::encode_proof(vk, &proof);
+        // F-48e.6: the encoded proof is only returned (and written) after a
+        // final resident-budget check.
+        hostmem::check_resident_budget();
+        Ok((instance, blob))
     })
 }
 
@@ -572,7 +584,11 @@ pub fn prove_with_limits(
         }
         preflight_memory_budget(vk.abi.ram_log_words, t, max_memory_bytes)?;
         let (instance, proof) = zks_prover::prove_execution_staged(derived, staged, &mut None)?;
-        Ok((instance, zks_format::encode_proof(vk, &proof)))
+        let blob = zks_format::encode_proof(vk, &proof);
+        // F-48e.6: the encoded proof is only returned (and written) after a
+        // final resident-budget check.
+        hostmem::check_resident_budget();
+        Ok((instance, blob))
     })
 }
 

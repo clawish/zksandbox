@@ -224,11 +224,22 @@ pub fn init(config: MemoryConfig) {
     // constants derive cache_bytes and the pinned window from it.
     // Process-global and first-call-wins (documented on `configure_prover`):
     // a multi-config process must start fresh rather than reconfigure.
+    let ram_bytes = config.ram_bytes;
     let _ = zks_paged::configure_prover(zks_paged::ProverPagingConfig {
-        ram_bytes: config.ram_bytes,
+        ram_bytes,
         scratch_dir: config.scratch_dir.clone(),
     });
-    let _ = GLOBAL.set(Manager::new(config));
+    if GLOBAL.set(Manager::new(config)).is_ok() {
+        // F-48e.6: install the runtime resident-memory budget for every
+        // allocation (global allocator) and paged cache buffer.
+        zks_paged::budget::configure(ram_bytes);
+        #[cfg(debug_assertions)]
+        if let Ok(v) = std::env::var("ZKS_TEST_MEMORY_CAP_BYTES") {
+            if let Ok(cap) = v.trim().parse::<u64>() {
+                zks_paged::budget::set_budget_for_test(cap);
+            }
+        }
+    }
 }
 
 fn global() -> Option<&'static Manager> {
@@ -253,14 +264,22 @@ pub fn pool_info() -> PoolInfo {
     }
 }
 
+/// F-48e.6: re-check the process resident-memory budget (actual RSS/VmHWM)
+/// before a proof or receipt is returned; aborts with the explicit memory-cap
+/// error if the peak exceeded `ram` plus the fixed allowance.
+pub fn check_resident_budget() {
+    zks_paged::budget::check_rss();
+}
+
 /// Live anonymous-mmap allocator counters for CLI diagnostics/tests.
 pub fn anon_stats_suffix() -> String {
     format!(
-        "anon_allocs={} anon_live_bytes={} anon_peak_live_bytes={} anon_failures={}",
+        "anon_allocs={} anon_live_bytes={} anon_peak_live_bytes={} anon_failures={} {}",
         ANON_ALLOCS.load(Ordering::Relaxed),
         ANON_LIVE.load(Ordering::Relaxed),
         ANON_PEAK.load(Ordering::Relaxed),
         ANON_FAILURES.load(Ordering::Relaxed),
+        zks_paged::budget::stats_suffix(),
     )
 }
 

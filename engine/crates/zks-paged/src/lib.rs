@@ -35,6 +35,8 @@
 //!   see the `m0_random_access_needs_pinned_window` test and `src/bin/access_model.rs`.
 //! - Windows `FileExt` support is deferred to F-42; see `read_at`/`write_at`.
 
+pub mod budget;
+
 use std::alloc::{Layout, dealloc};
 #[cfg(not(target_os = "linux"))]
 use std::alloc::alloc_zeroed;
@@ -220,6 +222,11 @@ impl AlignedBuf {
         #[cfg(not(target_os = "linux"))]
         let layout = Layout::from_size_align(len, 64)
             .map_err(|_| PagedError::refusal("invalid aligned block layout"))?;
+        // F-48e.6: cache buffers are direct mmaps outside the global
+        // allocator, so charge them against the process resident budget
+        // before mapping; an over-budget allocation aborts with the explicit
+        // memory-cap error (no proof/receipt is produced).
+        budget::charge(len as u64);
         // On Linux, a direct anonymous mapping of one block releases its
         // resident pages immediately on `munmap`. Routing 256 KiB block
         // buffers through glibc instead pins them in the main arena high-water
@@ -239,6 +246,7 @@ impl AlignedBuf {
                 )
             };
             if p == libc::MAP_FAILED {
+                budget::release(len as u64);
                 return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
             }
             p as *mut u8
@@ -248,6 +256,7 @@ impl AlignedBuf {
             // SAFETY: `layout` is non-zero-sized with power-of-two alignment.
             let p = unsafe { alloc_zeroed(layout) };
             if p.is_null() {
+                budget::release(len as u64);
                 return Err(PagedError::budget(format!("cannot allocate {len}-byte cache buffer")));
             }
             p
@@ -281,6 +290,7 @@ impl Drop for AlignedBuf {
             // SAFETY: `self.ptr`/`self.len` came from `mmap` with this exact
             // length and is never released elsewhere; Drop runs once.
             unsafe { libc::munmap(self.ptr as *mut libc::c_void, self.len); }
+            budget::release(self.len as u64);
             return;
         }
         #[cfg(not(target_os = "linux"))]
@@ -290,6 +300,7 @@ impl Drop for AlignedBuf {
         if let Ok(layout) = Layout::from_size_align(self.len, 64) {
             unsafe { dealloc(self.ptr, layout); }
         }
+        budget::release(self.len as u64);
     }
 }
 

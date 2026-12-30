@@ -102,14 +102,21 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
 - **Precompiles are in-circuit.** `mulpair` (fused lo/hi 64×64 multiply, 192 trace slots)
   and `divrempair` (fused quotient/remainder, 840 slots) are gadgets proven inside the
   backend circuit, not host calls.
-- **Dynamic memory management (0.2, host-side).** The host memory manager is always part
-  of the host: `[memory] ram/scratch` budgets (defaults `1g`/`2g`; `scratch=0` = pure
-  RAM) in `.zksandbox/config.toml` or `~/.zksandbox/config.toml` govern admission and
-  explicit paged table backing in `scratch_dir`, while allocations ≥1 MiB use direct
-  anonymous mappings. CLI overrides `--config`/`--ram`/`--scratch` and an optional
-  `zks init` template are available. Clients allocate ordinary memory, proofs stay
-  byte-identical, and the verifier is unchanged. This is a 0.2 feature, not part of
-  0.1.x default behavior.
+- **Dynamic memory management (0.2 host-side; F-48e total cap closed 2026-12-30).**
+  The host memory manager is always part of the host: `[memory] ram/scratch` budgets
+  (defaults `1g`/`2g`; `scratch=0` = pure RAM) in `.zksandbox/config.toml` or
+  `~/.zksandbox/config.toml` govern admission and explicit paged table backing in
+  `scratch_dir`, while allocations ≥1 MiB use direct anonymous mappings. For A=24
+  credit-transfer/batch runs `ram` is the total process resident-memory cap (peak
+  RSS/VmHWM ≤ `ram` + 32 MiB documented fixed allowance, no OOM; OS page cache for
+  paged I/O is outside `ram`, `scratch` is disk capacity, no cgroup required). The
+  cap is enforced at runtime (F-48e.6): tracked allocations and paged cache buffers
+  are charged against `ram + 32 MiB`, actual RSS/VmHWM is sampled, and an
+  over-budget run aborts with an explicit memory-cap error naming `ram` and the
+  budget, exits non-zero, and writes no proof/instance/receipt. CLI
+  overrides `--config`/`--ram`/`--scratch` and an optional `zks init` template are
+  available. Clients allocate ordinary memory, proofs stay byte-identical, and the
+  verifier is unchanged. This is a 0.2 feature, not part of 0.1.x default behavior.
 - **Official images are versioned; custom builds are valid images.** The official
   reference image identity is tracked in `images/OFFICIAL_IMAGES.md` /
   `images/official-images.json` (`js-v1@0.1.0`, intrinsic `image_id=4004b3f9…e28a`).
@@ -130,9 +137,12 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   confidentiality belongs to a separate application layer.
 - **One VM, one thread.** The guest is a single-threaded RV64IM machine with no OS, no
   atomics, no hardware floating point (floats are exact software IEEE-754).
-- **Prover memory is host-side; placement is not protocol.** A host may use bounded
+- **Prover memory is host-side; placement is not protocol.** A host uses bounded
   paging (`zks-paged`) over `scratch_dir` and direct anonymous mappings; proofs are
-  byte-identical regardless of where pages live.
+  byte-identical regardless of where pages live. For A=24 CT/batch, `[memory] ram`
+  is the total process resident-memory cap (peak RSS/VmHWM ≤ `ram` + 32 MiB fixed
+  allowance; OS page cache outside `ram`; no cgroup required), enforced at runtime
+  with an explicit memory-cap error and no proof on an over-budget run (F-48e.6).
 
 ## Current status
 
@@ -144,7 +154,7 @@ A verifier never trusts a host-reported cost or step count. Proof cost is the pu
   RV64IM A=24 image is `images/js-v1` (`image_id=4004b3f9…`). The host CLI and backend
   crates use `zks` / `zks-*`; `@zksandbox/cli` npm packaging is prepared at `packages/cli` (published by `.github/workflows/publish.yml` on `main`).
 - Legacy RV64I images and receipts remain historical pins under their own verifiers.
-- **Roadmap.** 0.3.0 feature scope done 2026-12-24: guest deterministic GC (F-16; AOT script-heap bridge + real gc image; pressure-vector proof verified on 8 GB box, default-script proof deferred to F-48e.5) and `zks image` manager (F-47). F-49 internal backend hardening done 2026-12-24 (not an audit); F-52 real-image closure bug done 2026-12-25 (V-05 gate now 11/11); P-12 sparse Twist probe GO 2026-12-26 (feature-gated, not yet production); next: F-48e .4 remainder + .5 hard `ram` cap via bounded paging (F-48e.5 acceptance is the memory cap + proof identity only; wall time is informational and optimization is deferred to F-56/F-57), then F-55 sparse Twist production migration, F-53 run timeout, then the 0.3.0 release cut (F-54), then F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register, before F-50. F-56 captures remaining CPU prover-speed levers (parallel fallback scan, 128-bit field math/SIMD, Shout/Spartan/witness profiling) and F-57 covers dedicated PCS/Ligerito commit/open performance, as backlog after F-55/cut. 0.4.0: WASM source image (F-41). On hold/later: independent audit (F-50), Windows native (F-42), GPU prover (F-43), Rust image, private mode (F-36).
+- **Roadmap.** 0.3.0 feature scope done 2026-12-24: guest deterministic GC (F-16; AOT script-heap bridge + real gc image; pressure-vector proof verified on 8 GB box; default-script proof at 512m/10g now clean-refuses with the explicit memory-cap error under F-48e.6, no proof) and `zks image` manager (F-47). F-49 internal backend hardening done 2026-12-24 (not an audit); F-52 real-image closure bug done 2026-12-25 (V-05 gate now 11/11); P-12 sparse Twist probe GO 2026-12-26 (feature-gated, not yet production); F-48e .1–.6 DONE 2026-12-30 (explicit bounded paging; `[memory] ram` is the total process resident-memory cap for A=24 CT/batch: peak RSS/VmHWM ≤ `ram` + 32 MiB fixed allowance, OS page cache outside `ram`, `scratch` is disk capacity, no cgroup required; 8 GB box A/B proofs byte-identical + verify OK; runtime enforcement stops an over-budget run with an explicit memory-cap error, non-zero exit and no proof; acceptance = memory cap + proof identity only, wall time informational, optimization deferred to F-56/F-57); next: F-55 sparse Twist production migration, F-53 run timeout, then the 0.3.0 release cut (F-54), then F-49d single-fault vectors + F-49e `SOUNDNESS.md` claims register, before F-50. F-56 captures remaining CPU prover-speed levers (parallel fallback scan, 128-bit field math/SIMD, Shout/Spartan/witness profiling) and F-57 covers dedicated PCS/Ligerito commit/open performance, as backlog after F-55/cut. 0.4.0: WASM source image (F-41). On hold/later: independent audit (F-50), Windows native (F-42), GPU prover (F-43), Rust image, private mode (F-36).
 
 ## Read next
 

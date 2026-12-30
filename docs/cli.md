@@ -272,15 +272,23 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   template; `zks init --global` writes `~/.zksandbox/config.toml`. It is never
   required and never auto-runs.
 - **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
-  source (flag/file/default), scratch free space, pool capacity, the target
-  F-48e.4 `ram` budget partition (`fixed floor 192 MiB + pinned m0_list
-  window 8*2^A for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor;
-  A>28 refused) + cache/streams >= 64 MiB (32 MiB twist + 32 MiB other)`; the
+  source (flag/file/default), scratch free space, pool capacity, the F-48e.4
+  `ram` budget partition (`fixed floor 192 MiB + pinned m0_list window 8*2^A
+  for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor; A>28
+  refused) + cache/streams >= 64 MiB (32 MiB twist + 32 MiB other)`; the
   twist/m0 split shown is a virtual telemetry partition over one shared
-  cache), the effective access mode, an explicit interim `hard resident cap:
-  WARN`, a derived
+  cache), the effective access mode, `hard resident cap: PASS` (for A=24
+  CT/batch, `ram` is the total process resident-memory cap: every tracked
+  allocation and paged cache buffer is charged against `ram` + the documented
+  32 MiB fixed allowance, actual RSS/VmHWM is sampled at phase marks and
+  allocation checkpoints, and an over-budget run aborts with an explicit
+  memory-cap error naming `ram` and the budget, exits non-zero, and writes no
+  proof/instance/receipt; peak RSS/VmHWM <= `ram` + 32 MiB; OS page cache for
+  paged I/O is outside `ram`; no cgroup required), a derived
   recommended minimum pool for the active/default image (footprint model at
-  the smallest padded `T`), and live anonymous-mmap allocator counters.
+  the smallest padded `T`), and live anonymous-mmap allocator and
+  resident-budget counters (`anon_*`, `budget_bytes`, `accounted_bytes`,
+  `peak_accounted_bytes`).
   At A=24 the pinned mode needs
   `ram >= 1 GiB` (pinned window 128 MiB + 192 MiB floor + 64 MiB streams);
   below that (minimum `ram` 256 MiB) F-48e.4 switches `m0_list` to
@@ -300,52 +308,57 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   + streams, 256 MiB at A=24); disk `scratch` cannot back a resident pinned
   window. A genuinely too-small pool or RAM partition refuses cleanly as an
   out-of-model host failure (no proof, instance or receipt).
-- **F-48e.3/.4 bounded paging (A>=24 twist `hist`/`vtab` + `m0_list` + Shout
-  plan columns; current production):** the dense A=24 twist tables (768 MiB) are paged through
-  `zks-paged` (`PagedTable<K>`, 256 KiB blocks, CLOCK, prefetch 2) with
-  `cache_bytes` derived from the `ram` partition (`ram - 192 MiB floor - pinned
-  window`), never a fixed 256 MiB default. `m0_list` stays resident (128 MiB
-  pinned window) when `ram >= 1 GiB`; otherwise it is paged and read
-  address-sorted (no 34 GB random-read thrash). All paged tables now share ONE
-  bounded store/cache across phases, including the 31 Shout plan columns
-  (paged instead of a dense 496 MiB table); `twist_cache_bytes` /
-  `m0_cache_bytes` are **virtual telemetry partitions** of that single shared
-  `cache_streams` cache, not separate caches. Table backing files/cache slots
-  are released at phase end (twist, sorted `m0_list`, Shout columns) and the
-  store reuses table slots across proofs. `ZKS_PAGED_STATS=1` prints the
-  `[zks-paged]` mode/cache/stats lines (after the RAM twist and after Shout).
-  **Not yet changed:** the P-12 sparse Twist probe is GO but feature-gated/probe-only; production still uses this paged `hist`/`vtab` path until F-55 (queued after F-48e.5) migrates sparse address rounds.
-  Non-paged live data (Derived/ROM, compact witnesses and Twist cycle-round
-  temporaries) still leaves a residual above the bounded cache, so `ram` is
-  **not yet a hard total RSS cap**; the F-48e.3/.4 residuals measured before
-  the remaining migrations were ~605–614 MiB credit-transfer pinned, ~748–755
-  MiB address-sorted and ~1,914–1,954 MiB batch (historical numbers only). The
-  legacy file-backed allocator spill is retired; F-48e.5 box A/B will supply
-  the final hard-cap numbers.
-- **Current limitation (until F-48e.4/.5):** `ram` budgets the bounded paged
-  cache, the direct anonymous-mmap allocator tier for ≥1 MiB allocations, and
-  the fixed floor for `<1 MiB` allocations plus non-paged prover data; OS page
-  cache for explicit paging I/O is kernel-managed/reclaimable and outside
-  `ram`. Without an external cgroup `MemoryMax`, `ram` is therefore **not yet
-  a hard total resident-RAM cap** and a large proof can still be OOM-killed.
-  Owner chose explicit managed paging (Option C; P-11
-  `GO_WITH_CONDITIONS`, F-48e.1–.5) to make `ram` a true resident cap; F-48e.3/.4
-  migrated the dense twist `hist`/`vtab`, `m0_list`, trace/w/g, Shout, PCS and
-  Twist cycle-round tables, and docs/doctor will advertise `ram` as a hard cap
-  only when F-48e.5 closes. `zks doctor` prints the effective mode/partition,
-  derived admission minimum and live anonymous-mmap counters; it warns when
-  the pool is below the derived admission minimum and always shows the
-  interim `hard resident cap: WARN`. Target semantic (F-48e, Option C): `ram` is the process's
+- **F-48e bounded paging (A>=24; current production):** the dense A=24 twist
+  tables (768 MiB) are paged through `zks-paged` (`PagedTable<K>`, 256 KiB
+  blocks, CLOCK, prefetch 2) with `cache_bytes` derived from the `ram`
+  partition (`ram - 192 MiB floor - pinned window`), never a fixed 256 MiB
+  default. `m0_list` stays resident (128 MiB pinned window) when `ram >= 1
+  GiB`; otherwise it is paged and read address-sorted (no 34 GB random-read
+  thrash). All paged tables share ONE bounded store/cache across phases,
+  including the 31 Shout plan columns (paged instead of a dense 496 MiB
+  table); `twist_cache_bytes` / `m0_cache_bytes` are **virtual telemetry
+  partitions** of that single shared `cache_streams` cache, not separate
+  caches. Table backing files/cache slots are released at phase end (twist,
+  sorted `m0_list`, Shout columns) and the store reuses table slots across
+  proofs. `ZKS_PAGED_STATS=1` prints the `[zks-paged]` mode/cache/stats lines
+  (after the RAM twist and after Shout). The P-12 sparse Twist probe is GO but
+  feature-gated/probe-only; production still uses this paged `hist`/`vtab`
+  path until F-55 migrates sparse address rounds. At F-48e.5 close all large
+  prover tables for A=24 CT/batch (dense twist `hist`/`vtab`, sorted
+  `m0_list`, trace/`w`/`g`, Shout plan columns, PCS and Twist cycle-round
+  temporaries) are paged or streamed, and the legacy file-backed allocator
+  spill is retired. The T=2^23 default gc script still has dense prover
+  temporaries that exceed the cap; under F-48e.6 it is refused cleanly with
+  the explicit memory-cap error and no proof. On the
+  8 GB box, Option C peak RSS/VmHWM stayed <= `ram` + 32 MiB at
+  `ram=256/448/512 MiB` for A=24 credit-transfer and batch (`T=2^20`), with
+  byte-identical proofs (`0e70358d…fe9985` / `6dab3860…38ea`) and
+  `zks verify OK`.
+- **`ram` semantics (F-48e, closed 2026-12-30 with F-48e.6 runtime
+  enforcement):** for A=24 CT/batch, `ram` is the total process
   resident-memory budget (bounded paging cache + non-paged live data + fixed
-  overhead, with a pinned random-access window where required); OS page cache
-  for file-backed paging I/O is kernel-managed/reclaimable outside `ram` (use a
-  cgroup if a total-host-memory cap is needed). The explicit-paging crate uses
-  `cache_bytes` for the cache portion so it is never confused with total `ram`.
-  **Enforcement (F-48e.6, required before the cap is claimed):** exceeding
-  `[memory] ram` must stop the run with an explicit memory-cap error and no
-  proof/receipt, not merely finish with a higher measured RSS and not end as
-  an unattributed OOM kill. Until that runtime check lands, `zks doctor`
-  reports `hard resident cap: WARN`.
+  floor, with a pinned random-access window where required): peak RSS/VmHWM
+  <= `ram` + documented fixed allowance (32 MiB in the A/B gate), never
+  OOM/exit 137. Every tracked allocation (global allocator, all sizes) and
+  every `zks-paged` cache buffer is charged against `ram + 32 MiB`; actual
+  process RSS/VmHWM is also sampled at phase marks and allocation checkpoints.
+  When the budget would be exceeded the process aborts with an explicit
+  `[memory] ram memory cap exceeded` error naming `ram` and the budget, exits
+  non-zero, and writes no proof/instance/receipt. OS page cache for
+  file-backed paging I/O is kernel-managed/reclaimable and outside `ram`;
+  `scratch` is disk capacity for paging backing; a host cgroup is optional
+  hardening, not required. `zks doctor` prints the effective mode/partition,
+  derived admission minimum, live anonymous-mmap/budget counters and
+  `hard resident cap: PASS`; it warns when the pool is below the derived
+  admission minimum. Honest residuals: OS page cache for `pread`/`pwrite` is
+  outside `ram`; wall time and wall ratios are informational only (no
+  wall-time bound; optimization deferred to F-56/F-57); the Windows file-ext
+  path is left to F-42. The explicit-paging crate uses `cache_bytes` for the
+  cache portion so it is never confused with total `ram`. The default gc
+  script proof (T=2^23) still needs more than `ram=512m/10g` or `1g/10g`; under
+  F-48e.6 it ends in a clean refusal with the explicit memory-cap error and no
+  proof (separate owner decision on the default script's RAM requirement;
+  script optimization is out of scope).
 
 ### Raw backend escape hatch (kept, not confused with public flow)
 

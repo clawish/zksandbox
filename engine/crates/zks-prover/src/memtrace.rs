@@ -58,6 +58,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
             }
             return p;
         }
+        zks_paged::budget::charge(layout.size() as u64);
         Self::add(layout.size());
         p
     }
@@ -71,6 +72,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
             }
             return p;
         }
+        zks_paged::budget::charge(layout.size() as u64);
         Self::add(layout.size());
         p
     }
@@ -78,6 +80,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` was allocated by this allocator with `layout`.
         unsafe { super::hostmem::dealloc_global(ptr, layout) };
+        zks_paged::budget::release(layout.size() as u64);
         Self::sub(layout.size());
     }
 
@@ -90,6 +93,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
             }
             return p;
         }
+        zks_paged::budget::adjust(layout.size() as u64, new_size as u64);
         Self::sub(layout.size());
         Self::add(new_size);
         p
@@ -146,6 +150,9 @@ pub fn mark(phase: &str) {
     unsafe {
         libc::malloc_trim(0);
     }
+    // F-48e.6: sample actual process RSS/VmHWM against the resident budget
+    // at every phase mark so untracked resident memory cannot exceed it.
+    zks_paged::budget::check_rss();
     if let Some(start) = enabled() {
         const MIB: f64 = 1024.0 * 1024.0;
         let heap = if COUNTING.load(Ordering::Relaxed) {
