@@ -95,6 +95,7 @@ source (a `.zks` bundle or `.js` script compiled on demand with `--image`, defau
 | `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
 | `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
 | `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
+| `--timeout <duration\|0>` | host wall-clock timeout (default `300s` from `[run] timeout`; `0` disables; e.g. `300s`, `5m`, `1h`) |
 | `--memory-stats` | print one `[host-memory]` accounting line at exit |
 | `--help` | command help |
 
@@ -103,7 +104,7 @@ source (a `.zks` bundle or `.js` script compiled on demand with `--image`, defau
 banner `PRERUN / NO PROOF — executed locally; no proof, seal, or receipt produced`. It is
 not an estimate — the script actually runs — and it calls no prover, writes no proof, and
 never emits a receipt. `--max-t` and `--out` are rejected (those belong to `run`).
-`--config`, `--ram`, `--scratch`, and `--memory-stats` select the host memory config. Input `--input` and `--input-file` are mutually exclusive.
+`--config`, `--ram`, `--scratch`, `--timeout`, and `--memory-stats` select the host config. Input `--input` and `--input-file` are mutually exclusive.
 
 ### `zks run <bundle.zks | script.js> [options]`
 
@@ -125,6 +126,7 @@ with `--out <receipt.json>`). No guest claim tuple is trusted; no host cost fiel
 | `--config <path>` | host memory config file (default: nearest project `.zksandbox/config.toml` > `~/.zksandbox/config.toml` > defaults) |
 | `--ram <size>` | per-run RAM budget override (e.g. `1g`, `512m`; bytes or `k`/`m`/`g`) |
 | `--scratch <size>` | per-run disk scratch budget override (`0` = pure RAM) |
+| `--timeout <duration\|0>` | host wall-clock timeout (default `300s` from `[run] timeout`; `0` disables; not applied to `zks verify`) |
 | `--memory-stats` | print one `[host-memory]` accounting line at exit |
 | `--max-t <n>` | maximum allowed padded trace length `T` (positive integer): after tracing, if `T > n`, `run` refuses before proving with a clear error and writes no proof/receipt; omitted means no explicit cap |
 | `--out <receipt.json>` | write the canonical receipt JSON (`.json` expected; known mismatched suffix rejected) |
@@ -149,8 +151,8 @@ Prints the CLI version (`zks 0.2.1`) and exits 0. The version matches the
 
 Public proof-only path: same source/sniffing, input (`--input`/`--input-file`), `--seed-hex`,
 and `--image` rules as `zks run` (script compile uses `--image` or `[image] default`;
-bundles carry their own image); the same host memory config flags (`--config`, `--ram`,
-`--scratch`, `--memory-stats`) apply, and admission uses the configured `[memory]` pool.
+bundles carry their own image); the same host config flags (`--config`, `--ram`,
+`--scratch`, `--timeout`, `--memory-stats`) apply, and admission uses the configured `[memory]` pool.
 Produces the raw `ZKSP` proof and optional `ZKSI` public instance without deriving a receipt. This is useful for inspection or external verification;
 `zks run` is the normal user path and verifies the proof for you.
 
@@ -159,8 +161,8 @@ Produces the raw `ZKSP` proof and optional `ZKSI` public instance without derivi
 Writes an optional commented host config template: `./.zksandbox/config.toml` by
 default, or `~/.zksandbox/config.toml` with `--global`. It never overwrites an
 existing file and is never required — zero config uses the defaults
-(`[memory] ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`). Use
-`--config <path>`, `--ram <size>`, or `--scratch <size>` to override per run.
+(`[memory] ram=1g`, `scratch=2g`, `scratch_dir=~/.zksandbox/tmp`; `[run] timeout=300s`). Use
+`--config <path>`, `--ram <size>`, `--scratch <size>`, or `--timeout <duration|0>` to override per run.
 The template also shows a commented optional `[image] default = "js-v1@0.1.0"`
 selection for an image installed with `zks image add` (`zks image use`).
 
@@ -208,11 +210,11 @@ entry, then installs atomically. A corrupt installed cache is rejected on
   the produced `image_id`, imports never enter a receipt, and custom/local
   builds are neither checked against nor forced through the official registry.
 
-### `zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--memory-stats]`
+### `zks doctor [--config <path>] [--ram <size>] [--scratch <size>] [--timeout <duration|0>] [--memory-stats]`
 
 Read-only environment check — runs no proof and writes nothing. Reports:
 host memory total/available and cgroup memory headroom if present; the
-effective host memory config (`ram`, `scratch`, `scratch_dir` and each value's
+effective host config (`ram`, `scratch`, `scratch_dir`, `run timeout` and each value's
 source: flag, config file or default); scratch free space, effective pool
 capacity `ram + min(scratch, scratch_free)` (or `ram` for pure RAM), and
 live anonymous-mmap allocator counters (`anon_allocs`, `anon_live_bytes`,
@@ -249,6 +251,9 @@ with `--config <path>`:
 ram = "1g"          # RAM budget (default 1g)
 scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
 # scratch_dir = "~/.zksandbox/tmp"   # default; must be on a real disk (not tmpfs)
+
+[run]
+# timeout = "300s"  # host wall-clock timeout (default 300s; "0" disables)
 ```
 
 - **Precedence:** `--config <path>` > nearest project `.zksandbox/config.toml` >
@@ -256,23 +261,27 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   override per run (sizes accept `k`/`m`/`g` or bytes). The same config file may
   carry an optional `[image] default = "js-v1@0.1.0"` image selection (F-47);
   `--image` overrides it per command.
-- **Run timeout (F-53, planned — not yet implemented):** a coming release
-  adds `[run] timeout = "300s"` (default **300s**, `0` disables) and
-  `--timeout <duration>` to bound wall-clock time for execution + proving on
-  `run`/`prove`/`prerun`. On expiry the host will fail as an out-of-model
-  host failure (`host run timed out after <n>s; no proof and no receipt
-  produced`, nonzero exit); no guest status or receipt is emitted. `--max-t`
-  remains the deterministic cost cap; `verify` is unaffected. The current
-  config parser accepts only `[memory]` and `[image]` — do not write `[run]`
-  in a config file yet.
-- **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`.
+- **Run timeout (F-53):** `[run] timeout = "300s"` (default **300s**, `"0"`/`0`
+  disables; decimal seconds or an integer with `s`/`m`/`h` suffix) and
+  `--timeout <duration|0>` on `run`/`prove`/`prerun` bound wall-clock time for
+  in-process host execution + proving. Precedence: `--timeout` > config file >
+  default 300s. On expiry the host stops as an **out-of-model host failure**
+  (`error: host run timed out after <n>s; no proof and no receipt produced`,
+  exit 124); no guest status, no partial proof/instance/receipt, scratch files
+  are unlinked at open and left clean. The watchdog is armed only around
+  in-process host computation (not during script compilation subprocesses or
+  verification). `--max-t` remains the deterministic cost cap; `zks verify`
+  has no timeout. Successful proofs/receipts, `T`, placement determinism and
+  guest semantics are unchanged.
+- **Zero config works:** no init needed; defaults are `ram=1g`, `scratch=2g`,
+  `[run] timeout=300s`.
   **Low-memory example:** `ram=512m`, `scratch=2g` (still enough for the current
   examples; documented as a profile, not a fixed mode).
 - **`zks init`** (optional) writes a commented `.zksandbox/config.toml`
   template; `zks init --global` writes `~/.zksandbox/config.toml`. It is never
   required and never auto-runs.
-- **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`, the
-  source (flag/file/default), scratch free space, pool capacity, the F-48e.4
+- **`zks doctor`** prints the effective `ram`, `scratch`, `scratch_dir`,
+  `run timeout`, the source (flag/file/default), scratch free space, pool capacity, the F-48e.4
   `ram` budget partition (`fixed floor 192 MiB + pinned m0_list window 8*2^A
   for A in 21..=28 (128 MiB at A=24; A<=20 folded into the floor; A>28
   refused) + cache/streams >= 64 MiB (32 MiB twist + 32 MiB other)`; the
@@ -379,7 +388,7 @@ These low-level commands remain available for development, fixtures, and raw ELF
 
 ```text
 zks keygen --elf <guest.elf> --out <vk.vk> [keygen options]
-zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--config <path>] [--ram <size>] [--scratch <size>]
+zks prove  --vk <vk.vk> --elf <guest.elf> --out <proof.proof> [--input <file.bin>] [--instance <inst.instance>] [--config <path>] [--ram <size>] [--scratch <size>] [--timeout <duration|0>]
 zks run    --elf <guest.elf> [--input <file.bin>] [--hash ...] [--ram-log-words ...] [--input-log-words ...] [--output-log-words ...]
 ```
 

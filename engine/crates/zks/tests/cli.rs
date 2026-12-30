@@ -1547,3 +1547,284 @@ fn f48e6_over_budget_prove_aborts_with_memory_cap_error_and_no_proof() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- F-53: optional wall-clock timeout for host run/prove/prerun ----
+
+fn f53_assert_timeout_abort(out: &Output, secs: u64) {
+    assert_eq!(
+        out.status.code(),
+        Some(124),
+        "expected timeout exit 124; status={:?} stdout={} stderr={}",
+        out.status,
+        stdout(out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        format!("error: host run timed out after {secs}s; no proof and no receipt produced")
+    );
+}
+
+fn f53_scratch_files(dir: &std::path::Path, out: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).expect("scratch dir exists") {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            f53_scratch_files(&path, out);
+        } else {
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+}
+
+fn f53_scratch_is_clean(dir: &std::path::Path) {
+    let mut leftovers = Vec::new();
+    f53_scratch_files(dir, &mut leftovers);
+    assert!(leftovers.is_empty(), "scratch files left after timeout: {leftovers:?}");
+}
+
+#[test]
+fn f53_timeout_aborts_run_prove_prerun_without_outputs_and_clean_scratch() {
+    // Config-file timeout = 1s; CT execution/proving is far longer than 1s on
+    // every supported host, so the watchdog fires during host computation.
+    let base: PathBuf = std::env::temp_dir().join(format!("zks-cli-f53-abort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let scratch = base.join("scratch");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&scratch).unwrap();
+    let cfg = base.join("timeout.toml");
+    std::fs::write(
+        &cfg,
+        format!(
+            "[memory]\nram = \"1g\"\nscratch = \"256m\"\nscratch_dir = \"{}\"\n[run]\ntimeout = \"1s\"\n",
+            scratch.display()
+        ),
+    )
+    .unwrap();
+    let repo = repo_root();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo.to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+    let cfg_s = cfg.to_str().unwrap();
+    let script = "examples/credit-transfer/script.js";
+    let input = "examples/credit-transfer/input.json";
+    // Batch script has T=2^20 (~2.5s of release tracing), so a 1s watchdog
+    // fires deterministically during in-process prerun execution.
+    let batch_script = "examples/credit-transfer-batch/script.js";
+    let batch_input = "examples/credit-transfer-batch/input.json";
+    let proof = base.join("proof.bin");
+    let inst = base.join("instance.bin");
+    let receipt = base.join("receipt.json");
+    let (proof_s, inst_s, receipt_s) = (
+        proof.to_str().unwrap(),
+        inst.to_str().unwrap(),
+        receipt.to_str().unwrap(),
+    );
+
+    let cases: [(&str, Vec<&str>); 3] = [
+        (
+            "prove",
+            vec!["prove", script, "--input-file", input, "--config", cfg_s, "--out", proof_s, "--instance", inst_s],
+        ),
+        (
+            "run",
+            vec!["run", script, "--input-file", input, "--config", cfg_s, "--out", receipt_s],
+        ),
+        (
+            "prerun",
+            vec!["prerun", batch_script, "--input-file", batch_input, "--config", cfg_s],
+        ),
+    ];
+    for (name, args) in cases {
+        let out = zks_in(&repo, &args, &envs);
+        f53_assert_timeout_abort(&out, 1);
+        assert!(!proof.exists() && !inst.exists() && !receipt.exists(), "{name} left output files");
+        f53_scratch_is_clean(&scratch);
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn f53_timeout_precedence_zero_disables_and_doctor() {
+    let base: PathBuf = std::env::temp_dir().join(format!("zks-cli-f53-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
+    let proj = base.join("proj");
+    let sub = proj.join("sub");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&sub).unwrap();
+    let repo = repo_root();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo.to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+
+    // Default 300s.
+    let out = zks_in(&sub, &["doctor"], &envs);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("run timeout: 300s (source=default;"), "{so}");
+    assert!(so.contains("not applied to verify"), "{so}");
+
+    // User config < project config < --config < --timeout.
+    std::fs::create_dir_all(home.join(".zksandbox")).unwrap();
+    std::fs::write(home.join(".zksandbox/config.toml"), "[run]\ntimeout = \"2m\"\n").unwrap();
+    let so = stdout(&zks_in(&sub, &["doctor"], &envs));
+    assert!(so.contains("run timeout: 120s (source=file "), "{so}");
+
+    std::fs::create_dir_all(proj.join(".zksandbox")).unwrap();
+    std::fs::write(proj.join(".zksandbox/config.toml"), "[run]\ntimeout = \"45s\"\n").unwrap();
+    let so = stdout(&zks_in(&sub, &["doctor"], &envs));
+    assert!(so.contains("run timeout: 45s (source=file "), "{so}");
+    assert!(so.contains("/proj/.zksandbox/config.toml"), "{so}");
+
+    let explicit = base.join("explicit.toml");
+    std::fs::write(&explicit, "[run]\ntimeout = \"10s\"\n").unwrap();
+    let explicit_s = explicit.to_str().unwrap();
+    let so = stdout(&zks_in(&sub, &["doctor", "--config", explicit_s], &envs));
+    assert!(so.contains("run timeout: 10s (source=file "), "{so}");
+    let so = stdout(&zks_in(&sub, &["doctor", "--config", explicit_s, "--timeout", "7s"], &envs));
+    assert!(so.contains("run timeout: 7s (source=flag --timeout"), "{so}");
+    let so = stdout(&zks_in(&sub, &["doctor", "--timeout", "0"], &envs));
+    assert!(so.contains("run timeout: 0s (disabled) (source=flag --timeout"), "{so}");
+    let disabled = base.join("disabled.toml");
+    std::fs::write(&disabled, "[run]\ntimeout = \"0\"\n").unwrap();
+    let so = stdout(&zks_in(&sub, &["doctor", "--config", disabled.to_str().unwrap()], &envs));
+    assert!(so.contains("run timeout: 0s (disabled) (source=file "), "{so}");
+
+    // zks init template includes [run] timeout and is valid.
+    let init_cwd = base.join("init-cwd");
+    std::fs::create_dir_all(&init_cwd).unwrap();
+    let out = zks_in(&init_cwd, &["init"], &envs);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout(&out).contains("[run] timeout=300s"), "{}", stdout(&out));
+    let template = std::fs::read_to_string(init_cwd.join(".zksandbox/config.toml")).unwrap();
+    assert!(template.contains("[run]\n# timeout = \"300s\""), "{template}");
+    let so = stdout(&zks_in(&init_cwd, &["doctor"], &envs));
+    assert!(so.contains("run timeout: 300s (source=default;"), "{so}");
+
+    // Malformed durations and config keys fail clearly.
+    for (name, body, needle) in [
+        ("bad-unit", "[run]\ntimeout = \"1x\"\n", "invalid duration"),
+        ("bad-neg", "[run]\ntimeout = \"-5s\"\n", "invalid duration"),
+        ("unquoted", "[run]\ntimeout = 300\n", "expected a quoted string"),
+        ("bad-key", "[run]\ntimeouts = \"1s\"\n", "unknown key"),
+        ("dup-key", "[run]\ntimeout = \"1s\"\ntimeout = \"2s\"\n", "duplicate key"),
+        ("dup-section", "[run]\ntimeout = \"1s\"\n[run]\ntimeout = \"2s\"\n", "duplicate [run]"),
+    ] {
+        let p = base.join(format!("{name}.toml"));
+        std::fs::write(&p, body).unwrap();
+        let out = zks_in(&sub, &["doctor", "--config", p.to_str().unwrap()], &envs);
+        assert!(!out.status.success(), "{name} must fail");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(needle), "{name}: {err}");
+    }
+    let out = zks_in(&sub, &["doctor", "--timeout", "1x"], &envs);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid --timeout"));
+
+    // Functional precedence: --timeout 0 disables a 1s config timeout;
+    // --timeout 1s overrides a 0 config (batch prerun traces ~2.5s in release).
+    let batch_script = "examples/credit-transfer-batch/script.js";
+    let batch_input = "examples/credit-transfer-batch/input.json";
+    let out = zks_in(
+        &repo,
+        &["prerun", batch_script, "--input-file", batch_input, "--config", &cfg_s_of(&base, "one.toml", "[run]\ntimeout = \"1s\"\n"), "--timeout", "0"],
+        &envs,
+    );
+    assert!(out.status.success(), "--timeout 0 must disable config timeout: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout(&out).contains("PRERUN / NO PROOF"), "{}", stdout(&out));
+    let out = zks_in(
+        &repo,
+        &["prerun", batch_script, "--input-file", batch_input, "--config", disabled.to_str().unwrap(), "--timeout", "1s"],
+        &envs,
+    );
+    f53_assert_timeout_abort(&out, 1);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+fn cfg_s_of(base: &std::path::Path, name: &str, body: &str) -> String {
+    let p = base.join(name);
+    std::fs::write(&p, body).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+#[test]
+fn f53_normal_timeout_keeps_pinned_proof_and_verify_unaffected() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-f53-identity-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = repo_root();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let home_s = home.to_str().unwrap().to_string();
+    let repo_s = repo.to_str().unwrap().to_string();
+    let envs = [("HOME", home_s.as_str()), ("ZKS_ROOT", repo_s.as_str())];
+    let script = "examples/echo/script.js";
+    let input = "examples/echo/input.txt";
+    let vk = repo.join("examples/echo/echo.vk");
+    let p_timeout = dir.join("timeout.proof");
+    let i_timeout = dir.join("timeout.inst");
+    let p_disabled = dir.join("disabled.proof");
+    let i_disabled = dir.join("disabled.inst");
+
+    let out = zks_in(
+        &repo,
+        &["prove", script, "--input-file", input, "--timeout", "300s",
+          "--out", p_timeout.to_str().unwrap(), "--instance", i_timeout.to_str().unwrap()],
+        &envs,
+    );
+    assert!(out.status.success(), "prove --timeout 300s: {}", String::from_utf8_lossy(&out.stderr));
+    let out = zks_in(
+        &repo,
+        &["prove", script, "--input-file", input, "--timeout", "0",
+          "--out", p_disabled.to_str().unwrap(), "--instance", i_disabled.to_str().unwrap()],
+        &envs,
+    );
+    assert!(out.status.success(), "prove --timeout 0: {}", String::from_utf8_lossy(&out.stderr));
+    let a = std::fs::read(&p_timeout).unwrap();
+    let b = std::fs::read(&p_disabled).unwrap();
+    assert_eq!(a, b, "timeout must not alter proof bytes");
+    let sha = sha2::Sha256::digest(&a);
+    let mut hex = String::new();
+    for byte in sha {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    assert_eq!(
+        hex,
+        "f02980aaca0952f51a87820eacd479b5face24e34040b136a921a2fc532d3a54",
+        "echo pinned proof changed"
+    );
+    let out = zks_in(
+        &repo,
+        &["verify", "--vk", vk.to_str().unwrap(),
+          "--instance", i_timeout.to_str().unwrap(), "--proof", p_timeout.to_str().unwrap()],
+        &envs,
+    );
+    assert!(out.status.success() && stdout(&out).trim() == "OK", "verify: {}", stdout(&out));
+    // `zks verify` has no wall-clock timeout and rejects --timeout.
+    let out = zks_in(
+        &repo,
+        &["verify", "--vk", vk.to_str().unwrap(),
+          "--instance", i_timeout.to_str().unwrap(), "--proof", p_timeout.to_str().unwrap(),
+          "--timeout", "1s"],
+        &envs,
+    );
+    assert!(!out.status.success(), "verify must not accept --timeout");
+    // `zks run` with an active timeout verifies and derives a receipt.
+    let receipt = dir.join("receipt.json");
+    let out = zks_in(
+        &repo,
+        &["run", script, "--input-file", input, "--timeout", "300s",
+          "--out", receipt.to_str().unwrap()],
+        &envs,
+    );
+    assert!(out.status.success(), "run --timeout 300s: {}", String::from_utf8_lossy(&out.stderr));
+    let so = stdout(&out);
+    assert!(so.contains("verify: OK") && so.contains("status: OK"), "{so}");
+    assert!(receipt.is_file(), "run must write receipt");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
