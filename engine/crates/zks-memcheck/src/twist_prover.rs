@@ -871,16 +871,24 @@ impl PagedWriteLog {
                 .and_then(|m| m.get(k as u32))
                 .unwrap_or_else(|| we.eval(m0.get(k)))
         };
-        let mut sorted_w = writes.to_vec();
-        sorted_w.sort_unstable();
+        // F-56: build CSR slots in ascending (active-cell, cycle) order and
+        // fill the paged `v_avg`/`v_after` tables with sequential bulk stores
+        // instead of one locked `set` (and one `active` binary search) per
+        // write. Per-cell write order is ascending cycle in both forms, so
+        // the values and slots are identical.
+        let mut order: Vec<u64> = Vec::with_capacity(t);
+        for (j, &k) in writes.iter().enumerate() {
+            order.push((u64::from(k) << 32) | (j as u64));
+        }
+        order.sort_unstable();
         let mut active: Vec<u32> = Vec::new();
         let mut len: Vec<u32> = Vec::new();
         let mut off: Vec<u32> = vec![0u32];
         let mut i = 0usize;
-        while i < sorted_w.len() {
-            let k = sorted_w[i];
+        while i < order.len() {
+            let k = (order[i] >> 32) as u32;
             let mut j = i + 1;
-            while j < sorted_w.len() && sorted_w[j] == k {
+            while j < order.len() && (order[j] >> 32) as u32 == k {
                 j += 1;
             }
             active.push(k);
@@ -889,10 +897,7 @@ impl PagedWriteLog {
             off.push(off[active.len() - 1] + cnt);
             i = j;
         }
-        drop(sorted_w);
         let base: Vec<K> = active.iter().map(|&k| m0_eval(k as usize)).collect();
-        let mut pos: Vec<u32> = off[..active.len()].to_vec();
-        let mut cur_cell = base.clone();
 
         let grp: zks_paged::PagedTable<u32> =
             paged::checked(plan.store.table(t, "tw-grp"), "tw-grp table");
@@ -901,19 +906,58 @@ impl PagedWriteLog {
         let v_after: zks_paged::PagedTable<K> =
             paged::checked(plan.store.table(t, "tw-v-after"), "tw-v-after table");
         let mut grp_scratch = vec![0u32; t];
-        for (j, &k) in writes.iter().enumerate() {
-            let ai = active.binary_search(&k).expect("write address must be active");
-            let before = cur_cell[ai];
+        const FLUSH: usize = 1 << 14;
+        let mut va_buf: Vec<K> = Vec::with_capacity(FLUSH);
+        let mut vf_buf: Vec<K> = Vec::with_capacity(FLUSH);
+        let mut flush_start = 0usize;
+        let mut slot = 0usize;
+        let mut cur_ai: Option<usize> = None;
+        let mut cur = K::ZERO;
+        for &key in &order {
+            let k = (key >> 32) as u32;
+            let j = (key & 0xffff_ffff) as usize;
+            match cur_ai {
+                Some(a) if active[a] == k => {}
+                _ => {
+                    let next = cur_ai.map_or(0, |a| a + 1);
+                    debug_assert_eq!(active[next], k);
+                    cur = base[next];
+                    cur_ai = Some(next);
+                }
+            }
+            let before = cur;
             let after = before + we.eval(inc[j]);
-            cur_cell[ai] = after;
-            let slot = pos[ai] as usize;
-            pos[ai] += 1;
-            // CSR slots are ordered by active cell, not by cycle `j`, so
-            // `v_avg`/`v_after` are scattered writes (time order != CSR order).
+            cur = after;
             grp_scratch[slot] = u32::try_from(j).expect("T fits in u32");
-            paged::checked(v_avg.set(slot, before), "tw-v-avg set");
-            paged::checked(v_after.set(slot, after), "tw-v-after set");
+            va_buf.push(before);
+            vf_buf.push(after);
+            slot += 1;
+            if va_buf.len() == FLUSH {
+                paged::checked(
+                    v_avg.store_range(flush_start, &va_buf),
+                    "tw-v-avg store_range",
+                );
+                paged::checked(
+                    v_after.store_range(flush_start, &vf_buf),
+                    "tw-v-after store_range",
+                );
+                flush_start += va_buf.len();
+                va_buf.clear();
+                vf_buf.clear();
+            }
         }
+        debug_assert_eq!(slot, t);
+        if !va_buf.is_empty() {
+            paged::checked(
+                v_avg.store_range(flush_start, &va_buf),
+                "tw-v-avg store_range",
+            );
+            paged::checked(
+                v_after.store_range(flush_start, &vf_buf),
+                "tw-v-after store_range",
+            );
+        }
+        drop(order);
         paged::checked(grp.store_range(0, &grp_scratch), "tw-grp store_range");
         PagedWriteLog {
             off,
@@ -1079,10 +1123,19 @@ impl PagedWriteLog {
         let half = t / 2;
         let p = np - 1;
         let bp = beta[p];
+        let t_consts: Vec<(K, K, K, K, K)> = ts[2..]
+            .iter()
+            .map(|&tv| {
+                let (c0, c1) = (K::ONE + tv, tv);
+                (c0, c1, c0 * c0, c1 * c1, c0 * c1)
+            })
+            .collect();
         let mut ev = [K::ZERO; 4];
         let mut cur_cell = self.base.clone();
         const CHUNK: usize = 1 << 14;
         let mut cx = Vec::with_capacity(CHUNK * np);
+        let mut vl = vec![K::ZERO; np];
+        let mut vr = vec![K::ZERO; np];
         let mut start = 0usize;
         while start < half {
             let end = (start + CHUNK).min(half);
@@ -1092,8 +1145,6 @@ impl PagedWriteLog {
                 let (eql, eqr) = (eqc.at(gl), eqc.at(gr));
                 let (il, ir) = (ie.eval(inc[gl]), ie.eval(inc[gr]));
                 let (w_l, w_r) = (addrs[p][gl], addrs[p][gr]);
-                let mut vl = vec![K::ZERO; np];
-                let mut vr = vec![K::ZERO; np];
                 for x in 0..np {
                     vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
                 }
@@ -1123,12 +1174,11 @@ impl PagedWriteLog {
                 }
                 ev[0] += eql * (al_sum + bl_sum + bp * il);
                 ev[1] += eqr * (ar_sum + br_sum + bp * ir);
-                for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
-                    let (c0, c1) = (K::ONE + tv, tv);
+                for (slot, &(c0, c1, c00, c11, c01)) in ev[2..].iter_mut().zip(&t_consts) {
                     let eq_t = c0 * eql + c1 * eqr;
-                    let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                    let a_t = c00 * al_sum + c11 * ar_sum + c01 * ac_sum;
                     let b_t = c0 * bl_sum + c1 * br_sum;
-                    let i_t = bp * (c0 * il + c1 * ir) * (c0 + c1);
+                    let i_t = bp * (c0 * il + c1 * ir);
                     *slot += eq_t * (a_t + b_t + i_t);
                 }
             }
@@ -1174,6 +1224,9 @@ impl PagedWriteLog {
         let mut eq_v = Vec::with_capacity(CHUNK);
         let mut inc_v = Vec::with_capacity(CHUNK);
         let mut av = Vec::with_capacity(CHUNK * np);
+        let mut vl = vec![K::ZERO; np];
+        let mut vr = vec![K::ZERO; np];
+        let (c00, c11, c01) = (c0 * c0, c1 * c1, c0 * c1);
         let mut start = 0usize;
         while start < half {
             let end = (start + CHUNK).min(half);
@@ -1188,22 +1241,20 @@ impl PagedWriteLog {
             av.clear();
             for m in start..end {
                 let (gl, gr) = (2 * m, 2 * m + 1);
+                let (il, ir) = (ie.eval(inc[gl]), ie.eval(inc[gr]));
                 eq_v.push(c0 * eqc.at(gl) + c1 * eqc.at(gr));
-                inc_v.push(c0 * ie.eval(inc[gl]) + c1 * ie.eval(inc[gr]));
-                let mut vl = vec![K::ZERO; np];
-                let mut vr = vec![K::ZERO; np];
+                inc_v.push(c0 * il + c1 * ir);
                 for x in 0..np {
                     vl[x] = self.val_before(addrs[x][gl], &cur_cell, m0, ie);
                 }
-                let il = ie.eval(inc[gl]);
                 self.apply_write(addrs[p][gl], il, &mut cur_cell);
                 for x in 0..np {
                     vr[x] = self.val_before(addrs[x][gr], &cur_cell, m0, ie);
                 }
-                self.apply_write(addrs[p][gr], ie.eval(inc[gr]), &mut cur_cell);
+                self.apply_write(addrs[p][gr], ir, &mut cur_cell);
                 for x in 0..np {
                     let i = (m - start) * np + x;
-                    av.push(c0 * c0 * vl[x] + c1 * c1 * vr[x] + c0 * c1 * cx[i]);
+                    av.push(c00 * vl[x] + c11 * vr[x] + c01 * cx[i]);
                 }
             }
             paged::checked(eq.store_range(start, &eq_v), "tw-rv-eq store_range");
@@ -1418,6 +1469,13 @@ impl PagedCsrView {
         let np = self.np;
         let p = np - 1;
         let bp = beta[p];
+        let t_consts: Vec<(K, K, K, K, K)> = ts[2..]
+            .iter()
+            .map(|&tv| {
+                let (c0, c1) = (K::ONE + tv, tv);
+                (c0, c1, c0 * c0, c1 * c1, c0 * c1)
+            })
+            .collect();
         let ranges: Vec<(usize, usize)> = (0..self.g / 2)
             .step_by(CHUNK)
             .map(|start| (start, (start + CHUNK).min(self.g / 2)))
@@ -1428,8 +1486,13 @@ impl PagedCsrView {
             }
             a
         };
+        // F-56: run the paged scan sequentially. Every chunk load/store and
+        // every `LogGroups::v_group` lookup takes the shared `BlockStore`
+        // lock, so rayon parallelism here serialized on that lock and
+        // measurably slowed the default-thread path (batch eval 2.0s -> 5.4s
+        // single vs default threads). Sequential is faster and deterministic.
         ranges
-            .into_par_iter()
+            .into_iter()
             .map(|(start, end)| {
                 let (g0, g1) = (2 * start, 2 * end);
                 let mut eq_buf = vec![K::ZERO; g1 - g0];
@@ -1517,10 +1580,9 @@ impl PagedCsrView {
                     }
                     ev[0] += eql * (al_sum + bl_sum + bp * il * sl);
                     ev[1] += eqr * (ar_sum + br_sum + bp * ir * sr);
-                    for (slot, &tv) in ev[2..].iter_mut().zip(&ts[2..]) {
-                        let (c0, c1) = (K::ONE + tv, tv);
+                    for (slot, &(c0, c1, c00, c11, c01)) in ev[2..].iter_mut().zip(&t_consts) {
                         let eq_t = c0 * eql + c1 * eqr;
-                        let a_t = c0 * c0 * al_sum + c1 * c1 * ar_sum + c0 * c1 * ac_sum;
+                        let a_t = c00 * al_sum + c11 * ar_sum + c01 * ac_sum;
                         let b_t = c0 * bl_sum + c1 * br_sum;
                         let i_t = bp * (c0 * il + c1 * ir) * (c0 * sl + c1 * sr);
                         *slot += eq_t * (a_t + b_t + i_t);
@@ -1532,7 +1594,7 @@ impl PagedCsrView {
                 );
                 ev
             })
-            .reduce(|| [K::ZERO; 4], add4)
+            .fold([K::ZERO; 4], |a, b| add4(a, b))
     }
 
     /// Bind `crosses` with `chal`, folding `eq`/`inc`/`aval` in place and
@@ -1547,6 +1609,7 @@ impl PagedCsrView {
         let half = full / 2;
         let np = self.np;
         let (c0, c1) = (K::ONE + chal, chal);
+        let (c00, c11, c01) = (c0 * c0, c1 * c1, c0 * c1);
         const CHUNK: usize = 1 << 12;
         let mut start = 0usize;
         while start < half {
@@ -1575,9 +1638,9 @@ impl PagedCsrView {
                 inc_out.push(c0 * inc_in[2 * j] + c1 * inc_in[2 * j + 1]);
                 for x in 0..np {
                     av_out.push(
-                        c0 * c0 * av_in[2 * j * np + x]
-                            + c1 * c1 * av_in[(2 * j + 1) * np + x]
-                            + c0 * c1 * cx[j * np + x],
+                        c00 * av_in[2 * j * np + x]
+                            + c11 * av_in[(2 * j + 1) * np + x]
+                            + c01 * cx[j * np + x],
                     );
                 }
             }
@@ -2093,9 +2156,18 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
     let chal_label = sublabel(label, b"/chal");
     let (mut msgs, mut rs): (Vec<Vec<K>>, Vec<K>) = (Vec::new(), Vec::new());
 
+    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
+    let log_t0 = std::time::Instant::now();
     let mut log = PagedWriteLog::new(plan, m0, &addrs, &wit.inc, &ie);
+    let writelog_s = log_t0.elapsed().as_secs_f64();
     let view: RwView<'static>;
     let mut cur: K;
+    let mut cycle0_s = 0.0f64;
+    let mut cycle0_bind_s = 0.0f64;
+    let mut eval_s = 0.0f64;
+    let mut pbind_s = 0.0f64;
+    let mut logbind_s = 0.0f64;
+    let mut finalize_s = 0.0f64;
     if n == 0 {
         let mut aval = vec![K::ZERO; np];
         let cur_cell = log.base.clone();
@@ -2133,9 +2205,11 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             plan.store.table((1usize << (n - 1)) * np, "tw-crosses"),
             "tw-crosses table",
         );
+        let r0_t0 = std::time::Instant::now();
         let ev = log.stream_cycle0(
             &addrs, &wit.inc, &ie, &eqc, &phis, beta, &ts, m0, np, &crosses,
         );
+        cycle0_s = r0_t0.elapsed().as_secs_f64();
         cur = ev[0] + ev[1];
         sumcheck_init(transcript, label, cur, n + a, 3);
         let mut msg = vec![ev[0]];
@@ -2145,12 +2219,18 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
         msgs.push(msg);
         rs.push(chal);
         cur = interpolate_eval(&ev, chal);
+        let r0b_t0 = std::time::Instant::now();
         let mut pview = log.stream_cycle0_bind(
             &addrs, &wit.inc, &ie, &eqc, m0, np, plan, &crosses, chal,
         );
+        cycle0_bind_s = r0b_t0.elapsed().as_secs_f64();
+        let lb_t0 = std::time::Instant::now();
         log.bind(chal);
+        logbind_s += lb_t0.elapsed().as_secs_f64();
         for _r in 1..n {
+            let ev_t0 = std::time::Instant::now();
             let ev = pview.eval_round(&log, m0, &ie, &phis, beta, &ts, &crosses);
+            eval_s += ev_t0.elapsed().as_secs_f64();
             assert_eq!(
                 ev[0] + ev[1],
                 cur,
@@ -2163,13 +2243,18 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             msgs.push(msg);
             rs.push(chal);
             cur = interpolate_eval(&ev, chal);
+            let pb_t0 = std::time::Instant::now();
             pview.bind(plan, &crosses, chal);
+            pbind_s += pb_t0.elapsed().as_secs_f64();
+            let lb_t0 = std::time::Instant::now();
             log.bind(chal);
+            logbind_s += lb_t0.elapsed().as_secs_f64();
         }
         drop(crosses);
+        let fin_t0 = std::time::Instant::now();
         view = pview.finalize();
+        finalize_s = fin_t0.elapsed().as_secs_f64();
     }
-    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
     let addr_t0 = std::time::Instant::now();
     let out = address_rounds_dispatch(
         Some(plan),
@@ -2195,6 +2280,9 @@ pub(super) fn rw_sumcheck_cycle_rounds_paged(
             "[f55-twist] a={a} paged_cycle_rounds_s={:.4} address_rounds_s={:.4}",
             addr_t0.duration_since(twist_t0).as_secs_f64(),
             addr_t0.elapsed().as_secs_f64()
+        );
+        eprintln!(
+            "[f56-twist] a={a} writelog_s={writelog_s:.4} cycle0_s={cycle0_s:.4} cycle0_bind_s={cycle0_bind_s:.4} eval_s={eval_s:.4} pbind_s={pbind_s:.4} logbind_s={logbind_s:.4} finalize_s={finalize_s:.4}"
         );
     }
     out
@@ -2304,18 +2392,32 @@ fn address_rounds_dispatch(
         return fallback(view, log);
     }
     let setup_t0 = std::time::Instant::now();
+    let ie_t0 = std::time::Instant::now();
     let ie = WordEval::new(witness_r_o);
+    let word_eval_s = ie_t0.elapsed().as_secs_f64();
+    let hist_t0 = std::time::Instant::now();
     let tables = ts::initial_hist_tables(&view, np);
+    let hist_init_s = hist_t0.elapsed().as_secs_f64();
+    let pairs_t0 = std::time::Instant::now();
     let active_pairs = ts::round0_active_pairs(&tables);
-    if !ts::density_guard_passes(a, active_pairs) {
+    let pairs_s = pairs_t0.elapsed().as_secs_f64();
+    let guard_t0 = std::time::Instant::now();
+    let guard_ok = ts::density_guard_passes(a, active_pairs);
+    let guard_s = guard_t0.elapsed().as_secs_f64();
+    if !guard_ok {
         if profile {
             eprintln!("[f55-twist] a={a} policy=fallback density active_pairs={active_pairs} half={}", 1usize << (a - 1));
+            eprintln!("[f56-twist] a={a} sparse_setup guard=0 word_eval_s={word_eval_s:.4} hist_init_s={hist_init_s:.4} pairs_s={pairs_s:.4} guard_s={guard_s:.4}");
         }
         return fallback(view, log);
     }
-    let Some(vtab) = ts::build_initial_vtab(m0, m0_sparse, &ie, &log) else {
+    let vtab_t0 = std::time::Instant::now();
+    let vtab_opt = ts::build_initial_vtab(m0, m0_sparse, &ie, &log);
+    let vtab_s = vtab_t0.elapsed().as_secs_f64();
+    let Some(vtab) = vtab_opt else {
         if profile {
             eprintln!("[f55-twist] a={a} policy=fallback vtab_support_cap");
+            eprintln!("[f56-twist] a={a} sparse_setup guard=1 vtab=cap word_eval_s={word_eval_s:.4} hist_init_s={hist_init_s:.4} pairs_s={pairs_s:.4} guard_s={guard_s:.4} vtab_s={vtab_s:.4}");
         }
         return fallback(view, log);
     };
@@ -2325,6 +2427,7 @@ fn address_rounds_dispatch(
     let setup_s = setup_t0.elapsed().as_secs_f64();
     if profile {
         eprintln!("[f55-twist] a={a} policy=sparse active_pairs={active_pairs} setup_s={setup_s:.4} init_vtab={}", vtab.len());
+        eprintln!("[f56-twist] a={a} sparse_setup guard=1 word_eval_s={word_eval_s:.4} hist_init_s={hist_init_s:.4} pairs_s={pairs_s:.4} guard_s={guard_s:.4} vtab_s={vtab_s:.4}");
     }
     ts::rw_sumcheck_address_rounds_sparse(
         a, np, alpha0, alphas, beta, eq0, inc0, tables, vtab, transcript, msg_label, chal_label,
@@ -2866,6 +2969,8 @@ pub fn twist_prove_m0_with_sparse_plan(
     let (alpha0, alphas, beta) = coeffs(transcript, label, p, a);
     assert_eq!(m0.len(), nk, "twist_prove: m0 must have 2^a words");
     // The rw sum-check runs sparsely (§7.10): no `T * 2^a` tables.
+    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
+    let rw_t0 = std::time::Instant::now();
     let (rw, r, mles) = rw_sumcheck_sparse(
         params,
         m0,
@@ -2879,6 +2984,7 @@ pub fn twist_prove_m0_with_sparse_plan(
         &sublabel(label, b"/rw"),
         paging,
     );
+    let rw_total_s = rw_t0.elapsed().as_secs_f64();
     let (r_j, r_k) = (r[..n].to_vec(), r[n..].to_vec());
     let mut rw_ev: Vec<K> = (0..=p).map(|x| mles[3 + x]).collect();
     rw_ev.push(mles[1]);
@@ -2890,6 +2996,7 @@ pub fn twist_prove_m0_with_sparse_plan(
     let writes_addr = wit.wa.addrs();
     let ie = WordEval::new(&claims.r_o);
     {
+        let val_t0 = std::time::Instant::now();
         let (lt, ek) = (SplitLt::new(&r_j), SplitEq::new(&r_k));
         let row = |j: usize, out: &mut [K]| {
             out[0] = lt.at(j);
@@ -2901,6 +3008,10 @@ pub fn twist_prove_m0_with_sparse_plan(
             sumcheck_prove_rows(n, 3, &row, &mul3, 3, transcript, &sublabel(label, b"/val"));
         let val_ev = vec![mles[1], mles[2]];
         transcript.absorb_ks(&sublabel(label, b"/val/evals"), &val_ev);
+        let val_s = val_t0.elapsed().as_secs_f64();
+        if profile {
+            eprintln!("[f56-twist] a={a} rw_total_s={rw_total_s:.4} val_s={val_s:.4}");
+        }
         twist_prove_tail(
             params,
             wit,
@@ -2934,10 +3045,13 @@ fn twist_prove_tail(
     (d, ell): (usize, usize),
 ) -> (TwistProof, TwistOutput) {
     let (a, n) = (params.a, params.n);
+    let profile = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
     // Final memory
     let (mut fin, mut fin_ev) = (None, None);
     let (mut r_kf, mut s_f, mut r_of) = (None, None, None);
+    let mut fin_s = 0.0f64;
     if let Some(final_mem) = final_mem {
+        let fin_t0 = std::time::Instant::now();
         let r_low = transcript.challenge_ks(&sublabel(label, b"/fin/r_low"), final_mem.m);
         let rof = transcript.challenge_ks(&sublabel(label, b"/fin/r_o"), ell);
         let mut rkf = r_low;
@@ -2957,6 +3071,7 @@ fn twist_prove_tail(
         r_kf = Some(rkf);
         s_f = Some(sf);
         r_of = Some(rof);
+        fin_s = fin_t0.elapsed().as_secs_f64();
     }
 
     let (mut extra, mut extra_claim) = (None, None);
@@ -2975,6 +3090,7 @@ fn twist_prove_tail(
         });
     }
 
+    let virt_t0 = std::time::Instant::now();
     let grps = groups(
         params,
         final_mem.is_some(),
@@ -3001,6 +3117,8 @@ fn twist_prove_tail(
         transcript,
         &sublabel(label, b"/virt"),
     );
+    let virt_s = virt_t0.elapsed().as_secs_f64();
+    let onehot_t0 = std::time::Instant::now();
     let mut all_comps: Vec<&AddrComps> = wit.ra.iter().collect();
     all_comps.push(&wit.wa);
     let (oproof, oclaims) = onehot_prove(
@@ -3011,6 +3129,10 @@ fn twist_prove_tail(
         transcript,
         &sublabel(label, b"/onehot"),
     );
+    let onehot_s = onehot_t0.elapsed().as_secs_f64();
+    if profile {
+        eprintln!("[f56-twist] a={a} tail fin_s={fin_s:.4} virt_s={virt_s:.4} onehot_s={onehot_s:.4}");
+    }
     out_claims.extend(oclaims);
     out_claims.extend(inc_claims(
         params,
