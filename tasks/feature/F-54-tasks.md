@@ -1,6 +1,6 @@
 # F-54 — 0.3.0 release cut
 
-**Status:** F-54a PREP DONE 2026-12-30; F-54b/c final cut PENDING (Arche/Allan).
+**Status:** F-54a PREP DONE 2026-12-30; **F-54b/c CUT DONE 2026-12-31** — `main` `224c478`, tag `v0.3.0`, npm `@zksandbox/cli@0.3.0`, GitHub release + tarball, official image `image-js-v1-0.1.1`; `js-v1-gc` stayed excluded (local/dev image).
 Originally queued 2026-12-25 (review-sweep ruling). **Type:** release/process task;
 the cut itself changes no proof/receipt/wire/image bytes.
 
@@ -50,6 +50,24 @@ the cut itself changes no proof/receipt/wire/image bytes.
 - **Not performed:** no merge to `main`, no `v0.3.0` tag, no npm publish, no GitHub release.
   `js-v1-gc` stays out of `images/official-images.json`; exact files/workflow to ship
   it are flagged in `RELEASE_NOTES_0.3.0.md`.
+
+
+## F-54b/c evidence (2026-12-31, main `224c478`)
+
+- `main` fast-forward `71555fa` → `224c478` (tree identical to approved PR head `8a31a1f`);
+  tag `v0.3.0`; GitHub release `v0.3.0` with `zksandbox-cli-0.3.0.tgz`
+  (published npm tarball; sha1 `2f8fb56a3b115c9ea015841e0cb12313280c09a7`,
+  sha256 `061a035b3cdb2ccd73e876fa483ea245f4fc057ae67a0c451afabf922a5447b8`, 244 files).
+- Publish workflow run `52882409949` green: `@zksandbox/cli@0.3.0` on npm (latest, time
+  `2026-12-31T02:02:17Z`, provenance published) and official image release
+  `image-js-v1-0.1.1` (record, manifest, OFFICIAL_IMAGES.md, ELF, vk, artifact, `.zksimg`).
+- Verified: `python3 images/official_images.py --check` PASS for `js-v1@0.1.1` (after local
+  pinned rebuild: compiler_image `28230771`, artifact_hash `06b6add0`); clean-install smoke
+  `zks --version` = `zks 0.3.0`, `zks --help`, `zks verify` OK; main CI run `52882409891`
+  green at `224c478`; main `publish` run `52882409949` green.
+- `js-v1-gc`: owner decision deferred; stays a local/dev image, excluded from
+  `images/official-images.json`.
+- F-48e.7 remains OPEN; P-02 A/T sweep remains pending/not counted; F-49d/F-49e next.
 
 ## Order
 
