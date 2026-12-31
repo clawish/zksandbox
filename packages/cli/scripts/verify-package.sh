@@ -29,6 +29,11 @@ if tar -tzf "$TGZ" | grep -Eq '(^|/)(target|probes|fixtures|credentials|__pycach
   exit 1
 fi
 
+# Packaged compile needs the image-build helper scripts staged by prepare-package.
+for f in assets/images/rustc-remap-wrapper.sh assets/images/check-toolchain.sh; do
+  tar -tzf "$TGZ" | grep -qx "package/$f" || { echo "verify-package: tarball missing $f" >&2; exit 1; }
+done
+
 CLEAN="$TMP/clean"
 mkdir -p "$CLEAN/fixtures"
 (cd "$CLEAN" && npm init -y >/dev/null 2>&1 && npm install --offline --no-audit --no-fund "$TGZ" >/dev/null)
