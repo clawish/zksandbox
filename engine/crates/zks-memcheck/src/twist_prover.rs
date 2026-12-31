@@ -18,11 +18,15 @@ use zks_sumcheck::{
 use zks_transcript::Transcript;
 use rayon::prelude::*;
 
-use crate::lazy::{SplitEq, SplitLt, WordEval, eq_weighted_sum, sumcheck_prove_rows};
+use crate::f56_prover::{
+    f56_onehot_prove as onehot_prove, f56_virt_prove as virt_prove,
+    sumcheck_prove_rows_profiled as sumcheck_prove_rows,
+};
+use crate::lazy::{SplitEq, SplitLt, WordEval, eq_weighted_sum};
 use crate::onehot::PAR_THRESHOLD;
 use crate::onehot::{
-    AddrComps, EvalClaim, OneHotProof, VirtGroup, VirtProof, VirtTerm, bits_of, onehot_prove,
-    onehot_verify, virt_prove, virt_verify,
+    AddrComps, EvalClaim, OneHotProof, VirtGroup, VirtProof, VirtTerm, bits_of, onehot_verify,
+    virt_verify,
 };
 use crate::sublabel;
 
