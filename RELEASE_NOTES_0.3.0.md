@@ -1,9 +1,10 @@
-# zksandbox 0.3.0 — release notes (prepared)
+# zksandbox 0.3.0 — release notes
 
-> **Status: F-54a prep only — not merged to `main`, not tagged `v0.3.0`, not published to npm,
-> no GitHub release created.** Prepared on `work/f54-release-0.3.0` off `origin/develop c17e450`.
-> The final cut (merge develop → main, tag `v0.3.0`, GitHub release + npm Trusted Publishing)
-> is run by Arche/Allan after review. No proof / receipt / wire / image / verifier byte change.
+> **Released 2026-12-31.** `develop` → `main` fast-forward at `224c478`; tag `v0.3.0`;
+> `@zksandbox/cli@0.3.0` published to npm (Trusted Publishing); GitHub release `v0.3.0`
+> with the CLI tarball; official image `js-v1@0.1.1` (`image-js-v1-0.1.1`) released.
+> No proof / receipt / wire / image / verifier byte change. `js-v1-gc` remains a local/dev
+> image (excluded from the official record).
 
 ## Highlights
 
@@ -111,14 +112,13 @@ tagging `v0.3.0` we must run the F-46 flow on the cut commit:
    image recipe's sources, and the image index copy picks up the new record automatically.
 4. Re-run V-05 image reproducibility (`V-05b`) and `python3 images/official_images.py --check`.
 
-## Final cut (F-54b — not performed here)
+## Final cut (F-54b — DONE 2026-12-31)
 
-Merge `develop` → `main` at the approved cut commit; tag `v0.3.0`; create the GitHub release
-with this notes file plus the official image assets; `packages/cli/scripts/verify-package.sh`
-prepared `zksandbox-cli-0.3.0.tgz` sha256
-`ed99ec3a7366f32eda04e4e0425b1304e566df9a6e520bc436176ab33d60634c` (244 files, 3.5 MB),
-and `python3 images/official_images.py --check` PASS for `js-v1@0.1.1`; publish
-`@zksandbox/cli@0.3.0` via
-`.github/workflows/publish.yml` Trusted Publishing; verify `npm view @zksandbox/cli version`,
-clean-install smoke (`zks --version`, `zks --help`, `zks doctor`), V-05 gate on the exact
-`main` commit, and `main` CI green.
+`develop` → `main` fast-forward at `224c478`; tag `v0.3.0`; GitHub release `v0.3.0` with
+`zksandbox-cli-0.3.0.tgz` (npm-published tarball, sha1 `2f8fb56a3b115c9ea015841e0cb12313280c09a7`,
+sha256 `061a035b3cdb2ccd73e876fa483ea245f4fc057ae67a0c451afabf922a5447b8`, 244 files, 3.5 MB);
+publish workflow run `52882409949` green: `@zksandbox/cli@0.3.0` on npm (latest, published
+2026-12-31T02:02:17Z) and official image release `image-js-v1-0.1.1` (record, manifest, ELF,
+vk, artifact, `.zksimg`); `python3 images/official_images.py --check` PASS for `js-v1@0.1.1`;
+main CI run `52882409891` green at `224c478`; clean-install smoke (`zks --version` = `zks 0.3.0`,
+`zks --help`, `zks verify` OK) PASS.
