@@ -13,9 +13,7 @@ use std::collections::BTreeSet;
 
 use zks_field::K;
 use zks_paged::{BlockStore, PagedError, PagedTable};
-use zks_sumcheck::{
-    BitSource, SumcheckProof, eq_table, interpolate_eval, sumcheck_init, sumcheck_round_evals_mul2,
-};
+use zks_sumcheck::{BitSource, SumcheckProof, eq_table, interpolate_eval, sumcheck_init};
 use zks_transcript::{Hasher, Transcript};
 
 use crate::ligerito::{
@@ -81,10 +79,12 @@ impl std::fmt::Debug for PagedTree {
 
 impl PagedTree {
     fn build(store: &BlockStore, h: Hasher, leaves: PagedTable<u8>, num_leaves: usize) -> Self {
+        let mut prof = F57Acc::new("paged_tree");
         let dsz = h.digest_size();
         assert!(num_leaves >= 1, "a Merkle tree needs at least one leaf");
         let depth = merkle::tree_depth(num_leaves);
         let padded = 1usize << depth;
+        prof.begin();
         let mut layer0 = leaves;
         if padded > num_leaves {
             // Pad to the next power of two with empty hashes.
@@ -114,12 +114,14 @@ impl PagedTree {
             drop(layer0);
             layer0 = padded_tab;
         }
+        prof.end("tree_pad");
         let mut layers = vec![layer0];
         let mut cur_nodes = padded;
         let chunk_nodes = 4096usize;
         while cur_nodes > 1 {
             let next_nodes = cur_nodes / 2;
             let next: PagedTable<u8> = ok(store.table(next_nodes * dsz, "pcs-node"));
+            prof.begin();
             let mut prev_buf = vec![0u8; chunk_nodes * 2 * dsz];
             let mut next_buf = vec![0u8; chunk_nodes * dsz];
             let prev = layers.last().expect("layers");
@@ -137,6 +139,7 @@ impl PagedTree {
                 ok(next.store_range(off * dsz, &next_buf[..n * dsz]));
                 off += n;
             }
+            prof.end("tree_layers");
             layers.push(next);
             cur_nodes = next_nodes;
         }
@@ -232,6 +235,7 @@ pub(crate) fn eq_table_paged(store: &BlockStore, r: &[K], tag: &str) -> PagedTab
 
 /// `pack_packed(bits)` into a paged table (word pairs → `K`, sequential).
 fn write_packed_into(store: &BlockStore, bits: &dyn BitSource, tab: &PagedTable<K>) {
+    let mut prof = F57Acc::new("write_packed");
     let bit_len = bits.bit_len();
     assert!(
         bit_len.is_multiple_of(crate::ring_switch::W),
@@ -245,13 +249,19 @@ fn write_packed_into(store: &BlockStore, bits: &dyn BitSource, tab: &PagedTable<
     let mut idx = 0usize;
     while idx < n {
         let m = (n - idx).min(chunk);
+        prof.begin();
         bits.read_words(2 * idx, &mut wbuf[..2 * m]);
+        prof.end("wpi_read");
+        prof.begin();
         for j in 0..m {
             let lo = u128::from(wbuf[2 * j]);
             let hi = u128::from(wbuf[2 * j + 1]);
             kbuf[j] = K::from_u128(lo | (hi << 64));
         }
+        prof.end("wpi_convert");
+        prof.begin();
         ok(tab.store_range(idx, &kbuf[..m]));
+        prof.end("wpi_store");
         idx += m;
     }
 }
@@ -418,7 +428,7 @@ fn round_evals_mul2_paged(
         let n = (half - i).min(pairs);
         ok(a.load_range(2 * i, &mut abuf[..2 * n]));
         ok(b.load_range(2 * i, &mut bbuf[..2 * n]));
-        let ev = sumcheck_round_evals_mul2(&abuf[..2 * n], &bbuf[..2 * n]);
+        let ev = f57_round_evals_mul2_seq(&abuf[..2 * n], &bbuf[..2 * n]);
         for k in 0..3 {
             acc[k] += ev[k];
         }
@@ -513,7 +523,11 @@ pub(crate) fn rs_prove_packed_value_paged(
         ell > KAPPA && bits.bit_len() == 1usize << ell,
         "need ell >= 8 and 2^ell bits"
     );
+    let mut prof = F57Acc::new("rs_prove");
+    prof.begin();
     let s = partial_evals_source(bits, &r[KAPPA..]);
+    prof.end("rs_partial");
+    prof.begin();
     let y = eq_table(&r[..KAPPA])
         .iter()
         .zip(&s)
@@ -527,11 +541,18 @@ pub(crate) fn rs_prove_packed_value_paged(
         .iter()
         .zip(&c)
         .fold(K::ZERO, |acc, (&e, &ci)| acc + e * ci);
+    prof.end("rs_y_absorb");
+    prof.begin();
     let p = pack_packed_paged(store, bits, "pcs-rs-p");
+    prof.end("rs_pack");
+    prof.begin();
     let a = a_table_paged(store, &r[KAPPA..], &rho);
+    prof.end("rs_a_table");
+    prof.begin();
     let n = 1usize << (ell - KAPPA);
     let (proof, r_s, p_tab, a_tab, final_len) =
         sumcheck_prove_rounds_mul2_paged(store, p, a, n, target, ell - KAPPA, tr, b"rs/sumcheck");
+    prof.end("rs_sumcheck");
     assert_eq!(final_len, 1);
     let v = ok(p_tab.get(0));
     let _ = ok(a_tab.get(0));
@@ -550,6 +571,10 @@ fn encode_coset_paged(
     cols: usize,
     log_rate: usize,
     coset: usize,
+    h: Option<Hasher>,
+    leaf_out: Option<&PagedTable<u8>>,
+    qs: Option<&[usize]>,
+    mut col_out: Option<&mut [Vec<K>]>,
 ) {
     assert!(
         rows.is_power_of_two() && cols.is_power_of_two() && tab.len() == rows * cols,
@@ -572,74 +597,122 @@ fn encode_coset_paged(
             t
         })
         .collect();
-    let block_elems = chunk_elems(store);
-    for i in (0..mu).rev() {
-        let half = (1usize << i) * rows;
-        let blocks = 1usize << (mu - 1 - i);
-        let tk_of = |c: usize| -> K {
-            let mut t = t_cosets[i];
-            for d_lo in 0..(mu - 1 - i) {
-                if (c >> d_lo) & 1 == 1 {
-                    t ^= wh[i][i + 1 + d_lo].value();
-                }
+    let tk_of = |i: usize, c: usize| -> K {
+        let mut t = t_cosets[i];
+        for d_lo in 0..(mu - 1 - i) {
+            if (c >> d_lo) & 1 == 1 {
+                t ^= wh[i][i + 1 + d_lo].value();
             }
-            K::from_u128(t)
-        };
-        if 2 * half <= block_elems {
-            let per_chunk = (block_elems / (2 * half)).max(1);
-            let mut buf = vec![K::ZERO; per_chunk * 2 * half];
-            let mut c0 = 0usize;
-            while c0 < blocks {
-                let nb = (blocks - c0).min(per_chunk);
-                let elems = nb * 2 * half;
-                ok(tab.load_range(c0 * 2 * half, &mut buf[..elems]));
-                for b in 0..nb {
-                    let tk = tk_of(c0 + b);
-                    let block = &mut buf[b * 2 * half..(b + 1) * 2 * half];
-                    let (lo, hi) = block.split_at_mut(half);
-                    if tk == K::ZERO {
-                        for (l, h) in lo.iter().zip(hi.iter_mut()) {
-                            *h += *l;
-                        }
-                    } else {
-                        for (l, h) in lo.iter_mut().zip(hi.iter_mut()) {
-                            let new_lo = *l + tk * *h;
-                            *l = new_lo;
-                            *h += new_lo;
-                        }
+        }
+        K::from_u128(t)
+    };
+
+    // F-57: fuse consecutive low NTT stages inside one bounded tile so the
+    // paged table does one load+store pass per tile instead of one pass per
+    // stage. TILE_ELEMS = 4 cache blocks (1 MiB), clamped to the table.
+    // Same stage order, same twiddles, same field operations => identical leaves.
+    let tile_elems = (chunk_elems(store) * 4)
+        .min(tab.len())
+        .next_power_of_two()
+        .min(tab.len());
+    let i_tile = ((tile_elems / rows).trailing_zeros() as usize)
+        .saturating_sub(1)
+        .min(mu.saturating_sub(1));
+
+    // Top stages i > i_tile: each butterfly span (2*half) exceeds the tile,
+    // so stream each span in tile-sized chunks (one cache pass per stage).
+    let mut lobuf = vec![K::ZERO; tile_elems];
+    let mut hibuf = vec![K::ZERO; tile_elems];
+    for i in (i_tile + 1..mu).rev() {
+        let half = (1usize << i) * rows;
+        let span = 2 * half;
+        let blocks = 1usize << (mu - 1 - i);
+        for c in 0..blocks {
+            let base = c * span;
+            let tk = tk_of(i, c);
+            let mut off = 0usize;
+            while off < half {
+                let n = (half - off).min(tile_elems);
+                ok(tab.load_range(base + off, &mut lobuf[..n]));
+                ok(tab.load_range(base + half + off, &mut hibuf[..n]));
+                if tk == K::ZERO {
+                    for j in 0..n {
+                        hibuf[j] += lobuf[j];
+                    }
+                } else {
+                    for j in 0..n {
+                        let new_lo = lobuf[j] + tk * hibuf[j];
+                        lobuf[j] = new_lo;
+                        hibuf[j] += new_lo;
                     }
                 }
-                ok(tab.store_range(c0 * 2 * half, &buf[..elems]));
-                c0 += nb;
+                ok(tab.store_range(base + off, &lobuf[..n]));
+                ok(tab.store_range(base + half + off, &hibuf[..n]));
+                off += n;
+            }
+        }
+    }
+
+    // Fused bottom stages 0..=i_tile: all butterflies stay inside one tile.
+    let mut buf = vec![K::ZERO; tile_elems];
+    let mut hbuf = match (h, leaf_out.as_ref()) {
+        (Some(hh), Some(_)) => vec![0u8; (tile_elems / rows) * hh.digest_size()],
+        _ => Vec::new(),
+    };
+    for tile_idx in 0..(tab.len() / tile_elems) {
+        let tile_base = tile_idx * tile_elems;
+        ok(tab.load_range(tile_base, &mut buf));
+        for i in (0..=i_tile).rev() {
+            let half = (1usize << i) * rows;
+            let span = 2 * half;
+            let sub_blocks = tile_elems / span;
+            for sb in 0..sub_blocks {
+                let c = tile_idx * sub_blocks + sb;
+                let tk = tk_of(i, c);
+                let block = &mut buf[sb * span..(sb + 1) * span];
+                let (lo, hi) = block.split_at_mut(half);
+                if tk == K::ZERO {
+                    for (l, h) in lo.iter().zip(hi.iter_mut()) {
+                        *h += *l;
+                    }
+                } else {
+                    for (l, h) in lo.iter_mut().zip(hi.iter_mut()) {
+                        let new_lo = *l + tk * *h;
+                        *l = new_lo;
+                        *h += new_lo;
+                    }
+                }
+            }
+        }
+        if let (Some(h), Some(out)) = (h, leaf_out) {
+            // F-57: final-stage columns are complete in `buf`; hash them
+            // directly into the paged leaves table without writing the table
+            // back, reading it again, or materializing a flat leaf buffer.
+            let dsz = h.digest_size();
+            let q0 = tile_base / rows;
+            if tile_elems >= PAR_THRESHOLD {
+                hbuf.par_chunks_mut(dsz)
+                    .zip(buf.par_chunks(rows))
+                    .for_each(|(o, col)| hash_col_slice_into_local(h, col, o));
+            } else {
+                for (o, col) in hbuf.chunks_mut(dsz).zip(buf.chunks(rows)) {
+                    hash_col_slice_into_local(h, col, o);
+                }
+            }
+            ok(out.store_range((coset * cols + q0) * dsz, &hbuf));
+        } else if let (Some(qs), Some(out)) = (qs, col_out.as_deref_mut()) {
+            // F-57: extract queried columns directly from the final tile,
+            // avoiding a full table write-back plus per-query paged reads.
+            let q_lo = coset * cols + tile_base / rows;
+            let q_hi = q_lo + tile_elems / rows;
+            for (slot, &q) in out.iter_mut().zip(qs) {
+                if q >= q_lo && q < q_hi {
+                    let j = q - q_lo;
+                    *slot = buf[j * rows..(j + 1) * rows].to_vec();
+                }
             }
         } else {
-            let chunk = block_elems.min(half).max(1);
-            let mut lobuf = vec![K::ZERO; chunk];
-            let mut hibuf = vec![K::ZERO; chunk];
-            for c in 0..blocks {
-                let tk = tk_of(c);
-                let base = 2 * c * half;
-                let mut off = 0usize;
-                while off < half {
-                    let n = (half - off).min(chunk);
-                    ok(tab.load_range(base + off, &mut lobuf[..n]));
-                    ok(tab.load_range(base + half + off, &mut hibuf[..n]));
-                    if tk == K::ZERO {
-                        for j in 0..n {
-                            hibuf[j] += lobuf[j];
-                        }
-                    } else {
-                        for j in 0..n {
-                            let new_lo = lobuf[j] + tk * hibuf[j];
-                            lobuf[j] = new_lo;
-                            hibuf[j] += new_lo;
-                        }
-                    }
-                    ok(tab.store_range(base + off, &lobuf[..n]));
-                    ok(tab.store_range(base + half + off, &hibuf[..n]));
-                    off += n;
-                }
-            }
+            ok(tab.store_range(tile_base, &buf));
         }
     }
 }
@@ -663,19 +736,23 @@ fn hash_col_slice_into_local(h: Hasher, col: &[K], out: &mut [u8]) {
 /// Dense stripped level commit for an arbitrary `(k, r)` (levels >= 1 in the
 /// paged open path; equivalent to `ligerito::commit_stripped` at level 0).
 fn commit_stripped_level(h: Hasher, table: Vec<K>, k: usize, r: usize) -> (Digest, LevelData) {
+    let mut prof = F57Acc::new("commit_stripped");
     let rows = 1usize << k;
     let cols = table.len() / rows;
     let num_cosets = 1usize << r;
     let n_cw = cols << r;
     let dsz = h.digest_size();
     let mut flat_leaves = vec![0u8; n_cw * dsz];
+    prof.begin();
     let mut owned = table;
     let mut buf = if num_cosets > 1 {
         vec![K::ZERO; owned.len()]
     } else {
         Vec::new()
     };
+    prof.end("csl_alloc");
     for coset in 0..num_cosets {
+        prof.begin();
         let slice: &mut [K] = if coset + 1 < num_cosets {
             buf.copy_from_slice(&owned);
             &mut buf
@@ -683,15 +760,22 @@ fn commit_stripped_level(h: Hasher, table: Vec<K>, k: usize, r: usize) -> (Diges
             drop(std::mem::take(&mut buf));
             &mut owned
         };
+        prof.end("csl_copy");
+        prof.begin();
         ntt::encode_coset_col_major(slice, rows, cols, r, coset);
+        prof.end("csl_ntt");
+        prof.begin();
         let coset_out = &mut flat_leaves[coset * cols * dsz..(coset + 1) * cols * dsz];
         coset_out
             .par_chunks_mut(dsz)
             .zip(slice.par_chunks(rows))
             .for_each(|(out, col)| hash_col_slice_into_local(h, col, out));
+        prof.end("csl_hash");
     }
     drop(owned);
+    prof.begin();
     let tree = MerkleTree::from_flat_leaf_hashes(h, n_cw, flat_leaves);
+    prof.end("csl_tree");
     let root = tree.root();
     (
         root,
@@ -760,6 +844,7 @@ fn columns_consuming_paged(
             qs.iter().any(|&q| q >= q_lo && q < q_hi)
         })
         .collect();
+    let mut prof = F57Acc::new("cols_paged");
     let mut out = vec![Vec::new(); qs.len()];
     if active.is_empty() {
         return out;
@@ -769,17 +854,23 @@ fn columns_consuming_paged(
     // and backing fd per coset.
     let f: PagedTable<K> = ok(store.table(f_len, "pcs-cols-f"));
     for coset in active {
-        let (q_lo, q_hi) = (coset * cols, (coset + 1) * cols);
+        prof.begin();
         write_packed_into(store, bits, &f);
-        encode_coset_paged(store, &f, rows, cols, r, coset);
-        for (slot, &q) in out.iter_mut().zip(qs) {
-            if q >= q_lo && q < q_hi {
-                let q_local = q - q_lo;
-                let mut col = vec![K::ZERO; rows];
-                ok(f.load_range(q_local * rows, &mut col));
-                *slot = col;
-            }
-        }
+        prof.end("ccp_pack");
+        prof.begin();
+        encode_coset_paged(
+            store,
+            &f,
+            rows,
+            cols,
+            r,
+            coset,
+            None,
+            None,
+            Some(qs),
+            Some(&mut out),
+        );
+        prof.end("ccp_encode");
     }
     drop(f);
     out
@@ -799,37 +890,41 @@ pub(crate) fn commit_packed_paged(
         1usize << (p.n + KAPPA),
         "BitPCS: bit vector length does not match params"
     );
+    let mut prof = F57Acc::new("commit_packed");
     let (k, r) = (p.ks[0], p.rs[0]);
     let rows = 1usize << k;
     let cols = (1usize << p.n) / rows;
     let num_cosets = 1usize << r;
     let n_cw = cols << r;
     let dsz = h.digest_size();
+    prof.begin();
     let leaves: PagedTable<u8> = ok(store.table(n_cw * dsz, "pcs-leaves"));
-    let cols_per_chunk = (chunk_elems(store) / rows).max(1);
-    let mut cbuf = vec![K::ZERO; cols_per_chunk * rows];
-    let mut hbuf = vec![0u8; cols_per_chunk * dsz];
     // One paged f table refilled per coset (no per-coset table/fd churn).
     let f: PagedTable<K> = ok(store.table(1usize << p.n, "pcs-f"));
+    prof.end("cpp_alloc");
     for coset in 0..num_cosets {
+        prof.begin();
         write_packed_into(store, bits, &f);
-        encode_coset_paged(store, &f, rows, cols, r, coset);
-        let mut q0 = 0usize;
-        while q0 < cols {
-            let nq = (cols - q0).min(cols_per_chunk);
-            ok(f.load_range(q0 * rows, &mut cbuf[..nq * rows]));
-            hbuf[..nq * dsz]
-                .par_chunks_mut(dsz)
-                .enumerate()
-                .for_each(|(j, out)| {
-                    hash_col_slice_into_local(h, &cbuf[j * rows..(j + 1) * rows], out);
-                });
-            ok(leaves.store_range((coset * cols + q0) * dsz, &hbuf[..nq * dsz]));
-            q0 += nq;
-        }
+        prof.end("cpp_pack");
+        prof.begin();
+        encode_coset_paged(
+            store,
+            &f,
+            rows,
+            cols,
+            r,
+            coset,
+            Some(h),
+            Some(&leaves),
+            None,
+            None,
+        );
+        prof.end("cpp_ntt_hash");
     }
     drop(f);
+    prof.begin();
     let tree = PagedTree::build(store, h, leaves, n_cw);
+    prof.end("cpp_tree");
     let root = tree.root();
     (
         root,
@@ -859,6 +954,7 @@ pub(crate) fn open_paged(
     assert_eq!(r.len(), p.n, "point has wrong length");
     tr.absorb_ks(b"pcs/point", r);
     tr.absorb_k(b"pcs/value", y);
+    let mut prof = F57Acc::new("open_paged");
     let mut c = y;
     let (mut roots, mut scs, mut ops) = (Vec::new(), Vec::new(), Vec::new());
     let mut final_poly = Vec::new();
@@ -867,13 +963,20 @@ pub(crate) fn open_paged(
     let (k, reps, s, m) = (p.ks[0], p.reps(0), p.sbits(0), p.m_i(0));
     let f_len = 1usize << p.n;
     let cols0 = f_len >> k;
+    prof.begin();
     let b_tab = eq_table_paged(store, r, "pcs-eq");
+    prof.end("l0_eq_table");
+    prof.begin();
     let f_tab = pack_packed_paged(store, bits, "pcs-f0");
+    prof.end("l0_pack_f");
+    prof.begin();
     let (proof, rho, f_bound, b_bound, bound_len) =
         sumcheck_prove_rounds_mul2_paged(store, f_tab, b_tab, f_len, c, k, tr, b"pcs/sumcheck");
+    prof.end("l0_sumcheck");
     scs.push(proof);
     assert_eq!(bound_len, cols0, "level-0 bound width mismatch");
     // cp = <g, bp> and the dense leading row slices g (f-side) / bp (b-side).
+    prof.begin();
     let mut cp = K::ZERO;
     let mut g = vec![K::ZERO; cols0];
     let mut bp = vec![K::ZERO; cols0];
@@ -894,19 +997,25 @@ pub(crate) fn open_paged(
     }
     drop(f_bound);
     drop(b_bound);
+    prof.end("l0_cp_scan");
     // Fresh paged original f for folds (the sumcheck consumed the first copy).
+    prof.begin();
     let f_after = pack_packed_paged(store, bits, "pcs-f0b");
+    prof.end("l0_pack_fb");
     let mut rhos = vec![rho];
     for _ in 1..reps {
         rhos.push(tr.challenge_ks(b"pcs/fold", k));
     }
+    prof.begin();
     let mut f_next = g;
     for rj in &rhos[1..] {
         f_next.extend(fold_table_paged(store, &f_after, f_len, k, rj));
     }
     drop(f_after);
+    prof.end("l0_fold");
     f_next.resize(1 << (m + s), K::ZERO);
     let last0 = p.levels() == 1;
+    prof.begin();
     let mut nxt_opt = if last0 {
         tr.absorb_ks(b"pcs/final", &f_next);
         None
@@ -916,14 +1025,24 @@ pub(crate) fn open_paged(
         tr.absorb_bytes(b"pcs/root", &root);
         Some(nxt)
     };
+    prof.end("l0_commit_l1");
+    prof.begin();
     let idx = sample_indices(tr, p.log_codeword(0), p.ts[0]);
+    prof.end("l0_idx");
+    prof.begin();
     let cols_data = columns_consuming_paged(store, st.k, st.r, st.tree.num_leaves(), &idx, bits);
+    prof.end("l0_cols");
+    prof.begin();
+    let auth = st.tree.open(&idx).expect("sampled indices are valid");
+    prof.end("l0_tree_open");
     ops.push(LevelOpening {
         columns: cols_data.clone(),
-        auth: st.tree.open(&idx).expect("sampled indices are valid"),
+        auth,
     });
+    prof.begin();
     let flat: Vec<K> = cols_data.iter().flatten().copied().collect();
     tr.absorb_ks(b"pcs/cols", &flat);
+    prof.end("l0_absorb_cols");
     if last0 {
         return LigeritoProof {
             roots,
@@ -932,6 +1051,7 @@ pub(crate) fn open_paged(
             final_poly: f_next,
         };
     }
+    prof.begin();
     let betas: Vec<K> = (0..reps).map(|_| tr.challenge_k(b"pcs/beta")).collect();
     let ers: Vec<Vec<K>> = rhos.iter().map(|rj| eq_table(rj)).collect();
     c = cp;
@@ -975,6 +1095,7 @@ pub(crate) fn open_paged(
             }
         }
     }
+    prof.end("l0_bnext");
     drop(st);
     let mut f = f_next;
     let mut b = b_next;
@@ -986,6 +1107,7 @@ pub(crate) fn open_paged(
     for i in 1..p.levels() {
         let (k, reps, s, m) = (p.ks[i], p.reps(i), p.sbits(i), p.m_i(i));
         let cols = f.len() >> k;
+        prof.begin();
         let f_sc = f.clone();
         let (proof, rho, mut fin) = zks_sumcheck::sumcheck_prove_rounds(
             c,
@@ -996,6 +1118,7 @@ pub(crate) fn open_paged(
             tr,
             b"pcs/sumcheck",
         );
+        prof.end("ln_sumcheck");
         scs.push(proof);
         let bp = fin.pop().expect("b table");
         let g = fin.pop().expect("f table");
@@ -1005,12 +1128,15 @@ pub(crate) fn open_paged(
         for _ in 1..reps {
             rhos.push(tr.challenge_ks(b"pcs/fold", k));
         }
+        prof.begin();
         let mut f_next = g;
         for rj in &rhos[1..] {
             f_next.extend(fold_table(&f, k, rj));
         }
         f_next.resize(1 << (m + s), K::ZERO);
+        prof.end("ln_fold");
         let last = i == p.levels() - 1;
+        prof.begin();
         let nxt = if last {
             tr.absorb_ks(b"pcs/final", &f_next);
             None
@@ -1020,18 +1146,29 @@ pub(crate) fn open_paged(
             tr.absorb_bytes(b"pcs/root", &root);
             Some(nxt)
         };
+        prof.end("ln_commit");
+        prof.begin();
         let idx = sample_indices(tr, p.log_codeword(i), p.ts[i]);
+        prof.end("ln_idx");
+        prof.begin();
         let cols_data = ld.columns(&idx, &f);
+        prof.end("ln_cols");
+        prof.begin();
+        let auth = ld.tree.open(&idx).expect("sampled indices are valid");
+        prof.end("ln_tree_open");
         ops.push(LevelOpening {
             columns: cols_data.clone(),
-            auth: ld.tree.open(&idx).expect("sampled indices are valid"),
+            auth,
         });
+        prof.begin();
         let flat: Vec<K> = cols_data.iter().flatten().copied().collect();
         tr.absorb_ks(b"pcs/cols", &flat);
+        prof.end("ln_absorb_cols");
         if last {
             final_poly = f_next;
             break;
         }
+        prof.begin();
         let betas: Vec<K> = (0..reps).map(|_| tr.challenge_k(b"pcs/beta")).collect();
         let ers: Vec<Vec<K>> = rhos.iter().map(|rj| eq_table(rj)).collect();
         c = cp;
@@ -1075,6 +1212,7 @@ pub(crate) fn open_paged(
                 }
             }
         }
+        prof.end("ln_bnext");
         b = b_next;
         f = f_next;
         ld = nxt.expect("non-final level commits the next level");
@@ -1085,4 +1223,128 @@ pub(crate) fn open_paged(
         openings: ops,
         final_poly,
     }
+}
+
+// ---------------------------------------------------- F-57 sub-step telemetry
+// Opt-in with ZKS_PCS_PROFILE=1; no proof/transcript/receipt bytes change.
+// Feature `paged` is prover-only (never enabled in verifier.wasm).
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+#[repr(C)]
+struct F57Rusage {
+    utime: [i64; 2],
+    stime: [i64; 2],
+    maxrss: i64,
+    rest: [i64; 13],
+}
+
+unsafe extern "C" {
+    fn getrusage(who: i32, usage: *mut F57Rusage) -> i32;
+}
+
+fn f57_enabled() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("ZKS_PCS_PROFILE").is_some())
+}
+
+fn f57_rss_mib() -> f64 {
+    let mut u = F57Rusage {
+        utime: [0; 2],
+        stime: [0; 2],
+        maxrss: 0,
+        rest: [0; 13],
+    };
+    // SAFETY: `getrusage(RUSAGE_SELF, &mut u)` writes one `struct rusage`.
+    if unsafe { getrusage(0, &mut u) } != 0 {
+        return 0.0;
+    }
+    // macOS reports bytes, Linux kilobytes.
+    let bytes = if cfg!(target_os = "macos") {
+        u.maxrss
+    } else {
+        u.maxrss * 1024
+    };
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// Accumulates wall time and peak RSS per named sub-step; prints on drop.
+struct F57Acc {
+    tag: &'static str,
+    t0: Instant,
+    cur: Option<Instant>,
+    marks: Vec<(&'static str, Duration, f64)>,
+}
+
+impl F57Acc {
+    fn new(tag: &'static str) -> Self {
+        F57Acc {
+            tag,
+            t0: Instant::now(),
+            cur: None,
+            marks: Vec::new(),
+        }
+    }
+    fn begin(&mut self) {
+        if f57_enabled() {
+            self.cur = Some(Instant::now());
+        }
+    }
+    fn end(&mut self, label: &'static str) {
+        if let Some(t) = self.cur.take() {
+            let dt = t.elapsed();
+            let rss = f57_rss_mib();
+            if let Some((_, d, r)) = self.marks.iter_mut().find(|(l, _, _)| *l == label) {
+                *d += dt;
+                *r = (*r).max(rss);
+            } else {
+                self.marks.push((label, dt, rss));
+            }
+        }
+    }
+}
+
+impl Drop for F57Acc {
+    fn drop(&mut self) {
+        if !f57_enabled() || self.marks.is_empty() {
+            return;
+        }
+        eprintln!(
+            "[f57-pcs] {} TOTAL {:.3}s rss={:.1}MiB",
+            self.tag,
+            self.t0.elapsed().as_secs_f64(),
+            f57_rss_mib()
+        );
+        let mut cum = 0.0;
+        for (label, d, rss) in &self.marks {
+            let secs = d.as_secs_f64();
+            cum += secs;
+            eprintln!(
+                "[f57-pcs] {} {:<20} dt={:.3}s cum={:.3}s rss={:.1}MiB",
+                self.tag, label, secs, cum, rss
+            );
+        }
+    }
+}
+
+/// F-57: sequential carry-less accumulation for the degree-2 product
+/// round evaluations. Exact same field values as
+/// `zks_sumcheck::sumcheck_round_evals_mul2` (which forks rayon tasks on
+/// every chunk, regressing at default threads on paged chunks),
+/// with no rayon overhead while the paged store lock is contended.
+fn f57_round_evals_mul2_seq(a: &[K], b: &[K]) -> [K; 3] {
+    use zks_field::U256;
+    let half = a.len() / 2;
+    let mut u0 = U256::ZERO;
+    let mut u1 = U256::ZERO;
+    let mut ud = U256::ZERO;
+    for i in 0..half {
+        let (a0, a1) = (a[2 * i], a[2 * i + 1]);
+        let (b0, b1) = (b[2 * i], b[2 * i + 1]);
+        u0 += a0.clmul(b0);
+        u1 += a1.clmul(b1);
+        ud += (a0 + a1).clmul(b0 + b1);
+    }
+    let (s0, s1, sd) = (u0.reduce(), u1.reduce(), ud.reduce());
+    [s0, s1, s0 + (s0 + s1 + sd).mul_x() + sd.mul_x().mul_x()]
 }
