@@ -3,6 +3,19 @@
 Context: ram-twist timing probe (2026-12-25) + P-12 sparse probe. The measured
 hotspots and candidate methods; no production change is made by this note.
 
+> **2026-12-31 update (F-56 slice 1):** see
+> [`f56-speed-slice1-2026-12-31.md`](f56-speed-slice1-2026-12-31.md) for the
+> thread-scaling harness (`compiler/tools/f56-thread-scale.mjs`), the
+> remaining ram-twist attribution timers (`ZKS_TWIST_PROFILE=1`
+> `[f56-m0]`/`[f56-twist]`) and the first measured byte-identical win
+> (CSR-order bulk `PagedWriteLog` fill, hoisted cycle0/bind buffers/constants,
+> sequential paged `eval_round` because the BlockStore lock made rayon chunks
+> slower at default threads). Clean interleaved batch-default A/B wall
+> 151.88/151.66→149.07/145.26 s (paged cycle rounds 6.41/3.98→3.22/2.51 s);
+> CT trace pair 40.53/41.77→41.08/37.64 s; pinned proofs byte-identical,
+> gates green. Remaining candidates below stay open; the parallel paged/dense
+> fallback scan still needs a dense-forced measurement.
+
 ## Measured baseline (single-threaded, A=24)
 
 - ram twist was ~13–14 s of a 15.6 s echo proof and ~10.8 s of a 44 s CT proof;

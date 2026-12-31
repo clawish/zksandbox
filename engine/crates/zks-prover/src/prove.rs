@@ -478,12 +478,23 @@ fn prove_execution_impl(
     // seeded directly instead of streaming all 2^A words once (`ie.eval(0) =
     // 0`, so omitted zero words are exact). The dense/paged `m0_list` is still
     // needed by cycle rounds and the bounded density-guard fallback.
+    let profile_m0 = std::env::var_os("ZKS_TWIST_PROFILE").is_some();
+    let m0s_t0 = std::time::Instant::now();
     let m0_sparse: Vec<(u32, u64)> = m0
         .iter()
         .filter(|&(&k, &w)| w != 0 && k < (1usize << ram_a))
         .map(|(&k, &w)| (k as u32, w))
         .collect();
+    let m0_sparse_s = m0s_t0.elapsed().as_secs_f64();
+    let m0st_t0 = std::time::Instant::now();
     let m0_storage = make_m0_storage(ram_a, &m0, paging.as_deref());
+    let m0_storage_s = m0st_t0.elapsed().as_secs_f64();
+    if profile_m0 {
+        eprintln!(
+            "[f56-m0] a={ram_a} m0_sparse_s={m0_sparse_s:.4} entries={} m0_storage_s={m0_storage_s:.4}",
+            m0_sparse.len()
+        );
+    }
     drop(m0);
     let m0_list = m0_storage.as_source();
     let mut compact = if let (Some(plan), Some(pt)) = (paging.as_deref(), paged_trace.as_ref()) {
