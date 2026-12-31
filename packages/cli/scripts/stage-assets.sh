@@ -33,6 +33,11 @@ cp -R "$ROOT/compiler/tools/parser/node_modules/acorn" "$ASSETS/compiler/tools/p
 # Official image index + record (F-47 image manager defaults; local/offline).
 cp "$ROOT/images/official-images.json" "$ASSETS/images/"
 cp "$ROOT/images/OFFICIAL_IMAGES.md" "$ASSETS/images/"
+# Image-build helper scripts sourced/invoked by the recipes (packaged compile):
+# the remap wrapper is required by every js-v1* build; the toolchain preflight is
+# required only for OFFICIAL_IMAGE_BUILD=1 but ships with the same helpers.
+cp "$ROOT/images/check-toolchain.sh" "$ROOT/images/rustc-remap-wrapper.sh" "$ASSETS/images/"
+chmod +x "$ASSETS/images/check-toolchain.sh" "$ASSETS/images/rustc-remap-wrapper.sh"
 
 # All runtime-image recipes/assets (source only; no build output/tests/READMEs).
 for img in "$ROOT"/images/*; do
