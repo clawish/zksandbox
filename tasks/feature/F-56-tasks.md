@@ -1,18 +1,22 @@
 # F-56 — prover speed follow-ups (CPU parallelism, field math, phase targets)
 
-**Status:** IN PROGRESS — **slice 1 DONE 2026-12-31** (branch
-`work/f56-speed-slice1` off `origin/develop b880606`, 0.3.0 release):
-thread-scaling harness `compiler/tools/f56-thread-scale.mjs`, ram-twist
-attribution timers (`ZKS_TWIST_PROFILE=1` `[f56-m0]`/`[f56-twist]`), and the
-first measured byte-identical win (CSR-order bulk `PagedWriteLog` fill,
-hoisted cycle0/bind buffers+constants, sequential paged `eval_round` removing
-BlockStore lock contention). Remaining candidate slices (parallel paged/dense
-fallback scan with dense-forced measurement, 128-bit field math, phase targets
-after ram twist, further virt/onehot/cycle work) stay OPEN.
+**Status:** IN PROGRESS — **slice 1 + slice 2 DONE 2026-12-31** (slice 1
+`work/f56-speed-slice1` off `origin/develop b880606`; slice 2
+`work/f56-speed-slice2` off `origin/develop 379ba3a`): thread-scaling harness
+`compiler/tools/f56-thread-scale.mjs`, ram-twist and virt/onehot sub-step
+attribution timers (`ZKS_TWIST_PROFILE=1`), first byte-identical win (CSR-order
+bulk `PagedWriteLog` fill, hoisted cycle0/bind buffers+constants, sequential
+paged `eval_round`), and slice-2 byte-identical combine/row wins in a
+prover-only module `f56_prover.rs` (`U256` combine accumulation, precomputed
+`lam·c`, `AddrComps::Addrs` row fast path, duplicate-cycle `VirtTerm` merging).
+Remaining candidate slices (parallel paged/dense fallback scan with
+dense-forced measurement, 128-bit field math, phase targets after ram twist,
+further virt/cycle work) stay OPEN.
 **Type:** feature/optimization; no proof, receipt, T, image, wire or verifier
 change. Working notes:
 [`../../spec/notes/prover-speed-levers-2026-12-26.md`](../../spec/notes/prover-speed-levers-2026-12-26.md),
-[`../../spec/notes/f56-speed-slice1-2026-12-31.md`](../../spec/notes/f56-speed-slice1-2026-12-31.md).
+[`../../spec/notes/f56-speed-slice1-2026-12-31.md`](../../spec/notes/f56-speed-slice1-2026-12-31.md),
+[`../../spec/notes/f56-speed-slice2-2026-12-31.md`](../../spec/notes/f56-speed-slice2-2026-12-31.md).
 
 ## Context
 
@@ -73,11 +77,57 @@ Detailed note: [`../../spec/notes/f56-speed-slice1-2026-12-31.md`](../../spec/no
   virt/onehot/cycle-round optimization, phase targets coordinated with
   F-57/F-58.
 
+## Slice 2 — DONE 2026-12-31
+
+Branch `work/f56-speed-slice2` off `origin/develop 379ba3a` (0.3.0 release +
+F-56 slice 1 + packaging fix). Detailed note:
+[`../../spec/notes/f56-speed-slice2-2026-12-31.md`](../../spec/notes/f56-speed-slice2-2026-12-31.md).
+
+- **Baseline + sub-step profile:** same harness with `ZKS_TWIST_PROFILE=1`
+  on 379ba3a; new `[f56-virt]`/`[f56-onehot]` timers show `combine` +
+  `round_evals_s` (which invokes the same combine closure) are 65–80% of
+  sumcheck worker time, `row` 5–12%, `materialize` 7–12%, `bind` 2–5%,
+  setup ≤ 0.0012 s. CT `a=24` ram twist: virt 0.811 s / onehot 0.834 s;
+  batch `a=24`: virt 3.344 s / onehot 3.478 s (single thread).
+- **Measured win (byte-identical, prover-only `f56_prover.rs`):** `U256`
+  carry-less combine accumulation, `lam·c` precomputation, `AddrComps::Addrs`
+  row fast path, duplicate-cycle `VirtTerm` merging, and `l + rr` once per
+  pair. Single-thread onehot phase: CT 0.834→0.714 s (-14%), batch
+  `a=24` 3.478→2.803 s (-19%), batch `a=6` 1.885→1.543 s (-18%);
+  combine worker time -19–24%, `row` -26–48%. `virt` stayed within host
+  noise (U256 combine only cuts d=6 reductions 18→16/call). Whole-wall
+  p50: CT 50.86→48.11 s single / 37.43→33.52 s default; batch
+  211.81→188.33 s single (default 124.16 vs 127.69 s under host load, clean
+  interleaved A/B base 152.07/128.83→after 126.55/126.51 s); RSS unchanged.
+  A `virt_prove::row` fast-path prototype regressed batch virt 3.32→3.61 s
+  and was reverted.
+- **Verifier isolation:** all changes gated `#[cfg(feature = "prover")]`;
+  `lazy.rs`/`onehot.rs`/`shout.rs` untouched, `verifier/check-deterministic.sh`
+  PASS and `verifier.wasm` `3e1f19c3…` unchanged, V-05 mandatory 11/11.
+- **Gates:** pinned echo/CT/batch proofs byte-identical at 1/default threads,
+  `zks verify`/`zks run --ram 1g` OK with pinned receipt seals, vector
+  102/102, GC gate PASS, V-05 11/11 (P-02 pending not counted), cargo tests
+  green, scratch clean, RSS ≤ `ram + 32 MiB`; no release env switch.
+- **Candidate 1 dense-forced baseline (data only, no production change):**
+  measurement-only `--features test-policy-switch` build with
+  `ZKS_FORCE_DENSE_ADDRESS_ROUNDS=1` at `--ram 512m`: `a=24` `rw_total_s`
+  24.66/19.65 s CT (1/default), 16.78/16.14 s batch; wall 111.71/65.87 s CT,
+  206.90/133.45 s batch; RSS 429–484 MiB; proofs byte-identical. Weak thread
+  scaling (24.66→19.65 s CT) confirms shared-lock contention in the paged
+  fallback scan; ~16–25 s headroom on dense-forced guests, no effect on pinned
+  sparse cases.
+- **Still open:** candidate 1 parallel chunk-load/pair-eval implementation,
+  128-bit field math/SIMD, relation-specific virt sumcheck (coordinate with
+  F-58/P-13 and F-57), phase targets; 8 GB box harness run with the same
+  bundles pending.
+
 ## Candidate work (slice/probe each before productionizing)
 
 1. **Sparse fallback/paged scan parallelism** — chunk-load paged table ranges
    sequentially then evaluate pairs in parallel (rayon); verify proof hashes
-   across `RAYON_NUM_THREADS=1` vs default. Dense path already parallel.
+   across `RAYON_NUM_THREADS=1` vs default. Dense-forced baseline now measured
+   in slice 2 (`a=24` rw_total 16–25 s, wall 66–207 s, RSS 429–484 MiB, weak
+   1→default scaling); pinned sparse cases do not exercise this path.
 2. **128-bit field arithmetic** — benchmark Montgomery/Barrett `K(u128)`
    multiplication, `mulx`/ADX or portable limb path, AVX2/NEON lane evaluation,
    fused loads/eval; apply only after isolated + in-prover measurement.

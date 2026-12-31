@@ -13,8 +13,15 @@ hotspots and candidate methods; no production change is made by this note.
 > slower at default threads). Clean interleaved batch-default A/B wall
 > 151.88/151.66→149.07/145.26 s (paged cycle rounds 6.41/3.98→3.22/2.51 s);
 > CT trace pair 40.53/41.77→41.08/37.64 s; pinned proofs byte-identical,
-> gates green. Remaining candidates below stay open; the parallel paged/dense
-> fallback scan still needs a dense-forced measurement.
+> gates green. **2026-12-31 update (F-56 slice 2):** see
+> [`f56-speed-slice2-2026-12-31.md`](f56-speed-slice2-2026-12-31.md) for
+> `[f56-virt]`/`[f56-onehot]` sub-step attribution (combine+round_evals =
+> 65–80% of sumcheck worker time) and the prover-only `f56_prover.rs` wins
+> (`U256` combine, `lam·c` precompute, `AddrComps::Addrs` row fast path,
+> duplicate-cycle `VirtTerm` merge; batch `a=24` onehot 3.478→2.944 s,
+> combine -13%, row -31%; clean batch-default A/B 152.07/128.83→126.55/126.51 s;
+> `verifier.wasm` unchanged, V-05 11/11). Remaining candidates below stay open;
+> the parallel paged/dense fallback scan needs the dense-forced measurement.
 
 ## Measured baseline (single-threaded, A=24)
 

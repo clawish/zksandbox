@@ -60,3 +60,6 @@ pub(crate) fn sublabel(label: &[u8], suffix: &[u8]) -> Vec<u8> {
     out.extend_from_slice(suffix);
     out
 }
+
+#[cfg(feature = "prover")]
+mod f56_prover;
