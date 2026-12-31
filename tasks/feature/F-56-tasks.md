@@ -1,7 +1,8 @@
 # F-56 — prover speed follow-ups (CPU parallelism, field math, phase targets)
 
-**Status:** OPEN backlog (owner 2026-12-26; next speed backlog after the 0.3.0
-cut, followed by F-57 PCS and P-13/F-58 Spartan, unless owner reprioritizes).
+**Status:** **NEXT — owner GO 2026-12-31** (0.3.x optimization series before
+0.4.0/F-41; F-56 runs first as a measurement-first slice, followed by F-57 PCS
+and P-13/F-58 Spartan). Originally queued 2026-12-26.
 **Type:** feature/optimization; no proof, receipt, T, image, wire or verifier
 change. Working note:
 [`../../spec/notes/prover-speed-levers-2026-12-26.md`](../../spec/notes/prover-speed-levers-2026-12-26.md).
@@ -15,8 +16,23 @@ production for `a >= 24`, with address rounds ~0.022 s CT / ~0.052 s batch on
 the 8 GB box. The remaining `ram twist` is cycle rounds / WriteLog (~0.73 s CT
 / ~3.21 s batch). The remaining proof-speed discussion produced several
 candidate levers that are not yet all captured in task instructions — this task
-tracks them. Keep F-56/F-57/F-58 OPEN; do not start before the 0.3.0 cut unless
-the owner prioritizes it.
+tracks them. F-56/F-57/F-58 stay OPEN; the owner prioritized F-56 after the
+0.3.0 cut (2026-12-31) — do not start F-57/F-58 before the F-56 slice-1
+measurement report.
+
+## Slice 1 — handoff (owner GO 2026-12-31, measurement-first)
+
+1. Baseline + thread-scaling harness on the 8 GB box: echo, CT T=262,144,
+   batch T=2^20; wall p50/p95, peak RSS, proof hash; `RAYON_NUM_THREADS=1` vs
+   default (byte-identical proofs across thread counts).
+2. Attribute remaining non-address `ram twist` (WriteLog, cycle rounds,
+   Val/fin/virt/onehot, sparse `m0` seeding) with timers; report top hotspots
+   and expected headroom.
+3. Land the first measured, byte-identical win (parallel paged/dense fallback
+   scan and/or the cheapest non-address `ram twist` fix the profile reveals);
+   feature-gate prototypes until measured.
+4. Do not duplicate F-57 (PCS) or F-58/P-13 (Spartan); no memory-argument
+   redesign (F-06b closed).
 
 ## Candidate work (slice/probe each before productionizing)
 
