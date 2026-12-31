@@ -1,10 +1,11 @@
 # F-57 — PCS (Ligerito) commit/open performance
 
-**Status:** OPEN backlog (owner 2026-12-26). **Order:** after F-55/F-56 or when
-owner prioritizes; coordinate with F-48e.4 memory migration (PCS open/commit is
-the batch peak). **Type:** feature/optimization; no proof, transcript, receipt,
-T, image, wire, PCS profile (`ligerito`/`provable-120`/`sha384`) or verifier
-change.
+**Status:** IMPLEMENTED 2026-12-31 (`work/f57-pcs-perf` off `origin/develop
+1ded300`; PR #29 open, CI 10/10 green, awaiting review/merge). **Order:** after F-55/F-56; coordinated with
+F-48e.4 memory migration (PCS open/commit is the batch peak). **Type:**
+feature/optimization; no proof, transcript, receipt, T, image, wire, PCS profile
+(`ligerito`/`provable-120`/`sha384`) or verifier change. Evidence:
+`spec/notes/f57-pcs-perf-2026-12-31.md`.
 
 Context: after P-12 sparse Twist, PCS open/commit is the next dominant prover
 phase (old P-03 profile: CT `pcs open` ~3.0 s out of 44 s; F-48e.4 stage 1
@@ -55,3 +56,31 @@ PCS technique reference: `engine/docs/spec/04-pcs.md` §4.4–4.8.
 - Profile evidence and optimizations gated/measured; update spec/notes/docs and
   TASKS/PLAN; report honest gains/limits (likely ~1.5–3× implementation-level,
   not a guaranteed 10×).
+
+## Results (2026-12-31)
+
+Production A=24 CT/batch commits use `zks-pcs/src/paged.rs` over the shared
+`zks-paged` `BlockStore`, not dense `ligerito.rs` clones. Instrumented baseline
+(default threads, `--ram 256m`, host `shp`): batch `commit_packed` 21.365 s
+(`cpp_ntt` 14.636 + `cpp_hash_store` 4.669 s), `open_paged` 20.931 s
+(`cols_paged` 15.872 s, `ccp_encode` 14.652 s, `rs_prove` 3.639 s), peak RSS
+217.5 MiB; CT 3.765 / 5.240 s, peak 207.0 MiB. Landed in `paged.rs`: bounded
+1 MiB fused-tile paged coset NTT, inline SHA-384 leaf hashing directly into
+`PagedTable<u8>` (no flat leaf buffer / encoded-table writeback), inline query
+column extraction from the final fused tile, and sequential `U256::clmul`
+degree-2 sumcheck round evals. Rejected after measurement: rayon compute chunks
+in the fused NTT, 2 MiB fused tile, flat-leaf opt5 (interleaved A/B favored
+direct paged leaves by ~8 MiB RSS and ~3 s wall on batch).
+
+Final default-thread sub-steps: batch `commit_packed` 15.932 s (-25%),
+`open_paged` 18.977 s (-9%), `ccp_encode` 11.023 s (-25%), `rs_prove`
+2.870 s (-21%); CT 3.190 / 3.418 s (-15% / -35%). 3-repeat harness wall p50:
+batch default 131.11 → 107.99 s (-17.6%), CT default 30.23 → 27.70 s (-8.4%);
+single-thread gains smaller (batch 167.11 → 163.79 s). Peak RSS at
+`--ram 256m` unchanged or lower (batch default 217.9 → 216.7 MiB); the A/B
+direct-leaf variant removes the ~8 MiB flat leaf buffer seen in opt5. Gates:
+pinned proofs byte-identical at 1/default threads, `zks run --ram 1g` verify +
+pinned receipt seals, vector 102/102, GC gate PASS, V-05 11/11,
+`verifier.wasm 3e1f19c3…` unchanged, cargo tests green, opt-in
+`ZKS_PCS_PROFILE=1` telemetry only. Remaining headroom is NTT field arithmetic
+and SHA-384/Merkle; GPU (F-43) and protocol/parameter changes stay out of scope.

@@ -104,6 +104,21 @@ implementation-level (likely 1.5–3×, to be measured), not protocol changes;
 GPU (F-43) is a separate larger project. The PCS-specific work is tracked in
 `tasks/feature/F-57-tasks.md`; F-56 covers the other phases.
 
+**F-57 result (2026-12-31, `spec/notes/f57-pcs-perf-2026-12-31.md`):**
+profiling showed production A=24 commit/open runs through
+`zks-pcs/src/paged.rs` on the shared `zks-paged` store, so dense `ligerito.rs`
+clones are non-dominant. The measured hotspot is `encode_coset_paged` plus
+level-0 SHA-384 leaf hashing / query-column extraction (batch default
+`cpp_ntt` 14.636 s + `cpp_hash_store` 4.669 s; `ccp_encode` 14.652 s).
+Landed byte-identical wins: 1 MiB fused-tile paged coset NTT (one paged
+load/store pass per fused tile), inline SHA-384 hashing directly into
+`PagedTable<u8>` leaves, inline query-column extraction, and sequential
+`U256::clmul` degree-2 sumcheck round evals. Batch default `commit_packed`
+21.365→15.932 s, `open_paged` 20.931→18.977 s, 3-repeat wall p50
+131.11→107.99 s; CT default 30.23→27.70 s; peak RSS unchanged or lower.
+Rayon fused-NTT chunks, 2 MiB tiles and a flat leaf buffer regressed and were
+rejected. Remaining headroom is NTT field arithmetic and SHA-384/Merkle.
+
 ## Rules for any speed change
 
 - Proof bytes, receipt, T, image, wire, verifier unchanged; byte-identical
