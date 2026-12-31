@@ -1,7 +1,7 @@
 # F-57 — PCS (Ligerito) commit/open performance
 
 **Status:** IMPLEMENTED 2026-12-31 (`work/f57-pcs-perf` off `origin/develop
-1ded300`; PR to develop pending). **Order:** after F-55/F-56; coordinated with
+1ded300`; PR #29 open, CI 10/10 green, awaiting review/merge). **Order:** after F-55/F-56; coordinated with
 F-48e.4 memory migration (PCS open/commit is the batch peak). **Type:**
 feature/optimization; no proof, transcript, receipt, T, image, wire, PCS profile
 (`ligerito`/`provable-120`/`sha384`) or verifier change. Evidence:
