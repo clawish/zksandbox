@@ -687,7 +687,7 @@ fn prove_execution_impl(
         fin: cpu::fin_vector(&public),
     };
     let (sp_proof, sp_claims) = match &w_source {
-        WitnessSource::Dense(w) => zks_spartan::spartan::prove(
+        WitnessSource::Dense(w) => zks_spartan::spartan::f58_prover::prove(
             &derived.rels,
             w,
             &[],
@@ -698,7 +698,7 @@ fn prove_execution_impl(
             Some(&cross),
             unchecked,
         ),
-        WitnessSource::Paged(p) => zks_spartan::spartan::prove(
+        WitnessSource::Paged(p) => zks_spartan::spartan::f58_prover::prove(
             &derived.rels,
             &p.row_handles(),
             &[],

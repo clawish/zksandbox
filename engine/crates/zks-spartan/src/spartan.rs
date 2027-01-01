@@ -2414,3 +2414,6 @@ mod tests {
         assert_eq!(segment_values(&dense, &segs, &r_col), want);
     }
 }
+
+#[path = "f58_prover.rs"]
+pub mod f58_prover;
