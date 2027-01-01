@@ -1,6 +1,7 @@
 # F-58 — Spartan prover optimization (implementation-only)
 
-**Status:** OPEN backlog 2026-12-26 (owner, after P-13 report / prioritization).
+**Status:** IN PROGRESS 2027-01-01 — slice 1 DONE (`work/f58-slice1`,
+PR to develop); slices 2–4 OPEN.
 **Type:** prover performance/implementation; **no proof, transcript, receipt,
 T, relation set, keygen/vk, image, wire or verifier change.**
 Working note: `spec/notes/prover-speed-levers-2026-12-26.md` "Spartan specifics";
@@ -38,6 +39,53 @@ and `zks verify`/`zks run` pass; no verifier-shared line shifts.
    parallelism with tuned sizes and thread scaling; keep proof hashes equal
    across `RAYON_NUM_THREADS`; apply byte-LUT/limb/SIMD field hot-loop wins
    only after measurement, sharing F-56 rules.
+
+## Slice 1 — paged-`w` read-path recovery (DONE 2027-01-01)
+
+Branch `work/f58-slice1` off `origin/develop 4c9d839` (F-57 merged). Only
+prover-side `engine/crates/zks-prover/src/witness_rows.rs` changed; no
+verifier-shared source edited, no default-path env switch, no flat `w`/`g`,
+`active_tables()`/release unchanged. Evidence:
+`spec/notes/f58-slice1-2027-01-01.md`.
+
+Host `shp` (WSL2 Ubuntu, 12 CPUs, 11,961 MiB RAM; 8 GB box unreachable this
+session), `f56-thread-scale.mjs --repeat 3 --threads 1,default --ram 256m
+--scratch 2g` on baseline `90456f1c…` vs branch `66551a8d…`:
+
+| case | threads | baseline wall p50/p95 | slice 1 wall p50/p95 | baseline RSS p50/p95 | slice 1 RSS p50/p95 |
+| --- | --- | --- | --- | --- | --- |
+| echo | 1 | 3.40 / 3.49 s | 3.50 / 4.14 s | 100.6 / 100.8 MiB | 100.8 / 100.9 MiB |
+| echo | default | 3.06 / 3.47 s | 3.27 / 3.42 s | 134.5 / 136.8 MiB | 138.4 / 140.7 MiB |
+| CT | 1 | 50.34 / 54.43 s | 47.26 / 47.54 s | 164.8 / 165.1 MiB | 164.8 / 164.9 MiB |
+| CT | default | 31.09 / 31.12 s | 30.85 / 31.55 s | 207.1 / 207.3 MiB | 210.6 / 210.7 MiB |
+| batch | 1 | 169.02 / 173.99 s | 168.56 / 169.19 s | 190.6 / 190.6 MiB | 190.6 / 190.6 MiB |
+| batch | default | 108.83 / 109.06 s | 106.01 / 107.00 s | 218.1 / 218.1 MiB | 220.3 / 220.5 MiB |
+
+`SLAB_ROWS = 16` (256 KiB = one `zks-paged` block at `wpr=2048`, <3 MiB per
+12 rayon workers) replaces the single-row last-row cache: paged
+`load_range` calls fall 14.8× on CT (98,305 → 6,657, hit rate 4.00 → 93.50%)
+and 15.7× on batch (393,217 → 25,021, 4.00 → 93.89%); CT `spartan` phase
+6.29 → 6.04 s. Proofs byte-identical across 1/default threads (echo
+`f02980aa…`, CT `0e70358d…fe9985`, batch `6dab3860…38ea`), `zks verify OK`,
+`zks run --ram 1g` verify + sealed receipt pins OK, vector 102/102, GC PASS,
+V-05 mandatory 11/11, engine + compiler `cargo test --offline` green,
+`verifier.wasm 3e1f19c3…` unchanged.
+
+Attribution / honest limits: temporary `ZKS_F58_PROFILE` timers showed
+`pair_sums` fold = 4.308 s of 5.809 s Spartan on CT; the dominant inner loop
+is `Gf2RoundLut::accum_instance` (~35,938 active `bin` pairs × `q` × 14 rounds)
+plus `CompiledRow::eval_words`/`equ.clmul`, not paged reads. Dense-`w`
+reference (`ZKS_PAGED_TEST_DISABLE=1`, `--ram 1g`) on this host gives CT
+`spartan` 6.47 s vs 6.04 s paged+slab16, so the 1.5–1.7× paged-`w` regression
+from P-13 (4-core box) does not reproduce here; remaining row-round speedup
+belongs to slices 2–4. `compiler/tools/f48e3-paging-gate.mjs` fails on its
+`batch-inmem` baseline arm at `origin/develop 4c9d839` on this host
+(F-48e.6 budget 1,205,857,799 > 1,107,296,256 B; branch differs by 50 B only),
+and its two-telemetry-line assertion is stale after F-55 sparse Twist; the
+eight paged arms were checked separately (`4968d842…` vs branch): all
+residuals negative (CT -30.1/-27.1/-35.9/-219.6 MiB, batch
+-19.9/-19.3/-17.7/-147.3 MiB at 256/448/512/1024 MiB, ≤ +6.8 MiB delta from
+baseline) and pinned proofs identical (see note).
 
 ## Constraints
 
