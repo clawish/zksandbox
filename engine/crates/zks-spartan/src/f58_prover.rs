@@ -1,4 +1,4 @@
-//! F-58 slice 2 — relation-specialized Spartan prover (prover-only).
+//! F-58 slices 2–3 — relation-specialized Spartan prover (prover-only).
 //!
 //! Appended as a child module of `spartan` so the verifier-shared source above
 //! is untouched (pinned `verifier.wasm` hash). Computes identical R1CS
@@ -14,137 +14,100 @@ struct FlatTerm {
     coef: K,
 }
 
-/// Relation-specialized compiled row. Produces bit-identical values to
-/// `CompiledRow::eval_words` / `eval_bit` while skipping no-op entries,
-/// merging duplicate masks/coefficients and using a single flat parity loop.
-struct SpecRow {
+/// Compact descriptor for one compiled row in a [`FieldArena`].
+///
+/// 48 bytes: coefficient ranges point into the arena's flat term/run arrays,
+/// so the hot loop reads one contiguous descriptor stream instead of chasing
+/// per-row `Vec` pointers. `flat_start == u32::MAX` marks an empty row.
+#[derive(Clone, Copy)]
+struct RowSpec {
     const_term: K,
-    const_bit: u32,
-    /// Per-word merged GF(2) masks (XOR of masks preserves parity).
-    gf2_masks: Vec<(u16, u64)>,
-    /// Flat parity terms, merged by `(wi, coef)` and sorted by `wi`.
-    flat_terms: Vec<FlatTerm>,
-    /// Shift/mux/address-select geometric runs `X^shift * bits`.
-    unit_runs: Vec<(u16, u32, u64)>,
-    /// Scaled geometric runs `base_coef * X^shift * bits`.
-    scaled_runs: Vec<(u16, u32, u64, K)>,
-    pub_terms: Vec<(usize, K)>,
-    is_empty: bool,
+    flat_start: u32,
+    flat_len: u32,
+    unit_start: u32,
+    unit_len: u32,
+    scaled_start: u32,
+    scaled_len: u32,
+    pub_start: u32,
+    pub_len: u32,
 }
 
-impl SpecRow {
-    fn from_compiled(cr: &CompiledRow) -> Self {
-        // Merge consecutive/split `ones_masks` entries for the same word.
-        let mut gf2_masks: Vec<(u16, u64)> = Vec::with_capacity(cr.ones_masks.len());
-        for &(wi, mask) in &cr.ones_masks {
-            if mask == 0 {
-                continue;
-            }
-            if let Some(last) = gf2_masks.last_mut().filter(|(w, _)| *w == wi as u16) {
-                last.1 ^= mask;
-            } else {
-                gf2_masks.push((wi as u16, mask));
-            }
+impl RowSpec {
+    #[inline]
+    fn empty() -> Self {
+        RowSpec {
+            const_term: K::ZERO,
+            flat_start: u32::MAX,
+            flat_len: 0,
+            unit_start: 0,
+            unit_len: 0,
+            scaled_start: 0,
+            scaled_len: 0,
+            pub_start: 0,
+            pub_len: 0,
         }
-        gf2_masks.retain(|(_, m)| *m != 0);
+    }
+}
 
-        // Flatten `ones_masks` + `single_coef_masks` + `coef_groups` into one
-        // sorted list, then merge equal `(wi, coef)` pairs via mask XOR.
-        let mut flat: Vec<FlatTerm> = Vec::new();
-        for &(wi, mask) in &gf2_masks {
-            flat.push(FlatTerm { wi, mask, coef: K::ONE });
-        }
-        for &(wi, mask, coef) in &cr.single_coef_masks {
-            if mask != 0 && !coef.is_zero() {
-                flat.push(FlatTerm { wi, mask, coef });
-            }
-        }
-        for (coef, masks) in &cr.coef_groups {
-            if coef.is_zero() {
-                continue;
-            }
-            for &(wi, mask) in masks {
-                if mask != 0 {
-                    flat.push(FlatTerm { wi: wi as u16, mask, coef: *coef });
-                }
-            }
-        }
-        flat.sort_unstable_by_key(|t| (t.wi, t.coef.value()));
-        let mut flat_terms: Vec<FlatTerm> = Vec::with_capacity(flat.len());
-        for t in flat {
-            if let Some(last) = flat_terms
-                .last_mut()
-                .filter(|p| p.wi == t.wi && p.coef == t.coef)
-            {
-                last.mask ^= t.mask;
-            } else {
-                flat_terms.push(t);
-            }
-        }
-        flat_terms.retain(|t| t.mask != 0);
+/// Per-relation, per-round arena holding all compiled field rows and pair
+/// descriptors. Reused across rounds (clear keeps capacity) so the hot loop
+/// reads dense parallel arrays with no per-row allocations.
+struct FieldArena {
+    /// Active slot (index into `active` / `rel_acc`) for each pair.
+    slots: Vec<u32>,
+    /// `stride` row descriptors per pair, in pair order.
+    rows: Vec<RowSpec>,
+    flat: Vec<FlatTerm>,
+    units: Vec<(u16, u32, u64)>,
+    scaled: Vec<(u16, u32, u64, K)>,
+    pubs: Vec<(usize, K)>,
+}
 
-        let mut unit_runs = cr.unit_geom_runs.clone();
-        unit_runs.sort_unstable_by_key(|&(wi, shift, _)| (wi, shift));
-        let mut unit_merged: Vec<(u16, u32, u64)> = Vec::with_capacity(unit_runs.len());
-        for (wi, shift, mask) in unit_runs {
-            if let Some(last) = unit_merged
-                .last_mut()
-                .filter(|(w, s, _)| *w == wi as u16 && *s == shift)
-            {
-                last.2 ^= mask;
-            } else {
-                unit_merged.push((wi as u16, shift, mask));
-            }
-        }
-        unit_merged.retain(|(_, _, m)| *m != 0);
-
-        let scaled_runs: Vec<(u16, u32, u64, K)> = cr
-            .scaled_geom_runs
-            .iter()
-            .copied()
-            .filter(|&(_, _, mask, coef)| mask != 0 && !coef.is_zero())
-            .map(|(wi, shift, mask, coef)| (wi as u16, shift, mask, coef))
-            .collect();
-        let pub_terms: Vec<(usize, K)> = cr
-            .pub_terms
-            .iter()
-            .copied()
-            .filter(|&(_, coef)| !coef.is_zero())
-            .collect();
-        let is_empty = cr.const_term.is_zero()
-            && flat_terms.is_empty()
-            && unit_merged.is_empty()
-            && scaled_runs.is_empty()
-            && pub_terms.is_empty();
-        SpecRow {
-            const_term: cr.const_term,
-            const_bit: cr.const_bit,
-            gf2_masks,
-            flat_terms,
-            unit_runs: unit_merged,
-            scaled_runs,
-            pub_terms,
-            is_empty,
+impl FieldArena {
+    fn new() -> Self {
+        FieldArena {
+            slots: Vec::new(),
+            rows: Vec::new(),
+            flat: Vec::new(),
+            units: Vec::new(),
+            scaled: Vec::new(),
+            pubs: Vec::new(),
         }
     }
 
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.rows.clear();
+        self.flat.clear();
+        self.units.clear();
+        self.scaled.clear();
+        self.pubs.clear();
+    }
+
     #[inline(always)]
-    fn eval_words(&self, words: &[u64], x_row: &[K]) -> K {
-        if self.is_empty {
-            return self.const_term;
+    fn eval_row(&self, row: &RowSpec, words: &[u64], x_row: &[K]) -> K {
+        if row.flat_start == u32::MAX {
+            return row.const_term;
         }
-        let mut v = self.const_term;
-        // Structured shift/mux/address-select runs collapse to one u64 XOR.
-        let mut unit_bits = 0u64;
-        for &(wi, shift, mask) in &self.unit_runs {
-            unit_bits ^= (words[wi as usize] >> shift) & mask;
+        let mut v = row.const_term;
+        if row.unit_len != 0 {
+            let start = row.unit_start as usize;
+            let mut unit_bits = 0u64;
+            for &(wi, shift, mask) in
+                &self.units[start..start + row.unit_len as usize]
+            {
+                unit_bits ^= (words[wi as usize] >> shift) & mask;
+            }
+            if unit_bits != 0 {
+                v += K::from_u128(u128::from(unit_bits));
+            }
         }
-        if unit_bits != 0 {
-            v += K::from_u128(u128::from(unit_bits));
-        }
-        if !self.scaled_runs.is_empty() {
+        if row.scaled_len != 0 {
+            let start = row.scaled_start as usize;
             let mut acc = U256::ZERO;
-            for &(wi, shift, mask, base) in &self.scaled_runs {
+            for &(wi, shift, mask, base) in
+                &self.scaled[start..start + row.scaled_len as usize]
+            {
                 let bits = (words[wi as usize] >> shift) & mask;
                 if bits != 0 {
                     acc += K::from_u128(u128::from(bits)).clmul(base);
@@ -152,60 +115,217 @@ impl SpecRow {
             }
             v += acc.reduce();
         }
-        for t in &self.flat_terms {
-            let w = words[t.wi as usize];
-            if w != 0 && (w & t.mask).count_ones() & 1 != 0 {
-                v += t.coef;
+        if row.flat_len != 0 {
+            let start = row.flat_start as usize;
+            for t in &self.flat[start..start + row.flat_len as usize] {
+                let w = words[t.wi as usize];
+                if w != 0 && (w & t.mask).count_ones() & 1 != 0 {
+                    v += t.coef;
+                }
             }
         }
-        for &(xi, coef) in &self.pub_terms {
-            if let Some(&xv) = x_row.get(xi)
-                && !xv.is_zero()
-            {
-                v += coef * xv;
+        if row.pub_len != 0 {
+            let start = row.pub_start as usize;
+            for &(xi, coef) in &self.pubs[start..start + row.pub_len as usize] {
+                if let Some(&xv) = x_row.get(xi)
+                    && !xv.is_zero()
+                {
+                    v += coef * xv;
+                }
             }
         }
         v
     }
 }
 
-/// Bit-sliced evaluator for one `bin` active row pair's six GF(2) linear forms.
-/// Word indices are merged across all six rows in deterministic ascending
-/// order; zero words and zero rows are skipped.
-struct BinPairSpec {
-    words: Vec<(u16, [u64; 6])>,
+/// Compile one sparse row into `arena`, returning its descriptor and whether
+/// it is pure GF(2) (all coefficients 0/1, no runs or public terms), matching
+/// `CompiledRow::from_entries` + `SpecRow::from_compiled`.
+fn compile_row_into(
+    entries: &[(usize, K)],
+    half: usize,
+    arena: &mut FieldArena,
+    scratch: &mut Vec<FlatTerm>,
+) -> (RowSpec, bool) {
+    let flat0 = arena.flat.len();
+    let unit0 = arena.units.len();
+    let scaled0 = arena.scaled.len();
+    let pub0 = arena.pubs.len();
+    scratch.clear();
+    let mut const_term = K::ZERO;
+    let mut gf2_only = true;
+    let mut idx = 0usize;
+    while idx < entries.len() {
+        let (col, coef) = entries[idx];
+        if col == half {
+            const_term += coef;
+            idx += 1;
+            continue;
+        }
+        if col > half {
+            arena.pubs.push((col - half - 1, coef));
+            gf2_only = false;
+            idx += 1;
+            continue;
+        }
+        let wi = col / 64;
+        let shift = (col % 64) as u32;
+        let mut len = 1usize;
+        let mut prev = coef;
+        while idx + len < entries.len() {
+            let (nc, ncoef) = entries[idx + len];
+            if nc != col + len || nc >= half || nc / 64 != wi {
+                break;
+            }
+            let expected = prev.mul_x();
+            if ncoef != expected {
+                break;
+            }
+            prev = expected;
+            len += 1;
+        }
+        if len >= 2 {
+            let mask = if len == 64 {
+                u64::MAX
+            } else {
+                (1u64 << len) - 1
+            };
+            if coef.is_one() {
+                arena.units.push((wi as u16, shift, mask));
+            } else {
+                arena.scaled.push((wi as u16, shift, mask, coef));
+            }
+            gf2_only = false;
+            idx += len;
+        } else {
+            scratch.push(FlatTerm {
+                wi: wi as u16,
+                mask: 1u64 << shift,
+                coef,
+            });
+            if !coef.is_one() {
+                gf2_only = false;
+            }
+            idx += 1;
+        }
+    }
+    if !(const_term.is_zero() || const_term.is_one()) {
+        gf2_only = false;
+    }
+
+    scratch.sort_unstable_by_key(|t| (t.wi, t.coef.value()));
+    let mut w = 0usize;
+    for r in 0..scratch.len() {
+        if w > 0
+            && scratch[w - 1].wi == scratch[r].wi
+            && scratch[w - 1].coef == scratch[r].coef
+        {
+            scratch[w - 1].mask ^= scratch[r].mask;
+        } else {
+            if w != r {
+                scratch.swap(w, r);
+            }
+            w += 1;
+        }
+    }
+    scratch.truncate(w);
+    scratch.retain(|t| t.mask != 0);
+    let flat_len = scratch.len() as u32;
+    arena.flat.extend_from_slice(scratch);
+
+    let unit_len = (arena.units.len() - unit0) as u32;
+    let scaled_len = (arena.scaled.len() - scaled0) as u32;
+    let pub_len = (arena.pubs.len() - pub0) as u32;
+    let empty = const_term.is_zero()
+        && flat_len == 0
+        && unit_len == 0
+        && scaled_len == 0
+        && pub_len == 0;
+    if empty {
+        return (RowSpec::empty(), gf2_only);
+    }
+    let row = RowSpec {
+        const_term,
+        flat_start: flat0 as u32,
+        flat_len,
+        unit_start: unit0 as u32,
+        unit_len,
+        scaled_start: scaled0 as u32,
+        scaled_len,
+        pub_start: pub0 as u32,
+        pub_len,
+    };
+    (row, gf2_only)
+}
+
+/// Compact bit-sliced arena for pure GF(2) pair rows (`bin` round 0).
+#[derive(Clone, Copy)]
+struct BinWord {
+    wi: u16,
+    masks: [u64; 6],
+}
+
+#[derive(Clone, Copy)]
+struct BinSpec {
+    slot: u32,
+    word_start: u32,
+    word_len: u32,
     const_bits: [u32; 6],
 }
 
-impl BinPairSpec {
-    fn empty() -> Self {
-        BinPairSpec {
+struct BinArena {
+    specs: Vec<BinSpec>,
+    words: Vec<BinWord>,
+}
+
+impl BinArena {
+    fn new() -> Self {
+        BinArena {
+            specs: Vec::new(),
             words: Vec::new(),
-            const_bits: [0; 6],
         }
     }
 
-    fn new(rows: &[SpecRow; 6]) -> Self {
+    fn clear(&mut self) {
+        self.specs.clear();
+        self.words.clear();
+    }
+
+    fn add_pair(&mut self, slot: u32, arena: &FieldArena, rows: &[RowSpec; 6]) {
         let mut const_bits = [0u32; 6];
         let mut map: std::collections::BTreeMap<u16, [u64; 6]> =
             std::collections::BTreeMap::new();
         for (j, r) in rows.iter().enumerate() {
-            const_bits[j] = r.const_bit;
-            for &(wi, mask) in &r.gf2_masks {
-                let e = map.entry(wi).or_insert([0u64; 6]);
-                e[j] ^= mask;
+            const_bits[j] = u32::from(r.const_term.is_one());
+            if r.flat_start == u32::MAX {
+                continue;
+            }
+            let s = r.flat_start as usize;
+            for t in &arena.flat[s..s + r.flat_len as usize] {
+                let e = map.entry(t.wi).or_insert([0u64; 6]);
+                e[j] ^= t.mask;
             }
         }
-        let words: Vec<(u16, [u64; 6])> = map
-            .into_iter()
-            .filter(|(_, ms)| ms.iter().any(|&m| m != 0))
-            .collect();
-        BinPairSpec { words, const_bits }
+        let word_start = self.words.len() as u32;
+        for (wi, masks) in map {
+            if masks.iter().any(|&m| m != 0) {
+                self.words.push(BinWord { wi, masks });
+            }
+        }
+        let word_len = self.words.len() as u32 - word_start;
+        self.specs.push(BinSpec {
+            slot,
+            word_start,
+            word_len,
+            const_bits,
+        });
     }
 
+    #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn accum(
+    fn accum_slot(
         &self,
+        spec: &BinSpec,
         words: &[u64],
         equ: K,
         use_c_sums_round0: bool,
@@ -213,18 +333,19 @@ impl BinPairSpec {
         unsatisfied: &AtomicBool,
         slot: &mut [U256; 3],
     ) {
-        let mut par = self.const_bits;
-        for &(wi, m) in &self.words {
-            let w = words[wi as usize];
+        let mut par = spec.const_bits;
+        let start = spec.word_start as usize;
+        for bw in &self.words[start..start + spec.word_len as usize] {
+            let w = words[bw.wi as usize];
             if w == 0 {
                 continue;
             }
-            par[0] ^= (w & m[0]).count_ones();
-            par[1] ^= (w & m[1]).count_ones();
-            par[2] ^= (w & m[2]).count_ones();
-            par[3] ^= (w & m[3]).count_ones();
-            par[4] ^= (w & m[4]).count_ones();
-            par[5] ^= (w & m[5]).count_ones();
+            par[0] ^= (w & bw.masks[0]).count_ones();
+            par[1] ^= (w & bw.masks[1]).count_ones();
+            par[2] ^= (w & bw.masks[2]).count_ones();
+            par[3] ^= (w & bw.masks[3]).count_ones();
+            par[4] ^= (w & bw.masks[4]).count_ones();
+            par[5] ^= (w & bw.masks[5]).count_ones();
         }
         for p in &mut par {
             *p &= 1;
@@ -264,6 +385,75 @@ impl BinPairSpec {
                 slot[2] += eq_u;
             }
         }
+    }
+}
+
+/// Per-relation compiled structures for one row round (reused across rounds).
+struct RoundRel {
+    active: Vec<usize>,
+    bins: BinArena,
+    fields: FieldArena,
+    stride: usize,
+}
+
+impl RoundRel {
+    fn new() -> Self {
+        RoundRel {
+            active: Vec::new(),
+            bins: BinArena::new(),
+            fields: FieldArena::new(),
+            stride: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.active.clear();
+        self.bins.clear();
+        self.fields.clear();
+        self.stride = 0;
+    }
+}
+
+/// Compile one active pair into the compact arenas. Pure GF(2) non-`skip_c`
+/// pairs go to `bins` and roll back the temporary field-arena rows; all other
+/// pairs keep 4 (`skip_c`) or 6 compact row descriptors in `fields`.
+#[allow(clippy::too_many_arguments)]
+fn compile_pair_into(
+    fields: &mut FieldArena,
+    bins: &mut BinArena,
+    slot: u32,
+    i: usize,
+    mats: &[SparseRows; 3],
+    half: usize,
+    skip_c: bool,
+    scratch: &mut Vec<FlatTerm>,
+) {
+    let (r0, r1) = (2 * i, 2 * i + 1);
+    let snap_rows = fields.rows.len();
+    let snap_flat = fields.flat.len();
+    let snap_units = fields.units.len();
+    let snap_scaled = fields.scaled.len();
+    let snap_pubs = fields.pubs.len();
+    let num_rows = if skip_c { 4 } else { 6 };
+    let mut rows = [RowSpec::empty(); 6];
+    let mut all_gf2 = true;
+    for (j, row) in rows.iter_mut().enumerate().take(num_rows) {
+        let mi = j >> 1;
+        let ri = if j & 1 == 0 { r0 } else { r1 };
+        let (rs, gf2) = compile_row_into(&mats[mi][ri], half, fields, scratch);
+        *row = rs;
+        all_gf2 &= gf2;
+    }
+    if !skip_c && all_gf2 {
+        bins.add_pair(slot, fields, &rows);
+        fields.rows.truncate(snap_rows);
+        fields.flat.truncate(snap_flat);
+        fields.units.truncate(snap_units);
+        fields.scaled.truncate(snap_scaled);
+        fields.pubs.truncate(snap_pubs);
+    } else {
+        fields.rows.extend_from_slice(&rows[..num_rows]);
+        fields.slots.push(slot);
     }
 }
 
@@ -454,16 +644,12 @@ impl Gf2LutFast {
 }
 
 #[inline]
-fn eval_sparse_row_spec<R: BitRow>(
+fn eval_sparse_row_entries<R: BitRow>(
     entries: &[(usize, K)],
-    compiled: &SpecRow,
     w_row: &R,
     x_row: &[K],
     half: usize,
 ) -> K {
-    if let Some(words) = w_row.packed_words() {
-        return compiled.eval_words(words, x_row);
-    }
     let mut v = K::ZERO;
     for &(col, coef) in entries {
         if col < half {
@@ -480,6 +666,22 @@ fn eval_sparse_row_spec<R: BitRow>(
     v
 }
 
+#[inline]
+fn eval_row_or_entries<R: BitRow>(
+    entries: &[(usize, K)],
+    arena: &FieldArena,
+    row: &RowSpec,
+    w_row: &R,
+    x_row: &[K],
+    half: usize,
+) -> K {
+    if let Some(words) = w_row.packed_words() {
+        arena.eval_row(row, words, x_row)
+    } else {
+        eval_sparse_row_entries(entries, w_row, x_row, half)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn prove<R: BitRow>(
     rels: &[R1CS],
@@ -494,6 +696,23 @@ pub fn prove<R: BitRow>(
 ) -> (SpartanProof, Vec<Claim>) {
     let t = rels.len();
     let names = resolve_names(names, t);
+    let label_outer_msg: Vec<Vec<u8>> = names
+        .iter()
+        .map(|nm| lbl(p, &[b"outer", nm, b"msg"]))
+        .collect();
+    let label_outer_row: Vec<Vec<u8>> = names
+        .iter()
+        .map(|nm| lbl(p, &[b"outer", nm, b"row"]))
+        .collect();
+    let label_outer_final: Vec<Vec<u8>> = names
+        .iter()
+        .map(|nm| lbl(p, &[b"outer", nm, b"final"]))
+        .collect();
+    let label_outer_inst = lbl(p, &[b"outer", b"inst"]);
+    let label_alpha = lbl(p, &[b"alpha"]);
+    let label_inner = lbl(p, &[b"inner"]);
+    let label_vw = lbl(p, &[b"vw"]);
+    let label_seg = lbl(p, &[b"seg"]);
     let (rho, nu) = {
         let first = rels.first().expect("no relations");
         (first.rho, first.nu)
@@ -662,72 +881,56 @@ pub fn prove<R: BitRow>(
         }
     }
 
+    let mut compiled: Vec<RoundRel> = (0..t).map(|_| RoundRel::new()).collect();
+    let mut flat_scratch: Vec<FlatTerm> = Vec::new();
+    let n_threads = rayon::current_num_threads().max(1);
+    let chunk = q.div_ceil(n_threads).max(1);
+    let n_chunks = q.div_ceil(chunk);
+    let mut partial_sums: Vec<Vec<Vec<[U256; 3]>>> = (0..n_chunks)
+        .map(|_| (0..t).map(|_| Vec::new()).collect())
+        .collect();
+
     for round in 0..rho {
         // Identify active row pairs `i` where at least one of the three
-        // matrices has a non-empty row at `2i` or `2i+1` and compile
-        // only those active pairs in parallel.
+        // matrices has a non-empty row at `2i` or `2i+1`; compile only those
+        // pairs into the persistent compact arenas (capacities reused).
         let check = round == 0 && !unchecked;
         let skip_c = use_c_sums && round > 0;
-        type CompiledRelPairs = (Vec<usize>, Vec<([SpecRow; 6], bool, BinPairSpec)>);
-        let compiled: Vec<CompiledRelPairs> = orels
-            .iter()
-            .enumerate()
-            .map(|(ti, orel)| {
-                let half_rows = orel.eq_row.len() / 2;
-                let is_active = |&i: &usize| {
-                    !orel.mats[0][2 * i].is_empty()
-                        || !orel.mats[0][2 * i + 1].is_empty()
-                        || !orel.mats[1][2 * i].is_empty()
-                        || !orel.mats[1][2 * i + 1].is_empty()
-                        || !orel.mats[2][2 * i].is_empty()
-                        || !orel.mats[2][2 * i + 1].is_empty()
-                };
-                let active: Vec<usize> = if half_rows >= PAR_THRESHOLD {
-                    (0..half_rows).into_par_iter().filter(is_active).collect()
-                } else {
-                    (0..half_rows).filter(is_active).collect()
-                };
-                if gf2_caches[ti].is_some() {
-                    return (active, Vec::new());
+        for ti in 0..t {
+            let orel = &orels[ti];
+            let rr = &mut compiled[ti];
+            rr.clear();
+            let half_rows = orel.eq_row.len() / 2;
+            for i in 0..half_rows {
+                if !orel.mats[0][2 * i].is_empty()
+                    || !orel.mats[0][2 * i + 1].is_empty()
+                    || !orel.mats[1][2 * i].is_empty()
+                    || !orel.mats[1][2 * i + 1].is_empty()
+                    || !orel.mats[2][2 * i].is_empty()
+                    || !orel.mats[2][2 * i + 1].is_empty()
+                {
+                    rr.active.push(i);
                 }
-                let compile_pair = |&i: &usize| -> ([SpecRow; 6], bool, BinPairSpec) {
-                    let (r0, r1) = (2 * i, 2 * i + 1);
-                    let raw = [
-                        CompiledRow::from_entries(&orel.mats[0][r0], half),
-                        CompiledRow::from_entries(&orel.mats[0][r1], half),
-                        CompiledRow::from_entries(&orel.mats[1][r0], half),
-                        CompiledRow::from_entries(&orel.mats[1][r1], half),
-                        if skip_c {
-                            CompiledRow::empty()
-                        } else {
-                            CompiledRow::from_entries(&orel.mats[2][r0], half)
-                        },
-                        if skip_c {
-                            CompiledRow::empty()
-                        } else {
-                            CompiledRow::from_entries(&orel.mats[2][r1], half)
-                        },
-                    ];
-                    let gf2 = !skip_c && raw.iter().all(|c| c.is_gf2_only);
-                    let arr = [
-                        SpecRow::from_compiled(&raw[0]),
-                        SpecRow::from_compiled(&raw[1]),
-                        SpecRow::from_compiled(&raw[2]),
-                        SpecRow::from_compiled(&raw[3]),
-                        SpecRow::from_compiled(&raw[4]),
-                        SpecRow::from_compiled(&raw[5]),
-                    ];
-                    let bin = if gf2 { BinPairSpec::new(&arr) } else { BinPairSpec::empty() };
-                    (arr, gf2, bin)
-                };
-                let cmats: Vec<([SpecRow; 6], bool, BinPairSpec)> = if active.len() >= PAR_THRESHOLD {
-                    active.par_iter().map(compile_pair).collect()
-                } else {
-                    active.iter().map(compile_pair).collect()
-                };
-                (active, cmats)
-            })
-            .collect();
+            }
+            if gf2_caches[ti].is_some() {
+                continue;
+            }
+            rr.stride = if skip_c { 4 } else { 6 };
+            let active_len = rr.active.len();
+            for slot in 0..active_len {
+                let i = rr.active[slot];
+                compile_pair_into(
+                    &mut rr.fields,
+                    &mut rr.bins,
+                    slot as u32,
+                    i,
+                    &orel.mats,
+                    half,
+                    skip_c,
+                    &mut flat_scratch,
+                );
+            }
+        }
 
         // Precompute round-specific LUTs for any `gf2_caches[ti]`.
         let gf2_luts: Vec<Option<Gf2LutFast>> = (0..t)
@@ -735,7 +938,7 @@ pub fn prove<R: BitRow>(
                 if gf2_caches[ti].is_some() && round >= 1 {
                     Some(Gf2LutFast::new(
                         &Gf2RoundLut::new(round, &r_row[ti]),
-                        &compiled[ti].0,
+                        &compiled[ti].active,
                     ))
                 } else {
                     None
@@ -745,24 +948,26 @@ pub fn prove<R: BitRow>(
 
         // Stream each instance `u` across the active row pairs so `w[u]`
         // stays hot in L1/L2 cache; accumulate in unreduced `U256` and
-        // multiply by `eq_row` once after the instance reduction.
-        let init_sums = || -> Vec<Vec<[U256; 3]>> {
-            compiled
-                .iter()
-                .map(|(active, _)| vec![[U256::ZERO; 3]; active.len()])
-                .collect()
-        };
-        let chunk = q.div_ceil(rayon::current_num_threads().max(1)).max(1);
-        let pair_sums: Vec<Vec<[U256; 3]>> = (0..q)
-            .into_par_iter()
-            .chunks(chunk)
-            .fold(init_sums, |mut acc, us| {
-                // Reuse one accumulator per fold split/task across its chunks.
-                for u in us {
+        // multiply by `eq_row` once after the instance reduction. Accumulator
+        // buffers are zeroed and reused across rounds (fixed chunk layout).
+        for row in partial_sums.iter_mut() {
+            for (ti, buf) in row.iter_mut().enumerate() {
+                let len = compiled[ti].active.len();
+                buf.clear();
+                buf.resize(len, [U256::ZERO; 3]);
+            }
+        }
+        partial_sums
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(ch, acc)| {
+                let u_start = ch * chunk;
+                let u_end = (u_start + chunk).min(q);
+                for u in u_start..u_end {
                     let wu = &w[u];
                     let words_opt = wu.packed_words();
                     let xu: &[K] = if nx == 0 { &[] } else { &x[u] };
-                    for (ti, (orel, (active, cmats))) in orels.iter().zip(&compiled).enumerate() {
+                    for (ti, (orel, rr)) in orels.iter().zip(compiled.iter()).enumerate() {
                         let equ = orel.eq_inst[u];
                         let rel_acc = &mut acc[ti];
                         if let Some(cache) = &gf2_caches[ti] {
@@ -781,19 +986,34 @@ pub fn prove<R: BitRow>(
                             continue;
                         }
                         if let Some(words) = words_opt {
-                            for (k_idx, (cm, is_gf2, bin)) in cmats.iter().enumerate() {
-                                if *is_gf2 {
-                                    bin.accum(words, equ, use_c_sums && round == 0, check, &unsatisfied, &mut rel_acc[k_idx]);
-                                } else if skip_c {
-                                    let sm = cm;
-                                    let a0 = sm[0].eval_words(words, xu);
-                                    let a1 = sm[1].eval_words(words, xu);
-                                    let b0 = sm[2].eval_words(words, xu);
-                                    let b1 = sm[3].eval_words(words, xu);
-                                    let slot = &mut rel_acc[k_idx];
+                            if !rr.bins.specs.is_empty() {
+                                for spec in &rr.bins.specs {
+                                    let slot = spec.slot as usize;
+                                    rr.bins.accum_slot(
+                                        spec,
+                                        words,
+                                        equ,
+                                        use_c_sums && round == 0,
+                                        check,
+                                        &unsatisfied,
+                                        &mut rel_acc[slot],
+                                    );
+                                }
+                            }
+                            let fields = &rr.fields;
+                            if skip_c {
+                                for p in 0..fields.slots.len() {
+                                    let base = p * 4;
+                                    let rows = &fields.rows[base..base + 4];
+                                    let slot = fields.slots[p] as usize;
+                                    let a0 = fields.eval_row(&rows[0], words, xu);
+                                    let a1 = fields.eval_row(&rows[1], words, xu);
+                                    let b0 = fields.eval_row(&rows[2], words, xu);
+                                    let b1 = fields.eval_row(&rows[3], words, xu);
+                                    let sl = &mut rel_acc[slot];
                                     if !a0.is_zero() && !b0.is_zero() {
                                         let ab0 = a0 * b0;
-                                        slot[0] += if ab0.is_one() {
+                                        sl[0] += if ab0.is_one() {
                                             U256::from_k(equ)
                                         } else {
                                             equ.clmul(ab0)
@@ -801,7 +1021,7 @@ pub fn prove<R: BitRow>(
                                     }
                                     if !a1.is_zero() && !b1.is_zero() {
                                         let ab1 = a1 * b1;
-                                        slot[1] += if ab1.is_one() {
+                                        sl[1] += if ab1.is_one() {
                                             U256::from_k(equ)
                                         } else {
                                             equ.clmul(ab1)
@@ -811,37 +1031,41 @@ pub fn prove<R: BitRow>(
                                     let db = b0 + b1;
                                     if !da.is_zero() && !db.is_zero() {
                                         let p2 = da * db;
-                                        slot[2] += if p2.is_one() {
+                                        sl[2] += if p2.is_one() {
                                             U256::from_k(equ)
                                         } else {
                                             equ.clmul(p2)
                                         };
                                     }
-                                } else {
-                                    let sm = cm;
-                                    let a0 = sm[0].eval_words(words, xu);
-                                    let a1 = sm[1].eval_words(words, xu);
-                                    let b0 = sm[2].eval_words(words, xu);
-                                    let b1 = sm[3].eval_words(words, xu);
-                                    let c0 = sm[4].eval_words(words, xu);
-                                    let c1 = sm[5].eval_words(words, xu);
+                                }
+                            } else {
+                                for p in 0..fields.slots.len() {
+                                    let base = p * 6;
+                                    let rows = &fields.rows[base..base + 6];
+                                    let slot = fields.slots[p] as usize;
+                                    let a0 = fields.eval_row(&rows[0], words, xu);
+                                    let a1 = fields.eval_row(&rows[1], words, xu);
+                                    let b0 = fields.eval_row(&rows[2], words, xu);
+                                    let b1 = fields.eval_row(&rows[3], words, xu);
+                                    let c0 = fields.eval_row(&rows[4], words, xu);
+                                    let c1 = fields.eval_row(&rows[5], words, xu);
                                     let p0 = (a0.clmul(b0) + U256::from_k(c0)).reduce();
                                     let p1 = (a1.clmul(b1) + U256::from_k(c1)).reduce();
                                     if check && (!p0.is_zero() || !p1.is_zero()) {
                                         unsatisfied.store(true, Ordering::Relaxed);
                                     }
                                     let p2 = (a0 + a1) * (b0 + b1);
-                                    let slot = &mut rel_acc[k_idx];
+                                    let sl = &mut rel_acc[slot];
                                     if use_c_sums && round == 0 {
                                         if !c0.is_zero() {
-                                            slot[0] += if c0.is_one() {
+                                            sl[0] += if c0.is_one() {
                                                 U256::from_k(equ)
                                             } else {
                                                 equ.clmul(c0)
                                             };
                                         }
                                         if !c1.is_zero() {
-                                            slot[1] += if c1.is_one() {
+                                            sl[1] += if c1.is_one() {
                                                 U256::from_k(equ)
                                             } else {
                                                 equ.clmul(c1)
@@ -849,14 +1073,14 @@ pub fn prove<R: BitRow>(
                                         }
                                     } else {
                                         if !p0.is_zero() {
-                                            slot[0] += if p0.is_one() {
+                                            sl[0] += if p0.is_one() {
                                                 U256::from_k(equ)
                                             } else {
                                                 equ.clmul(p0)
                                             };
                                         }
                                         if !p1.is_zero() {
-                                            slot[1] += if p1.is_one() {
+                                            sl[1] += if p1.is_one() {
                                                 U256::from_k(equ)
                                             } else {
                                                 equ.clmul(p1)
@@ -864,7 +1088,7 @@ pub fn prove<R: BitRow>(
                                         }
                                     }
                                     if !p2.is_zero() {
-                                        slot[2] += if p2.is_one() {
+                                        sl[2] += if p2.is_one() {
                                             U256::from_k(equ)
                                         } else {
                                             equ.clmul(p2)
@@ -873,13 +1097,16 @@ pub fn prove<R: BitRow>(
                                 }
                             }
                         } else {
-                            for (k_idx, (&i, (cm, _, _))) in active.iter().zip(cmats).enumerate() {
+                            for (k_idx, &i) in rr.active.iter().enumerate() {
                                 let (r0, r1) = (2 * i, 2 * i + 1);
-                                let sm = cm;
-                                let a0 = eval_sparse_row_spec(&orel.mats[0][r0], &sm[0], wu, xu, half);
-                                let a1 = eval_sparse_row_spec(&orel.mats[0][r1], &sm[1], wu, xu, half);
-                                let b0 = eval_sparse_row_spec(&orel.mats[1][r0], &sm[2], wu, xu, half);
-                                let b1 = eval_sparse_row_spec(&orel.mats[1][r1], &sm[3], wu, xu, half);
+                                let a0 =
+                                    eval_sparse_row_entries(&orel.mats[0][r0], wu, xu, half);
+                                let a1 =
+                                    eval_sparse_row_entries(&orel.mats[0][r1], wu, xu, half);
+                                let b0 =
+                                    eval_sparse_row_entries(&orel.mats[1][r0], wu, xu, half);
+                                let b1 =
+                                    eval_sparse_row_entries(&orel.mats[1][r1], wu, xu, half);
                                 let slot = &mut rel_acc[k_idx];
                                 if skip_c {
                                     let ab0 = a0 * b0;
@@ -896,9 +1123,9 @@ pub fn prove<R: BitRow>(
                                     }
                                 } else {
                                     let c0 =
-                                        eval_sparse_row_spec(&orel.mats[2][r0], &sm[4], wu, xu, half);
+                                        eval_sparse_row_entries(&orel.mats[2][r0], wu, xu, half);
                                     let c1 =
-                                        eval_sparse_row_spec(&orel.mats[2][r1], &sm[5], wu, xu, half);
+                                        eval_sparse_row_entries(&orel.mats[2][r1], wu, xu, half);
                                     let p0 = (a0.clmul(b0) + U256::from_k(c0)).reduce();
                                     let p1 = (a1.clmul(b1) + U256::from_k(c1)).reduce();
                                     if check && (!p0.is_zero() || !p1.is_zero()) {
@@ -928,25 +1155,29 @@ pub fn prove<R: BitRow>(
                         }
                     }
                 }
-                acc
-            })
-            .reduce(init_sums, |mut a, b| {
-                for (ra, rb) in a.iter_mut().zip(&b) {
-                    for (sa, sb) in ra.iter_mut().zip(rb) {
-                        sa[0] += sb[0];
-                        sa[1] += sb[1];
-                        sa[2] += sb[2];
+            });
+        if n_chunks > 1 {
+            let (first, rest) = partial_sums.split_first_mut().unwrap();
+            for src in rest {
+                for ti in 0..t {
+                    let s = &src[ti];
+                    let d = &mut first[ti];
+                    for k in 0..d.len() {
+                        d[k][0] += s[k][0];
+                        d[k][1] += s[k][1];
+                        d[k][2] += s[k][2];
                     }
                 }
-                a
-            });
+            }
+        }
+        let pair_sums = &partial_sums[0];
 
         let mut evs = vec![[K::ZERO; 4]; t];
-        for (ti, (orel, (active, _))) in orels.iter().zip(&compiled).enumerate() {
+        for (ti, (orel, rr)) in orels.iter().zip(compiled.iter()).enumerate() {
             if round == 0
                 && let Some(p2_vec) = &gf2_round0_p2[ti]
             {
-                for &i in active {
+                for &i in &rr.active {
                     let s2 = p2_vec[i];
                     let (e0, e1) = (orel.eq_row[2 * i], orel.eq_row[2 * i + 1]);
                     let px = s2.mul_x() + s2.mul_x().mul_x();
@@ -958,7 +1189,7 @@ pub fn prove<R: BitRow>(
                 }
                 continue;
             }
-            for (k_idx, &i) in active.iter().enumerate() {
+            for (k_idx, &i) in rr.active.iter().enumerate() {
                 let [u0, u1, u2] = pair_sums[ti][k_idx];
                 let (s0, s1, s2) = if use_c_sums && round == 0 {
                     c_sums[ti][2 * i] = u0.reduce();
@@ -998,8 +1229,8 @@ pub fn prove<R: BitRow>(
         }
         for ti in 0..t {
             let msg = vec![evs[ti][0], evs[ti][2], evs[ti][3]];
-            transcript.absorb_ks(&lbl(p, &[b"outer", &names[ti], b"msg"]), &msg);
-            let r = transcript.challenge_k(&lbl(p, &[b"outer", &names[ti], b"row"]));
+            transcript.absorb_ks(&label_outer_msg[ti], &msg);
+            let r = transcript.challenge_k(&label_outer_row[ti]);
             msgs[ti].push(msg);
             r_row[ti].push(r);
             bind_low_in_place(&mut orels[ti].eq_row, r);
@@ -1010,6 +1241,9 @@ pub fn prove<R: BitRow>(
             orels[ti].mats = mats.map(|rows| fold_sparse_rows(rows, r));
         }
     }
+    drop(partial_sums);
+    drop(compiled);
+    drop(flat_scratch);
     drop(c_sums);
     drop(gf2_round0_p2);
 
@@ -1027,32 +1261,39 @@ pub fn prove<R: BitRow>(
             tabs.push([eq0, col_a, col_b, col_c]);
             continue;
         }
-        let c0 = CompiledRow::from_entries(&orel.mats[0][0], half);
-        let c1 = CompiledRow::from_entries(&orel.mats[1][0], half);
-        let c2 = CompiledRow::from_entries(&orel.mats[2][0], half);
-        let eval_col = |entries: &[(usize, K)], comp: &CompiledRow| -> Vec<K> {
+        // Compile the three final folded rows once into the compact arena
+        // (no per-row CompiledRow temp Vecs) and evaluate them with the same
+        // specialized evaluator used by the row rounds.
+        let mut arena = FieldArena::new();
+        let mut scratch: Vec<FlatTerm> = Vec::new();
+        let mut specs = [RowSpec::empty(); 3];
+        for (m, slot) in specs.iter_mut().enumerate() {
+            let (rs, _) = compile_row_into(&orel.mats[m][0], half, &mut arena, &mut scratch);
+            *slot = rs;
+        }
+        let eval_col = |entries: &[(usize, K)], rs: &RowSpec| -> Vec<K> {
             if q >= 1 << 12 {
                 (0..q)
                     .into_par_iter()
                     .map(|u| {
                         let xu: &[K] = if nx == 0 { &[] } else { &x[u] };
-                        eval_sparse_row(entries, comp, &w[u], xu, half)
+                        eval_row_or_entries(entries, &arena, rs, &w[u], xu, half)
                     })
                     .collect()
             } else {
                 (0..q)
                     .map(|u| {
                         let xu: &[K] = if nx == 0 { &[] } else { &x[u] };
-                        eval_sparse_row(entries, comp, &w[u], xu, half)
+                        eval_row_or_entries(entries, &arena, rs, &w[u], xu, half)
                     })
                     .collect()
             }
         };
         tabs.push([
             eq0,
-            eval_col(&orel.mats[0][0], &c0),
-            eval_col(&orel.mats[1][0], &c1),
-            eval_col(&orel.mats[2][0], &c2),
+            eval_col(&orel.mats[0][0], &specs[0]),
+            eval_col(&orel.mats[1][0], &specs[1]),
+            eval_col(&orel.mats[2][0], &specs[2]),
         ]);
     }
     if rho == 0 && !unchecked {
@@ -1069,10 +1310,10 @@ pub fn prove<R: BitRow>(
             .collect();
         for ti in 0..t {
             let msg = vec![evs[ti][0], evs[ti][2], evs[ti][3]];
-            transcript.absorb_ks(&lbl(p, &[b"outer", &names[ti], b"msg"]), &msg);
+            transcript.absorb_ks(&label_outer_msg[ti], &msg);
             msgs[ti].push(msg);
         }
-        let r = transcript.challenge_k(&lbl(p, &[b"outer", b"inst"]));
+        let r = transcript.challenge_k(&label_outer_inst);
         r_inst.push(r);
         for tab in &mut tabs {
             for t in tab.iter_mut() {
@@ -1085,9 +1326,9 @@ pub fn prove<R: BitRow>(
         .collect();
     drop(tabs);
     for ti in 0..t {
-        transcript.absorb_ks(&lbl(p, &[b"outer", &names[ti], b"final"]), &finals[ti]);
+        transcript.absorb_ks(&label_outer_final[ti], &finals[ti]);
     }
-    let alpha = transcript.challenge_ks(&lbl(p, &[b"alpha"]), 3 * t);
+    let alpha = transcript.challenge_ks(&label_alpha, 3 * t);
 
     // Inner sum-check over columns: `orel.mats[m][0]` already holds the
     // sparse entries of `M~(r_row, .)` after folding all `rho` row rounds.
@@ -1113,11 +1354,11 @@ pub fn prove<R: BitRow>(
         &|v: &[K]| v[0] * v[1],
         2,
         transcript,
-        &lbl(p, &[b"inner"]),
+        &label_inner,
     );
     let r_col: Vec<K> = r_y[..nu - 1].to_vec();
     let v_w = mle_eval(&wfold, &r_col);
-    transcript.absorb_k(&lbl(p, &[b"vw"]), v_w);
+    transcript.absorb_k(&label_vw, v_w);
 
     let mut claims: Vec<Claim> = Vec::new();
     let mut seg_vals: Vec<K> = Vec::new();
@@ -1140,7 +1381,7 @@ pub fn prove<R: BitRow>(
             {
                 let mut point: Vec<K> = r_col[..sg.log_cols].to_vec();
                 point.extend_from_slice(&r_inst);
-                transcript.absorb_k(&lbl(p, &[b"seg"]), v);
+                transcript.absorb_k(&label_seg, v);
                 seg_vals.push(v);
                 claims.push(Claim {
                     comp_id: sg.seg_id,

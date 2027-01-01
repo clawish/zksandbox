@@ -1,7 +1,7 @@
 # F-58 — Spartan prover optimization (implementation-only)
 
-**Status:** IN PROGRESS 2027-01-01 — slices 1 + 2 DONE (`work/f58-slice1`,
-`work/f58-slice2`); slices 3–4 OPEN.
+**Status:** IN PROGRESS 2027-01-01 — slices 1–3 DONE (`work/f58-slice1`,
+`work/f58-slice2`, `work/f58-slice3`); slice 4 OPEN.
 **Type:** prover performance/implementation; **no proof, transcript, receipt,
 T, relation set, keygen/vk, image, wire or verifier change.**
 Working note: `spec/notes/prover-speed-levers-2026-12-26.md` "Spartan specifics";
@@ -126,7 +126,49 @@ proofs byte-identical at 1/default threads (echo `f02980aa…`, CT
 verify + sealed receipt pins OK; vector 102/102; GC PASS; V-05 11/11;
 engine + compiler `cargo test --offline` green; `verifier.wasm 3e1f19c3…`
 unchanged. The 8 GB box was unreachable; box A/B at review. `equ.clmul` not
-touched (`fld` ~10%, measured not to matter here); slices 3–4 OPEN.
+touched (`fld` ~10%, measured not to matter here); slice 4 OPEN.
+
+## Slice 3 — setup/caching and allocation reuse (DONE 2027-01-01)
+
+Branch `work/f58-slice3` off `origin/develop db568db` (F-58 slice 2 merged).
+Evidence: `spec/notes/f58-slice3-2027-01-01.md`.
+
+Re-profiled current develop with temporary `ZKS_F58_PROFILE` timers (removed
+before commit) on host `shp` (12 CPUs; 8 GB box unreachable): baseline CT
+single-thread Spartan 13.06 s (`fold` 10.81 s, `compile` 0.628 s, instance
+`tabs` 1.374 s), CT default 4.09 s (`compile` 0.538 s, `tabs` 0.869 s);
+batch single `tabs` 3.648 s / compile 0.530 s, batch default `tabs` 2.340 s /
+compile 0.709 s. Compile was concentrated in tail rounds (CT r12–r14
+0.091/0.137/0.179 s), and `tabs` rebuilt `CompiledRow::from_entries` ×3 per
+relation and evaluated per instance. After the arena rewrite (v1 probe,
+timers removed): CT single Spartan 8.19 s (`compile` 0.053 s, `tabs` 0.394 s,
+`fold` 7.54 s); CT default 2.66 s.
+
+Landed (prover-only, `engine/crates/zks-spartan/src/f58_prover.rs` only;
+`spartan.rs` untouched since slice 2): compact reusable arenas
+(`FlatTerm`/`RowSpec`/`FieldArena`, `BinWord`/`BinSpec`/`BinArena`), a
+persistent `RoundRel` per relation cleared in place across rounds (`active`
+and arenas retain capacity; no per-round `CompiledRow`/`SpecRow`/
+`BinPairSpec`/`cmats` Vec churn), reused `FlatTerm` scratch, persistent
+`n_chunks × t` `partial_sums` buffers zeroed/resized per round with
+deterministic chunk merge, transcript labels and relation setup (`setup`,
+`OuterRel`, `eq_table` halves, GF(2) pre-analysis/`c_sums`/`Gf2RelCache`)
+once per proof, instance phase compiles three final rows per relation once
+into a local arena via `eval_row_or_entries`, and early drops of round
+buffers before instance tables. `f58_specialized` adds
+`small_rho_and_multichunk_equivalence` (5/5 pass). Pinned proofs
+byte-identical at 1/default threads; `zks run --ram 1g` v2 receipts
+byte-identical to baseline; vector 102/102; GC PASS; V-05 11/11; engine +
+compiler `cargo test --offline` green; `verifier.wasm 3e1f19c3…` unchanged;
+8 paged arms residual/pin verified (residual improved by 0.6–11.8 MiB).
+Same-host 3-repeat wall p50/p95 baseline `7f9f975b…` → branch `fa2b0bc2…`:
+CT single 40.73/43.30→36.53/37.71 s, CT default 29.77/30.99→27.66/28.39 s,
+batch single 150.70/151.00→135.96/138.71 s, batch default
+104.27/106.35→101.02/101.36 s, echo 3.26/3.63→1.80/2.01 s (single) and
+3.04/3.23→1.80/2.01 s (default); RSS −9 to −11 MiB echo/CT/batch default,
+−4.7 MiB CT single, batch single flat. 8 GB box unreachable (box A/B at
+review); rejected/deferred: incremental compiled folding, hash-map row
+dedup, cross-proof caches; slice 4 (parallelism/chunking + field math) OPEN.
 
 ## Constraints
 
