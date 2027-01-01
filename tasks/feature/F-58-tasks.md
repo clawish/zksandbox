@@ -1,7 +1,7 @@
 # F-58 — Spartan prover optimization (implementation-only)
 
-**Status:** IN PROGRESS 2027-01-01 — slice 1 DONE (`work/f58-slice1`,
-PR to develop); slices 2–4 OPEN.
+**Status:** IN PROGRESS 2027-01-01 — slices 1 + 2 DONE (`work/f58-slice1`,
+`work/f58-slice2`); slices 3–4 OPEN.
 **Type:** prover performance/implementation; **no proof, transcript, receipt,
 T, relation set, keygen/vk, image, wire or verifier change.**
 Working note: `spec/notes/prover-speed-levers-2026-12-26.md` "Spartan specifics";
@@ -86,6 +86,47 @@ eight paged arms were checked separately (`4968d842…` vs branch): all
 residuals negative (CT -30.1/-27.1/-35.9/-219.6 MiB, batch
 -19.9/-19.3/-17.7/-147.3 MiB at 256/448/512/1024 MiB, ≤ +6.8 MiB delta from
 baseline) and pinned proofs identical (see note).
+
+## Slice 2 — relation-specialized evaluators (DONE 2027-01-01)
+
+Branch `work/f58-slice2` off `origin/develop 753b8a0` (F-58 slice 1 merged).
+Evidence: `spec/notes/f58-slice2-2027-01-01.md`.
+
+Re-profiled current develop with temporary `ZKS_F58_PROFILE` timers (removed
+before commit) on host `shp` (12 CPUs): CT single-thread `pair_sums` fold
+16.12 s of which `bin` relation 14.36 s (89%) and `fld` 1.59 s (10%),
+compiled-row build 0.48 s; batch fold 67.18 s, `bin` 59.35 s (88%), `fld`
+6.61 s. Correction to slice 1 attribution: production CT/batch uses
+`rho = 15`, so `Gf2RoundLut::accum_instance` (the `rho <= 10` GF(2) cache) is
+not on the production hot path; the heat is round-0 `is_gf2` bit evaluation
+and rounds 1–14 `skip_c` `CompiledRow::eval_words` on the six rows of
+each `bin` active pair.
+
+Landed (prover-only): new `engine/crates/zks-spartan/src/f58_prover.rs`
+(`SpecRow` compiled once per active pair per round: no-op entries dropped,
+merged GF(2) masks, flat parity terms, structured unit/scaled geometric runs,
+empty-row short circuit; `BinPairSpec` bit-sliced 6-word GF(2) map per `bin`
+pair; `Gf2LutFast` precomputed positions for the `rho <= 10` cache), appended
+to `spartan.rs` as `#[path = "f58_prover.rs"] pub mod f58_prover;` after the
+existing file end (zero shifted lines, `verifier.wasm` `3e1f19c3…`
+unchanged); two call sites in `zks-prover/src/prove.rs` point to
+`f58_prover::prove`. Four equivalence tests in
+`engine/crates/zks-spartan/tests/f58_specialized.rs` compare full
+`SpartanProof` + `Claim` against `spartan::prove` (GF(2) cache `rho=7`,
+folded `rho=11`, packed/unpacked, public input, `unchecked`).
+
+Same-host 3-repeat `f56-thread-scale.mjs` wall p50/p95 baseline `64003b06…`
+→ branch `b4e50271…`: CT single 48.91/51.14 → 40.45/40.56 s
+(-17.3% / -20.7%), CT default 29.86/30.31 → 28.84/28.88 s (-3.4% / -4.7%),
+batch single 174.44/174.75 → 149.22/151.44 s (-14.5% / -13.3%), batch
+default 111.24/112.18 → 101.19/103.90 s (-9.0% / -7.4%), echo within
+noise; peak RSS +0.1 to +4.3 MiB CT/batch (+3.7 to +7.2 MiB echo). Pinned
+proofs byte-identical at 1/default threads (echo `f02980aa…`, CT
+`0e70358d…fe9985`, batch `6dab3860…38ea`); `zks run --ram 1g`
+verify + sealed receipt pins OK; vector 102/102; GC PASS; V-05 11/11;
+engine + compiler `cargo test --offline` green; `verifier.wasm 3e1f19c3…`
+unchanged. The 8 GB box was unreachable; box A/B at review. `equ.clmul` not
+touched (`fld` ~10%, measured not to matter here); slices 3–4 OPEN.
 
 ## Constraints
 
