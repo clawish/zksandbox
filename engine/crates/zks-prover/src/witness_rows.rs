@@ -10,12 +10,20 @@
 //! `PagedWitnessRow` implements `zks_spartan::r1cs::BitRow`, so Spartan's
 //! existing `prove` consumes paged rows through `packed_words()` /
 //! `for_each_one()` with **zero changes to verifier-shared crates** and
-//! byte-identical transcript/proof output. `packed_words()` loads one row
-//! into a per-thread bounded buffer (one row per rayon worker) with a
-//! last-row cache keyed by a monotonic `table_id` (never `Arc` address),
-//! avoiding repeated `PagedTable::load_range` calls when consecutive accesses
-//! hit the same row. Measured hit rate is only ~4% on batch Spartan scans, so
-//! this cache is a small local win, not a wall-regression fix (P-13 / F-58).
+//! byte-identical transcript/proof output.
+//!
+//! F-58 slice 1 (paged-`w` read-path recovery): instead of loading one 16 KiB
+//! row per `packed_words()` miss (~4% last-row hit rate on Spartan scans,
+//! 98,305 / 393,217 `load_range` calls on CT / batch in P-13), each rayon
+//! worker keeps one bounded contiguous **row slab** (`SLAB_ROWS` rows, 256 KiB
+//! = one `zks-paged` block at production `wpr=2048`) keyed by a monotonic
+//! `table_id` (never `Arc` address). A slab miss issues one sequential
+//! `load_range` for the whole slab; all rows in that slab then evaluate every
+//! relation and round contribution from the worker's buffer without further
+//! paged reads. Rayon parallelism stays over contiguous instance slabs, so
+//! reduction order and proof bytes remain deterministic and identical across
+//! thread counts. `active_tables()`/release and the F-48e paging model are
+//! unchanged; no flat `w`/`g` is materialised.
 //!
 //! Paged I/O failures are out-of-model host errors (same fatal policy as the
 //! paged PCS path), never a guest status.
@@ -224,7 +232,7 @@ impl PagedWitnessRows {
         PagedWitnessRows { table, table_id, q, bits, wpr }
     }
 
-    /// One lightweight `BitRow` handle per instance (`q` × 40 B), sharing
+    /// One lightweight `BitRow` handle per instance (`q` × 48 B), sharing
     /// the single paged table via `Arc` and its `table_id`.
     pub(crate) fn row_handles(&self) -> Vec<PagedWitnessRow> {
         (0..self.q)
@@ -232,12 +240,19 @@ impl PagedWitnessRows {
                 table: Arc::clone(&self.table),
                 table_id: self.table_id,
                 row,
+                q: self.q,
                 wpr: self.wpr,
                 bits: self.bits,
             })
             .collect()
     }
 }
+
+/// Bounded contiguous row slab per rayon worker (16 rows × 16 KiB = 256 KiB
+/// at production `wpr=2048`, matching one `zks-paged` cache block so a slab
+/// miss is one `load_range` block access). Kept small enough that even 12
+/// workers hold < 3 MiB total; never grows beyond `SLAB_ROWS * wpr`.
+pub(crate) const SLAB_ROWS: usize = 16;
 
 /// `ZKS_W_ROW_STATS=1` hit-rate diagnostic: diagnostic-only, compiled in ONLY
 /// under the non-default `test-policy-switch` feature (A/B / probe builds).
@@ -285,20 +300,29 @@ impl WitnessRows for PagedWitnessRows {
 }
 
 struct RowCache {
-    /// Bounded buffer for the most recently loaded `w` row on this thread.
+    /// Bounded buffer for one contiguous `w` row slab on this thread.
     words: Vec<u64>,
     /// Monotonic generation id of the paged table backing `words` (0 never
     /// matches a built table, since `NEXT_TABLE_ID` starts at 1). Using an id
     /// instead of `Arc` pointer prevents false cache hits when a dropped
     /// table's heap address is reused by a later proof on the same thread.
     table_id: u64,
-    row: Option<usize>,
+    /// First row of the resident slab (aligned down to `SLAB_ROWS`).
+    slab_start: Option<usize>,
+    /// Number of valid rows in the resident slab (clamped at table end).
+    rows_loaded: usize,
     wpr: usize,
 }
 
 impl RowCache {
     const fn new() -> Self {
-        RowCache { words: Vec::new(), table_id: 0, row: None, wpr: 0 }
+        RowCache {
+            words: Vec::new(),
+            table_id: 0,
+            slab_start: None,
+            rows_loaded: 0,
+            wpr: 0,
+        }
     }
 }
 
@@ -373,11 +397,11 @@ impl Drop for ReentryGuard {
 ///
 /// **Caller invariant (single slice per thread, NOT runtime-checked for direct
 /// calls):** `packed_words()` returns a slice into `ROW_CACHE`, a thread-local
-/// buffer reused on the next `packed_words()` call on that thread. A consumer
-/// must consume or copy one row's words before requesting another row on the
-/// same thread, and must never hold two `ROW_CACHE` slices simultaneously.
-/// All current Spartan/PCS consumers obey this (each consumes one row's words
-/// within a loop iteration before advancing).
+/// bounded row-slab buffer reused on the next `packed_words()` call on that
+/// thread. A consumer must consume or copy one row's words before requesting
+/// another row on the same thread, and must never hold two `ROW_CACHE` slices
+/// simultaneously. All current Spartan/PCS consumers obey this (each consumes
+/// one row's words within a loop iteration before advancing).
 ///
 /// WARNING — forbidden two-slice pattern (UB / unchecked, guard will NOT fire):
 /// ```text
@@ -390,42 +414,58 @@ pub(crate) struct PagedWitnessRow {
     table: Arc<PagedTable<u64>>,
     table_id: u64,
     row: usize,
+    q: usize,
     wpr: usize,
     bits: usize,
 }
 
 impl PagedWitnessRow {
-    /// Return this row's words from the thread-local cache, loading only on a
-    /// table-id/row/wpr change. Caller must uphold the single-slice-per-thread
-    /// invariant (only partially checked: `ReentryGuard` covers `for_each_one`
-    /// and cache-miss loads, not two direct `packed_words()` slices).
+    /// Return this row's words from the thread-local row-slab cache. A miss on
+    /// `(table_id, slab_start, wpr)` loads one bounded contiguous slab of up
+    /// to `SLAB_ROWS` rows via a single `load_range`; subsequent rows in that
+    /// slab (and rows revisited across rounds) hit the buffer with zero paged
+    /// reads. Caller must uphold the single-slice-per-thread invariant (only
+    /// partially checked: `ReentryGuard` covers `for_each_one` and cache-miss
+    /// loads, not two direct `packed_words()` slices).
     fn words_for_row(&self) -> &[u64] {
+        let slab_start = (self.row / SLAB_ROWS) * SLAB_ROWS;
+        let off = self.row - slab_start;
         ROW_CACHE.with_borrow_mut(|cache| {
             if cache.table_id != self.table_id
-                || cache.row != Some(self.row)
                 || cache.wpr != self.wpr
-                || cache.words.len() < self.wpr
+                || cache.slab_start != Some(slab_start)
+                || off >= cache.rows_loaded
             {
                 bump_row_cache_miss();
-                if cache.words.len() < self.wpr {
-                    cache.words.resize(self.wpr, 0);
+                let count = SLAB_ROWS.min(self.q - slab_start);
+                let need = count * self.wpr;
+                if cache.words.len() < need {
+                    cache.words.resize(need, 0);
                 }
-                ok(self.table.load_range(self.row * self.wpr, &mut cache.words[..self.wpr]));
+                ok(self.table.load_range(slab_start * self.wpr, &mut cache.words[..need]));
                 cache.table_id = self.table_id;
-                cache.row = Some(self.row);
+                cache.slab_start = Some(slab_start);
+                cache.rows_loaded = count;
                 cache.wpr = self.wpr;
             } else {
                 bump_row_cache_hit();
             }
             // SAFETY: `ROW_CACHE` is thread-local and `words` is never shrunk
-            // (`resize` only runs before slice creation). The slice lifetime is
-            // tied to `&self` by the `BitRow` signature; no `RefCell` guard is
-            // kept. Overlapping direct `packed_words()` slices are excluded
-            // ONLY by the caller's single-slice-per-thread invariant (UB if
-            // violated); for direct `packed_words()` calls no guard is live
-            // when the caller uses the slice (`ReentryGuard` only spans
-            // `for_each_one`'s loop and cache-miss loads).
-            unsafe { std::slice::from_raw_parts(cache.words.as_ptr(), self.wpr) }
+            // (`resize` only runs before slice creation). `off < rows_loaded`
+            // and `rows_loaded * wpr <= words.len()`, so the subslice is in
+            // bounds. The slice lifetime is tied to `&self` by the `BitRow`
+            // signature; no `RefCell` guard is kept. Overlapping direct
+            // `packed_words()` slices are excluded ONLY by the caller's
+            // single-slice-per-thread invariant (UB if violated); for direct
+            // `packed_words()` calls no guard is live when the caller uses the
+            // slice (`ReentryGuard` only spans `for_each_one`'s loop and
+            // cache-miss loads).
+            unsafe {
+                std::slice::from_raw_parts(
+                    cache.words.as_ptr().add(off * self.wpr),
+                    self.wpr,
+                )
+            }
         })
     }
 }
@@ -437,13 +477,16 @@ impl BitRow for PagedWitnessRow {
 
     fn bit(&self, i: usize) -> bool {
         assert!(i < self.bits, "witness bit index out of range");
+        let slab_start = (self.row / SLAB_ROWS) * SLAB_ROWS;
+        let off = self.row - slab_start;
         let cached = ROW_CACHE.with_borrow(|cache| {
             if cache.table_id == self.table_id
-                && cache.row == Some(self.row)
                 && cache.wpr == self.wpr
-                && i / 64 < cache.words.len()
+                && cache.slab_start == Some(slab_start)
+                && off < cache.rows_loaded
+                && off * cache.wpr + i / 64 < cache.words.len()
             {
-                Some((cache.words[i / 64] >> (i % 64)) & 1 == 1)
+                Some((cache.words[off * cache.wpr + i / 64] >> (i % 64)) & 1 == 1)
             } else {
                 None
             }
@@ -712,6 +755,7 @@ mod tests {
         let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
         let handles = paged.row_handles();
         let wpr = paged.row_words_len();
+        let slab_words = (SLAB_ROWS.min(paged.num_rows()) * wpr) as u64;
         let before = store.stats().element_reads;
         // Copy out of the thread-local buffer before the next packed_words()
         // call. Never hold two `packed_words()` slices live at once on this
@@ -720,12 +764,16 @@ mod tests {
         let first = handles[0].packed_words().unwrap().to_vec();
         assert_eq!(first.len(), wpr);
         let after_first = store.stats().element_reads;
-        assert!(after_first > before, "first access must load the row");
+        assert_eq!(
+            after_first - before,
+            slab_words,
+            "first access must load one contiguous row slab"
+        );
         assert_eq!(handles[0].packed_words().unwrap(), first.as_slice());
         assert_eq!(
             store.stats().element_reads,
             after_first,
-            "same-row packed_words must hit the last-row cache"
+            "same-row packed_words must hit the row-slab cache"
         );
         assert_eq!(handles[0].bit(1), first[0] >> 1 & 1 == 1);
         assert_eq!(
@@ -736,15 +784,49 @@ mod tests {
         {
             let other = handles[1].packed_words().unwrap();
             assert_eq!(
-                store.stats().element_reads - after_first,
-                wpr as u64,
-                "row change must load exactly one row"
+                store.stats().element_reads,
+                after_first,
+                "another row in the same slab must hit the cache"
             );
             assert_ne!(other, first.as_slice());
         }
         drop(handles);
         drop(paged);
         assert_eq!(store.active_tables(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn row_slab_cache_amortizes_paged_loads_across_rows_and_rounds() {
+        // F-58 slice 1: 32 instances / 16 rows per slab. Two fused scan rounds
+        // over all rows must issue exactly two slab loads (one per slab), not
+        // 32 + 32 per-row loads, and return dense-identical words.
+        let (trace, params) = toy_trace_instances(23, 32);
+        let dense = witness_packed(&trace, &params, Some(7));
+        let (store, dir) = test_store("w-slab-test", "zks-w-slab-test");
+        let paged = PagedWitnessRows::build(&store, &trace, &params, 7);
+        let handles = paged.row_handles();
+        let wpr = paged.row_words_len();
+        let slab_words = (SLAB_ROWS * wpr) as u64;
+        assert_eq!(handles.len(), 32);
+        for round in 0..2 {
+            let before = store.stats().element_reads;
+            for (u, h) in handles.iter().enumerate() {
+                assert_eq!(
+                    h.packed_words(),
+                    Some(dense[u].words()),
+                    "round {round} row {u} words"
+                );
+            }
+            assert_eq!(
+                store.stats().element_reads - before,
+                2 * slab_words,
+                "round {round} must load exactly two contiguous row slabs"
+            );
+        }
+        drop(handles);
+        drop(paged);
+        assert_eq!(store.active_tables(), 0, "paged w table released");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -796,12 +878,13 @@ mod tests {
             for i in 0..next_dense[0].len() {
                 assert_eq!(handles_new[0].bit(i), next_dense[0].bit(i));
             }
-            // packed_words() must miss and load exactly wpr words from table k+1.
+            // packed_words() must miss and load one contiguous row slab from
+            // table k+1 (never stale words from table k).
             let before_load = store.stats().element_reads;
             assert_eq!(handles_new[0].packed_words(), Some(next_dense[0].words()));
             assert_eq!(
                 store.stats().element_reads - before_load,
-                wpr as u64,
+                (SLAB_ROWS.min(paged_new.num_rows()) * wpr) as u64,
                 "first packed_words() after rebuild must be a cache miss (round {round})"
             );
 
