@@ -294,7 +294,15 @@ scratch = "2g"      # disk scratch budget (default 2g; 0 = pure RAM)
   sampled at phase marks and allocation checkpoints, and an over-budget run
   aborts with an explicit memory-cap error naming `ram` and the budget, exits
   non-zero, and writes no proof/instance/receipt; peak RSS/VmHWM <= `ram` + 32 MiB; OS page cache for
-  paged I/O is outside `ram`; no cgroup required), a derived
+  paged I/O is outside `ram`; no cgroup required). Under F-48e.7 the same hard
+  cap covers `zks run`: free allocator arena pages are released after proving,
+  then the in-process verifier's resident pages are charged/accounted and
+  checked at the `zks run` verify boundary before any receipt is written. So
+  `zks run` needs enough `ram` for proving **plus** in-process verification
+  (measured A=24 CT verifier alone peaks ~671 MiB RSS; `--ram 1g` succeeds,
+  while `--ram 256m`/`512m` cleanly refuse `zks run` with the explicit
+  memory-cap error even though `zks prove` succeeds at those budgets and
+  standalone `zks verify` has no host cap), a derived
   recommended minimum pool for the active/default image (footprint model at
   the smallest padded `T`), and live anonymous-mmap allocator and
   resident-budget counters (`anon_*`, `budget_bytes`, `accounted_bytes`,
