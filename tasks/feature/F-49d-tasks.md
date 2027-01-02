@@ -1,13 +1,13 @@
 # F-49d — single-fault verifier vectors + planted-fault scoring (0.3.x/0.4.x; before F-50)
 
-**Status:** OPEN (owner GO 2026-12-24) — follows F-49's internal hardening;
-target 0.3.x/0.4.x, **before F-50** independent audit. **Type:** tests/evidence;
+**Status:** DONE (implementation + evidence; base `origin/develop 0869c6e`,
+branch `work/f49d-single-fault`, PR to `develop`). **Type:** tests/evidence;
 no wire/receipt/circuit/manifest/image/verifier-semantics change (pinned wasm
 `3e1f19c3…ebb54a3` stays unchanged).
 
 Source: `memory/research/f49d-single-fault-vectors-proposal.md` (workspace) —
 method from Anthropic `crypto-notes` 000011 ch. 14 (`faults.py` / one-fault
-vectors).
+vectors). Evidence: `spec/notes/f49d-single-fault-vectors.md`.
 
 ## Why
 
@@ -21,7 +21,7 @@ hand-broken verifiers; one-fault vectors caught 34/34.)
 
 ## Deliverables (slices; one commit each, pushed to origin/develop)
 
-- [ ] **F-49d-a — one-fault vectors** per rule, each input satisfies **every**
+- [x] **F-49d-a — one-fault vectors** per rule, each input satisfies **every**
       verifier rule except one, so only that rule can reject:
       - `VR-B1` seal: corrupt one late proof component (final PCS/opening
         evaluation) keeping valid structure.
@@ -40,41 +40,48 @@ hand-broken verifiers; one-fault vectors caught 34/34.)
       - `VR-B9` malformed attested envelope: each length/ordering/truncation
         fault alone.
       - `IO-B1/B2/B3/B4/B5/B6/B7/B8/B10`: one bad field each, other fields valid.
-- [ ] **F-49d-b — boundary rows**: `log_t = 6` and `= 40` accept, `5` and `41`
-      reject; proof/seal, outbound and region lengths at u16/u32 edges; `T`
-      exactly minimum; `max_input_bytes` exact/±1; memory limit = ceiling accept
-      / ceiling+1 reject; empty vs 1-byte inputs; max-name profile string.
-- [ ] **F-49d-c — planted hand faults**: in a copy of the verifier/receipt
-      rules, disable one check at a time (skip VR-B6 compare, skip canonical-JSON
-      validation, widen `log_t` bound, …). Run (a) existing tests, (b) F-49b
-      seeded suite, (c) new vectors. Expected: seeds catch only early checks;
-      vectors catch every planted fault. Record table in a note
-      (`spec/notes/f49d-single-fault-vectors.md`).
-- [ ] **F-49d-d — automatic mutants**: `cargo-mutants` (or small scripted
-      source edits) on `zks-verifier`, `zkvm-receipt`, `zkvm-backend` registry;
-      classify each surviving mutant caught / no-op (explain) / real gap; kill
-      survivors with vectors or explain. Bounded offline/CI run.
-- [ ] **F-49d-e — cross-verifier agreement**: every vector runs through native
-      verifier, pinned wasm verifier (`verifier/test-cases.mjs` harness) and
-      backend adapter (`zkvm-backend`); all agree on accept/reject and rule id
-      (`VR-*`/`IO-*`).
-- [ ] **F-49d-f — fixtures**: vectors kept deterministically in `vectors/` or
-      `engine/.../tests/f49d_*.rs`, `comment` = the single rule broken; runner +
-      V-05 gate updated if new vector class is added.
+      - `IO-B9` retired in spec changelog 2026-12-18(e) when the memory-width
+        manifest field was dropped; not fabricated, reported explicitly.
+- [x] **F-49d-b — boundary rows**: `log_t = 6` real `T=64` accept and `= 40`
+      range predicate accept, `5` and `41` reject; canonical outbound lengths
+      2/4/255/256/1024 B and seal length >65535 B (u16/u32 edges); `T` exactly
+      minimum; `max_input_bytes` exact/±1 and empty/1-byte input; memory limit
+      ceiling accept / ceiling+1 and 0 reject; max-name (256-char) profile;
+      `max_script_bytes` exact/+1; memory64/memory32 limits flag.
+- [x] **F-49d-c — planted hand faults**: 14 one-check hand-broken
+      verifier/receipt builds scored against existing F-08 matrix, F-49b-style
+      seeded mutations and new vectors; 7/7 non-duplicate faults caught by
+      F-49d, 7/14 provable no-op duplicates (defense in depth). Table recorded
+      in `spec/notes/f49d-single-fault-vectors.md` §5.
+- [x] **F-49d-d — automatic mutants**: `cargo-mutants` unavailable offline;
+      10 bounded scripted source edits over `zkvm-receipt`, `zkvm-backend`
+      and `zkvm-wasm` classified caught / no-op / surviving defense-in-depth;
+      survivors explained (and `vr-b9-length-overrun-1` added to kill the
+      +1 length-bound mutant). Note §6.
+- [x] **F-49d-e — cross-verifier agreement**: every verify-seal vector runs
+      through native verifier, pinned wasm verifier and backend adapter (41/41);
+      every boundary vector runs through its enforcing production component
+      (30/30); results recorded in Note §3–4.
+- [x] **F-49d-f — fixtures**: deterministic `verifier/fixtures/f49d/corpus.json`
+      with SHA-256-addressed base64 blobs, two checked-in real-seal fixture
+      images (main A=11 T=256, min_t A=9 T=64), generator
+      `verifier/fixtures/gen_f49d.py`, runner
+      `compiler/tools/f49d-vector-matrix.mjs`, boundary evaluator
+      `compiler/crates/zkvm-backend/examples/f49d_boundary.rs`, planted
+      evaluator `compiler/tools/f49d-planted-eval.mjs`.
 
 ## Constraints
 
 - No wire/receipt/circuit/layout/manifest/image/verifier-semantics change;
   report spec ambiguities instead of coding around them.
-- Pinned wasm verifier bytes unchanged unless a vector exposes a real gap
-  (then stop and report; do not silently change semantics).
-- Heavy cargo builds/tests run on the 8 GB box or with `cargo test --release
-  --offline`, never an unbounded memory run; box slept after.
+- Pinned wasm verifier bytes unchanged (`3e1f19c3…ebb54a3`).
+- Heavy cargo builds/tests run with `cargo build/test --release --offline`, never
+  an unbounded memory run; box slept after.
 
 ## Acceptance
 
-Every `VR-B*`/`IO-B*` rule has at least one failing vector where only that rule
-can reject; planted-fault table shows vectors catch what seeded fuzz missed;
-`cargo-mutants` survivors classified; native/wasm/backend agree on all vectors;
-gates green (vector runner 102/102, V-05 10/10); note written; TASKS/PLAN
-updated.
+Every active `VR-B*`/`IO-B*` rule has at least one failing vector where only
+that rule can reject (`IO-B9` retired per spec); planted-fault table shows
+vectors catch what seeded fuzz missed; scripted mutants classified;
+native/wasm/backend agree on all vectors; gates green (vector runner 102/102,
+V-05 11/11); note written; TASKS/PLAN updated.

@@ -417,12 +417,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "zksandbox-verifier"
+version = "0.1.0"
+dependencies = [
+ "zks-format",
+ "zks-transcript",
+ "zks-verifier",
+ "zkvm-receipt",
+]
+
+[[package]]
 name = "zkvm-backend"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "zks-sdk",
+ "zksandbox-verifier",
  "zkvm-receipt",
  "zkvm-registry",
+ "zkvm-wasm",
 ]
 
 [[package]]
