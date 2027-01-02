@@ -1829,3 +1829,102 @@ fn f53_normal_timeout_keeps_pinned_proof_and_verify_unaffected() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- F-48e.7: `zks run` hard cap includes in-process verifier pages ----
+
+fn f48e7_scratch_leftovers(dir: &std::path::Path) -> Vec<String> {
+    if !dir.exists() {
+        return Vec::new();
+    }
+    std::fs::read_dir(dir)
+        .expect("scratch dir")
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("zks-paged-"))
+        .collect()
+}
+
+#[test]
+fn f48e7_run_cap_charges_in_process_verifier_pages() {
+    // Deterministic A=20 js-v1-a20 fixture: real proof/receipt, small enough
+    // for a full `zks run` under 256m/512m so the verifier-boundary success
+    // path is exercised at both budgets. The CT A=24 overrun at these budgets
+    // is covered by compiler/tools/f48e7-run-cap-gate.mjs on the release CLI.
+    let dir: PathBuf = std::env::temp_dir().join(format!("zks-cli-f48e7-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let manifest = f49_fixture("v01/manifest.json");
+    let bundle = f49_bundle_with_manifest(&manifest, &manifest);
+    let bundle_path = dir.join("v01.zks");
+    std::fs::write(&bundle_path, &bundle).expect("write v01 bundle");
+    let bundle_s = bundle_path.to_str().unwrap();
+    let seed_hex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    // Pinned v01 proof hash (verifier/fixtures/v01/receipt.json seal).
+    let v01_seal_sha256 = "4dc1db4f951bd4fbb2f15438aa1929120d3ac85c8ea1eee05377a628dce1fcd3";
+    let expected = zkvm_receipt::hash::hex_decode(v01_seal_sha256).unwrap();
+
+    for ram in ["256m", "512m"] {
+        let scratch = dir.join(format!("scratch-{ram}"));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let cfg = dir.join(format!("{ram}.toml"));
+        std::fs::write(
+            &cfg,
+            format!("[memory]\nram = \"{ram}\"\nscratch = \"2g\"\nscratch_dir = \"{}\"\n", scratch.display()),
+        )
+        .unwrap();
+        let receipt = dir.join(format!("{ram}.receipt.json"));
+        let out = zks(&[
+            "run", bundle_s,
+            "--input", "V-01 input",
+            "--seed-hex", seed_hex,
+            "--config", cfg.to_str().unwrap(),
+            "--ram", ram, "--scratch", "2g",
+            "--out", receipt.to_str().unwrap(),
+        ]);
+        assert!(out.status.success(), "under-budget run at {ram}: {}", String::from_utf8_lossy(&out.stderr));
+        let so = stdout(&out);
+        assert!(so.contains("verify: OK") && so.contains("status: OK"), "{so}");
+        let rec_text = std::fs::read_to_string(&receipt).expect("receipt written");
+        let rec: serde_json::Value = serde_json::from_str(&rec_text).expect("canonical receipt JSON");
+        let seal = rec["seal"].as_str().expect("receipt seal");
+        assert_eq!(Sha256::digest(zkvm_receipt::hash::hex_decode(seal).unwrap()).to_vec(), expected);
+        assert!(f48e7_scratch_leftovers(&scratch).is_empty(), "clean scratch at {ram}");
+    }
+
+    // Deterministic over-budget `zks run` at both budgets using the debug-only
+    // cap override: verifier pages are charged at the verify boundary and the
+    // process aborts with the explicit memory-cap error and no receipt.
+    if cfg!(debug_assertions) {
+        const CAP: u64 = 16 << 20;
+        let cap = CAP.to_string();
+        for ram in ["256m", "512m"] {
+            let scratch = dir.join(format!("over-scratch-{ram}"));
+            std::fs::create_dir_all(&scratch).unwrap();
+            let cfg = dir.join(format!("over-{ram}.toml"));
+            std::fs::write(
+                &cfg,
+                format!("[memory]\nram = \"{ram}\"\nscratch = \"2g\"\nscratch_dir = \"{}\"\n", scratch.display()),
+            )
+            .unwrap();
+            let receipt = dir.join(format!("over-{ram}.receipt.json"));
+            let out = zks_env(
+                &[
+                    "run", bundle_s,
+                    "--input", "V-01 input",
+                    "--seed-hex", seed_hex,
+                    "--config", cfg.to_str().unwrap(),
+                    "--ram", ram, "--scratch", "2g",
+                    "--out", receipt.to_str().unwrap(),
+                ],
+                &[("ZKS_TEST_MEMORY_CAP_BYTES", &cap)],
+            );
+            assert!(!out.status.success(), "over-budget run at {ram} must exit non-zero");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains("out-of-model host failure: [memory] ram memory cap exceeded"), "{err}");
+            assert!(err.contains("no proof and no receipt produced"), "{err}");
+            assert!(!receipt.exists(), "aborted run must not write a receipt");
+            assert!(f48e7_scratch_leftovers(&scratch).is_empty(), "clean scratch after abort");
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

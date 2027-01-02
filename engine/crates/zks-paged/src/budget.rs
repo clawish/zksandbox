@@ -163,6 +163,46 @@ pub fn stats_suffix() -> String {
     )
 }
 
+/// Snapshot of actual resident pages vs charged bytes at a phase boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct ResidentSnapshot {
+    pub rss_bytes: u64,
+    pub accounted_bytes: u64,
+}
+
+/// Release free allocator arena pages back to the OS before the in-process
+/// verifier loads its own pages (`zks run` verify boundary, F-48e.7). Host-side
+/// only: never affects proof, instance, receipt or `T` bytes.
+pub fn release_free_arena_pages() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Take a resident/accounted snapshot at the `zks run` verify boundary.
+pub fn resident_snapshot() -> ResidentSnapshot {
+    ResidentSnapshot {
+        rss_bytes: current_rss_bytes(),
+        accounted_bytes: accounted_bytes(),
+    }
+}
+
+/// F-48e.7 Option 1: charge the unaccounted in-process verifier resident pages
+/// (`rss - accounted` delta across verification) against the same hard
+/// `[memory] ram` budget, then enforce `ram + 32 MiB` before any receipt is
+/// produced. The caller invokes this at the `zks run` verify boundary; if the
+/// verifier's pages cannot fit, `charge`/`check_rss` abort with the explicit
+/// `[memory] ram memory cap exceeded` error and no receipt is written.
+pub fn account_verifier_resident(before: ResidentSnapshot) {
+    let after = resident_snapshot();
+    let before_residual = before.rss_bytes.saturating_sub(before.accounted_bytes);
+    let after_residual = after.rss_bytes.saturating_sub(after.accounted_bytes);
+    let delta = after_residual.saturating_sub(before_residual);
+    charge(delta);
+    check_rss();
+}
+
 fn maybe_check_rss(accounted: u64) {
     let next = NEXT_RSS_CHECK.load(Ordering::Relaxed);
     if accounted < next {

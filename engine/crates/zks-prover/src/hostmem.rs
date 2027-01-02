@@ -271,6 +271,24 @@ pub fn check_resident_budget() {
     zks_paged::budget::check_rss();
 }
 
+/// F-48e.7 Option 1: call immediately before in-process verification in
+/// `zks run`. Releases prove-phase free allocator arena pages (Linux glibc)
+/// and snapshots resident vs accounted bytes so the verifier's own pages can
+/// be charged at [`verifier_boundary_after`].
+pub fn verifier_boundary_before() -> zks_paged::budget::ResidentSnapshot {
+    zks_paged::budget::release_free_arena_pages();
+    zks_paged::budget::resident_snapshot()
+}
+
+/// F-48e.7 Option 1: call immediately after in-process verification in
+/// `zks run`, before receipt derivation/output. Charges the unaccounted
+/// in-process verifier resident pages against `ram` and enforces the same
+/// hard `ram + 32 MiB` cap as `zks prove`; aborts non-zero with the explicit
+/// memory-cap error and no receipt if the pages do not fit.
+pub fn verifier_boundary_after(before: zks_paged::budget::ResidentSnapshot) {
+    zks_paged::budget::account_verifier_resident(before);
+}
+
 /// Live anonymous-mmap allocator counters for CLI diagnostics/tests.
 pub fn anon_stats_suffix() -> String {
     format!(

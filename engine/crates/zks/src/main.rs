@@ -2240,7 +2240,7 @@ fn cmd_doctor(args: &[String]) -> CliResult<()> {
         );
     }
     println!(
-        "hard resident cap: PASS (ram is the total process resident-memory budget for A=24 CT/batch, confirmed on the 8 GB box: every tracked allocation is reserved against ram + 32 MiB documented fixed allowance before allocating and paged cache buffers are charged, actual RSS/VmHWM is sampled at phase marks and allocation checkpoints, and an over-budget run aborts at runtime with an explicit memory-cap error and writes no proof/instance/receipt; OS page cache for paged I/O is outside ram; no cgroup required)"
+        "hard resident cap: PASS (ram is the total process resident-memory budget for A=24 CT/batch, confirmed on the 8 GB box: every tracked allocation is reserved against ram + 32 MiB documented fixed allowance before allocating and paged cache buffers are charged, actual RSS/VmHWM is sampled at phase marks and allocation checkpoints, and an over-budget run aborts at runtime with an explicit memory-cap error and writes no proof/instance/receipt; zks run also charges/checks in-process verifier resident pages at the verify boundary under the same cap, so run needs enough ram for prove plus in-process verification, while zks prove + standalone zks verify fit at 256m; OS page cache for paged I/O is outside ram; no cgroup required)"
     );
     let recommended = find_repo_root()
         .ok()
@@ -2595,8 +2595,14 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     // Disarm before verify: `zks verify` and in-process verification have no
     // wall-clock timeout (F-53).
     if let Some(wd) = watchdog.as_mut() { wd.disarm(); }
+    // F-48e.7 Option 1: the in-process verifier loads resident pages after
+    // proving; release prove-phase free arena pages, then charge/account those
+    // verifier pages against the same hard `[memory] ram` cap (ram + 32 MiB)
+    // and enforce it before any receipt is produced.
+    let verifier_before = zks_sdk::hostmem::verifier_boundary_before();
     zks_sdk::verify(&vk, &instance, &proof_blob)
         .map_err(|e| fail(format!("proof verification failed: {e}")))?;
+    zks_sdk::hostmem::verifier_boundary_after(verifier_before);
     let seal_hex = hex(&proof_blob);
     let receipt = zkvm_receipt::Receipt::from_attested(
         &loaded.bundle.manifest_json,
@@ -2630,6 +2636,8 @@ fn cmd_run(args: &[String]) -> CliResult<()> {
     .map_err(|e| fail(format!("receipt verification failed: {}", e.rule())))?;
     let attested = zkvm_receipt::parse_attested_output(&instance.output)
         .map_err(|e| fail(format!("invalid attested output: {e}")))?;
+    // F-48e.7: final resident check after receipt derivation, before output.
+    zks_sdk::hostmem::check_resident_budget();
 
     if let Some(out) = out_path.as_deref() {
         if let Some(parent) = Path::new(out).parent() {
