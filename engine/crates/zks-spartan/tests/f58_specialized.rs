@@ -1,4 +1,4 @@
-//! F-58 slices 2–3 — bit-identical equivalence of the relation-specialized
+//! F-58 slices 2–4 — bit-identical equivalence of the relation-specialized
 //! prover (`spartan::f58_prover::prove`) with the generic prover
 //! (`spartan::prove`) on synthetic packed / unpacked and public-input cases.
 
@@ -165,6 +165,8 @@ fn unchecked_path_equivalence() {
 fn small_rho_and_multichunk_equivalence() {
     // rho = 1 -> use_c_sums round 0 + final-row column tables; small nu.
     check_equivalence(1, 4, 4, true, 0, false);
-    // Larger q with unchecked packed path exercises multi-chunk reduction.
+    // Larger q exercises multi-chunk reduction; q=8 checks the unchecked
+    // packed fast path, q=16 the checked packed path with use_c_sums.
     check_equivalence(11, 8, 8, true, 0, true);
+    check_equivalence(11, 8, 16, true, 0, false);
 }
