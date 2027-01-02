@@ -1,4 +1,4 @@
-//! F-58 slices 2–3 — relation-specialized Spartan prover (prover-only).
+//! F-58 slices 2–4 — relation-specialized Spartan prover (prover-only).
 //!
 //! Appended as a child module of `spartan` so the verifier-shared source above
 //! is untouched (pinned `verifier.wasm` hash). Computes identical R1CS
@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Flat K-valued parity term: `coef * parity(words[wi] & mask)`.
+/// Scratch form of a flat K-valued parity term `coef * parity(words[wi] & mask)`.
 #[derive(Clone, Copy)]
 struct FlatTerm {
     wi: u16,
@@ -16,12 +16,11 @@ struct FlatTerm {
 
 /// Compact descriptor for one compiled row in a [`FieldArena`].
 ///
-/// 48 bytes: coefficient ranges point into the arena's flat term/run arrays,
-/// so the hot loop reads one contiguous descriptor stream instead of chasing
-/// per-row `Vec` pointers. `flat_start == u32::MAX` marks an empty row.
+/// 32 bytes: coefficient ranges point into the arena's flat/run arrays, so the
+/// hot loop reads one contiguous descriptor stream instead of chasing per-row
+/// `Vec` pointers. `flat_start == u32::MAX` marks an empty row.
 #[derive(Clone, Copy)]
 struct RowSpec {
-    const_term: K,
     flat_start: u32,
     flat_len: u32,
     unit_start: u32,
@@ -36,7 +35,6 @@ impl RowSpec {
     #[inline]
     fn empty() -> Self {
         RowSpec {
-            const_term: K::ZERO,
             flat_start: u32::MAX,
             flat_len: 0,
             unit_start: 0,
@@ -52,14 +50,23 @@ impl RowSpec {
 /// Per-relation, per-round arena holding all compiled field rows and pair
 /// descriptors. Reused across rounds (clear keeps capacity) so the hot loop
 /// reads dense parallel arrays with no per-row allocations.
+///
+/// Flat terms are stored structure-of-arrays (`flat_wi`/`flat_mask`/
+/// `flat_coef`, 26 B/term vs 32 B for an AoS `FlatTerm`) and evaluated
+/// branchlessly: F-58 slice 4 measured the flat parity loop at ~73% of
+/// single-thread CT fold time.
 struct FieldArena {
     /// Active slot (index into `active` / `rel_acc`) for each pair.
     slots: Vec<u32>,
     /// `stride` row descriptors per pair, in pair order.
     rows: Vec<RowSpec>,
-    flat: Vec<FlatTerm>,
+    flat_wi: Vec<u16>,
+    flat_mask: Vec<u64>,
+    flat_coef: Vec<K>,
     units: Vec<(u16, u32, u64)>,
     scaled: Vec<(u16, u32, u64, K)>,
+    /// Public terms `(col - half - 1, coef)`; `usize::MAX` encodes a constant
+    /// term (the former `RowSpec::const_term`).
     pubs: Vec<(usize, K)>,
 }
 
@@ -68,7 +75,9 @@ impl FieldArena {
         FieldArena {
             slots: Vec::new(),
             rows: Vec::new(),
-            flat: Vec::new(),
+            flat_wi: Vec::new(),
+            flat_mask: Vec::new(),
+            flat_coef: Vec::new(),
             units: Vec::new(),
             scaled: Vec::new(),
             pubs: Vec::new(),
@@ -78,36 +87,45 @@ impl FieldArena {
     fn clear(&mut self) {
         self.slots.clear();
         self.rows.clear();
-        self.flat.clear();
+        self.flat_wi.clear();
+        self.flat_mask.clear();
+        self.flat_coef.clear();
         self.units.clear();
         self.scaled.clear();
         self.pubs.clear();
     }
 
+    #[inline]
+    fn const_term_of(&self, row: &RowSpec) -> K {
+        if row.pub_len != 0 {
+            let s = row.pub_start as usize;
+            for &(xi, coef) in &self.pubs[s..s + row.pub_len as usize] {
+                if xi == usize::MAX {
+                    return coef;
+                }
+            }
+        }
+        K::ZERO
+    }
+
     #[inline(always)]
     fn eval_row(&self, row: &RowSpec, words: &[u64], x_row: &[K]) -> K {
         if row.flat_start == u32::MAX {
-            return row.const_term;
+            return K::ZERO;
         }
-        let mut v = row.const_term;
+        let mut v = K::ZERO;
         if row.unit_len != 0 {
             let start = row.unit_start as usize;
             let mut unit_bits = 0u64;
-            for &(wi, shift, mask) in
-                &self.units[start..start + row.unit_len as usize]
-            {
+            for &(wi, shift, mask) in &self.units[start..start + row.unit_len as usize] {
                 unit_bits ^= (words[wi as usize] >> shift) & mask;
             }
-            if unit_bits != 0 {
-                v += K::from_u128(u128::from(unit_bits));
-            }
+            v = K::from_u128(u128::from(unit_bits));
         }
         if row.scaled_len != 0 {
             let start = row.scaled_start as usize;
             let mut acc = U256::ZERO;
-            for &(wi, shift, mask, base) in
-                &self.scaled[start..start + row.scaled_len as usize]
-            {
+            for &(wi, shift, mask, base) in &self.scaled[start..start + row.scaled_len as usize] {
                 let bits = (words[wi as usize] >> shift) & mask;
                 if bits != 0 {
                     acc += K::from_u128(u128::from(bits)).clmul(base);
@@ -117,17 +135,19 @@ impl FieldArena {
         }
         if row.flat_len != 0 {
             let start = row.flat_start as usize;
-            for t in &self.flat[start..start + row.flat_len as usize] {
-                let w = words[t.wi as usize];
-                if w != 0 && (w & t.mask).count_ones() & 1 != 0 {
-                    v += t.coef;
-                }
-            }
+            let end = start + row.flat_len as usize;
+            let wis = &self.flat_wi[start..end];
+            let masks = &self.flat_mask[start..end];
+            let coefs = &self.flat_coef[start..end];
+            let (lo, hi) = flat_xor4(wis, masks, coefs, words);
+            v += K::from_u128(u128::from(lo) | (u128::from(hi) << 64));
         }
         if row.pub_len != 0 {
             let start = row.pub_start as usize;
             for &(xi, coef) in &self.pubs[start..start + row.pub_len as usize] {
-                if let Some(&xv) = x_row.get(xi)
+                if xi == usize::MAX {
+                    v += coef;
+                } else if let Some(&xv) = x_row.get(xi)
                     && !xv.is_zero()
                 {
                     v += coef * xv;
@@ -136,6 +156,52 @@ impl FieldArena {
         }
         v
     }
+}
+
+/// Branchless XOR of `coef` over flat terms whose parity bit is set, unrolled
+/// 4-way to hide load/popcnt latency. `wis`, `masks` and `coefs` are parallel
+/// slices (guaranteed equal length by the arena builder); all `wi` are below
+/// `words.len()` (checked once per proof before the fast fold).
+#[inline(always)]
+fn flat_xor4(wis: &[u16], masks: &[u64], coefs: &[K], words: &[u64]) -> (u64, u64) {
+    let n = wis.len();
+    let mut lo = 0u64;
+    let mut hi = 0u64;
+    let mut i = 0usize;
+    while i + 4 <= n {
+        let wi0 = wis[i] as usize;
+        let wi1 = wis[i + 1] as usize;
+        let wi2 = wis[i + 2] as usize;
+        let wi3 = wis[i + 3] as usize;
+        let b0 = ((words[wi0] & masks[i]).count_ones() & 1) as u64;
+        let b1 = ((words[wi1] & masks[i + 1]).count_ones() & 1) as u64;
+        let b2 = ((words[wi2] & masks[i + 2]).count_ones() & 1) as u64;
+        let b3 = ((words[wi3] & masks[i + 3]).count_ones() & 1) as u64;
+        let c0 = coefs[i].value();
+        let c1 = coefs[i + 1].value();
+        let c2 = coefs[i + 2].value();
+        let c3 = coefs[i + 3].value();
+        let m0 = 0u64.wrapping_sub(b0);
+        let m1 = 0u64.wrapping_sub(b1);
+        let m2 = 0u64.wrapping_sub(b2);
+        let m3 = 0u64.wrapping_sub(b3);
+        lo ^= ((c0 as u64) & m0) ^ ((c1 as u64) & m1) ^ ((c2 as u64) & m2) ^ ((c3 as u64) & m3);
+        hi ^= (((c0 >> 64) as u64) & m0)
+            ^ (((c1 >> 64) as u64) & m1)
+            ^ (((c2 >> 64) as u64) & m2)
+            ^ (((c3 >> 64) as u64) & m3);
+        i += 4;
+    }
+    while i < n {
+        let w = words[wis[i] as usize];
+        let bit = ((w & masks[i]).count_ones() & 1) as u64;
+        let m = 0u64.wrapping_sub(bit);
+        let c = coefs[i].value();
+        lo ^= (c as u64) & m;
+        hi ^= ((c >> 64) as u64) & m;
+        i += 1;
+    }
+    (lo, hi)
 }
 
 /// Compile one sparse row into `arena`, returning its descriptor and whether
@@ -147,7 +213,7 @@ fn compile_row_into(
     arena: &mut FieldArena,
     scratch: &mut Vec<FlatTerm>,
 ) -> (RowSpec, bool) {
-    let flat0 = arena.flat.len();
+    let flat0 = arena.flat_mask.len();
     let unit0 = arena.units.len();
     let scaled0 = arena.scaled.len();
     let pub0 = arena.pubs.len();
@@ -231,21 +297,23 @@ fn compile_row_into(
     scratch.truncate(w);
     scratch.retain(|t| t.mask != 0);
     let flat_len = scratch.len() as u32;
-    arena.flat.extend_from_slice(scratch);
+    for t in scratch.iter() {
+        arena.flat_wi.push(t.wi);
+        arena.flat_mask.push(t.mask);
+        arena.flat_coef.push(t.coef);
+    }
+    if !const_term.is_zero() {
+        arena.pubs.push((usize::MAX, const_term));
+    }
 
     let unit_len = (arena.units.len() - unit0) as u32;
     let scaled_len = (arena.scaled.len() - scaled0) as u32;
     let pub_len = (arena.pubs.len() - pub0) as u32;
-    let empty = const_term.is_zero()
-        && flat_len == 0
-        && unit_len == 0
-        && scaled_len == 0
-        && pub_len == 0;
+    let empty = flat_len == 0 && unit_len == 0 && scaled_len == 0 && pub_len == 0;
     if empty {
         return (RowSpec::empty(), gf2_only);
     }
     let row = RowSpec {
-        const_term,
         flat_start: flat0 as u32,
         flat_len,
         unit_start: unit0 as u32,
@@ -296,14 +364,15 @@ impl BinArena {
         let mut map: std::collections::BTreeMap<u16, [u64; 6]> =
             std::collections::BTreeMap::new();
         for (j, r) in rows.iter().enumerate() {
-            const_bits[j] = u32::from(r.const_term.is_one());
             if r.flat_start == u32::MAX {
                 continue;
             }
+            const_bits[j] = u32::from(arena.const_term_of(r).is_one());
             let s = r.flat_start as usize;
-            for t in &arena.flat[s..s + r.flat_len as usize] {
-                let e = map.entry(t.wi).or_insert([0u64; 6]);
-                e[j] ^= t.mask;
+            let e = s + r.flat_len as usize;
+            for i in s..e {
+                let ent = map.entry(arena.flat_wi[i]).or_insert([0u64; 6]);
+                ent[j] ^= arena.flat_mask[i];
             }
         }
         let word_start = self.words.len() as u32;
@@ -430,7 +499,7 @@ fn compile_pair_into(
 ) {
     let (r0, r1) = (2 * i, 2 * i + 1);
     let snap_rows = fields.rows.len();
-    let snap_flat = fields.flat.len();
+    let snap_flat = fields.flat_mask.len();
     let snap_units = fields.units.len();
     let snap_scaled = fields.scaled.len();
     let snap_pubs = fields.pubs.len();
@@ -447,7 +516,9 @@ fn compile_pair_into(
     if !skip_c && all_gf2 {
         bins.add_pair(slot, fields, &rows);
         fields.rows.truncate(snap_rows);
-        fields.flat.truncate(snap_flat);
+        fields.flat_wi.truncate(snap_flat);
+        fields.flat_mask.truncate(snap_flat);
+        fields.flat_coef.truncate(snap_flat);
         fields.units.truncate(snap_units);
         fields.scaled.truncate(snap_scaled);
         fields.pubs.truncate(snap_pubs);
@@ -641,6 +712,369 @@ impl Gf2LutFast {
             }
         }
     }
+}
+
+/// F-58 slice 4 — x86-64 fast path for the packed fold: the generic build
+/// has no `popcnt`/`pclmulqdq` target features, so `count_ones()` expands to
+/// the software bit-twiddling sequence and `K` products go through
+/// out-of-line runtime-dispatched helpers on every call. This worker is
+/// compiled once with those features enabled (selected per proof by runtime
+/// detection in `prove`) and reproduces the same arithmetic bit for bit.
+#[cfg(target_arch = "x86_64")]
+mod fast_x86 {
+    #![allow(unsafe_op_in_unsafe_fn)]
+    use super::*;
+    use core::arch::x86_64::*;
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[inline]
+    unsafe fn clmul64(a: u64, b: u64) -> u128 {
+        let pa = _mm_set_epi64x(0, a as i64);
+        let pb = _mm_set_epi64x(0, b as i64);
+        let prod = _mm_clmulepi64_si128::<0x00>(pa, pb);
+        let lo = _mm_cvtsi128_si64(prod) as u64 as u128;
+        let hi = _mm_cvtsi128_si64(_mm_srli_si128::<8>(prod)) as u64 as u128;
+        lo | (hi << 64)
+    }
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[inline]
+    pub(super) unsafe fn clmul_fast(a: K, b: K) -> U256 {
+        let (av, bv) = (a.value(), b.value());
+        let (a0, a1) = (av as u64, (av >> 64) as u64);
+        let (b0, b1) = (bv as u64, (bv >> 64) as u64);
+        let p00 = clmul64(a0, b0);
+        let mid = clmul64(a0, b1) ^ clmul64(a1, b0);
+        let p11 = clmul64(a1, b1);
+        U256(p00 ^ (mid << 64), p11 ^ (mid >> 64))
+    }
+
+    #[inline]
+    fn reduce_fast(lo: u128, hi: u128) -> u128 {
+        let low = hi ^ (hi << 1) ^ (hi << 2) ^ (hi << 7);
+        let overflow = (hi >> 127) ^ (hi >> 126) ^ (hi >> 121);
+        lo ^ low ^ overflow ^ (overflow << 1) ^ (overflow << 2) ^ (overflow << 7)
+    }
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[inline]
+    unsafe fn mul_fast(a: K, b: K) -> K {
+        let p = clmul_fast(a, b);
+        K::from_u128(reduce_fast(p.0, p.1))
+    }
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[inline]
+    unsafe fn reduce_u256_fast(p: U256) -> K {
+        K::from_u128(reduce_fast(p.0, p.1))
+    }
+
+    /// Macro form of the row evaluator: expanded inside [`fold_packed_fast`]
+    /// so the per-row call disappears and `count_ones`/CLMUL pick up the
+    /// enclosing function's `popcnt`/`pclmulqdq` target features.
+    macro_rules! eval_row_fast {
+        ($arena:expr, $row:expr, $words:expr, $x_row:expr) => {{
+            let arena: &FieldArena = $arena;
+            let row: &RowSpec = $row;
+            let words: &[u64] = $words;
+            let x_row: &[K] = $x_row;
+            if row.flat_start == u32::MAX {
+                K::ZERO
+            } else {
+                let mut v = K::ZERO;
+                if row.unit_len != 0 {
+                    let start = row.unit_start as usize;
+                    let mut unit_bits = 0u64;
+                    for &(wi, shift, mask) in &arena.units[start..start + row.unit_len as usize] {
+                        unit_bits ^= (*words.get_unchecked(wi as usize) >> shift) & mask;
+                    }
+                    v = K::from_u128(u128::from(unit_bits));
+                }
+                if row.scaled_len != 0 {
+                    let start = row.scaled_start as usize;
+                    let mut acc = U256::ZERO;
+                    for &(wi, shift, mask, base) in
+                        &arena.scaled[start..start + row.scaled_len as usize]
+                    {
+                        let bits = (*words.get_unchecked(wi as usize) >> shift) & mask;
+                        if bits != 0 {
+                            acc += clmul_fast(K::from_u128(u128::from(bits)), base);
+                        }
+                    }
+                    v += reduce_u256_fast(acc);
+                }
+                if row.flat_len != 0 {
+                    let start = row.flat_start as usize;
+                    let end = start + row.flat_len as usize;
+                    let wis = &arena.flat_wi[start..end];
+                    let masks = &arena.flat_mask[start..end];
+                    let coefs = &arena.flat_coef[start..end];
+                    let n = wis.len();
+                    let mut lo = 0u64;
+                    let mut hi = 0u64;
+                    let mut i = 0usize;
+                    while i + 4 <= n {
+                        let wi0 = *wis.get_unchecked(i) as usize;
+                        let wi1 = *wis.get_unchecked(i + 1) as usize;
+                        let wi2 = *wis.get_unchecked(i + 2) as usize;
+                        let wi3 = *wis.get_unchecked(i + 3) as usize;
+                        let b0 = ((*words.get_unchecked(wi0) & *masks.get_unchecked(i)).count_ones()
+                            & 1) as u64;
+                        let b1 = ((*words.get_unchecked(wi1) & *masks.get_unchecked(i + 1)).count_ones()
+                            & 1) as u64;
+                        let b2 = ((*words.get_unchecked(wi2) & *masks.get_unchecked(i + 2)).count_ones()
+                            & 1) as u64;
+                        let b3 = ((*words.get_unchecked(wi3) & *masks.get_unchecked(i + 3)).count_ones()
+                            & 1) as u64;
+                        let c0 = coefs.get_unchecked(i).value();
+                        let c1 = coefs.get_unchecked(i + 1).value();
+                        let c2 = coefs.get_unchecked(i + 2).value();
+                        let c3 = coefs.get_unchecked(i + 3).value();
+                        let m0 = 0u64.wrapping_sub(b0);
+                        let m1 = 0u64.wrapping_sub(b1);
+                        let m2 = 0u64.wrapping_sub(b2);
+                        let m3 = 0u64.wrapping_sub(b3);
+                        lo ^= ((c0 as u64) & m0)
+                            ^ ((c1 as u64) & m1)
+                            ^ ((c2 as u64) & m2)
+                            ^ ((c3 as u64) & m3);
+                        hi ^= (((c0 >> 64) as u64) & m0)
+                            ^ (((c1 >> 64) as u64) & m1)
+                            ^ (((c2 >> 64) as u64) & m2)
+                            ^ (((c3 >> 64) as u64) & m3);
+                        i += 4;
+                    }
+                    while i < n {
+                        let w = *words.get_unchecked(*wis.get_unchecked(i) as usize);
+                        let bit = ((w & *masks.get_unchecked(i)).count_ones() & 1) as u64;
+                        let m = 0u64.wrapping_sub(bit);
+                        let c = coefs.get_unchecked(i).value();
+                        lo ^= (c as u64) & m;
+                        hi ^= ((c >> 64) as u64) & m;
+                        i += 1;
+                    }
+                    v += K::from_u128(u128::from(lo) | (u128::from(hi) << 64));
+                }
+                if row.pub_len != 0 {
+                    let start = row.pub_start as usize;
+                    for &(xi, coef) in &arena.pubs[start..start + row.pub_len as usize] {
+                        if xi == usize::MAX {
+                            v += coef;
+                        } else if let Some(&xv) = x_row.get(xi)
+                            && !xv.is_zero()
+                        {
+                            v += mul_fast(coef, xv);
+                        }
+                    }
+                }
+                v
+            }
+        }};
+    }
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn accum_slot_fast(
+        bins: &BinArena,
+        spec: &BinSpec,
+        words: &[u64],
+        equ: K,
+        use_c_sums_round0: bool,
+        check: bool,
+        unsatisfied: &AtomicBool,
+        slot: &mut [U256; 3],
+    ) {
+        let mut par = spec.const_bits;
+        let start = spec.word_start as usize;
+        for bw in &bins.words[start..start + spec.word_len as usize] {
+            let w = *words.get_unchecked(bw.wi as usize);
+            if w == 0 {
+                continue;
+            }
+            par[0] ^= (w & bw.masks[0]).count_ones();
+            par[1] ^= (w & bw.masks[1]).count_ones();
+            par[2] ^= (w & bw.masks[2]).count_ones();
+            par[3] ^= (w & bw.masks[3]).count_ones();
+            par[4] ^= (w & bw.masks[4]).count_ones();
+            par[5] ^= (w & bw.masks[5]).count_ones();
+        }
+        for p in &mut par {
+            *p &= 1;
+        }
+        let (a0, a1, b0, b1, c0, c1) = (par[0], par[1], par[2], par[3], par[4], par[5]);
+        let p0 = (a0 & b0) ^ c0;
+        let p1 = (a1 & b1) ^ c1;
+        let p2 = (a0 ^ a1) & (b0 ^ b1);
+        let eq_u = U256::from_k(equ);
+        if use_c_sums_round0 {
+            if (p0 | p1) != 0 {
+                unsatisfied.store(true, Ordering::Relaxed);
+            }
+            if c0 != 0 {
+                slot[0] += eq_u;
+            }
+            if c1 != 0 {
+                slot[1] += eq_u;
+            }
+            if p2 != 0 {
+                slot[2] += eq_u;
+            }
+        } else {
+            if p0 != 0 {
+                if check {
+                    unsatisfied.store(true, Ordering::Relaxed);
+                }
+                slot[0] += eq_u;
+            }
+            if p1 != 0 {
+                if check {
+                    unsatisfied.store(true, Ordering::Relaxed);
+                }
+                slot[1] += eq_u;
+            }
+            if p2 != 0 {
+                slot[2] += eq_u;
+            }
+        }
+    }
+
+    #[target_feature(enable = "popcnt,pclmulqdq,sse2")]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn fold_packed_fast(
+        rr: &RoundRel,
+        words: &[u64],
+        xu: &[K],
+        equ: K,
+        use_c_sums: bool,
+        skip_c: bool,
+        round0: bool,
+        check: bool,
+        unsatisfied: &AtomicBool,
+        rel_acc: &mut [[U256; 3]],
+    ) {
+        if !rr.bins.specs.is_empty() {
+            let ucs = use_c_sums && round0;
+            for spec in &rr.bins.specs {
+                let slot = spec.slot as usize;
+                accum_slot_fast(
+                    &rr.bins,
+                    spec,
+                    words,
+                    equ,
+                    ucs,
+                    check,
+                    unsatisfied,
+                    &mut rel_acc[slot],
+                );
+            }
+        }
+        let fields = &rr.fields;
+        if skip_c {
+            for p in 0..fields.slots.len() {
+                let base = p * 4;
+                let rows = &fields.rows[base..base + 4];
+                let slot = fields.slots[p] as usize;
+                let a0 = eval_row_fast!(fields, &rows[0], words, xu);
+                let a1 = eval_row_fast!(fields, &rows[1], words, xu);
+                let b0 = eval_row_fast!(fields, &rows[2], words, xu);
+                let b1 = eval_row_fast!(fields, &rows[3], words, xu);
+                let sl = &mut rel_acc[slot];
+                if !a0.is_zero() && !b0.is_zero() {
+                    let ab0 = mul_fast(a0, b0);
+                    sl[0] += if ab0.is_one() {
+                        U256::from_k(equ)
+                    } else {
+                        clmul_fast(equ, ab0)
+                    };
+                }
+                if !a1.is_zero() && !b1.is_zero() {
+                    let ab1 = mul_fast(a1, b1);
+                    sl[1] += if ab1.is_one() {
+                        U256::from_k(equ)
+                    } else {
+                        clmul_fast(equ, ab1)
+                    };
+                }
+                let da = a0 + a1;
+                let db = b0 + b1;
+                if !da.is_zero() && !db.is_zero() {
+                    let p2 = mul_fast(da, db);
+                    sl[2] += if p2.is_one() {
+                        U256::from_k(equ)
+                    } else {
+                        clmul_fast(equ, p2)
+                    };
+                }
+            }
+        } else {
+            for p in 0..fields.slots.len() {
+                let base = p * 6;
+                let rows = &fields.rows[base..base + 6];
+                let slot = fields.slots[p] as usize;
+                let a0 = eval_row_fast!(fields, &rows[0], words, xu);
+                let a1 = eval_row_fast!(fields, &rows[1], words, xu);
+                let b0 = eval_row_fast!(fields, &rows[2], words, xu);
+                let b1 = eval_row_fast!(fields, &rows[3], words, xu);
+                let c0 = eval_row_fast!(fields, &rows[4], words, xu);
+                let c1 = eval_row_fast!(fields, &rows[5], words, xu);
+                let p0 = {
+                    let mut t = clmul_fast(a0, b0);
+                    t += U256::from_k(c0);
+                    reduce_u256_fast(t)
+                };
+                let p1 = {
+                    let mut t = clmul_fast(a1, b1);
+                    t += U256::from_k(c1);
+                    reduce_u256_fast(t)
+                };
+                if check && (!p0.is_zero() || !p1.is_zero()) {
+                    unsatisfied.store(true, Ordering::Relaxed);
+                }
+                let p2 = mul_fast(a0 + a1, b0 + b1);
+                let sl = &mut rel_acc[slot];
+                if use_c_sums && round0 {
+                    if !c0.is_zero() {
+                        sl[0] += if c0.is_one() {
+                            U256::from_k(equ)
+                        } else {
+                            clmul_fast(equ, c0)
+                        };
+                    }
+                    if !c1.is_zero() {
+                        sl[1] += if c1.is_one() {
+                            U256::from_k(equ)
+                        } else {
+                            clmul_fast(equ, c1)
+                        };
+                    }
+                } else {
+                    if !p0.is_zero() {
+                        sl[0] += if p0.is_one() {
+                            U256::from_k(equ)
+                        } else {
+                            clmul_fast(equ, p0)
+                        };
+                    }
+                    if !p1.is_zero() {
+                        sl[1] += if p1.is_one() {
+                            U256::from_k(equ)
+                        } else {
+                            clmul_fast(equ, p1)
+                        };
+                    }
+                }
+                if !p2.is_zero() {
+                    sl[2] += if p2.is_one() {
+                        U256::from_k(equ)
+                    } else {
+                        clmul_fast(equ, p2)
+                    };
+                }
+            }
+        }
+    }
+
 }
 
 #[inline]
@@ -881,6 +1315,23 @@ pub fn prove<R: BitRow>(
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let use_fast = std::arch::is_x86_feature_detected!("pclmulqdq")
+        && std::arch::is_x86_feature_detected!("popcnt");
+    #[cfg(target_arch = "x86_64")]
+    if use_fast {
+        // The unchecked word loads in the fast fold rely on every packed row
+        // covering all `half` bits (checked by `check_witness_bits` and the
+        // relation dimensions).
+        for row in w {
+            if let Some(words) = row.packed_words() {
+                assert!(
+                    words.len() * 64 >= half,
+                    "packed witness row is shorter than 2^(nu-1) bits"
+                );
+            }
+        }
+    }
     let mut compiled: Vec<RoundRel> = (0..t).map(|_| RoundRel::new()).collect();
     let mut flat_scratch: Vec<FlatTerm> = Vec::new();
     let n_threads = rayon::current_num_threads().max(1);
@@ -980,6 +1431,26 @@ pub fn prove<R: BitRow>(
                                     &cache.a_bits[u],
                                     &cache.b_bits[u],
                                     equ,
+                                    rel_acc,
+                                );
+                            }
+                            continue;
+                        }
+                        #[cfg(target_arch = "x86_64")]
+                        if let Some(words) = words_opt
+                            && use_fast
+                        {
+                            unsafe {
+                                fast_x86::fold_packed_fast(
+                                    rr,
+                                    words,
+                                    xu,
+                                    equ,
+                                    use_c_sums,
+                                    skip_c,
+                                    round == 0,
+                                    check,
+                                    &unsatisfied,
                                     rel_acc,
                                 );
                             }

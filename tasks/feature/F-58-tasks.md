@@ -1,7 +1,8 @@
 # F-58 — Spartan prover optimization (implementation-only)
 
-**Status:** IN PROGRESS 2027-01-01 — slices 1–3 DONE (`work/f58-slice1`,
-`work/f58-slice2`, `work/f58-slice3`); slice 4 OPEN.
+**Status:** DONE 2027-01-02 — slices 1–4 DONE (`work/f58-slice1` …
+`work/f58-slice4`); F-58 CLOSED (remaining levers parked in the slice 4
+note).
 **Type:** prover performance/implementation; **no proof, transcript, receipt,
 T, relation set, keygen/vk, image, wire or verifier change.**
 Working note: `spec/notes/prover-speed-levers-2026-12-26.md` "Spartan specifics";
@@ -126,7 +127,8 @@ proofs byte-identical at 1/default threads (echo `f02980aa…`, CT
 verify + sealed receipt pins OK; vector 102/102; GC PASS; V-05 11/11;
 engine + compiler `cargo test --offline` green; `verifier.wasm 3e1f19c3…`
 unchanged. The 8 GB box was unreachable; box A/B at review. `equ.clmul` not
-touched (`fld` ~10%, measured not to matter here); slice 4 OPEN.
+touched (`fld` ~10%, measured not to matter here); slice 4 DONE
+below.
 
 ## Slice 3 — setup/caching and allocation reuse (DONE 2027-01-01)
 
@@ -168,7 +170,69 @@ batch single 150.70/151.00→135.96/138.71 s, batch default
 3.04/3.23→1.80/2.01 s (default); RSS −9 to −11 MiB echo/CT/batch default,
 −4.7 MiB CT single, batch single flat. 8 GB box unreachable (box A/B at
 review); rejected/deferred: incremental compiled folding, hash-map row
-dedup, cross-proof caches; slice 4 (parallelism/chunking + field math) OPEN.
+dedup, cross-proof caches; slice 4 (parallelism/chunking + field math) DONE
+2027-01-02 (below).
+
+## Slice 4 — parallelism/chunking and field math (DONE 2027-01-02)
+
+Branch `work/f58-slice4` off `origin/develop 46430c3` (F-58 slice 3 merged).
+Evidence: `spec/notes/f58-slice4-2027-01-02.md`.
+
+Re-profiled current develop with temporary `ZKS_F58_PROFILE` timers and a
+`ZKS_F58_CHUNK` override (removed before commit; same probe built from slice 3
+source and final source, same host session, `shp` 6 cores / 12 logical CPUs,
+Ryzen 5 5600U; 8 GB box unreachable): CT single-thread Spartan probe fold
+8.886 → 6.473 / 6.187 s, total 9.591 → 7.442 / 7.082 s (fold −27% to −30%,
+total −22% to −26%; single-run noise ±5%). Relation split unchanged in shape:
+rel 0 (`bin`: 12,769 round-0 GF(2) `BinSpec` pairs → 6,385→1 field pairs,
+75,737→42,063 flat terms) 82–83% of fold (7.281→5.318 s), rel 1 (`fld`)
+16% (1.395→1.030 s); the earlier ablation put the flat parity loop at ~74%
+of fold. Probe thread scaling CT fold 1/2/4/8/12 threads =
+6.473/3.879/2.450/1.966/1.842 s (3.51× at 12); default chunk geometry is
+optimal vs 10 chunk overrides (12 threads default 342: fold 1.842 s vs 128:
+1.977, 256: 2.275, 512: 2.165, 1024: 2.731, 2048: 3.935, 4096: 6.976; 4
+threads default 1024: 2.450 vs 256: 2.690, 512: 2.663, 2048: 4.283), all
+runs pinned `0e70358d…` including non-multiple-of-4 chunk starts.
+
+Landed (prover-only, `engine/crates/zks-spartan/src/f58_prover.rs` +513/−42,
+`tests/f58_specialized.rs` +4/−2; `spartan.rs` untouched since slice 2):
+x86_64 runtime-detected fast path (`fast_x86`, `#[target_feature(enable =
+"popcnt,pclmulqdq,sse2")]`; selected per proof with
+`is_x86_feature_detected!`, guarded by a packed-row length check, generic
+fallback otherwise; module and call site `#[cfg(target_arch = "x86_64")]`
+so the wasm32 verifier build is unchanged): `_mm_clmulepi64_si128`
+clmul/reduce with the same modulus, macro-inlined `eval_row_fast!`
+(unchecked word loads, hardware popcnt, 4-way branchless flat parity XOR),
+`accum_slot_fast`/`fold_packed_fast` for the 4-row `skip_c` and 6-row
+`p0/p1/p2` paths with the `p == 1` `equ.clmul` shortcut; SoA `FieldArena`
+flat arrays (`flat_wi`/`flat_mask`/`flat_coef`, 26 B/term vs 32 B AoS) with
+shared `flat_xor4` and constant terms folded into `pubs` (`usize::MAX`).
+Chunking kept static contiguous (`chunk = ceil(q/n_threads)`,
+`n_chunks = ceil(q/chunk)`, persistent `partial_sums`, deterministic merge
+order); no work-stealing/smaller-chunk win measured. `f58_specialized` adds
+the q=16 checked/`use_c_sums` multi-chunk case (5/5 pass). Same-host
+3-repeat `f56-thread-scale.mjs` wall p50/p95 baseline `fa2b0bc2…` →
+branch `08833dcf…`: CT single 43.83/48.46→38.33/39.05 s, CT default
+35.06/35.06→34.94/36.39 s, batch single 156.44/179.08→137.50/137.82 s,
+batch default 111.36/134.37→109.39/111.60 s, echo 2.25/2.28→1.90/2.03 s
+(single) / 3.04/3.25→2.24/2.42 s (default); RSS within ±4.5 MiB except CT
+default −8.3 MiB p50. Pinned proofs byte-identical at 1/default threads
+(echo `f02980aa…` 247,342 B, CT `0e70358d…fe9985` 467,670 B, batch
+`6dab3860…38ea` 569,414 B), `zks verify OK`, `zks run --ram 1g` receipt
+JSON byte-identical to baseline (495,312 / 935,968 / 1,139,456 chars),
+vector 102/102, GC PASS, V-05 mandatory 11/11 (`F-08` deterministic
+`verifier.wasm` sha256 `3e1f19c3…`; initial F-08 wasm build failure from
+the ungated fast-path call site fixed by gating the call site; final source
+rebuilds to `2cb1d6ff…`, re-verified by a second 3-repeat `PASS`), engine +
+compiler `cargo test --offline` green, `verifier.wasm` `3e1f19c3…`
+unchanged, 8 paged arms residual/pin verified separately (residuals −45.8
+to −226.5 MiB, all under `ram`; `f48e3-paging-gate.mjs` known pre-existing
+failures unchanged). 8 GB box unreachable (box A/B at review).
+Rejected/parked: 4-instance batch fold (wrong proof at non-multiple-of-4
+chunk starts; root cause not isolated, removed from the branch),
+work-stealing/smaller chunks (measured slower), byte-LUT K/limb/SIMD beyond
+`pclmulqdq` (small share, micro-baseline first). F-58 CLOSED with these
+remaining levers parked.
 
 ## Constraints
 
