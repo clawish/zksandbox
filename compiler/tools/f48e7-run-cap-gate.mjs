@@ -208,10 +208,10 @@ function main() {
     }
 
     const doc = run(o.zks, ['doctor', '--ram', '256m', '--scratch', '2g']);
-    if (doc.status !== 0 || !doc.out.includes('in-process verifier pages')) {
+    if (doc.status !== 0 || !/in-process verifier (resident )?pages/.test(doc.out)) {
       fail(`doctor wording missing verifier-boundary contract: ${doc.out.slice(-800)}`);
     }
-    result.doctor = 'PASS (in-process verifier pages contract present)';
+    result.doctor = 'PASS (in-process verifier resident pages contract present)';
     if (o.json) fs.writeFileSync(o.json, JSON.stringify(result, null, 2));
     console.log('F48E7 RUN CAP GATE PASS');
   } finally {
