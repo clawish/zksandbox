@@ -1,7 +1,7 @@
 # F-49d — single-fault verifier vectors + planted-fault scoring
 
 **Status:** implementation evidence (0.3.1 base `0869c6e`, branch
-`work/f49d-single-fault`). No wire/receipt/circuit/layout/manifest/image/
+`work/f49d-single-fault`, PR #36 to `develop` CI 10/10 green). No wire/receipt/circuit/layout/manifest/image/
 verifier-semantics change; pinned `verifier/verifier.wasm`
 `3e1f19c39e9ac46a062717cf55c58edb242bca53670e86077a32f18b0ebb54a3`
 unchanged.
