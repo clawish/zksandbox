@@ -215,8 +215,9 @@ The full canonical v2 receipt JSON carries `seal` as lowercase hex proof bytes, 
 
 ## Status
 
-**0.3.1 (prepared, not yet cut)** — release preparation on `origin/develop a31e0a9`.
-Version linkage `zks` 0.3.1 / `@zksandbox/cli` 0.3.1; see
+**0.3.1 (released 2027-01-02)** — patch release cut at `0869c6e` on `main`; tag
+`v0.3.1`; `@zksandbox/cli@0.3.1` published to npm; GitHub release `v0.3.1` with
+the CLI tarball. Version linkage `zks` 0.3.1 / `@zksandbox/cli` 0.3.1; see
 [`RELEASE_NOTES_0.3.1.md`](RELEASE_NOTES_0.3.1.md) for the prover performance
 work (F-56 Twist/virt/onehot, F-57 PCS commit/open, F-58 Spartan slices 1–4) and
 the CLI packaging fix. Proofs, receipts, image identities and `verifier.wasm
