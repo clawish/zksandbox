@@ -144,7 +144,7 @@ input_hash,run_memory_limit,output_hash,status,outbound_requests`).
 
 ### `zks --version` / `zks -V`
 
-Prints the CLI version (`zks 0.3.0`) and exits 0; bare `zks` and `zks --help`
+Prints the CLI version (`zks 0.3.1`) and exits 0; bare `zks` and `zks --help`
 also print the version line before usage. The version matches the
 `@zksandbox/cli` package version.
 
